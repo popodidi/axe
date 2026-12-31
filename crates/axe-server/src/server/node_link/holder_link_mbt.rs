@@ -762,7 +762,15 @@ impl Rig {
         for _ in 0..secs {
             for t in self.model.second() {
                 match t {
-                    Tick::Second => clock::set(Some(BEGIN + self.model.now as i64)),
+                    Tick::Second => {
+                        let now = BEGIN + self.model.now as i64;
+                        clock::set(Some(now));
+                        // Housekeeping's part of the node leases.
+                        let st = self.st();
+                        if st.live.due(now) {
+                            st.live.tick(&st.conn(), now, 300).unwrap();
+                        }
+                    }
                     Tick::Beat { node, answered } => {
                         renew(self.st(), NODE[node]).unwrap();
                         match answered {

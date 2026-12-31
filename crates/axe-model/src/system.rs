@@ -262,6 +262,8 @@ pub struct Peer {
     woke: bool,
     /// The server takes its requests until then, at the least and at most.
     known: (Secs, Secs),
+    /// Or until then: the server crashed, and one it knew gets 60 s.
+    spared: Secs,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -487,6 +489,7 @@ impl System {
             asleep: None,
             woke: false,
             known: (0, 0),
+            spared: 0,
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -563,7 +566,9 @@ impl System {
     pub fn shape(&self) -> String {
         let mut nodes = self.nodes.clone();
         // How long the server knows a node is no change by itself.
-        nodes.iter_mut().for_each(|p| p.known = (0, 0));
+        nodes
+            .iter_mut()
+            .for_each(|p| (p.known, p.spared) = ((0, 0), 0));
         format!(
             "{:?}{:?}{:?}{:?}{:?}",
             self.hold, self.tasks, self.bots, self.services, nodes
@@ -1467,7 +1472,7 @@ impl System {
         // A notice does not say who it is from; the hold decides.
         let checked = !matches!(call.ask, Ask::Notice) && call.work.0 != Kind::Service;
         need!(
-            !checked || now < max,
+            !checked || now < max.max(self.nodes[n].spared),
             "node {n} was not heard for 60 s, and its request was taken"
         );
         let about = [call.work];
@@ -1731,12 +1736,15 @@ impl System {
             Step::Pass | Step::Later(_) | Step::Arrive(..) => unreachable!("has its own method"),
             Step::Restart => {
                 for n in 0..NODES {
+                    // It stopped without a word, so when it last heard a node
+                    // it still knew is lost. Another crash adds nothing.
+                    let p = &mut self.nodes[n];
+                    if now < p.known.1 {
+                        (p.known.1, p.spared) = (now, now + 60);
+                    }
                     if self.nodes[n].link.connected()
                         || self.nodes[n].link.state == Conn::Connecting
                     {
-                        // It stopped without a word, so when it last heard
-                        // the node is lost: the node gets 60 s from here.
-                        self.nodes[n].known.1 = now + 60;
                         self.cut(n, "the server restarts");
                     }
                     self.nodes[n].old = None;

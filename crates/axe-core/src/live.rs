@@ -16,15 +16,15 @@
 //! each flush moves it on. The real expiry is stored as soon as it is final:
 //! when the node's link ends, when the lease runs out and at a clean stop.
 //! After a crash the server therefore finds a node that was up still leased,
-//! for at most [`LEASE_SECS`] from its start ([`Live::open`]), and one that
-//! had gone expired when it really did.
+//! and gives it [`LEASE_SECS`] from its start ([`Live::open`]), stored by the
+//! first [`Live::tick`]: further crashes add nothing. One that had
+//! gone is found expired when it really did.
 //!
 //! A crash loses the samples and last uses since the last flush.
 //!
 //! Lock order: the database connection first, then this state.
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
-use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension as _, Transaction, TransactionBehavior};
@@ -40,13 +40,12 @@ pub const FLUSH_SECS: i64 = 150;
 pub const AHEAD_SECS: i64 = FLUSH_SECS + 30;
 
 /// [`FLUSH_SECS`]; `$AXE_FLUSH_SECONDS` overrides it (tests only).
-fn flush_every() -> Duration {
-    let secs = std::env::var("AXE_FLUSH_SECONDS")
+fn flush_every() -> i64 {
+    std::env::var("AXE_FLUSH_SECONDS")
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .filter(|v| (1..=FLUSH_SECS).contains(v))
-        .unwrap_or(FLUSH_SECS);
-    Duration::from_secs(secs as u64)
+        .unwrap_or(FLUSH_SECS)
 }
 
 /// A node's lease as last renewed.
@@ -57,11 +56,18 @@ struct Lease {
     /// for a reader that began before the last write, the one before. A row
     /// with any other value was written by something else and holds.
     stored: [i64; 2],
+    /// Given at the start after a crash, and the node not heard since.
+    spared: bool,
 }
 
 impl Lease {
     fn covers(&self, generation: &str, stored: i64) -> bool {
         self.generation == generation && self.stored.contains(&stored)
+    }
+
+    /// Its real expiry is to be stored: it ran out, or was given at the start.
+    fn ends(&self, now: i64) -> bool {
+        self.expires <= now || self.spared
     }
 }
 
@@ -77,8 +83,9 @@ struct Inner {
 /// The newer values of one database.
 pub struct Live {
     path: String,
-    every: Duration,
-    flushed: Mutex<Instant>,
+    every: i64,
+    /// When the last flush was, on the server's clock.
+    flushed: Mutex<i64>,
     inner: Mutex<Inner>,
 }
 
@@ -102,7 +109,7 @@ impl Live {
     /// Opens the live values of `conn`'s database for a server that starts
     /// at `now`. A stored expiry past a whole lease from now belongs to a
     /// node that was up when the last server died: it has one lease from now
-    /// to be heard again.
+    /// to be heard again. Only reads: a start must not wait for the writer.
     pub fn open(conn: &Connection, now: i64) -> Result<Arc<Live>> {
         let mut inner = Inner::default();
         let mut stmt =
@@ -116,13 +123,14 @@ impl Live {
                 generation,
                 expires: now + LEASE_SECS,
                 stored: [stored; 2],
+                spared: true,
             };
             inner.leases.insert(id, lease);
         }
         let live = Arc::new(Live {
             path: conn.path().unwrap_or_default().to_string(),
             every: flush_every(),
-            flushed: Mutex::new(Instant::now()),
+            flushed: Mutex::new(now),
             inner: Mutex::new(inner),
         });
         if !live.path.is_empty() {
@@ -152,12 +160,15 @@ impl Live {
         {
             let mut inner = lock(&self.inner);
             match inner.leases.get_mut(id) {
-                Some(l) if l.covers(generation, stored) => l.expires = expires,
+                Some(l) if l.covers(generation, stored) => {
+                    (l.expires, l.spared) = (expires, false);
+                }
                 _ => {
                     let lease = Lease {
                         generation: generation.to_string(),
                         expires,
                         stored: [stored; 2],
+                        spared: false,
                     };
                     inner.leases.insert(id.to_string(), lease);
                 }
@@ -257,28 +268,32 @@ impl Live {
     /// Whether [`Live::tick`] has something to write at `now`: asked before
     /// taking the writer.
     pub fn due(&self, now: i64) -> bool {
-        lock(&self.flushed).elapsed() >= self.every
-            || lock(&self.inner).leases.values().any(|l| l.expires <= now)
+        self.flush_due(now) || lock(&self.inner).leases.values().any(|l| l.ends(now))
+    }
+
+    /// Also when the clock was set back, so it cannot put a flush off.
+    fn flush_due(&self, now: i64) -> bool {
+        (now - *lock(&self.flushed)).abs() >= self.every
     }
 
     /// Stores what is due at `now`: everything once per [`FLUSH_SECS`], and
-    /// at once the real expiry of a lease that ran out.
+    /// at once the real expiry of a lease that ran out or was spared.
     pub fn tick(&self, conn: &Connection, now: i64, rollup_seconds: u64) -> Result<()> {
-        let lapsed: Vec<(String, i64)> = lock(&self.inner)
+        let final_ones: Vec<(String, i64)> = lock(&self.inner)
             .leases
             .iter()
-            .filter(|(_, l)| l.expires <= now)
+            .filter(|(_, l)| l.ends(now))
             .map(|(id, l)| (id.clone(), l.expires))
             .collect();
-        for (id, at) in lapsed {
+        for (id, at) in final_ones {
             self.store_lease(conn, &id, at)?;
             self.forget_lease(&id);
         }
-        if lock(&self.flushed).elapsed() < self.every {
+        if !self.flush_due(now) {
             return Ok(());
         }
         // Also when it fails: tried again a period later, nothing is lost.
-        *lock(&self.flushed) = Instant::now();
+        *lock(&self.flushed) = now;
         self.flush(conn, AHEAD_SECS, rollup_seconds)
     }
 
@@ -453,10 +468,15 @@ mod tests {
         heard(&live, &conn, &g, T + 119);
         let live = Live::open(&conn, T + 125).unwrap();
         assert_eq!(seen(&conn), T + 125 + LEASE_SECS);
-        // Silent since: gone one lease after the start, not later.
-        assert!(live.due(T + 125 + LEASE_SECS));
-        live.tick(&conn, T + 125 + LEASE_SECS, 300).unwrap();
-        assert_eq!(stored(&conn), T + 125 + LEASE_SECS);
+        live.tick(&conn, T + 126, 300).unwrap();
+        drop(live);
+        // Silent since, and the server crashes again and again: gone one
+        // lease after the first start, not later.
+        for at in [T + 150, T + 180, T + 190] {
+            let live = Live::open(&conn, at).unwrap();
+            live.tick(&conn, at, 300).unwrap();
+            assert_eq!((stored(&conn), seen(&conn)), (T + 185, T + 185));
+        }
     }
 
     #[test]
