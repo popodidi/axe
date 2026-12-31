@@ -1,0 +1,31 @@
+@value bp-panel-beside from "@axe-os/ui/styles/breakpoints.module.css";
+
+/* Clips a panel sliding in or out. `clip`, not `hidden`: focus moving into
+   the panel cannot scroll the frame sideways. */
+.frame {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  container: pane-frame / inline-size;
+}
+
+/* No box of its own: the panel sits against the frame. */
+.panel {
+  display: contents;
+}
+
+/* With room, the text moves aside for the panel, at the panel's own pace. */
+@container pane-frame bp-panel-beside {
+  .frame[data-beside] > :has(+ .panel > [data-phase]) {
+    transition: margin-right var(--transition-layout);
+  }
+
+  .frame[data-beside] > :has(+ .panel > [data-slide-pane]:not([data-phase="enter"], [data-phase="closing"])) {
+    margin-right: var(--side-panel-width);
+  }
+}

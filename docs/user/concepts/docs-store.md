@@ -90,8 +90,9 @@ for a comment on the whole doc. In a wide window it is the right rail's
 **Comments** tab (beside **Info**, the doc's details), next to the doc
 rather than over it; narrower (a phone), the **Comments** button in the
 page's top bar (beside the theme toggle, staying put as you scroll) opens
-it as a drawer. In a narrow Desktop pane or reading mode, use **Comments**
-above the doc to open the drawer. Posting leaves you where you are: the marked text and the
+it as a drawer. In a narrow Desktop pane, reading mode or the preview, use
+**Comments** above the doc: the drawer opens inside that pane or preview,
+beside the text when there is room and over it when not. Posting leaves you where you are: the marked text and the
 count are the confirmation. Pressing **Comment** on a selection or clicking
 marked text switches the rail to that thread (on a phone, marked text opens
 the drawer). A comment keeps the version it was left on; on a newer version

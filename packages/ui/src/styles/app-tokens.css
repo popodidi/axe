@@ -95,6 +95,7 @@
      tooltips) < dialogs < toasts, so a toast stays readable over a dialog */
   --z-sticky: 1;
   --z-popover: 20;
+  --side-panel-width: calc(var(--space-8) * 3 + var(--space-4));
   --z-dialog: 30;
   --z-toast: 40;
 

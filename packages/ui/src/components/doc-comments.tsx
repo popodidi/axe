@@ -52,6 +52,16 @@ export interface CommentClient {
   errorText(error: unknown): string;
 }
 
+// Where the drawer opens in a Desktop pane: inside the pane, not over the
+// window (the portal's doc page is the window, and passes none).
+export type CommentPanel = {
+  // Null until the pane is mounted.
+  host: HTMLElement | null;
+  // Whether a key pressed now is this pane's: with several panes, Esc closes
+  // the drawer of the one in use.
+  ownsKey: (e: KeyboardEvent) => boolean;
+};
+
 type BotRow = { name: string; archived?: boolean };
 
 // The metadata rail's Info | Comments switch (doc-page.tsx owns its tab).
@@ -72,6 +82,9 @@ const Drafts = createContext<{
   change: (key: DraftKey, text: string | null) => void;
 } | null>(null);
 
+// Drafts by `draftKey`, so closing a doc and opening it again keeps them.
+const keptDrafts = new Map<string, DraftMap>();
+
 function useCommentDraft(key: DraftKey, initial: string | null) {
   const drafts = useContext(Drafts);
   const [local, setLocal] = useState(initial);
@@ -89,6 +102,8 @@ export function DocComments({
   pageUrl,
   navSlot,
   rail,
+  panel,
+  draftKey,
   children,
 }: {
   client: CommentClient;
@@ -106,9 +121,18 @@ export function DocComments({
   navSlot?: HTMLElement | null;
   // The metadata rail's switch and Comments panel (wide windows).
   rail?: CommentRail;
+  // The pane the drawer opens in; the window without one.
+  panel?: CommentPanel;
+  // Keeps unsent text under this key after the doc closes, until the app does.
+  draftKey?: string;
   children: ReactNode;
 }) {
-  const [values, setValues] = useState<DraftMap>(() => new Map());
+  const [values, setValues] = useState<DraftMap>(() => (draftKey && keptDrafts.get(draftKey)) || new Map());
+  useEffect(() => {
+    if (!draftKey) return;
+    if (values.size) keptDrafts.set(draftKey, values);
+    else keptDrafts.delete(draftKey);
+  }, [draftKey, values]);
   const drafts = useMemo(() => ({
     values,
     change(key: DraftKey, text: string | null) {
@@ -215,6 +239,23 @@ export function DocComments({
     trigger.current?.focus({ preventScroll: true });
   };
 
+  // A pane that has its rail again (made wider, or out of reading mode) shows
+  // the comments there: the drawer goes, its drafts and thread stay.
+  const inPane = panel !== undefined;
+  const slot = rail?.slot;
+  useEffect(() => {
+    if (!inPane || !drawer || !slot || typeof ResizeObserver === "undefined") return;
+    const settle = () => {
+      if (!inRail(rail)) return;
+      setDrawer(false);
+      rail.onTab("comments");
+    };
+    settle();
+    const ro = new ResizeObserver(settle);
+    ro.observe(slot);
+    return () => ro.disconnect();
+  }, [inPane, drawer, slot, rail]);
+
   const button = (
     <Button
       ref={trigger}
@@ -285,9 +326,10 @@ export function DocComments({
           }}
         />
       )}
-      {drawerMotion.shown && createPortal(
+      {drawerMotion.shown && panel?.host !== null && createPortal(
         <Drawer
           errorText={client.errorText}
+          panel={panel}
           id={drawerId}
           phase={drawerMotion.phase}
           comments={comments}
@@ -298,7 +340,7 @@ export function DocComments({
           onAsk={ask}
           onAdd={addGeneral}
           thread={thread}
-        />, document.body
+        />, panel?.host ?? document.body
       )}
       <AskBot
         key={askSeq}
@@ -318,6 +360,7 @@ export function DocComments({
 
 function Drawer({
   id,
+  panel,
   errorText,
   phase,
   comments,
@@ -330,6 +373,7 @@ function Drawer({
   thread,
 }: {
   errorText: CommentClient["errorText"];
+  panel?: CommentPanel;
   id: string;
   phase: PanePhase;
   comments: DocComment[];
@@ -344,18 +388,35 @@ function Drawer({
   const ref = useRef<HTMLElement>(null);
   // Focus moves into the drawer when it opens; Esc closes it (after any
   // open dialog or menu, which takes Esc first).
+  const inPane = panel !== undefined;
   const closeRef = useRef(onClose);
   useEffect(() => {
     closeRef.current = onClose;
   });
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("h2")?.focus();
+    ref.current?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: inPane });
+    if (inPane) return;
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !document.querySelector("[data-axe-layer]")) closeRef.current();
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, []);
+  }, [inPane]);
+  // In a pane, Esc is the pane's in use, and only under the layers drawn over
+  // that pane (the preview is itself a layer). On the document: after the
+  // fields' own Esc, before the app's on the window.
+  const ownsKey = panel?.ownsKey;
+  useEffect(() => {
+    if (!ownsKey) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !ownsKey(e)) return;
+      if ([...document.querySelectorAll("[data-axe-layer]")].some((l) => !l.contains(ref.current))) return;
+      e.preventDefault();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [ownsKey]);
   // On a phone the on-screen keyboard shrinks only the visual viewport: a
   // fixed full-height drawer keeps its foot (the box, Comment and Cancel)
   // under the keyboard, out of reach by scrolling. The
@@ -363,7 +424,7 @@ function Drawer({
   useLayoutEffect(() => {
     const vv = window.visualViewport;
     const el = ref.current;
-    if (!vv || !el) return;
+    if (inPane || !vv || !el) return;
     const fit = () => {
       el.style.setProperty("--drawer-top", `${vv.offsetTop}px`);
       el.style.setProperty("--drawer-height", `${vv.height}px`);
@@ -375,7 +436,7 @@ function Drawer({
       vv.removeEventListener("resize", fit);
       vv.removeEventListener("scroll", fit);
     };
-  }, []);
+  }, [inPane]);
   return (
     <SlidePane
       as="aside"
@@ -383,7 +444,7 @@ function Drawer({
       phase={phase}
       ref={ref}
       id={id}
-      className={styles.drawer}
+      className={inPane ? styles.paneDrawer : styles.drawer}
       innerClassName={styles.drawerInner}
       aria-label="Comments"
       data-comment-ui
