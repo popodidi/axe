@@ -1677,6 +1677,26 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("takes no older chat from a list that was asked for before a newer page", async () => {
+    const thread = (last_message: number | null) => makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message, unread: last_message ? 1 : 0 });
+    const slow = deferred<Result<Chat[]>>();
+    const lists = [Promise.resolve({ ok: true as const, value: [makeChat(1)] }), slow.promise];
+    const listChats = vi.fn(async () => (await (lists.shift() ?? new Promise<never>(() => {}))) as Result<Chat[]>);
+    const pageChats = vi.fn(async () => ({ ok: true as const, value: { chats: [thread(6)], next: null } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pageChats }) });
+    const tick = () => new Promise((r) => setImmediate(r));
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await tick();
+    hub.applyEvent({ type: "resync" });
+    hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 5, message: makeMsg(6, 11, "r") });
+    hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 2 }, () => {});
+    await tick();
+    slow.resolve({ ok: true, value: [makeChat(1), thread(null)] });
+    await tick();
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 11)?.last_message).toBe(6);
+    hub.dispose();
+  });
+
   it("shows no gap when the connection could not tell what was said before it", async () => {
     let all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`));
     const listMessages = vi.fn(async (_: number, q: { limit?: number }) => ({ ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) }));

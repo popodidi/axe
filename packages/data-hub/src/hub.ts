@@ -2894,7 +2894,8 @@ export class AxeDataHub {
     this.chats.set(c.id, {
       data: c,
       rev: ++this.entityRev,
-      liveRev: existing?.liveRev ?? 0,
+      // A list asked for before this one is older, also when it comes later.
+      liveRev: startSeq,
     });
     const back = existing !== undefined && this.joinedAt(existing.data) !== this.joinedAt(c);
     if (this.goneChats.delete(c.id) || back) this.letInAgain(c, back);
