@@ -286,6 +286,39 @@ fn off_in_a_second_process_does_not_turn_off_the_first() {
     }
 }
 
+/// How long a bot took to answer is Usage: with Basic alone it stays here.
+#[test]
+fn agent_runs_are_sent_only_with_usage() {
+    for usage in [false, true] {
+        let far = Far::new();
+        let rig = Rig::to(&far);
+        rig.choose(usage);
+        let run = json!({"event": "agent_run", "harness": "codex", "model": "gpt-6.2-sol",
+            "trigger": "chat", "session_kind": "fresh", "outcome": "ok", "count": 1,
+            "last_reply_under_45s": 1});
+        rig.did("server", &[run]);
+        let srv = rig.server(&ON);
+        wait_for("a batch", || far.has("server", !usage));
+        if !usage {
+            // Several looks of the sender, about one a second here.
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        srv.wait_stop();
+        let batches = far.batches();
+        let events = batches.iter().flat_map(|b| &b.events);
+        let sent: Vec<_> = events.filter(|e| e.name == "agent_run").collect();
+        assert_eq!(sent.len(), usize::from(usage), "{batches:?}");
+        for e in sent {
+            let n = e.get("last_reply_under_45s");
+            assert_eq!(n, Some(axe_telemetry::Value::Count(1)), "{e:?}");
+            assert_eq!(
+                e.get("model"),
+                Some(axe_telemetry::Value::Name("gpt-6.2-sol"))
+            );
+        }
+    }
+}
+
 /// Basic comes from each process itself, Usage of the node through the
 /// server, and each batch holds only what its level's list has.
 #[test]

@@ -1,7 +1,8 @@
 // Everything Axe's telemetry can send. If it is not here, it is not sent.
 //
 // - Basic: a version check once a day, and crashes. On unless you turn it off.
-// - Usage: hourly counts and timings of what Axe did. Off unless you turn it on.
+// - Usage: hourly counts and timings of what Axe did, and ranges for agent runs.
+//   Off unless you turn it on.
 //
 // A problem report is not here: it is a GitHub issue that a person submits
 // (README.md).
@@ -209,6 +210,7 @@ message UsageEvent {
     CriticalTotals critical = 28;
     MachineTotals machine = 29;
     ProcessTotals process = 30;
+    AgentRunTotals agent_run = 48;
     // Axe (macOS).
     IpcTotals ipc = 31;
     IpcSingle ipc_single = 32;
@@ -563,6 +565,154 @@ message MachineTotals {
   float sent_bytes_per_second = 12;
   // Bytes sent a second, at its highest.
   float sent_bytes_per_second_peak = 13;
+}
+
+// Agent runs that ended, for bots and tasks: how long they took, how long a
+// person waited for an answer, and how long the texts were. All of it is counted
+// by range: the numbers themselves are not sent, nor any text, name or time of a
+// message. What Axe does not know is left out.
+//
+// An answer is what the bot sends in the chat after a person's message and before
+// their next one, while the run that took the message goes on. Messages sent
+// together, with no answer between them, count as one, timed from the last of them.
+// The last reply is the last message of the answer within 30 minutes of the
+// person's message, or the first one if even that came later. What a later run
+// sends does not count.
+message AgentRunTotals {
+  // Which agent tool ran it.
+  Harness harness = 1;
+  // Which model wrote most of it.
+  Model model = 2;
+  // What started it.
+  Trigger trigger = 3;
+  // Whether it began a session or went on with one.
+  SessionKind session_kind = 4;
+  // How it ended.
+  Outcome outcome = 5;
+  // How many in that hour.
+  uint64 count = 6;
+  // A person's messages that got no answer in the run that took them.
+  uint32 no_reply = 7;
+  // How many took up to 10 seconds.
+  uint32 ran_under_10s = 8;
+  // How many took up to 30 seconds.
+  uint32 ran_under_30s = 9;
+  // How many took up to 1 minute.
+  uint32 ran_under_1m = 10;
+  // How many took up to 2 minutes.
+  uint32 ran_under_2m = 11;
+  // How many took up to 5 minutes.
+  uint32 ran_under_5m = 12;
+  // How many took up to 15 minutes.
+  uint32 ran_under_15m = 13;
+  // How many took up to 1 hour.
+  uint32 ran_under_1h = 14;
+  // How many took more than 1 hour.
+  uint32 ran_over_1h = 15;
+  // Answers whose first reply came within 5 seconds.
+  uint32 first_reply_under_5s = 16;
+  // Answers whose first reply came within 10 seconds.
+  uint32 first_reply_under_10s = 17;
+  // Answers whose first reply came within 15 seconds.
+  uint32 first_reply_under_15s = 18;
+  // Answers whose first reply came within 20 seconds.
+  uint32 first_reply_under_20s = 19;
+  // Answers whose first reply came within 30 seconds.
+  uint32 first_reply_under_30s = 20;
+  // Answers whose first reply came within 45 seconds.
+  uint32 first_reply_under_45s = 21;
+  // Answers whose first reply came within 1 minute.
+  uint32 first_reply_under_1m = 22;
+  // Answers whose first reply came within 2 minutes.
+  uint32 first_reply_under_2m = 23;
+  // Answers whose first reply came within 5 minutes.
+  uint32 first_reply_under_5m = 24;
+  // Answers whose first reply came later than 5 minutes.
+  uint32 first_reply_over_5m = 25;
+  // Answers whose last reply came within 5 seconds.
+  uint32 last_reply_under_5s = 26;
+  // Answers whose last reply came within 10 seconds.
+  uint32 last_reply_under_10s = 27;
+  // Answers whose last reply came within 15 seconds.
+  uint32 last_reply_under_15s = 28;
+  // Answers whose last reply came within 20 seconds.
+  uint32 last_reply_under_20s = 29;
+  // Answers whose last reply came within 30 seconds.
+  uint32 last_reply_under_30s = 30;
+  // Answers whose last reply came within 45 seconds.
+  uint32 last_reply_under_45s = 31;
+  // Answers whose last reply came within 1 minute.
+  uint32 last_reply_under_1m = 32;
+  // Answers whose last reply came within 2 minutes.
+  uint32 last_reply_under_2m = 33;
+  // Answers whose last reply came within 5 minutes.
+  uint32 last_reply_under_5m = 34;
+  // Answers whose last reply came later than 5 minutes.
+  uint32 last_reply_over_5m = 35;
+  // Messages in answer to a person with up to 100 characters.
+  uint32 reply_under_100_chars = 36;
+  // Messages in answer to a person with up to 200 characters.
+  uint32 reply_under_200_chars = 37;
+  // Messages in answer to a person with up to 300 characters.
+  uint32 reply_under_300_chars = 38;
+  // Messages in answer to a person with up to 400 characters.
+  uint32 reply_under_400_chars = 39;
+  // Messages in answer to a person with up to 600 characters.
+  uint32 reply_under_600_chars = 40;
+  // Messages in answer to a person with up to 800 characters.
+  uint32 reply_under_800_chars = 41;
+  // Messages in answer to a person with up to 1500 characters.
+  uint32 reply_under_1500_chars = 42;
+  // Messages in answer to a person with more than 1500 characters.
+  uint32 reply_over_1500_chars = 43;
+  // Bot runs with a system prompt of up to 10 KB (1,000 bytes).
+  uint32 prompt_under_10kb = 44;
+  // Bot runs with a system prompt of up to 20 KB (1,000 bytes).
+  uint32 prompt_under_20kb = 45;
+  // Bot runs with a system prompt of up to 30 KB (1,000 bytes).
+  uint32 prompt_under_30kb = 46;
+  // Bot runs with a system prompt of up to 40 KB (1,000 bytes).
+  uint32 prompt_under_40kb = 47;
+  // Bot runs with a system prompt of up to 50 KB (1,000 bytes).
+  uint32 prompt_under_50kb = 48;
+  // Bot runs with a system prompt of up to 60 KB (1,000 bytes).
+  uint32 prompt_under_60kb = 49;
+  // Bot runs with a system prompt of up to 80 KB (1,000 bytes).
+  uint32 prompt_under_80kb = 50;
+  // Bot runs with a system prompt of more than 80 KB (1,000 bytes).
+  uint32 prompt_over_80kb = 51;
+  // Runs whose model calls read up to 50,000 tokens together.
+  uint32 input_under_50k = 52;
+  // Runs whose model calls read up to 100,000 tokens together.
+  uint32 input_under_100k = 53;
+  // Runs whose model calls read up to 200,000 tokens together.
+  uint32 input_under_200k = 54;
+  // Runs whose model calls read up to 500,000 tokens together.
+  uint32 input_under_500k = 55;
+  // Runs whose model calls read up to 1 million tokens together.
+  uint32 input_under_1m = 56;
+  // Runs whose model calls read up to 3 million tokens together.
+  uint32 input_under_3m = 57;
+  // Runs whose model calls read up to 10 million tokens together.
+  uint32 input_under_10m = 58;
+  // Runs whose model calls read more than 10 million tokens together.
+  uint32 input_over_10m = 59;
+  // Runs whose model calls wrote up to 500 tokens together.
+  uint32 output_under_500 = 60;
+  // Runs whose model calls wrote up to 1,000 tokens together.
+  uint32 output_under_1k = 61;
+  // Runs whose model calls wrote up to 2,000 tokens together.
+  uint32 output_under_2k = 62;
+  // Runs whose model calls wrote up to 5,000 tokens together.
+  uint32 output_under_5k = 63;
+  // Runs whose model calls wrote up to 10,000 tokens together.
+  uint32 output_under_10k = 64;
+  // Runs whose model calls wrote up to 30,000 tokens together.
+  uint32 output_under_30k = 65;
+  // Runs whose model calls wrote up to 100,000 tokens together.
+  uint32 output_under_100k = 66;
+  // Runs whose model calls wrote more than 100,000 tokens together.
+  uint32 output_over_100k = 67;
 }
 
 // The part of Axe that sent this, one for each time it ran in that hour.

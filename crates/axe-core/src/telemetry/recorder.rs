@@ -10,7 +10,7 @@
 //! ([`since_start`]) are never reset: an hour is what came since it began.
 //! A server without a log counts them in a recorder of its own
 //! ([`Recorder::counts_only`]).
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -36,14 +36,14 @@ const MAX_KEYS: usize = 5000;
 pub struct Key {
     pub event: Event,
     /// As many as the event's shape names; the rest [`NONE`].
-    pub names: [Name; 4],
+    pub names: [Name; 5],
     pub number: u32,
     pub code: Code,
 }
 
 impl Key {
     pub fn new(event: Event, names: &[Name]) -> Key {
-        let mut all = [NONE; 4];
+        let mut all = [NONE; 5];
         for (to, from) in all.iter_mut().zip(names) {
             *to = *from;
         }
@@ -196,6 +196,8 @@ struct State {
     /// The hour the totals are of (Unix seconds).
     hour: u64,
     totals: HashMap<Key, Total>,
+    /// The hour's counts by range ([`super::events::Ranges`]).
+    ranges: HashMap<Key, BTreeMap<&'static str, u64>>,
     singles: Vec<(u64, Seen)>,
     /// The minute `in_minute` counts.
     minute: u64,
@@ -251,6 +253,7 @@ impl Recorder {
             state: Mutex::new(State {
                 hour: now / HOUR * HOUR,
                 totals: HashMap::new(),
+                ranges: HashMap::new(),
                 singles: Vec::new(),
                 minute: 0,
                 in_minute: 0,
@@ -313,6 +316,23 @@ impl Recorder {
         }
     }
 
+    /// One thing counted by range: `fields` has one for each that is known.
+    pub fn see_ranges(&self, key: Key, fields: &[&'static str]) {
+        let mut st = lock(&self.state);
+        if st.totals.len() >= MAX_KEYS && !st.totals.contains_key(&key) {
+            return;
+        }
+        st.totals
+            .entry(key)
+            .or_default()
+            .all
+            .add(Duration::ZERO, 0.0);
+        let counts = st.ranges.entry(key).or_default();
+        for f in fields {
+            *counts.entry(f).or_default() += 1;
+        }
+    }
+
     pub fn uptime(&self) -> Duration {
         self.started.elapsed()
     }
@@ -355,7 +375,13 @@ impl Recorder {
         let mut rows: Vec<Row> = st
             .totals
             .iter()
-            .filter_map(|(k, t)| t.row(at, run, k))
+            .filter_map(|(k, t)| {
+                let mut row = t.row(at, run, k)?;
+                let counts = st.ranges.get(k).into_iter().flatten();
+                row.fields
+                    .extend(counts.map(|(f, n)| (*f, Value::Count(*n))));
+                Some(row)
+            })
             .collect();
         for (kind, s) in &st.streams {
             rows.push(row(
@@ -407,6 +433,7 @@ impl Recorder {
     fn roll(&self, st: &mut State, now: u64) {
         st.hour = now / HOUR * HOUR;
         st.totals.retain(|k, _| since_start(k.event));
+        st.ranges.clear();
         for t in st.totals.values_mut() {
             (t.before, t.most) = (t.all, Duration::ZERO);
         }
@@ -594,7 +621,9 @@ fn memory_bytes() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::super::events::tests::check;
-    use super::super::names::{CallerKind, DbConn, Job, LogLevel, Method, Outcome, Program, OPS};
+    use super::super::names::{
+        CallerKind, DbConn, Job, LogLevel, Method, Outcome, Program, SessionKind, Trigger, OPS,
+    };
     use super::super::store::{read_all, MAX_BYTES};
     use super::*;
 
@@ -704,6 +733,18 @@ mod tests {
             let single = key.event.shape().single.is_some();
             r.see(seen(key, 3, single), || NOW);
         }
+        let run = Key::new(
+            Event::AgentRun,
+            &[
+                super::super::names::HARNESSES.get("codex"),
+                super::super::names::model("gpt-6.2-sol"),
+                Trigger::Chat.name(),
+                SessionKind::Fresh.name(),
+                Outcome::Ok.name(),
+            ],
+        );
+        r.see_ranges(run, &["ran_under_10s", "no_reply"]);
+        r.see_ranges(run, &["ran_under_10s", "last_reply_under_45s"]);
         r.stream_opened(StreamKind::Chat);
         r.stream_closed(StreamKind::Chat, Duration::from_secs(9));
         r.machine([Some(10.0), None, Some(f64::NAN), Some(1.0), None, Some(3.0)]);
@@ -723,6 +764,17 @@ mod tests {
         );
         assert!(m.get("disk_percent").is_none());
         assert_eq!(of(&rows, "process")[0]["after_crash"], true);
+        let run = of(&rows, "agent_run")[0];
+        assert_eq!(
+            (&run["count"], &run["ran_under_10s"]),
+            (&2.into(), &2.into())
+        );
+        assert_eq!(run["last_reply_under_45s"], 1);
+        assert!(run.get("ran_under_30s").is_none(), "{run}");
+        // The next hour starts at nothing.
+        r.take(NOW + HOUR, false, false);
+        let next = r.take(NOW + HOUR, true, false);
+        assert!(next.open.unwrap().iter().all(|r| r.event != "agent_run"));
     }
 
     #[test]

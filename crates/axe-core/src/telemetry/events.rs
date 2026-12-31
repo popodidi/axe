@@ -90,6 +90,10 @@ pub static LISTS: &[(&str, &[&str])] = &[
     ("program", names::Program::ALL),
     ("level", names::LogLevel::ALL),
     ("problem", names::Problem::ALL),
+    ("harness", names::HARNESSES.items),
+    ("model", names::MODELS.items),
+    ("trigger", names::Trigger::ALL),
+    ("session_kind", names::SessionKind::ALL),
 ];
 
 /// What the recorder counts by key. Each has one line per key and hour, and
@@ -106,6 +110,102 @@ pub enum Event {
     Log,
     Panic,
     Critical,
+    AgentRun,
+}
+
+/// Counts by range: each range's upper bound and the field that counts it.
+/// The number itself is not kept. A run that is in no range of a kind is one
+/// whose number axe does not know.
+pub type Ranges = &'static [(u64, &'static str)];
+
+/// Seconds a run took.
+pub const RAN: Ranges = &[
+    (10, "ran_under_10s"),
+    (30, "ran_under_30s"),
+    (60, "ran_under_1m"),
+    (120, "ran_under_2m"),
+    (300, "ran_under_5m"),
+    (900, "ran_under_15m"),
+    (3600, "ran_under_1h"),
+    (u64::MAX, "ran_over_1h"),
+];
+/// Milliseconds from a person's message to the first message in answer to it.
+pub const FIRST_REPLY: Ranges = &[
+    (5_000, "first_reply_under_5s"),
+    (10_000, "first_reply_under_10s"),
+    (15_000, "first_reply_under_15s"),
+    (20_000, "first_reply_under_20s"),
+    (30_000, "first_reply_under_30s"),
+    (45_000, "first_reply_under_45s"),
+    (60_000, "first_reply_under_1m"),
+    (120_000, "first_reply_under_2m"),
+    (300_000, "first_reply_under_5m"),
+    (u64::MAX, "first_reply_over_5m"),
+];
+/// The same to the last one.
+pub const LAST_REPLY: Ranges = &[
+    (5_000, "last_reply_under_5s"),
+    (10_000, "last_reply_under_10s"),
+    (15_000, "last_reply_under_15s"),
+    (20_000, "last_reply_under_20s"),
+    (30_000, "last_reply_under_30s"),
+    (45_000, "last_reply_under_45s"),
+    (60_000, "last_reply_under_1m"),
+    (120_000, "last_reply_under_2m"),
+    (300_000, "last_reply_under_5m"),
+    (u64::MAX, "last_reply_over_5m"),
+];
+/// Characters of one message in answer to a person.
+pub const REPLY_LENGTH: Ranges = &[
+    (100, "reply_under_100_chars"),
+    (200, "reply_under_200_chars"),
+    (300, "reply_under_300_chars"),
+    (400, "reply_under_400_chars"),
+    (600, "reply_under_600_chars"),
+    (800, "reply_under_800_chars"),
+    (1500, "reply_under_1500_chars"),
+    (u64::MAX, "reply_over_1500_chars"),
+];
+/// Bytes of a bot's system prompt.
+pub const PROMPT: Ranges = &[
+    (10_000, "prompt_under_10kb"),
+    (20_000, "prompt_under_20kb"),
+    (30_000, "prompt_under_30kb"),
+    (40_000, "prompt_under_40kb"),
+    (50_000, "prompt_under_50kb"),
+    (60_000, "prompt_under_60kb"),
+    (80_000, "prompt_under_80kb"),
+    (u64::MAX, "prompt_over_80kb"),
+];
+/// Tokens the model read, over all of a run's calls, cached ones too.
+pub const INPUT: Ranges = &[
+    (50_000, "input_under_50k"),
+    (100_000, "input_under_100k"),
+    (200_000, "input_under_200k"),
+    (500_000, "input_under_500k"),
+    (1_000_000, "input_under_1m"),
+    (3_000_000, "input_under_3m"),
+    (10_000_000, "input_under_10m"),
+    (u64::MAX, "input_over_10m"),
+];
+/// Tokens the model wrote, over all of a run's calls.
+pub const OUTPUT: Ranges = &[
+    (500, "output_under_500"),
+    (1_000, "output_under_1k"),
+    (2_000, "output_under_2k"),
+    (5_000, "output_under_5k"),
+    (10_000, "output_under_10k"),
+    (30_000, "output_under_30k"),
+    (100_000, "output_under_100k"),
+    (u64::MAX, "output_over_100k"),
+];
+/// A person's message that got no answer in the run that took it.
+pub const NO_REPLY: &str = "no_reply";
+
+/// The field of `ranges` that counts `value`: the first bound it is not over.
+pub fn range(ranges: Ranges, value: u64) -> &'static str {
+    let found = ranges.iter().find(|(most, _)| value <= *most);
+    found.expect("the last range has no bound").1
 }
 
 /// How an [`Event`] is written: its key's fields, then its measures.
@@ -123,10 +223,13 @@ pub struct Shape {
     pub cpu: bool,
     /// The type of its one-by-one lines, and their extra number.
     pub single: Option<(&'static str, Option<&'static str>)>,
+    /// What is counted by range beside `count`, and its other counts.
+    pub ranges: &'static [Ranges],
+    pub counts: &'static [&'static str],
 }
 
 impl Event {
-    pub const ALL: [Event; 10] = [
+    pub const ALL: [Event; 11] = [
         Event::Op,
         Event::Http,
         Event::DbWait,
@@ -137,6 +240,7 @@ impl Event {
         Event::Log,
         Event::Panic,
         Event::Critical,
+        Event::AgentRun,
     ];
 
     pub const fn shape(self) -> &'static Shape {
@@ -154,6 +258,8 @@ impl Event {
                 timed: true,
                 cpu: true,
                 single: Some(("op_single", Some("status"))),
+                ranges: &[],
+                counts: &[],
             },
             Event::Http => &Shape {
                 name: "http",
@@ -164,6 +270,8 @@ impl Event {
                 timed: true,
                 cpu: true,
                 single: Some(("http_single", None)),
+                ranges: &[],
+                counts: &[],
             },
             Event::DbWait => &Shape {
                 name: "db_wait",
@@ -174,6 +282,8 @@ impl Event {
                 timed: true,
                 cpu: false,
                 single: Some(("db_wait_single", None)),
+                ranges: &[],
+                counts: &[],
             },
             Event::Job => &Shape {
                 name: "job",
@@ -184,6 +294,8 @@ impl Event {
                 timed: true,
                 cpu: true,
                 single: Some(("job_single", None)),
+                ranges: &[],
+                counts: &[],
             },
             Event::Call => &Shape {
                 name: "call",
@@ -199,6 +311,8 @@ impl Event {
                 timed: true,
                 cpu: false,
                 single: Some(("call_single", Some("status"))),
+                ranges: &[],
+                counts: &[],
             },
             Event::ChildStart => &Shape {
                 name: "child_start",
@@ -209,6 +323,8 @@ impl Event {
                 timed: false,
                 cpu: false,
                 single: None,
+                ranges: &[],
+                counts: &[],
             },
             Event::ChildExit => &Shape {
                 name: "child_exit",
@@ -220,6 +336,8 @@ impl Event {
                 cpu: false,
                 // The exit code, or the signal when it was killed.
                 single: Some(("child_exit_single", Some("exit"))),
+                ranges: &[],
+                counts: &[],
             },
             Event::Log => &Shape {
                 name: "log",
@@ -230,6 +348,8 @@ impl Event {
                 timed: false,
                 cpu: false,
                 single: Some(("log_single", None)),
+                ranges: &[],
+                counts: &[],
             },
             Event::Panic => &Shape {
                 name: "panic",
@@ -240,6 +360,8 @@ impl Event {
                 timed: false,
                 cpu: false,
                 single: Some(("panic_single", None)),
+                ranges: &[],
+                counts: &[],
             },
             Event::Critical => &Shape {
                 name: "critical",
@@ -251,6 +373,41 @@ impl Event {
                 timed: false,
                 cpu: false,
                 single: Some(("critical_single", None)),
+                ranges: &[],
+                counts: &[],
+            },
+            Event::AgentRun => &Shape {
+                name: "agent_run",
+                doc: "Agent runs that ended, for bots and tasks: how long they took, how long a \
+                      person waited for an answer, and the sizes, all as ranges. An answer is \
+                      what the bot sends in the chat after a person's message and before their \
+                      next one, while the run that took the message goes on; messages sent \
+                      together, with no answer between them, are one, timed from the last of \
+                      them. The last reply is the last message of the answer within 30 minutes \
+                      of the person's (the first one if even that came later). What a later run \
+                      sends does not count.",
+                names: &[
+                    ("harness", "harness"),
+                    ("model", "model"),
+                    ("trigger", "trigger"),
+                    ("session_kind", "session_kind"),
+                    ("outcome", "outcome"),
+                ],
+                number: None,
+                code: false,
+                timed: false,
+                cpu: false,
+                single: None,
+                ranges: &[
+                    RAN,
+                    FIRST_REPLY,
+                    LAST_REPLY,
+                    REPLY_LENGTH,
+                    PROMPT,
+                    INPUT,
+                    OUTPUT,
+                ],
+                counts: &[NO_REPLY],
             },
         }
     }
@@ -332,6 +489,9 @@ pub fn defs() -> Vec<Def> {
         if s.timed {
             hour.extend(BUCKETS.map(|b| (b, Kind::Count)));
         }
+        let ranges = s.ranges.iter().flat_map(|r| r.iter().map(|(_, f)| *f));
+        let counts = ranges.chain(s.counts.iter().copied());
+        hour.extend(counts.map(|f| (f, Kind::Count)));
         out.push(Def {
             name: s.name,
             hourly: true,
@@ -493,6 +653,26 @@ pub(super) mod tests {
                 Value::Code(c) => assert_eq!(c.text(), "other"),
             }
         }
+    }
+
+    /// The change these ranges were made to show: a last reply from 18 to 39
+    /// seconds, a message from 211 to 417 characters, a prompt from 32 to 65 KB.
+    #[test]
+    fn ranges_rise_and_tell_a_doubling_apart() {
+        for r in Event::AgentRun.shape().ranges {
+            assert!(r.windows(2).all(|w| w[0].0 < w[1].0), "{r:?}");
+            assert_eq!(r.last().unwrap().0, u64::MAX);
+        }
+        for (r, before, after) in [
+            (LAST_REPLY, 18_000, 39_000),
+            (REPLY_LENGTH, 211, 417),
+            (PROMPT, 32_000, 65_000),
+        ] {
+            let at = |v| r.iter().position(|(_, f)| *f == range(r, v)).unwrap();
+            assert!(at(after) >= at(before) + 2, "{r:?}");
+        }
+        assert_eq!(range(FIRST_REPLY, 5_000), "first_reply_under_5s");
+        assert_eq!(range(FIRST_REPLY, 5_001), "first_reply_under_10s");
     }
 
     /// Refresh with `AXE_BLESS=1 cargo test -p axe-core telemetry`.
