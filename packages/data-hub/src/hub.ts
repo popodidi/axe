@@ -1515,8 +1515,6 @@ export class AxeDataHub {
     const seq = ++this.liveSeq;
     const slice = this.messagesByChat.get(m.chat_id);
     const hadInSlice = slice ? slice.ids.includes(m.id) : false;
-    const hadInTable = this.messages.has(m.id);
-    const had = hadInSlice || hadInTable;
 
     this.upsertMessage(m, seq, asked);
     if (slice && !hadInSlice) {
@@ -1531,9 +1529,12 @@ export class AxeDataHub {
     const rId = rootMessageId ?? chat?.root_message_id ?? undefined;
     // Nothing is said in an archived thread: an older message, told late.
     if (pId != null && rId != null && !chat?.archived_at) {
-      const thread = this.messages.get(rId)?.data.thread;
+      const root = this.messages.get(rId)?.data;
+      const thread = root?.thread;
       const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : chat?.last_message == null;
-      if (isNew) {
+      if (!root) {
+        this.missedThread(pId);
+      } else if (isNew) {
         this.bumpThreadSummary(pId, rId, m.chat_id, m, seq);
         this.countedReplies.add(m.id);
         parentTouched = pId;
@@ -2253,10 +2254,11 @@ export class AxeDataHub {
 
       const nextIds: number[] = [];
       const seen = new Set<number>();
+      const taken = new Set<number>();
       for (const c of res.value.chats) {
         const removedAt = this.removedChats.get(c.id);
         if (removedAt !== undefined && removedAt > startSeq) continue;
-        this.mergeRestChat(c, startSeq);
+        if (this.mergeRestChat(c, startSeq, taken.has(c.parent_chat_id ?? -1))) taken.add(c.id);
         if (!seen.has(c.id)) {
           seen.add(c.id);
           nextIds.push(c.id);
@@ -2316,11 +2318,12 @@ export class AxeDataHub {
     }
 
     const seen = new Set(slice.ids);
+    const taken = new Set<number>();
     let added = 0;
     for (const c of res.value.chats) {
       const removedAt = this.removedChats.get(c.id);
       if (removedAt !== undefined && removedAt > startSeq) continue;
-      this.mergeRestChat(c, startSeq);
+      if (this.mergeRestChat(c, startSeq, taken.has(c.parent_chat_id ?? -1))) taken.add(c.id);
       if (!seen.has(c.id)) {
         seen.add(c.id);
         slice.ids.push(c.id);
@@ -2732,21 +2735,27 @@ export class AxeDataHub {
     return true;
   }
 
-  /** A thread changed: what its parent counts of it changes as much. */
-  private countInParent(before: Chat | undefined, thread: Chat | undefined, liveRev: number): void {
+  /** A thread changed: what its parent counts of it changes as much. `told`: by a live update, not by a page. */
+  private countInParent(before: Chat | undefined, thread: Chat | undefined, liveRev: number, told = true): void {
     const rec = this.chats.get((thread ?? before)?.parent_chat_id ?? -1);
     const parent = rec?.data;
     if (!parent?.thread_summary) return;
-    // A list from before this counts the thread as it was: neither is taken from it.
-    rec!.liveRev = Math.max(rec!.liveRev, liveRev);
     const was = this.countOf(before);
     const now = this.countOf(thread);
-    if (now.total === was.total && now.unread === was.unread && now.working === was.working) return;
+    const same = now.total === was.total && now.unread === was.unread && now.working === was.working;
+    if (same && !told) return;
+    // A list asked for before this has the old thread and the old count in it:
+    // refuse both.
+    rec!.liveRev = Math.max(rec!.liveRev, liveRev);
+    if (same) return;
     const sum = (k: keyof ThreadCounts) => Math.max(0, parent.thread_summary![k] + now[k] - was[k]);
     this.upsertChat({ ...parent, thread_summary: { total: sum("total"), unread: sum("unread"), working: sum("working") } }, liveRev);
   }
 
-  /** What is told of `chat` can count replies in its threads that are told later, and counted again: the list settles it. */
+  /**
+   * The summary in a live update of `chat` may already count replies that are
+   * still to be told, and would then be counted twice. The list has it right.
+   */
   private recountThreads(chat: Chat): void {
     if ((chat.thread_summary?.total ?? 0) > 0) this.touch("chats", { force: true });
   }
@@ -2758,7 +2767,10 @@ export class AxeDataHub {
     return { total: 1, unread: isMember ? thread.unread : 0, working: thread.status === "working" ? 1 : 0 };
   }
 
-  /** Whether it was taken: what is known of the chat may be newer. */
+  /**
+   * Takes `c` from an answer; false when something newer is known.
+   * `withParent`: the same answer had its parent, with the count for it.
+   */
   private mergeRestChat(c: Chat, startSeq: number, withParent = false): boolean {
     const existing = this.chats.get(c.id);
     if (existing && existing.liveRev > startSeq) return false;
@@ -2769,7 +2781,7 @@ export class AxeDataHub {
     });
     if (withParent) return true;
     // Whether its parent counts one that is new here only the list tells.
-    if (existing) this.countInParent(existing.data, c, ++this.liveSeq);
+    if (existing) this.countInParent(existing.data, c, ++this.liveSeq, false);
     else if (this.countOf(c).total > 0) this.touch("chats", { force: true });
     return true;
   }
@@ -2801,7 +2813,7 @@ export class AxeDataHub {
     this.messages.set(rec.data.id, { data: { ...rec.data, thread }, rev: ++this.entityRev, liveRev: rec.liveRev, threadRev });
   }
 
-  /** Whether its thread was taken: what is known of that may be newer, or only seem so. */
+  /** Takes `m` where nothing newer is known. False: its thread was not taken, so read it again. */
   private mergeRestMessage(m: ChatMessage, startSeq: number): boolean {
     const existing = this.messages.get(m.id);
     const newer = existing && existing.liveRev > startSeq ? existing.data : m;
@@ -3515,6 +3527,7 @@ export class AxeDataHub {
     for (const [id, rec] of this.messages) {
       if (!liveMsgIds.has(id) && !loading.has(rec.data.chat_id)) this.messages.delete(id);
     }
+    for (const id of this.countedReplies) if (!this.messages.has(id)) this.countedReplies.delete(id);
 
     // 2. Search slices
     const unobservedSearches: SearchSlice[] = [];

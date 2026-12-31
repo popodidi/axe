@@ -1306,6 +1306,63 @@ describe("AxeDataHub", () => {
     sMsgs.unsubscribe();
     hub.dispose();
   });
+
+  it("counts a thread once when a search finds it and its chat", async () => {
+    let status = "idle";
+    const rows = () => [
+      makeChat(1, { thread_summary: { total: 1, unread: 0, working: status === "working" ? 1 : 0 } }),
+      makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 100, last_message: 101, status }),
+    ];
+    const listChats = vi.fn(async () => ({ ok: true as const, value: rows() }));
+    const pageChats = vi.fn(async () => ({ ok: true as const, value: { chats: rows(), next: null } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pageChats }), clock: new FakeClock() });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await new Promise((r) => setImmediate(r));
+    status = "working";
+    hub.subscribe({ kind: "chats.search", q: "b", limit: 10 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    expect(pageChats).toHaveBeenCalled();
+    expect(hub.getChat(1)?.thread_summary?.working).toBe(1);
+    hub.dispose();
+  });
+
+  it("stops reading when a page of threads is answered before the list", async () => {
+    const clock = new FakeClock();
+    const after = <T,>(ms: number, value: T) => new Promise<{ ok: true; value: T }>((r) => void clock.setTimeout(() => r({ ok: true, value }), ms));
+    const listChats = vi.fn(() => after(100, [makeChat(1, { thread_summary: { total: 1, unread: 0, working: 0 } })]));
+    const pageChats = vi.fn(() => after(30, { chats: [makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 100, last_message: 101 })], next: null }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pageChats }), clock });
+    const run = async (ms: number) => {
+      for (let i = 0; i < ms; i += 10) {
+        clock.advance(10);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 10 }, () => {});
+    await run(2_000);
+    const before = listChats.mock.calls.length;
+    hub.applyEvent({ type: "context_state_changed", context: "chat:1", state: "idle" } as never);
+    await run(5_000);
+    expect(before).toBeLessThanOrEqual(3);
+    expect(listChats.mock.calls.length - before).toBeLessThanOrEqual(2);
+    hub.dispose();
+  });
+
+  it("does not read a chat again for a reply to a message too far up to be shown", async () => {
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message: 101 });
+    const listMessages = vi.fn(async () => ({ ok: true as const, value: [makeMsg(100, 1, "newest")] }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), thread] }), listMessages }) });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 1 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    for (let i = 0; i < 5; i++) {
+      hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 5, message: makeMsg(102 + i, 11, "reply") });
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    hub.dispose();
+  });
 });
 
 it("refreshes both panes and older placements after a comment write", async () => {
