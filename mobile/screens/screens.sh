@@ -42,7 +42,8 @@ serve() {
   stop
   node "$here/server.mjs" &
   server=$!
-  curl -fsS --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
+  # The first one builds the models: 20 s on a CI machine.
+  curl -fsS --retry 120 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
 }
 
 case $platform in
