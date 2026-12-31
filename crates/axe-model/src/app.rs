@@ -240,6 +240,8 @@ struct World {
     /// live or with an answer. Nothing says which of two that
     /// cross is newer.
     word: BTreeMap<Thing, u64>,
+    /// The turn at which a list last had it, and not put away.
+    named: BTreeMap<Id, u64>,
     /// What it was told counts replies that it is yet to be told of. It
     /// cannot know that, and may count them again, until it reads them anew.
     unsure: BTreeSet<Thing>,
@@ -532,7 +534,7 @@ struct Act {
 type Began = (bool, Id, Id, Id);
 
 /// What it changed: a chat or a message, and how that is now.
-type Changed = (Thing, Json);
+type Changed = (Thing, Json, bool);
 
 /// Where a longer step stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -693,6 +695,7 @@ impl App {
             joined: BTreeMap::new(),
             back: BTreeMap::new(),
             word: BTreeMap::new(),
+            named: BTreeMap::new(),
             unsure: BTreeSet::new(),
             fresh: BTreeSet::new(),
             early: BTreeSet::new(),
@@ -2148,6 +2151,11 @@ impl App {
             _ => {}
         }
         self.turn += 1;
+        for c in body["chats"].list() {
+            if let Some(id) = c["id"].num().filter(|_| c["archived_at"].is_null()) {
+                w.named.insert(id, self.turn);
+            }
+        }
         // A thread in it can count for the chat above.
         let threads = body["chats"].list().iter().map(|c| &c["parent_chat_id"]);
         let roots = body["messages"].list().iter();
@@ -2204,7 +2212,9 @@ impl App {
         let turn = act.map(|a| a.turn);
         let crossed = |t: &Thing| w.word.get(t).copied() > turn;
         if let Some(thing) = did.filter(|t| !crossed(t)) {
-            self.changed = Some((thing, body.clone()));
+            // A list may have brought it back before its answer.
+            let named = matches!(thing, Thing::Chat(c) if w.named.get(&c).copied() > turn);
+            self.changed = Some((thing, body.clone(), named));
         }
         if ask.is_some() {
             let said = [&body["chat_id"], &body["message"]["chat_id"]];
@@ -3091,7 +3101,7 @@ impl App {
     }
 
     /// What it did to a chat or a message it shows at once.
-    fn shows_change(&self, (thing, now): Changed) -> Result<(), String> {
+    fn shows_change(&self, (thing, now, named): Changed) -> Result<(), String> {
         let is = |j: &&Json| j["id"] == now["id"];
         let (field, shown) = match thing {
             Thing::Chat(_) => {
@@ -3112,12 +3122,26 @@ impl App {
                 if !away && shown.is_none() {
                     return Err(format!("{thing:?} is back, and is not among the chats"));
                 }
-                if let Some(v) = parent.filter(|_| !away).and_then(|c| self.threads(c)) {
+                let parent = parent.filter(|_| !away && !named);
+                if let Some(v) = parent.and_then(|c| self.threads(c)) {
                     if !v["chats"].list().first().is_some_and(|c| is(&c)) {
                         return Err(format!(
                             "{thing:?} is back, and not first among the threads"
                         ));
                     }
+                }
+                // How many replies it has is to be read; without one it is known.
+                let log = parent.filter(|_| now["last_message"].is_null());
+                let mut said = log
+                    .and_then(|c| self.log(c))
+                    .into_iter()
+                    .flat_map(|v| v["messages"].list());
+                let root = |m: &&Json| m["id"] == now["root_message_id"];
+                if said
+                    .find(root)
+                    .is_some_and(|m| m["thread"]["chat_id"] != now["id"])
+                {
+                    return Err(format!("{thing:?} is back, and hangs from no message"));
                 }
                 ("archived_at", shown)
             }
