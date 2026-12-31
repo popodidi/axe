@@ -1342,7 +1342,7 @@ impl Talk {
         for bot in 0..BOTS {
             let mut refused = self.held.keys().chain(turned.clone().map(|(o, _)| o));
             let full = refused.any(|o| o.0 == bot);
-            out.push((scale(if full { 1200 } else { 20 }), Step::Each(bot)));
+            out.push((scale(if full { 2500 } else { 20 }), Step::Each(bot)));
         }
         for chat in held {
             let text = self.text(false);
@@ -1356,8 +1356,18 @@ impl Talk {
             out.push((scale(600), Step::Do(Key::Desk, ask)));
         }
         for (i, _) in c.runs.iter().enumerate().filter(|(_, r)| r.open) {
-            out.push((scale(300), Step::End(i as Id + 1, true)));
-            out.push((scale(200), Step::End(i as Id + 1, false)));
+            let run = i as Id + 1;
+            out.push((scale(300), Step::End(run, true)));
+            out.push((scale(200), Step::End(run, false)));
+            // What it began with is deleted, and then it is cut off.
+            let first = c.wakes.iter().filter(|w| w.taken == Some((run, true)));
+            for m in first.filter_map(|w| c.message(w.message)) {
+                let (chat, id) = (m.chat, m.id);
+                out.push(match m.deleted {
+                    None => (scale(40), Step::Do(Key::Desk, Ask::Delete { chat, id })),
+                    Some(_) => (scale(400), Step::End(run, false)),
+                });
+            }
         }
         for (w, ms) in [
             (200, 200),
