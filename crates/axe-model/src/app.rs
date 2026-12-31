@@ -2067,7 +2067,9 @@ impl App {
         }
         if let Some(first) = body["messages"].list().first() {
             let (chat, first) = (first["chat_id"].num().unwrap(), first["id"].num().unwrap());
-            if c.view().is_some() && w.apart.remove(&chat) {
+            // One asked for before it was taken out brings nothing.
+            let out = w.taken.get(&chat).is_some_and(|at| *at > c.heard);
+            if c.view().is_some() && !out && w.apart.remove(&chat) {
                 w.must.retain(|(c, id)| *c != chat || *id >= first);
             }
         }

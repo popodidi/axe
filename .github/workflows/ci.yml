@@ -6,8 +6,9 @@ name: ci
 # `/` says the portal is not built) and with a tenth of the random model
 # tests' sequences; the docs link check, the form page's unit tests, the web
 # job when the dashboard or the shared UI package (packages/ui) changed, and
-# the desktop job when Axe Desktop (desktop/), the shared UI package or the
-# API types it reads changed, and the electron-e2e job when those or the
+# the desktop job when Axe Desktop (desktop/), the shared UI package, the API
+# types it reads or the models it is tested against (crates/axe-model)
+# changed, and the electron-e2e job when those or the
 # crates `axe` is built from changed (scripts/ci_scope.py), and the mobile jobs
 # when mobile/ or a shared package changed.
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
