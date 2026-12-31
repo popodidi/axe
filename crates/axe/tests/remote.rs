@@ -303,6 +303,67 @@ cmd=["sh","-c","sleep 30"]
     assert!(restarted.status.success(), "{restarted:?}");
 }
 
+/// A copy of a node's folder, whose last stop was not reported, starts while
+/// the node itself runs work: it is refused, and settles nothing of that.
+#[test]
+fn a_copy_of_a_live_node_settles_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("config.toml");
+    let (live, copy) = (dir.path().join("live"), dir.path().join("copy"));
+    std::fs::create_dir_all(live.join("p")).unwrap();
+    std::fs::write(
+        &cfg,
+        format!(
+            r#"workspace_root={live:?}
+log_dir={logs:?}
+poll_seconds=1
+[agents.fixture]
+harness = "claude-code"
+cmd=["sh","-c","sleep 30"]
+"#,
+            logs = live.join("logs"),
+        ),
+    )
+    .unwrap();
+    let s = Server::start_with(dir.path(), &cfg, Some(TOKEN), &[], &[]);
+    s.ok(&[
+        "task",
+        "add",
+        "--owner",
+        common::OWNER,
+        "--label",
+        "p",
+        "--title",
+        "test",
+    ]);
+    let _d = s.dispatcher(&[], &[]);
+    let journal = |at: &std::path::Path| -> Option<Value> {
+        let text = std::fs::read(at.join("logs/.dispatcher/journal.json")).ok()?;
+        serde_json::from_slice(&text).ok()
+    };
+    wait(|| journal(&live).is_some_and(|j| j["logs"]["1"]["finished"] == false));
+
+    let mut j = journal(&live).unwrap();
+    j["stopped"] = json!(true);
+    std::fs::create_dir_all(copy.join("logs/.dispatcher")).unwrap();
+    std::fs::write(copy.join("logs/.dispatcher/journal.json"), j.to_string()).unwrap();
+    let config = std::fs::read_to_string(&cfg).unwrap();
+    let copied = dir.path().join("copy.toml");
+    let (from, to) = (live.join("logs"), copy.join("logs"));
+    let config = config.replace(from.to_str().unwrap(), to.to_str().unwrap());
+    std::fs::write(&copied, config).unwrap();
+    let refused = s
+        .dispatcher(&["--once"], &[("AXE_CONFIG", copied.to_str().unwrap())])
+        .wait();
+    assert!(!refused.status.success(), "{refused:?}");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("409"), "{stderr}");
+    assert_eq!(s.get("/api/tasks/1")["state"], "in_progress");
+    assert!(s.get("/api/runs")[0]["ended_at"].is_null());
+    // Nothing of the copy ran, so it may settle once it is alone.
+    assert_eq!(journal(&copy).unwrap()["stopped"], true);
+}
+
 /// `dispatch_ops` is a replay cache (store doc harvis/docs/decisions/axe-retention.md):
 /// a stored reply carries its time, the replay compares op and body, activity
 /// overwrites are not kept, a resend past the guard is refused (409), and

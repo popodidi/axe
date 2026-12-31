@@ -32,7 +32,8 @@ than the node's (then install a matching node first). That is for a node that
 crashed or was killed: what it ran may still be alive. A node that was told
 to stop ended all it ran and wrote that down, so what it could not report
 (the server was away, or an answer was lost) it settles by itself at its next
-start, with the same result: those runs end `reconciled` and their tasks are
+start, once the server let it connect (which it refuses while another process
+of that node is connected), with the same result: those runs end `reconciled` and their tasks are
 escalated.
 Its read operations send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the

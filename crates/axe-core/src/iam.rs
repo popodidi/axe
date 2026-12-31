@@ -1467,8 +1467,8 @@ pub fn service_context(name: &str) -> String {
 /// bot), so it carries that bot's permissions and nothing more. Its earlier
 /// token is revoked first ([`revoke_service`]). No expiry: it lives until
 /// the service's next start, stop, removal, opt-out or owner change, until
-/// its node (`node`, `node:<id>`, recorded as `tokens.node`) is removed or
-/// disallowed for the bot, or until its lease lapses (store doc
+/// its node (`node`, `node:<id>`, recorded as `tokens.node`) is removed,
+/// reconciled or disallowed for the bot, or until its lease lapses (store doc
 /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, S3). The node
 /// it records never makes it a node key ([`SERVICE_KEY`]).
 pub fn mint_service(

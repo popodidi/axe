@@ -30,9 +30,10 @@ pub struct Journal {
     /// `bot_run:<id>`): each operation of that work names its fence.
     #[serde(default)]
     pub fences: BTreeMap<String, i64>,
-    /// The last process was told to stop and ended all it ran
-    /// ([`Store::stopped`]): what is open here or on the server has no
-    /// process left. Cleared before a new process runs anything.
+    /// The last process was told to stop and ended all it ran, but could not
+    /// report it ([`Store::stopped`]): what is open here or on the server has
+    /// no process left. The next one settles that once the server let it
+    /// connect, and clears this before it runs anything.
     #[serde(default)]
     pub stopped: bool,
 }
@@ -57,6 +58,7 @@ impl Journal {
             log.finished = true;
         }
         self.generation.clear();
+        self.stopped = false;
         Ok(())
     }
 }
@@ -96,6 +98,8 @@ pub struct Store {
     pub stt: crate::stt::Stt,
     /// Pushed dispatch (`push.rs`).
     pub push: Arc<crate::push::Push>,
+    /// Told to stop, it gave up a request it had written down.
+    gave_up: AtomicBool,
 }
 
 /// A server-side drain ([`Store::server_drain`]).
@@ -270,15 +274,9 @@ impl Store {
                 client.send("POST", "/api/dispatcher/recovery", json!({ "id": id }))
             })
         };
-        // The stop before could not tell the server how its runs ended. It
-        // ended them all, so nobody has to say that first.
-        if std::mem::take(&mut journal.stopped)
-            && adopt.is_empty()
-            && (journal.open() || recovery(&journal.id)?["unresolved"] == true)
-        {
-            axe_core::info!("axe node: settling what the last stop could not report");
-            until_reachable(wait_stop, || journal.settle(&client, STOPPED))?;
-        }
+        // The stop before ended all it ran, so nobody has to say that first:
+        // settled once this process is connected ([`Store::start_control`]).
+        journal.stopped &= adopt.is_empty();
         let mut open_runs: Vec<i64> = journal
             .logs
             .iter()
@@ -291,9 +289,10 @@ impl Store {
         if !adopt.is_empty() && reconcile.is_none() && open_runs != handed {
             bail!("the journal's open runs {open_runs:?} are not the handed-over runs {handed:?}");
         }
-        if journal.pending.is_some()
-            || journal.bot_logs.values().any(|l| !l.finished)
-            || (adopt.is_empty() && !open_runs.is_empty())
+        if !journal.stopped
+            && (journal.pending.is_some()
+                || journal.bot_logs.values().any(|l| !l.finished)
+                || (adopt.is_empty() && !open_runs.is_empty()))
         {
             let server = client
                 .clone()
@@ -305,7 +304,7 @@ impl Store {
             true => recovery(&journal.id)?,
             false => json!({}),
         };
-        if check["unresolved"] == true {
+        if check["unresolved"] == true && !journal.stopped {
             bail!(
                 "server has unresolved runs or claims; confirm no old workers are alive, then run: {RECONCILE}"
             );
@@ -327,6 +326,7 @@ impl Store {
             instance: uuid::Uuid::new_v4().to_string(),
             stt: crate::stt::Stt::new(crate::transcribe::default_dir()),
             push: Arc::default(),
+            gave_up: AtomicBool::new(false),
         })
     }
 
@@ -393,6 +393,7 @@ impl Store {
                     // the server took away.
                     let stale = crate::push::stale_fence(&e);
                     if !stale && self.stop.load(Ordering::SeqCst) {
+                        self.gave_up.fetch_or(durable, Ordering::SeqCst);
                         return Err(e);
                     }
                     // Refused at the protocol gate, before the server read
@@ -420,6 +421,7 @@ impl Store {
                     axe_core::warn!("axe node: server unavailable; retaining operation: {e}");
                     for _ in 0..delay * 10 {
                         if self.stop.load(Ordering::SeqCst) {
+                            self.gave_up.fetch_or(durable, Ordering::SeqCst);
                             return Err(e);
                         }
                         std::thread::sleep(Duration::from_millis(100));
@@ -433,8 +435,11 @@ impl Store {
     /// start may settle what it could not report ([`Journal::stopped`]).
     pub fn stopped(&self) -> Result<()> {
         let mut j = self.journal.lock().unwrap();
-        j.stopped = true;
-        save(&self.path, &j)
+        j.stopped = j.open() || self.gave_up.load(Ordering::SeqCst);
+        match j.stopped {
+            true => save(&self.path, &j),
+            false => Ok(()),
+        }
     }
     pub fn log(&self, run: i64, path: PathBuf, finished: bool) -> Result<()> {
         let mut j = self.journal.lock().unwrap();
@@ -651,6 +656,18 @@ impl Store {
                         Some(socket_config()),
                         3,
                     )?;
+                    // The server lets one process of a node connect: none but
+                    // this one has the node's work, and the last one ended
+                    // all of it. Settled, it connects anew.
+                    if journal.lock().unwrap().stopped {
+                        drop(ws);
+                        axe_core::info!("axe node: settling what the last stop could not report");
+                        let mut j = journal.lock().unwrap();
+                        if let Err(e) = j.settle(&client, STOPPED) {
+                            bail!("the last stop is not settled: {e:#}; if it stays so, confirm no old workers are alive, then run: {RECONCILE}");
+                        }
+                        return save(&path, &j);
+                    }
                     // Short reads: between them the socket sends what the
                     // node loop queued (`push.rs`); silence past `SILENT`
                     // ends the link, as the old 20 s read timeout did.
