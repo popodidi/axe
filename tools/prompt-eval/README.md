@@ -47,10 +47,11 @@ Queued tasks never start: the node's task sessions are on hold.
 ## Reading a report
 
 - **Speed** is from the owner's message to the bot's first and last message.
-  It depends on the model service that hour, so run both sides of a comparison
-  close together, on one machine and runtime.
 - **Smallest change it shows** is what two runs of that size tell from noise
-  with 95% confidence and 80% power. A smaller change needs more `--reps`.
+  with 95% confidence and 80% power. For counts, tokens and lengths more
+  `--reps` make it smaller. Times also move with the model service, by 2 to 5%
+  between runs an hour apart, and the noise allows for that (`DRIFT` in
+  `stats.py`). Run both sides close together, on one machine and runtime.
 - `compare` tests nine numbers at 95%, so two equal runs can show one small
   difference by chance. Run both again before you believe a lone `YES`.
 - The transcripts in the run's folder stay on your machine. Do not commit them.

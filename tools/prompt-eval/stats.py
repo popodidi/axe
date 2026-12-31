@@ -18,6 +18,10 @@ METRICS = {
     "prompt_tokens": "prompt at the first call, tokens",
     "reply_chars": "reply length, characters",
 }
+# How far the model service's own speed moves between two runs, in log units:
+# measured over four full runs of one commit in one hour (2 to 5%). Counts,
+# tokens and lengths varied no more than their attempts explain.
+DRIFT = {"first_s": 0.035, "last_s": 0.035, "run_s": 0.035}
 # 95% confidence and 80% power, two-sided: 1.96 + 0.84.
 Z_NOISE, Z_POWER = 1.96, 2.8
 
@@ -111,7 +115,8 @@ def spread(rows: list, metric: str) -> float | None:
 
 def change(a: list, b: list, metric: str) -> tuple | None:
     """The mean ratio b/a over the cases both have, and its standard error in
-    log units. The spread is pooled over cases and both sides."""
+    log units. The spread is pooled over cases and both sides; times also
+    carry the service's drift, which more attempts do not remove."""
     la, lb = level(a, metric), level(b, metric)
     both = sorted(set(la) & set(lb))
     sa, sb = spread(a, metric), spread(b, metric)
@@ -119,8 +124,8 @@ def change(a: list, b: list, metric: str) -> tuple | None:
         return None
     s2 = (sa * sa + sb * sb) / 2
     diff = mean(lb[c][0] - la[c][0] for c in both)
-    se = math.sqrt(sum(s2 / la[c][2] + s2 / lb[c][2] for c in both)) / len(both)
-    return math.exp(diff), se
+    attempts = sum(s2 / la[c][2] + s2 / lb[c][2] for c in both) / len(both) ** 2
+    return math.exp(diff), math.sqrt(attempts + 2 * DRIFT.get(metric, 0) ** 2)
 
 
 def smallest(rows: list, metric: str) -> float | None:
@@ -175,7 +180,7 @@ def compare(a: list, b: list) -> tuple[list[str], bool]:
             continue
         ratio, se = got
         noise = math.exp(Z_NOISE * se) - 1
-        off = abs(math.log(ratio)) > Z_NOISE * se + 1e-9
+        off = abs(math.log(ratio)) > max(Z_NOISE * se, 0.01)  # under 1% never matters
         same &= not off
         ma, mb = (median([r[m] for r in rs if r.get(m)]) for rs in (a, b))
         lines.append(f"| {name} | {num(ma)} | {num(mb)} | {100 * (ratio - 1):+.0f}% | ±{100 * noise:.0f}% | {'YES' if off else 'no'} |")
