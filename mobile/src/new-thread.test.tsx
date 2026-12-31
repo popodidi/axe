@@ -5,9 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import * as ReactNative from "react-native";
 import { session } from "./session";
-import { store } from "./store";
 import { FakeServer, NOW } from "./test/fake-server";
-import { Writing } from "./writing";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -137,29 +135,6 @@ test("a refusal says why; the same text as a plain message has a key of its own"
   await press("Send");
   await waitFor(() => expect(server.messages.at(-1)).toMatchObject({ chat_id: 1, text: "Plan January" }));
   expect((server.messages.at(-1)!.flags as { idempotency_key: string }).idempotency_key).not.toBe(starts()[0].idempotency_key);
-});
-
-test("the text, the mode and the key are there after a restart", async () => {
-  await open();
-  await fireEvent.press(toggle());
-  await type("Plan January");
-  server.starts = ["lose-answer", "lose", "lose"];
-  await press("Send");
-  await pass(2000);
-  await screen.findByText(/^Thread not started/);
-  const keys: string[] = [];
-  const later = new Writing(
-    store,
-    () => ({ server: server.origin, principal: "owner" }),
-    async () => ({ ok: false, status: 0, error: "" }),
-    async (_, __, key) => (keys.push(key), { ok: false, status: 0, error: "" }),
-  );
-  expect(later.draft(1)).toBe("Plan January");
-  expect(later.threadIn(1)).toBe(true);
-  await later.startThread(1);
-  expect(keys).toEqual([starts()[0].idempotency_key]);
-  later.forget(server.origin);
-  expect(later.threadIn(1)).toBe(false);
 });
 
 test("the typed command does the same as the button, and goes away", async () => {

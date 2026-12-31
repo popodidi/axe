@@ -10,6 +10,9 @@
 //! | Rules | What it shows was once so on this server: it may be old, it is never made up. What it was told live it shows at once, and never shows what was so before that again. Once all has arrived it shows what is so. What it says is said once, and it learns how that went. It talks to one server at a time, with that one's key, and asks for the messages after the last one it had. It says it is connected when it is, and when it may not connect it says why and stops asking. |
 //! | Leaves out | Search, files, notifications, everything that is no chat; how far others have read (nothing shows it); how much of a thread is unread, on the message it hangs from (the app has that right only when it loads the message) |
 //!
+//! It is Axe Desktop's window or the phone's app: they share the connection
+//! and the data, and [`phone`] is what the phone adds.
+//!
 //! There are two servers, each a [`Talk`] of its own whose time began on
 //! another day, so what belongs to one can be told from the other's. The app
 //! is the owner's phone on the first and a bot's program on the second: the
@@ -27,8 +30,21 @@ use crate::wire::{self, Version, Wire};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
-/// The app's name for itself, and its version.
-pub const PROGRAM: (&str, &str) = ("axe_desktop_app", "0.19.0");
+mod phone;
+use phone::{Phone, NEWEST};
+
+/// Which app it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    /// Desktop's releases connect to any server of their protocol, but for
+    /// one that wants other versions...
+    Release,
+    /// ...and an Edge build to no release.
+    Edge,
+    /// The phone's connects to any server of its protocol.
+    Phone,
+}
+
 /// It hears nothing for this long: the connection is dead.
 const DEAD: Ms = 45_000;
 /// The same after it woke up.
@@ -154,6 +170,33 @@ pub enum Step {
     /// The same, just as that answer comes.
     Slip(usize, usize),
     Quit,
+    // The phone's own.
+    /// To the background, and back; a glance at the app switcher.
+    Hide,
+    Show,
+    Peek,
+    /// The app ends and starts again.
+    Kill,
+    /// Into the message box; a quote above it, or none; whether the text
+    /// starts a thread.
+    Write(Id, String),
+    Quote(Id, Option<Id>),
+    Mode(Id, bool),
+    Send(Id),
+    /// A message that was not sent: again, or back into the box.
+    Retry(Id, usize),
+    PutBack(Id, usize),
+    Press(Id, Id, String),
+    /// Nothing is said for some time, and the server answers.
+    Idle,
+    /// Nothing comes over the connection any more, and the server answers.
+    Stale,
+    /// The server has what it sends, and no answer comes; so with a thread.
+    Lost(Id),
+    Twin(Id),
+    /// It presses, and is at another server or anew at this one, before the
+    /// answer comes or after that.
+    Carried(Id, Id, bool),
 }
 
 const BUILDS: [Build; 5] = [
@@ -450,6 +493,7 @@ struct Call {
     act: Option<i64>,
     /// The connection the app had when it asked.
     epoch: u32,
+    socket: Option<i64>,
     since: Ms,
     /// What the app had heard by then, at least.
     heard: u64,
@@ -472,6 +516,7 @@ impl Call {
     /// What shows the answer to this read from its start, if anything does.
     fn view(&self) -> Option<String> {
         let read = self.method == "GET" && self.path.starts_with("/api/chats");
+        let read = read && self.path != NEWEST;
         let further = ["before=", "cursor="].iter().any(|p| self.path.contains(p));
         let of = |c: &str| match self.path.split_once("parent_chat_id=") {
             Some((_, id)) => format!("threads {}", id.split('&').next().unwrap()),
@@ -499,6 +544,12 @@ struct Socket {
     due: Ms,
     /// It woke up since then, and has given it a last, shorter time.
     probed: bool,
+    /// The phone: news the connection has yet to bring, and until when; and
+    /// it did not.
+    doubts: Vec<(Ms, Id)>,
+    over: bool,
+    /// Somebody said something since it is dead.
+    news: bool,
     /// From which moment each frame on its way is.
     written: VecDeque<u64>,
 }
@@ -559,9 +610,10 @@ const REFUSED: [&str; 4] = [
 ];
 
 pub struct App {
-    /// The app that follows releases of its own (or not: any server of its
-    /// protocol, but for one that wants other versions).
-    edge: bool,
+    program: Program,
+    /// Its name for itself, and its version.
+    name: Client,
+    phone: Phone,
     now: Ms,
     /// Goes up with each thing that happens.
     moment: u64,
@@ -675,11 +727,16 @@ fn fields(v: &Json) -> Vec<(&String, &Json)> {
 }
 
 impl App {
-    pub fn new(edge: bool) -> App {
+    pub fn new(program: Program, version: &str) -> App {
+        let name = match program {
+            Program::Phone => "axe_mobile_app",
+            _ => "axe_desktop_app",
+        };
+        let name: Client = (name.into(), version.into());
         let world = |i: usize| World {
             talk: {
                 let mut t = Talk::new();
-                t.program = (PROGRAM.0.into(), PROGRAM.1.into());
+                t.program = name.clone();
                 t
             },
             key: [Key::Phone, Key::Bot(0)][i],
@@ -707,7 +764,9 @@ impl App {
             gone: BTreeMap::new(),
         };
         let mut app = App {
-            edge,
+            program,
+            name: name.clone(),
+            phone: Phone::default(),
             now: 0,
             moment: 1,
             worlds: vec![world(0), world(1)],
@@ -857,7 +916,10 @@ impl App {
                     return None;
                 }
                 self.going = Going::Rest(n - 1, true);
-                Some(Step::Later(2000))
+                // The phone cannot tell a dead connection from a quiet one,
+                // until there is a message.
+                let news = if quiet && dead { self.news() } else { None };
+                Some(news.unwrap_or(Step::Later(2000)))
             }
         }
     }
@@ -874,6 +936,9 @@ impl App {
 
     fn recover(&self) -> Option<Step> {
         let (at, w) = (self.at, &self.worlds[self.at]);
+        if self.phone.hidden {
+            return Some(Step::Show);
+        }
         if !w.up {
             return Some(Step::Up(at));
         }
@@ -970,7 +1035,8 @@ impl App {
     fn reachable(&self) -> bool {
         let w = &self.worlds[self.at];
         let fits = self.refusal(w.build).is_none();
-        !self.quit && self.fate.is_none() && w.up && self.key_works() && fits
+        let there = !self.quit && !self.phone.hidden;
+        there && self.fate.is_none() && w.up && self.key_works() && fits
     }
 
     /// What this app says to such a server.
@@ -979,8 +1045,8 @@ impl App {
             Build::Same => None,
             Build::Newer => Some("client_too_old"),
             Build::Older => Some("server_too_old"),
-            Build::Release => self.edge.then_some("use_stable"),
-            Build::Strict => (!self.edge).then_some("server_too_old"),
+            Build::Release => (self.program == Program::Edge).then_some("use_stable"),
+            Build::Strict => (self.program == Program::Release).then_some("server_too_old"),
         }
     }
 
@@ -1001,6 +1067,7 @@ impl App {
                 }
                 0..=39 => self.network(),
                 40..=64 => self.others(rng.below(10) == 0),
+                65..=75 if self.is_phone() => self.thumb(),
                 65..=89 => self.person(),
                 _ => self.world_changes(),
             };
@@ -1462,7 +1529,7 @@ impl App {
         };
         let there = |c: Id| w.talk.chats.sees(w.who(), c) && shown(c);
         let live = self.socket.as_ref().filter(|s| !s.dead);
-        let open = !self.quit && self.going == Going::No;
+        let open = !self.quit && self.going == Going::No && !self.phone.hidden;
         match step {
             Step::Arrive(i) => self.nth(*i, false).is_some(),
             Step::Reply(i) | Step::Spoil(i) => self.nth(*i, true).is_some(),
@@ -1493,7 +1560,7 @@ impl App {
             }
             Step::Later(_) => true,
             Step::Look(c) => open && there(*c) && !self.looks.contains(c),
-            Step::Leave(c) => self.looks.contains(c),
+            Step::Leave(c) => self.looks.contains(c) && !self.phone.hidden,
             Step::Forget(c) => {
                 let soon = self.forgets_in().is_some_and(|ms| ms > 1000);
                 soon && self.connected() && self.can(&Step::Look(*c)) && self.changes(*c).is_some()
@@ -1519,6 +1586,7 @@ impl App {
                 let mine = some && self.both(*c);
                 open && self.connected() && live.is_some() && self.looks.contains(c) && mine
             }
+            Step::Watch(_) if self.phone.hidden => false,
             Step::Watch(None) => self.watch.is_some(),
             Step::Watch(Some(c)) => self.looks.contains(c) && self.watch != Some(*c),
             Step::Say(a) => {
@@ -1533,17 +1601,25 @@ impl App {
                     let log = self.log(*chat).map_or(&[][..], |l| l["messages"].list());
                     log.iter().any(|m| m["id"].num() == Some(*id))
                 });
-                open && few && a.chat().is_none_or(there) && there_too
+                // The phone says it from its message box.
+                let free = |c| !a.keyed() || !self.is_phone() || self.box_is_free(c);
+                let pressed = self.is_phone() && matches!(a, Ask::Press { .. });
+                let free = !pressed && a.chat().is_none_or(free);
+                open && few && a.chat().is_none_or(there) && there_too && free
             }
+            Step::Further(_) | Step::More(_) if self.phone.hidden => false,
             Step::Further(c) => self.log(*c).is_some_and(|l| l["hasMore"] == true.into()),
             Step::More(c) => self.threads(*c).is_some_and(|t| !t["next"].is_null()),
-            Step::Again | Step::Wake | Step::Quit => !self.quit,
-            Step::Go(_) => true,
+            Step::Wake if self.is_phone() => false,
+            Step::Again | Step::Wake | Step::Quit => !self.quit && !self.phone.hidden,
+            Step::Go(_) => !self.phone.hidden,
+            Step::Slip(..) if self.is_phone() => false,
             Step::Slip(i, _) => {
                 let read =
                     |at: usize| self.calls[at].act.is_none() && self.calls[at].world == self.at;
                 self.nth(*i, true).is_some_and(read)
             }
+            own => self.thumb_can(own),
         }
     }
 
@@ -1784,8 +1860,10 @@ impl App {
                 self.anew();
                 (self.quit, self.config) = (true, self.config + 1);
                 self.looks_over();
+                self.signs_out();
                 self.act("stop", map([]));
             }
+            own => self.thumb_does(own)?,
         }
         Ok(())
     }
@@ -1831,10 +1909,7 @@ impl App {
         }
         self.haunt();
         self.anew();
-        (self.config, self.quit, self.had) = (self.config + 1, false, None);
-        self.on = false;
-        (self.first_epoch, self.left) = (self.epoch, None);
-        self.broken.clear();
+        self.quit = false;
         self.at = i;
         self.keys += 1;
         self.token = self.good_token();
@@ -1843,18 +1918,28 @@ impl App {
             // The owner made another one.
             w.key = Key::Desk;
         }
-        // What it knew it has forgotten.
+        self.forgets(i);
+        let v = [
+            ("url", format!("http://{}", host(i)).into()),
+            ("key", self.token.as_str().into()),
+        ];
+        self.act("go", map(v));
+    }
+
+    /// What it knew of its server it has forgotten.
+    fn forgets(&mut self, i: usize) {
+        (self.config, self.had) = (self.config + 1, None);
+        self.on = false;
+        (self.first_epoch, self.left) = (self.epoch, None);
+        self.broken.clear();
+        self.thumb_forgets();
+        let w = &mut self.worlds[i];
         w.told.clear();
         w.got.clear();
         w.unsure.clear();
         w.early.clear();
         self.waits.clear();
         self.looks_over();
-        let v = [
-            ("url", format!("http://{}", host(i)).into()),
-            ("key", self.token.as_str().into()),
-        ];
-        self.act("go", map(v));
     }
 
     /// Whoever used the app does not look at anything of the server before.
@@ -1999,6 +2084,7 @@ impl App {
 
     /// What an answer that reaches the app says of the one who asked.
     fn outcome(&mut self, c: &Call, status: u16) {
+        self.phone.answered(self.now);
         let mine = c.epoch == self.epoch;
         if mine && c.probes() {
             self.away = !(200..300).contains(&status);
@@ -2035,6 +2121,7 @@ impl App {
             401 => return self.turned_away("unauthorized"),
             426 => return self.turned_away("client_too_old"),
             _ if status >= 300 => return,
+            _ if c.path == NEWEST => return self.sign_of_life(c.socket, &body),
             _ => {}
         }
         if c.path == "/api/version" {
@@ -2422,6 +2509,11 @@ impl App {
                 }
             }
             self.told(&f, at, version.protocol)?;
+            if let Frame::Message(_, m) = &f {
+                if let Some(key) = m.key.as_ref().filter(|_| m.sender == who) {
+                    self.has(m.chat, key);
+                }
+            }
             let had = self.had;
             let w = self.w();
             if let Frame::Message(_, m) | Frame::Updated(_, m) | Frame::Deleted(_, m) = &f {
@@ -2493,6 +2585,7 @@ impl App {
                 let s = self.socket.as_mut().unwrap();
                 s.hello = true;
                 self.on = true;
+                self.phone.knows = w.who().principal();
                 // What was said since it read a chat it is not told, if it
                 // could not say what it had.
                 for l in self.shown["logs"]
@@ -2570,6 +2663,7 @@ impl App {
 
     fn later(&mut self, ms: Ms) -> Result<(), String> {
         self.now += ms;
+        self.typing_rests();
         for i in 0..self.worlds.len() {
             let w = &mut self.worlds[i];
             w.talk.take(&talk::Step::Later(ms))?;
@@ -2591,6 +2685,20 @@ impl App {
     // --- The person.
 
     fn say(&mut self, a: &Ask) {
+        if self.is_phone() {
+            match a {
+                Ask::Post { chat, text, .. } => {
+                    self.writes(*chat, text);
+                    return self.send(*chat);
+                }
+                Ask::Start { chat, text } => {
+                    self.writes(*chat, text);
+                    self.write_mode(*chat);
+                    return self.start_thread(*chat);
+                }
+                _ => {}
+            }
+        }
         let n = self.number();
         let own = a.keyed().then(|| format!("own-{n}"));
         let chat = a.chat().unwrap_or_default();
@@ -2632,13 +2740,18 @@ impl App {
             Ask::Pair(b) => map([("type", "pairChat".into()), ("bot", NAMES[*b].into())]),
             other => panic!("no app says {other:?}"),
         };
+        self.push_act(n, a.clone(), own);
+        self.act("say", map([("n", n.into()), ("action", action)]));
+    }
+
+    fn push_act(&mut self, n: i64, ask: Ask, own: Option<String>) {
         self.acts.push(Act {
             further: vec![],
             first: false,
             apart: false,
             goes_back: None,
             n,
-            ask: Some(a.clone()),
+            ask: Some(ask),
             own,
             world: self.at,
             config: self.config,
@@ -2649,14 +2762,16 @@ impl App {
             waits: false,
             done: false,
         });
-        self.act("say", map([("n", n.into()), ("action", action)]));
     }
 
     fn more(&mut self, kind: &str, chat: &str, c: Id, limit: usize) {
         let n = self.number();
         let w = &self.worlds[self.at];
         let apart = w.apart.contains(&c) || w.joined.contains_key(&c);
-        let more = self.log(c).is_some_and(|l| l["hasMore"] == true.into());
+        // Of a chat it was taken out of it shows nothing to go back from.
+        let from = |l: &Json| !l["messages"].list().is_empty();
+        let more = self.log(c);
+        let more = more.is_some_and(|l| l["hasMore"] == true.into() && from(l));
         let under_way = |a: &Act| !a.done && a.goes_back.is_some_and(|(of, _)| of == c);
         let asks = more && !apart && !self.acts.iter().any(under_way);
         let goes_back = (kind == "loadOlderMessages").then_some((c, asks));
@@ -2689,8 +2804,10 @@ impl App {
 
     /// What the app did by itself, in that order, and what it shows after
     /// that (null: what it showed before).
-    pub fn saw(&mut self, events: &[Json], shown: &Json) -> Result<(), String> {
+    /// `out`: the phone's message boxes and presses.
+    pub fn saw(&mut self, events: &[Json], shown: &Json, out: &Json) -> Result<(), String> {
         for e in events {
+            self.doubts(e["at"].num().unwrap_or(0));
             self.did(e).map_err(|why| format!("{why} ({e})"))?;
         }
         let asks = |e: &Json| e["url"].str().is_some_and(|u| u.ends_with("/healthz"));
@@ -2704,8 +2821,10 @@ impl App {
         if !shown.is_null() {
             self.shown = shown.clone();
         }
+        self.doubts(self.now);
         self.state()?;
         self.judge()?;
+        self.outbox(out)?;
         self.read_is_read(watched)?;
         if let Some(b) = self.began.take() {
             self.shows_thread(b)?;
@@ -2800,6 +2919,13 @@ impl App {
         if act.is_none() && (self.fate.is_some() || self.quit) {
             return Err("it asks a server that turned it away, or that it left".into());
         }
+        if act.is_none() && self.phone.rests(e["at"].num().unwrap_or(self.now)) {
+            return Err("it asks for something in the background".into());
+        }
+        if let Some(n) = act {
+            self.gets_key(n, e["body"]["idempotency_key"].str())?;
+        }
+        let name = self.name.clone();
         if let Some(a) = self.acts.iter_mut().find(|a| Some(a.n) == act) {
             if a.config != self.config && !(self.quit && a.world == self.at) {
                 return Err("it says to this server what was meant for another".into());
@@ -2810,11 +2936,10 @@ impl App {
             }
             if a.sent.is_empty() {
                 if let Some(ask) = &a.ask {
-                    let client = (PROGRAM.0.to_string(), PROGRAM.1.to_string());
                     let want = wire::asked(&method, path, &e["body"]);
                     let own = a.own.clone();
                     let client = if ask.keyed() {
-                        client
+                        name
                     } else {
                         Default::default()
                     };
@@ -2853,6 +2978,7 @@ impl App {
             body: e["body"].clone(),
             act,
             epoch: self.epoch,
+            socket: self.socket.as_ref().map(|s| s.n),
             since: e["at"].num().unwrap_or(self.now),
             heard: self.heard_before,
             got: None,
@@ -2868,7 +2994,7 @@ impl App {
         if self.socket.is_some() {
             return Err("it has a connection already".into());
         }
-        if self.quit || self.fate.is_some() {
+        if self.quit || self.fate.is_some() || self.phone.hidden {
             return Err("it connects to a server that turned it away, or that it left".into());
         }
         let url = e["url"].str().unwrap_or_default();
@@ -2896,6 +3022,9 @@ impl App {
             heard: at,
             due: at + DEAD,
             probed: false,
+            doubts: vec![],
+            over: false,
+            news: false,
             written: VecDeque::new(),
         });
         Ok(())
@@ -2907,10 +3036,15 @@ impl App {
             return Ok(());
         };
         // Once it said hello it answers each ping in time, until it is dead.
-        if at < s.due || (s.hello && !s.dead) {
+        // The phone hears no such answer: it asks the server.
+        let works = s.hello && !s.dead && !self.is_phone();
+        if !s.over && (at < s.due || works) {
             return Err("it ends a connection that works".into());
         }
-        if s.dead {
+        if s.over {
+            self.cov
+                .join("it finds out that a connection brings nothing");
+        } else if s.dead {
             self.cov.join("it finds out that a connection is dead");
         }
         self.drop_socket();
@@ -2962,8 +3096,13 @@ impl App {
 
     /// What it says of its connection.
     fn state(&mut self) -> Result<(), String> {
-        if self.quit {
+        if self.quit || self.phone.hidden {
             return Ok(());
+        }
+        if self.socket.as_ref().is_some_and(|s| s.over) {
+            return Err(
+                "the connection does not bring what the server has, and it keeps it".into(),
+            );
         }
         let say = |want: &str| Err(format!("it says it is {:?}, and it is {want}", self.status));
         let connected = self.connected();
@@ -3452,9 +3591,9 @@ impl App {
 }
 
 /// What the sequences must reach.
-pub fn declared() -> Declared {
+pub fn declared(program: Program) -> Declared {
     let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    Declared {
+    let mut all = Declared {
         states: own(&[
             "connection: down",
             "connection: connecting",
@@ -3511,5 +3650,36 @@ pub fn declared() -> Declared {
             "the app is told: server_too_old",
             "the app is told: use_stable",
         ]),
+    };
+    if program == Program::Phone {
+        // It has no such rule, does not wake up, and nobody goes to another
+        // server without signing out.
+        let not = [
+            "the app is told: use_stable",
+            "it wakes up with a dead connection",
+            "an answer comes as it goes to another server",
+        ];
+        for l in [&mut all.faults, &mut all.joins] {
+            l.retain(|n| !not.contains(&n.as_str()));
+        }
+        all.faults.extend(own(&[
+            "it goes to the background while it says something",
+            "the app ends while it says something",
+        ]));
+        all.joins.extend(own(&[
+            "it comes back from the background",
+            "a connection that is only quiet is kept",
+            "it finds out that a connection brings nothing",
+            "a message that was not sent is tried again",
+            "a message is there before its answer, or without one",
+            "a message waits for the one before it",
+            "a second press sends nothing",
+            "the same words go out again under their key",
+            "other words get another key",
+            "a thread starts from the box",
+            "what was typed is there after a restart",
+            "what was not sent is there after a restart",
+        ]));
     }
+    all
 }

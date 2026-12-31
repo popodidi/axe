@@ -18,7 +18,7 @@ change to `desktop/` alone leaves `ui` off. It sets `electron` (Desktop end to
 end against a real axe) with `desktop`, and when the Rust code that axe is
 built from changed (`crates/`, except the crates' own `tests/`) or the Electron
 download (`scripts/install_electron.mjs`). It sets `mobile` when `mobile/`,
-`packages/` or the API types (`web/lib/api.ts`) changed. Changes to the build or to CI
+`packages/`, those models or the API types (`web/lib/api.ts`) changed. Changes to the build or to CI
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set all four, and so does any other event: the release gate
 (ci.yml with `full: true`) runs the web and desktop jobs without asking, and
@@ -65,7 +65,8 @@ def needs_electron(paths):
 
 def needs_mobile(paths):
     """Whether a pull request changing `paths` needs the mobile jobs."""
-    return any(runs_everything(p) or p.startswith(('mobile/', 'packages/')) or p == 'web/lib/api.ts' for p in paths)
+    return any(runs_everything(p) or p.startswith(('mobile/', 'packages/', 'crates/axe-model/')) or p == 'web/lib/api.ts'
+               for p in paths)
 
 
 def changed_paths():

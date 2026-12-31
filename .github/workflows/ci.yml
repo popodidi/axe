@@ -10,7 +10,7 @@ name: ci
 # types it reads or the models it is tested against (crates/axe-model)
 # changed, and the electron-e2e job when those or the
 # crates `axe` is built from changed (scripts/ci_scope.py), and the mobile jobs
-# when mobile/ or a shared package changed.
+# when mobile/, a shared package or those models changed.
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
@@ -365,7 +365,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
-      # desktop/src/test/axe-model.ts builds crates/axe-model with it.
+      # crates/axe-model/ts/model.ts builds crates/axe-model with it.
       - name: WebAssembly for the shared models
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: rustup target add wasm32-unknown-unknown
@@ -409,7 +409,11 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Typecheck, unit and screen tests
+      # crates/axe-model/ts/model.ts builds crates/axe-model with it.
+      - name: WebAssembly for the shared models
+        if: steps.scope.outputs.mobile == 'true'
+        run: rustup target add wasm32-unknown-unknown
+      - name: Typecheck, unit, screen and model-based tests
         if: steps.scope.outputs.mobile == 'true'
         working-directory: mobile
         run: |

@@ -37,6 +37,7 @@ class ScopeTest(unittest.TestCase):
     def test_the_phone_app_selects_its_own_jobs(self):
         self.assertEqual(self.jobs('mobile/src/home.tsx'), {'mobile'})
         self.assertIn('mobile', self.jobs('web/lib/api.ts'))
+        self.assertIn('mobile', self.jobs('crates/axe-model/src/app/phone.rs'))
         self.assertNotIn('mobile', self.jobs('desktop/src/main/index.ts'))
 
     def test_docs_rust_tests_and_the_dashboard_leave_the_electron_suite_off(self):

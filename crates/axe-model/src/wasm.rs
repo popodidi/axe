@@ -4,7 +4,7 @@
 //! `begin`, then `next` until it is `over`, with what the app did and shows
 //! in between (`saw`). A sequence that failed runs again without some of its
 //! steps (`failed`, `repeat`), so the test can cut it down.
-use crate::app::{App, Step};
+use crate::app::{App, Program, Step};
 use crate::coverage::Coverage;
 use crate::explore::Rng;
 use crate::json::{list, map, Json};
@@ -20,7 +20,8 @@ struct Runner {
     again: Vec<Step>,
     took: Vec<Step>,
     failed: Vec<Step>,
-    edge: bool,
+    program: Option<Program>,
+    version: String,
     reached: Coverage,
 }
 
@@ -31,7 +32,7 @@ thread_local! {
 
 impl Runner {
     fn start(&mut self) {
-        self.app = Some(App::new(self.edge));
+        self.app = Some(App::new(self.program.unwrap(), &self.version));
         self.took.clear();
         self.begun = false;
     }
@@ -83,16 +84,24 @@ impl Runner {
                     .wrapping_mul(1_000_003)
                     .wrapping_add(num("case"));
                 let mut rng = Rng(seed);
-                self.edge = rng.below(2) == 0;
+                let edge = rng.below(2) == 0;
+                let program = match q["program"].str() {
+                    Some("phone") => Program::Phone,
+                    _ if edge => Program::Edge,
+                    _ => Program::Release,
+                };
+                self.program = Some(program);
+                self.version = q["version"].str().unwrap_or_default().into();
                 self.left = num("steps") / 2 + rng.below(num("steps") / 2 + 1);
                 self.rng = Some(rng);
                 self.start();
-                Ok(self.edge.into())
+                Ok(edge.into())
             }
             "next" => self.next(),
             "saw" => {
                 let app = self.app.as_mut().unwrap();
-                app.saw(q["did"].list(), &q["shows"]).map(|()| Json::Null)
+                app.saw(q["did"].list(), &q["shows"], &q["out"])
+                    .map(|()| Json::Null)
             }
             // The steps of the sequence that failed.
             "failed" => {
@@ -107,7 +116,7 @@ impl Runner {
                 Ok(Json::Null)
             }
             "report" => {
-                let d = crate::app::declared();
+                let d = crate::app::declared(self.program.unwrap());
                 Ok(map([
                     (
                         "text",

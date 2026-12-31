@@ -8,16 +8,23 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 
-const REPO = resolve(import.meta.dirname, "../../..");
+/** This checkout: the tests run somewhere in it. */
+function repo(at = process.cwd()): string {
+  if (existsSync(join(at, "crates/axe-model/src/lib.rs"))) return at;
+  if (dirname(at) === at) throw new Error("run this inside an axe checkout");
+  return repo(dirname(at));
+}
+const REPO = repo();
 const SOURCES = join(REPO, "crates/axe-model/src");
 const CACHE = join(REPO, "node_modules/.cache/axe-model");
 const TARGET = "wasm32-unknown-unknown";
 
 function built(): string {
   const hash = createHash("sha256");
-  for (const f of readdirSync(SOURCES).sort()) hash.update(f).update(readFileSync(join(SOURCES, f)));
+  const files = readdirSync(SOURCES, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".rs"));
+  for (const f of files.sort()) hash.update(f).update(readFileSync(join(SOURCES, f)));
   const file = join(CACHE, `${hash.digest("hex").slice(0, 16)}.wasm`);
   if (existsSync(file)) return file;
   mkdirSync(CACHE, { recursive: true });
