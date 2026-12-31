@@ -3313,9 +3313,15 @@ pub fn set_activity(conn: &Connection, run: i64, activity: &str) -> Result<bool>
     Ok(!same)
 }
 
-/// Wakes a run took through its prompt go back to the queue (marked redelivered).
+/// Wakes a run took through its prompt go back to the queue (marked
+/// redelivered). Not when the bot has left their chat meanwhile: they stay
+/// with the run, as its queued wakes went when it left
+/// (`messaging::remove_member`).
 fn undeliver(conn: &Connection, run: i64) -> Result<usize> {
     crate::subscription::detach_ride(conn, run)?;
+    if crate::messaging::run_left_chat(conn, run)? {
+        return Ok(0);
+    }
     Ok(conn.execute(
         "UPDATE bot_wakes SET run_id=NULL, delivered_via=NULL, redelivered=1
          WHERE run_id=?1 AND delivered_via='prompt'",
