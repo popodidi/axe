@@ -1489,8 +1489,9 @@ pub fn end_left_threads(conn: &mut Connection, now: i64) -> Result<usize> {
         .prepare(
             "SELECT DISTINCT x.id FROM bot_wakes w JOIN bot_contexts x ON x.id=w.context_id
                JOIN bots b ON b.id=x.bot_id
-               JOIN chat_members m ON m.chat_id=x.chat_id AND m.principal='bot:'||b.name
-              WHERE w.run_id IS NULL AND x.channel='axe_chat' AND m.left_at IS NOT NULL",
+              WHERE w.run_id IS NULL AND x.channel='axe_chat'
+                AND NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=x.chat_id
+                  AND m.principal='bot:'||b.name AND m.left_at IS NULL)",
         )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -1606,7 +1607,7 @@ pub fn message(conn: &Connection, who: &str, chat: i64, id: i64) -> Result<ChatM
 }
 
 /// Sets [`ChatMessage::thread`] on the messages of chat `chat` that have
-/// a thread, as `who` sees them.
+/// a thread `who` sees.
 fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessage]) -> Result<()> {
     let (Some(lo), Some(hi)) = (msgs.first().map(|m| m.id), msgs.last().map(|m| m.id)) else {
         return Ok(());
@@ -1622,7 +1623,9 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
              FROM chats c
              WHERE c.parent_chat_id=?1
                AND c.root_message_id BETWEEN ?2 AND ?3
-               AND c.archived_at IS NULL",
+               AND c.archived_at IS NULL
+               AND (?4='owner' OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                 AND m.principal=?4 AND m.left_at IS NULL))",
         )?
         .query_map(params![chat, lo.min(hi), lo.max(hi), who], |r| {
             Ok((
@@ -1648,8 +1651,8 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
 /// harvis/docs/decisions/axe-desktop-app.md §3.2.2): the existing one, or a
 /// new `thread` chat of the parent's members that wakes its bots on every
 /// message, in its own `axe_chat:<thread>` context. One layer: the parent
-/// must be a `direct` chat. Anyone who sees the parent gets an existing
-/// thread; opening one is a write (members only). The second value is
+/// must be a `direct` chat. Who is in an existing thread gets it (and the
+/// owner); opening one is a write (members only). The second value is
 /// whether it is new.
 pub fn thread(
     conn: &mut Connection,
@@ -1753,7 +1756,7 @@ pub fn thread_with_title(
         )
         .optional()?;
     if let Some(id) = existing {
-        let c = load(&tx, who, id)?;
+        let c = visible(&tx, who, id)?;
         if c.archived_at.is_some() {
             bail!("thread {id} is archived: unarchive it to post");
         }
@@ -2343,7 +2346,7 @@ pub fn post_and_thread_from(
                 )
                 .optional()?;
             if let Some(tid) = thread_id {
-                let thread = load(&tx, who, tid)?;
+                let thread = visible(&tx, who, tid)?;
                 if thread.archived_at.is_some() {
                     bail!("thread {tid} is archived: unarchive it to post");
                 }

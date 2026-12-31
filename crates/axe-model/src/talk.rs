@@ -1599,6 +1599,7 @@ pub fn declared() -> Declared {
         joins: own(&[
             "a bot taken out is told so",
             "a bot that leaves a chat leaves its threads",
+            "a bot back in a chat is not in its old threads",
             "a bot's message wakes the other bot",
             "a burst that goes on too long wakes the bot",
             "a chat goes ahead of one whose offer was refused",

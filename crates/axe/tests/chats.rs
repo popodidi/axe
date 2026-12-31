@@ -413,6 +413,18 @@ fn leaving_a_chat_ends_its_threads_and_moves_what_was_bound_to_it() {
     .unwrap();
     assert_eq!(queued(&c, "b"), at(6), "the watch");
 
+    // Back in the chat alone, it does not get the old thread, nor its marker.
+    chat::add_member(&mut c, &chat::NoopSink, "owner", id, "bot:b", T0 + 8).unwrap();
+    let thread_on_root = |c: &Connection, who: &str| {
+        let page = chat::read(c, who, id, None, None, 10).unwrap();
+        let m = page.into_iter().find(|m| m.id == root).unwrap();
+        m.thread.map(|t| t.chat_id)
+    };
+    assert_eq!(thread_on_root(&c, "bot:b"), None);
+    assert_eq!(thread_on_root(&c, "owner"), Some(th.id));
+    let e = chat::thread(&mut c, &chat::NoopSink, "bot:b", id, root, T0 + 8).unwrap_err();
+    assert!(format!("{e:#}").contains("not found"), "{e:#}");
+
     // Back in the thread, what is bound to it comes there again.
     chat::add_member(&mut c, &chat::NoopSink, "owner", th.id, "bot:b", T0 + 9).unwrap();
     note(&mut c, "back");
@@ -491,6 +503,18 @@ fn a_server_ends_old_thread_memberships_as_it_starts() {
     assert!(chat::is_member(&c, threads[1], "bot:b").unwrap());
     let two = chat::context_key(threads[1]);
     assert_eq!(queued(&c, "b"), [(two, 1), ("background".to_string(), 1)]);
+    // A wake for a chat the bot never was in goes to `background` too.
+    let other = new_chat(&mut c, "owner", &["a"], None).id;
+    let wake = bot::add_wake_in(&mut c, &me, "b", T0, "far", None, None, None, T0).unwrap();
+    let b = bot::id_of(&c, "b").unwrap().unwrap();
+    let ctx = axe::bot_context::ensure(&c, b, &chat::context_key(other)).unwrap();
+    c.execute(
+        "UPDATE bot_wakes SET context_id=?2 WHERE id=?1",
+        params![wake, ctx],
+    )
+    .unwrap();
+    chat::end_left_threads(&mut c, T0 + 11).unwrap();
+    assert!(queued(&c, "b").contains(&("background".to_string(), 2)));
     assert_eq!(chat::end_left_threads(&mut c, T0 + 11).unwrap(), 0);
 }
 

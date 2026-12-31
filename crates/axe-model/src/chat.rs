@@ -370,11 +370,13 @@ impl Chats {
         self.with_thread(who, &self.messages[&id])
     }
 
+    /// A thread shows on its message to those who are in it.
     fn with_thread(&self, who: Who, m: &Message) -> Message {
         let mut m = m.clone();
         m.thread = self
             .threads(m.chat)
             .find(|t| t.of.unwrap().1 == m.id && !t.archived)
+            .filter(|t| self.sees(who, t.id))
             .map(|t| Replies {
                 chat: t.id,
                 count: self.said(t.id).count(),
@@ -581,6 +583,11 @@ impl Chats {
         };
         self.put_member(chat, member, member == Who::Owner);
         self.cov.moved("member", was, "add", "in");
+        let mut old = self.threads(chat).filter(|t| !t.archived);
+        if old.any(|t| !self.sees(member, t.id)) {
+            self.cov
+                .join("a bot back in a chat is not in its old threads");
+        }
         self.say(Event::Changed { chat });
         Ok(self.show(who, chat))
     }
@@ -746,7 +753,7 @@ impl Chats {
             // A key that posted a message without a thread is taken.
             let t = self.threads(chat).find(|t| t.of.unwrap().1 == id).cloned();
             self.check("the key stands for a thread", t.is_some(), No::Bad)?;
-            let t = t.unwrap();
+            let t = self.seen(by.who, t.unwrap().id)?;
             self.still_open(&t)?;
             self.cov.join("a thread started again is the same thread");
             let m = self.with_thread(by.who, &self.messages[&id]);
@@ -778,7 +785,8 @@ impl Chats {
         let m = self.seen_message(chat, root)?;
         self.check("a thread is one layer deep", c.of.is_none(), No::Bad)?;
         let there = self.threads(chat).find(|t| t.of.unwrap().1 == root);
-        if let Some(t) = there.cloned() {
+        if let Some(t) = there.map(|t| t.id) {
+            let t = self.seen(who, t)?;
             self.still_open(&t)?;
             self.cov.join("a message has one thread");
             return Ok((self.show(who, t.id), false));

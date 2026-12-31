@@ -74,9 +74,9 @@ when to its judgement: open a thread for a topic with its own follow-ups (a
 request that became a task, a doc, a long investigation) and keep the main
 chat for short answers and decisions; its conduct overrides. Threads are one layer: a thread
 on a thread, or on any chat that is not `direct`, is a 400. Opening one is a
-write (members only); anyone who reads the parent gets an existing thread.
+write (members only); an existing one is given to its members and to you.
 A parent's messages carry `thread: {chat_id, reply_count, last_at,
-unread}` when they have one. Desktop creates a thread with its first
+unread}` when they have one the reader is in. Desktop creates a thread with its first
 message (Reply in thread is a draft until then) and treats an opened thread
 with no message as none; `axe chat prune` lists such empty threads and the
 owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
