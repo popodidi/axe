@@ -92,6 +92,8 @@ pub enum Step {
     Rest,
     /// The same, but the newest answer always comes first.
     Newest,
+    /// The same, but the server has the newest request first.
+    Crossed,
     // The servers.
     /// What others do on server `.0`.
     Other(usize, talk::Step),
@@ -114,6 +116,12 @@ pub enum Step {
     /// Opens it when a message with a thread is too far up to be shown, and
     /// there is a reply.
     Bury(Id),
+    /// While it is in front of them somebody says something, and a list from
+    /// before they have read that comes after the word that they have.
+    Glance(Id),
+    /// It is taken out and let in again and is told neither that nor what was
+    /// said meanwhile.
+    Miss(Id),
     /// Has it in front of them, and so reads it.
     Watch(Option<Id>),
     Say(Ask),
@@ -205,6 +213,8 @@ struct World {
     /// Chats it said something in while it was not connected. More may have
     /// been said since than its next page has: then it shows only that.
     apart: BTreeSet<Id>,
+    /// When it was last let into a chat.
+    joined: BTreeMap<Id, u64>,
     /// What it was told counts replies that it is yet to be told of. It
     /// cannot know that, and may count them again, until it reads them anew.
     unsure: BTreeSet<Thing>,
@@ -559,6 +569,7 @@ pub struct App {
     shown: Json,
     going: Going,
     newest: bool,
+    crossed: bool,
     /// How often it read each thing since something happened.
     reads: BTreeMap<String, u32>,
     /// Chats of which it was only told a reply to a message it does not show.
@@ -627,6 +638,7 @@ impl App {
             told: BTreeMap::new(),
             must: BTreeSet::new(),
             apart: BTreeSet::new(),
+            joined: BTreeMap::new(),
             unsure: BTreeSet::new(),
             fresh: BTreeSet::new(),
             early: BTreeSet::new(),
@@ -672,6 +684,7 @@ impl App {
             going: Going::No,
             then: vec![],
             newest: false,
+            crossed: false,
             reads: BTreeMap::new(),
             no_news: BTreeSet::new(),
             settled: false,
@@ -774,7 +787,7 @@ impl App {
                 let there = self.reachable();
                 let dead = self.socket.as_ref().is_some_and(|s| s.dead);
                 if n == 0 || !there || (quiet && self.connected() && !dead) {
-                    (self.going, self.newest) = (Going::No, false);
+                    (self.going, self.newest, self.crossed) = (Going::No, false, false);
                     self.settled = there;
                     return None;
                 }
@@ -841,6 +854,10 @@ impl App {
     }
 
     fn oldest(&self) -> Option<Step> {
+        let left = self.calls.iter().filter(|c| c.got.is_none()).count();
+        if self.crossed && left > 0 {
+            return Some(Step::Arrive(left - 1));
+        }
         if self.newest && !self.calls.is_empty() {
             let left = self.calls.iter().any(|c| c.got.is_none());
             return Some(match left {
@@ -945,7 +962,8 @@ impl App {
             (5, Step::Flow(4)),
             (8, Step::Flow(30)),
             (6, Step::Rest),
-            (5, Step::Newest),
+            (4, Step::Newest),
+            (2, Step::Crossed),
         ];
         // The first it hears of a key that is gone can be an answer.
         let n = if self.connected() && !self.key_works() {
@@ -971,6 +989,32 @@ impl App {
         self.left
             .map(|t| t + LINGER - self.now)
             .filter(|ms| *ms > 0)
+    }
+
+    fn plan(&mut self, mut steps: Vec<Step>) {
+        steps.reverse();
+        self.then = steps;
+    }
+
+    /// A bot that is in the chat, and not the app's, says something there.
+    fn answers(&self, chat: Id) -> Option<talk::Step> {
+        let w = &self.worlds[self.at];
+        let is = |b: &usize| w.who() != Who::Bot(*b) && w.talk.chats.is_member(chat, Who::Bot(*b));
+        let b = (0..2).find(is)?;
+        let talk::Step::Do(_, ask) = self.posts(chat) else {
+            return None;
+        };
+        Some(talk::Step::Do(Key::Bot(b), ask))
+    }
+
+    /// Whoever said the last thing in a chat takes it back.
+    fn takes_back(&self, chat: Id) -> Option<talk::Step> {
+        match self.changes(chat)? {
+            talk::Step::Do(key, Ask::Edit { chat, id, .. }) => {
+                Some(talk::Step::Do(key, Ask::Delete { chat, id }))
+            }
+            _ => None,
+        }
     }
 
     fn posts(&self, chat: Id) -> talk::Step {
@@ -1094,6 +1138,22 @@ impl App {
                 near.push((n, talk::Step::Do(Key::Desk, ask)));
             }
         }
+        // They read a chat elsewhere before the app has its first list.
+        let first = self
+            .calls
+            .iter()
+            .any(|c| c.view().as_deref() == Some("chats"));
+        if first && !elsewhere && self.shown["chats"]["chats"].list().is_empty() {
+            let key = match me {
+                Who::Owner => Key::Desk,
+                Who::Bot(b) => Key::Bot(b),
+            };
+            for chat in c.ids().filter(|x| c.is_member(*x, me)) {
+                if let Some(seq) = c.log(chat).into_iter().next_back() {
+                    near.push((10, talk::Step::Do(key, Ask::Read { chat, seq })));
+                }
+            }
+        }
         // Whoever took the app out of a chat lets it in again.
         if me != Who::Owner && !elsewhere {
             for chat in c.ids().filter(|x| !c.is_member(*x, me)) {
@@ -1139,6 +1199,8 @@ impl App {
                 continue;
             }
             out.push((2, Step::Leave(chat)));
+            out.push((8, Step::Glance(chat)));
+            out.push((6, Step::Miss(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
             out.push((30, Step::More(chat)));
@@ -1295,7 +1357,7 @@ impl App {
             Step::Twice => live.is_some_and(|s| s.hello) && self.last.is_some(),
             Step::Ghost => self.ghost.is_some(),
             Step::Flow(_) => self.oldest().is_some(),
-            Step::Rest | Step::Newest => self.reachable(),
+            Step::Rest | Step::Newest | Step::Crossed => self.reachable(),
             Step::Other(..) => self.fits(step),
             Step::Overtake(s) => {
                 let quiet = self.going == Going::No && self.connected() && live.is_some();
@@ -1317,6 +1379,14 @@ impl App {
             }
             Step::Bury(c) => {
                 self.connected() && self.can(&Step::Look(*c)) && self.buries(*c).is_some()
+            }
+            Step::Glance(c) => {
+                let can = self.answers(*c).is_some() && self.takes_back(*c).is_some();
+                open && self.connected() && self.looks.contains(c) && can
+            }
+            Step::Miss(c) => {
+                let mine = w.who() != Who::Owner && w.talk.chats.is_member(*c, w.who());
+                open && self.connected() && live.is_some() && self.looks.contains(c) && mine
             }
             Step::Watch(None) => self.watch.is_some(),
             Step::Watch(Some(c)) => self.looks.contains(c) && self.watch != Some(*c),
@@ -1384,8 +1454,9 @@ impl App {
                 self.act("frame", frame);
             }
             Step::Flow(n) => self.going = Going::Flow(*n),
-            Step::Rest | Step::Newest => {
+            Step::Rest | Step::Newest | Step::Crossed => {
                 self.newest = *step == Step::Newest;
+                self.crossed = *step == Step::Crossed;
                 self.going = Going::Rest(40, false);
             }
             Step::Other(i, s) => self.other(*i, s)?,
@@ -1433,10 +1504,48 @@ impl App {
             }
             Step::Bury(c) => {
                 let reply = self.buries(*c).unwrap();
-                self.then = vec![Step::Other(self.at, reply), Step::Rest, Step::Look(*c)];
-                for _ in 0..LOG {
-                    self.then.push(Step::Other(self.at, self.posts(*c)));
-                }
+                let at = self.at;
+                let talk::Step::Do(_, own) = reply.clone() else {
+                    unreachable!()
+                };
+                let other = Step::Other(at, reply.clone());
+                let mut all = vec![Step::Other(at, self.posts(*c)); LOG];
+                all.extend([Step::Look(*c), Step::Rest, other.clone(), Step::Rest]);
+                // Now it shows that message too.
+                all.extend([Step::Further(*c), Step::Overtake(reply), Step::Rest]);
+                // Its own reply it has before the one that came first.
+                all.extend([other, Step::Say(own), Step::Arrive(0), Step::Reply(0)]);
+                all.push(Step::Rest);
+                self.plan(all);
+            }
+            Step::Glance(c) => {
+                let says = self.answers(*c).unwrap();
+                let old = self.takes_back(*c).unwrap();
+                self.plan(vec![
+                    Step::Watch(Some(*c)),
+                    Step::Rest,
+                    Step::Other(self.at, says),
+                    Step::Other(self.at, old),
+                    Step::Serve,
+                    Step::Hear(usize::MAX),
+                    Step::Later(700),
+                    Step::Crossed,
+                ]);
+            }
+            Step::Miss(c) => {
+                let (at, who) = (self.at, self.worlds[self.at].who());
+                let desk = |a| Step::Other(at, talk::Step::Do(Key::Desk, a));
+                let says = Step::Other(at, self.posts(*c));
+                let mut all = vec![
+                    Step::Cut(true),
+                    Step::Rest,
+                    desk(Ask::Remove { chat: *c, who }),
+                    says.clone(),
+                    desk(Ask::Add { chat: *c, who }),
+                ];
+                all.extend(vec![says; LOG]);
+                all.push(Step::Rest);
+                self.plan(all);
             }
             Step::Watch(c) => self.watched(*c),
             Step::Say(a) => self.say(a),
@@ -1567,6 +1676,11 @@ impl App {
     fn other(&mut self, i: usize, s: &talk::Step) -> Result<(), String> {
         let at = self.moment;
         let w = &mut self.worlds[i];
+        if let talk::Step::Do(_, Ask::Add { chat, who }) = s {
+            if *who == w.who() {
+                w.joined.insert(*chat, at);
+            }
+        }
         let mut t = &mut w.talk;
         t.take(&talk::Step::Later(1))?;
         match s {
@@ -1749,7 +1863,7 @@ impl App {
         }
         if let Some(first) = body["messages"].list().first() {
             let (chat, first) = (first["chat_id"].num().unwrap(), first["id"].num().unwrap());
-            if w.apart.remove(&chat) {
+            if c.view().is_some() && w.apart.remove(&chat) {
                 w.must.retain(|(c, id)| *c != chat || *id >= first);
             }
         }
@@ -2084,6 +2198,11 @@ impl App {
             }
             Frame::Changed((_, of), c) => {
                 w.tell(Thing::Chat(c.id), at);
+                // What was said before that it may not have been told.
+                if w.joined.get(&c.id).is_some_and(|t| *t <= at) {
+                    w.joined.remove(&c.id);
+                    w.apart.insert(c.id);
+                }
                 if let Some((_, root)) = of.filter(|_| c.archived.is_some()) {
                     w.tell(Thing::Replies(root), at);
                 }
@@ -2812,10 +2931,10 @@ impl App {
         if !old.is_empty() {
             self.cov.join("messages further back stay as they were");
         }
-        for a in self.acts.iter().filter(|a| !a.done) {
-            return Err(format!("it never says how that went: {:?}", a.ask));
+        match self.acts.iter().find(|a| !a.done) {
+            Some(a) => Err(format!("it never says how that went: {:?}", a.ask)),
+            None => Ok(()),
         }
-        Ok(())
     }
 
     fn is_so(&self, thing: Thing, shown: &Json) -> Result<(), String> {
