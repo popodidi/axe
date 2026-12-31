@@ -1934,10 +1934,12 @@ impl System {
     }
 
     /// The server ended the connection of `n` by itself: only one that owes
-    /// it an answer for too long, or of a node it does not know any more.
+    /// it an answer for too long, or of a node it does not know any more, or
+    /// one from before the owner said that nothing of `n` is alive.
     pub fn hangs_up(&mut self, n: Node) -> Res {
+        let p = &self.nodes[n];
         need!(
-            self.nodes[n].link.overdue(self.now + 1) || self.nodes[n].removed,
+            p.link.overdue(self.now + 1) || p.removed || p.stale,
             "the server ended the connection of node {n}, which owed it no answer"
         );
         self.cut(n, "no answer");
