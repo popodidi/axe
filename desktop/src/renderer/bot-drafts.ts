@@ -1,5 +1,5 @@
 /** What the owner wrote for a bot in Settings → Bots and has not saved: it stays until saved or discarded, through leaving the page and renaming the bot from anywhere. */
-import type { NewBotDraft } from "./components/new-bot";
+import type { NewBotDraft } from "@axe-os/client-core/bot-manage";
 
 /** `base`: the text the edit was made from. */
 export type Draft = { base: string; text: string };

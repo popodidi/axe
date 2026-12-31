@@ -35,6 +35,7 @@ import { FindContext, PREVIEW, useFind, type FindScope } from "../find/find";
 import { FindBar, useFindBar } from "../find/find-bar";
 import { BlobPreset } from "../canvas/presets/blob-preset";
 import { BrowserPreset } from "../canvas/presets/browser-preset";
+import { PaneFrame } from "../canvas/pane-frame";
 import { DocPreset } from "../canvas/presets/doc-preset";
 import { GeneratedWidgetPane } from "../canvas/presets/generated-widget-pane";
 import { loadStoreWidget } from "../canvas/store-widgets";
@@ -498,11 +499,16 @@ function PreviewPresetBody({
   }
 
   return (
-    <div ref={containerRef} className={styles.body} data-pane-body="" data-kind={item.kind}>
-      {content}
-    </div>
+    <PaneFrame beside ownsKey={previewOwnsKey}>
+      <div ref={containerRef} className={styles.body} data-pane-body="" data-kind={item.kind}>
+        {content}
+      </div>
+    </PaneFrame>
   );
 }
+
+/** The preview is modal: with no layer over it, every key is its own. */
+const previewOwnsKey = () => true;
 
 type LiveView = PaneView & { bindings: Record<string, unknown> };
 

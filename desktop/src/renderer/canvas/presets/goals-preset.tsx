@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Goal, RoutineSummary } from "@axe-os/api-types";
 import { Alert, Button, relTime, Skeleton } from "@axe-os/ui";
 import type { GoalsListSnapshot, RoutinesListSnapshot } from "@axe-os/data-hub";
+import { goalStateWord } from "@axe-os/client-core/bot-manage";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
 import { useFindFold } from "../../find/folds";
@@ -47,9 +48,6 @@ export function goalTone(g: Goal): Tone {
 
 /** Closed goals read dimmed; proposed and paused ones stay at full weight. */
 const closed = (g: Goal) => g.state === "done" || g.state === "dropped";
-
-const STATE_WORD: Record<string, string> = { active: "Active", proposed: "Proposed", paused: "Paused", done: "Done", dropped: "Dropped" };
-export const goalStateWord = (g: Goal) => STATE_WORD[g.state] ?? g.state;
 
 /** `$1.84`, `$0`. */
 export const money = (usd: number) => (usd < 0.005 ? "$0" : `$${usd.toFixed(2)}`);

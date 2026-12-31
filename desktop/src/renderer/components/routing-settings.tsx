@@ -52,7 +52,8 @@ import { ABOUT_RULES, mayNotRule, useRuleWrites, type RuleRight, type RuleWrites
 import { rowsOf, useRuntimes, type RuntimeRow, type RuntimesData } from "../runtimes-data";
 import { Refusal, sentence } from "../server-writes";
 import { useConnection } from "../use-connection";
-import { place, RuntimeLinks, RuntimePart } from "./bots-settings";
+import { place } from "@axe-os/client-core/runtime-rows";
+import { RuntimeLinks, RuntimePart } from "./bots-settings";
 import { Waiting } from "./runtime-login";
 import { BackLabel, Chevron, OfflineText, PageShell, usePageFocus } from "./settings-page";
 import { Row } from "./settings-parts";

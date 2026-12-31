@@ -16,6 +16,7 @@
  * Everything is read from live server state, on one node that every call
  * names (`setupNode`): a server with several refuses a call that names none.
  */
+import { createProblem, pickOf, type NewBotDraft } from "@axe-os/client-core/bot-manage";
 import { MARK } from "@axe-os/tokens";
 import { Button, Input } from "@axe-os/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -28,7 +29,7 @@ import { rowsOf, type RuntimeNode } from "../runtimes-data";
 import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes } from "../hub-client";
 import { useHudStore } from "../hud-store";
 import { INITIAL, useConnection } from "../use-connection";
-import { createProblem, NewBotForm, pickOf, type NewBotDraft } from "./new-bot";
+import { NewBotForm } from "./new-bot";
 import { SetupNotice } from "./privacy-notice";
 import { CLOUD_CONSOLE, PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
 import { RuntimeLogin, Trouble, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";

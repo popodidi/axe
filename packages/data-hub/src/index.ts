@@ -1,4 +1,5 @@
 export { AxeDataHub, DEFAULT_COALESCE_MS, DEFAULT_FRESH_MS, DEFAULT_HISTORY_LIMIT, DEFAULT_LINGER_MS, DEFAULT_SEARCH_LIMIT } from "./hub";
+export type { CanvasResourceSpec } from "./hub";
 export { applyViewPatch, computePatch, DIFF_THRESHOLD, viewKey } from "./diff";
 export {
   goalsListKey,

@@ -120,6 +120,13 @@ test("Desktop and the portal place the same quotes and share the review", async 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(820, 800));
     await page.getByRole("button", { name: /^Comments/ }).click();
     const drawer = page.getByRole("complementary", { name: "Comments" });
+    await expect(drawer).not.toHaveAttribute("data-phase", /./);
+    // Inside its pane, never over the window.
+    const pane = await page.locator('[data-widget-id="axe.doc"]').boundingBox();
+    await expect.poll(async () => {
+      const box = await drawer.boundingBox();
+      return box!.x >= pane!.x - 1 && box!.y > pane!.y && box!.x + box!.width <= pane!.x + pane!.width + 1 && box!.y + box!.height <= pane!.y + pane!.height + 1;
+    }).toBe(true);
     await drawer.getByRole("textbox").fill("Keep this draft.");
     await drawer.getByRole("button", { name: "Close comments" }).click();
     await expect(drawer).toHaveCount(0);

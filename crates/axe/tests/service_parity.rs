@@ -59,6 +59,9 @@ impl Host for Db {
     fn owned_work_enforced(&self) -> bool {
         true
     }
+    fn node_binding_enforced(&self) -> bool {
+        true
+    }
     fn rule_runtimes(
         &self,
         _: Option<&str>,

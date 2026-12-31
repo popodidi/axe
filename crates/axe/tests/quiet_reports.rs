@@ -287,9 +287,10 @@ fn a_repeated_run_report_is_silent() {
                 "operation_id": uuid::Uuid::new_v4().to_string(), "op": op, "body": body}),
         )
     };
-    let claimed = op("claim", json!({"task": 1, "claim": "c1"}));
+    let claimed = op("claim", json!({"task": 1, "claim":"dispatch:c1"}));
     assert!(claimed.get("Claimed").is_some(), "{claimed}");
-    let prepare = json!({"task": 1, "claim": "c1", "agent": "fixture", "mode": "new", "log": "/l"});
+    let prepare =
+        json!({"task": 1, "claim":"dispatch:c1", "agent": "fixture", "mode": "new", "log": "/l"});
     let run = op("prepare", prepare);
     let run = run.as_i64().unwrap_or_else(|| run["run"].as_i64().unwrap());
     // Two bots with a wake each: one runs now, the other at the end.

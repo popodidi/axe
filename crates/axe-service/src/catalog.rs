@@ -593,7 +593,7 @@ pub fn op_visible(conn: &Connection, caller: &Caller, op: &Op) -> Result<bool, S
         }
     }
     if !permitted {
-        return Ok(false);
+        return Ok(caller.node && crate::node_access::NODE_OPS.contains(&op.id));
     }
 
     // Unconditional caller-class exclusions that can never succeed for this caller.

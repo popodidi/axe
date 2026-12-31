@@ -1,5 +1,5 @@
 /** Bundled axe.doc. Reads use the hub. Only the app renderer can write comments. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import {
   Alert,
@@ -33,6 +33,8 @@ import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownImg, canvasMarkdownUrlTransform } from "../markdown-media";
 import { useHtmlFrameHost } from "../html-host";
+import { useProfileId } from "../../draft-store";
+import { PanePanelContext } from "../pane-frame";
 import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
@@ -67,6 +69,8 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       errorText: (error) => error instanceof Error ? error.message : String(error),
     };
   }, [api]);
+  const panel = useContext(PanePanelContext);
+  const profile = useProfileId();
   const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
   const [navSlot, setNavSlot] = useState<HTMLDivElement | null>(null);
   const [server, setServer] = useState("");
@@ -446,6 +450,8 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
               pageUrl={server ? `${server}/d/${path.split("/").map(encodeURIComponent).join("/")}` : ""}
               navSlot={navSlot}
               rail={{ slot: railSlot, tab: railTab, onTab: setRailTab }}
+              panel={panel}
+              draftKey={`${profile} ${path}`}
             >
               {renderedProse}
             </DocComments>

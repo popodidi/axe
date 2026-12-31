@@ -743,7 +743,7 @@ fn read_api_overview_sessions_cors_and_stream() {
         op("events", serde_json::json!({"task":1}));
         op("task", serde_json::json!({"task":1}));
     }
-    op("claim", serde_json::json!({"claim":"c"}));
+    op("claim", serde_json::json!({"claim":"dispatch:c"}));
     // A fresh stream starts at the current counter: no read moved it.
     let now = ureq::get(&format!("{}/api/stream", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))

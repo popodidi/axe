@@ -172,8 +172,9 @@ owned_work = "enforce"   # "audit" records only
 ```
 
 `[server] node_binding` is how the server treats a node that claims work
-bound to another node or names a node its key does not speak for
-([node binding](api.md#node-binding)): `"enforce"` (default) refuses it;
+bound to another node, reads another node's work or names a node its key does
+not speak for ([node binding](api.md#node-binding), [what a node key may
+do](api.md#what-a-node-key-may-do)): `"enforce"` (default) refuses it;
 `"audit"` lets it through and records an `iam_events` `would_deny` row
 instead (the way back).
 

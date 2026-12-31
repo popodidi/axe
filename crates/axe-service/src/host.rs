@@ -7,6 +7,7 @@ use axe_core::rule::NewRule;
 use axe_core::Connection;
 use serde_json::{json, Value};
 
+use crate::node_access::{self, NodeAccess};
 use crate::op::Call;
 use crate::{Caller, Class, Op, OpKind, Reply, Request, ServiceError, Work};
 
@@ -35,6 +36,9 @@ pub trait Host: Send + Sync + 'static {
     /// Whether the owned-work gate refuses (`[server] owned_work =
     /// "enforce"`) or only records (`"audit"`).
     fn owned_work_enforced(&self) -> bool;
+    /// Whether a node reaching for work that is not its own is refused
+    /// (`[server] node_binding = "enforce"`) or only recorded (`"audit"`).
+    fn node_binding_enforced(&self) -> bool;
     /// Runtime reports for validating a rule. A bot may only select
     /// enabled runtimes on its own node.
     fn rule_runtimes(
@@ -572,6 +576,25 @@ impl<'h> Service<'h> {
         };
         if ok {
             return Ok(());
+        }
+        if caller.node {
+            let found = node_access::check(self.host, caller, op, req)
+                .map_err(|e| ServiceError::forbidden(format!("checking access: {e:#}")))?;
+            match found {
+                NodeAccess::Own => return Ok(()),
+                NodeAccess::NotOwn(target) => {
+                    let why = format!("{target} is not {}'s work", ctx.principal);
+                    if !node_access::refused(self.host, caller, req, &target, &why) {
+                        return Ok(());
+                    }
+                    if !target.starts_with("bot:") {
+                        return Err(ServiceError::forbidden(why)
+                            .with("missing_perm", perm)
+                            .with("blocked_by", target));
+                    }
+                }
+                NodeAccess::Unlisted => {}
+            }
         }
         let need = iam::effective_perm(own.as_deref(), perm, &resource);
         let mut why = format!(

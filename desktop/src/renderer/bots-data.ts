@@ -11,8 +11,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Rule } from "@axe-os/api-types";
 import type { BotSummary, BotView } from "../shared/api-types";
 import { useHubBots, useHubChats, useHubView } from "./hub-client";
-import type { RuntimeRow, RuntimesData } from "./runtimes-data";
 import { useConnection } from "./use-connection";
+
+export { homeRuntimes, nodesOf, runtimeNamed } from "@axe-os/client-core/runtime-rows";
 
 /** `useHubView` for a view named in place; null: none. */
 export function useView<S extends ViewSpec>(spec: S | null): ViewSnapshotFor<S> | null {
@@ -103,17 +104,3 @@ export function useLiveRuns(bot: string | null): { runs: LiveRun[]; ready: boole
   const known = (s: { status: string } | null) => s?.status === "ready" || s?.status === "error";
   return { runs: bot ? liveRuns(bot, runs?.runs ?? [], tasks?.tasks ?? []) : [], ready: known(runs) && known(tasks) };
 }
-
-const bare = (node: string) => node.replace(/^node:/, "");
-/** The nodes it may run on, its home first; empty: the server does not say. */
-export const nodesOf = (b: { allowed_nodes?: string[]; node?: string }): string[] => {
-  const all = (b.allowed_nodes?.length ? b.allowed_nodes : b.node ? [b.node] : []).map(bare);
-  return all.filter((n) => n !== "none" && n !== "default");
-};
-/** The runtimes of the node a bot lives on. */
-export function homeRuntimes(b: { allowed_nodes?: string[]; node?: string }, rows: readonly RuntimeRow[], data: RuntimesData): RuntimeRow[] {
-  const home = nodesOf(b)[0] ?? (data.nodes.length === 1 ? data.nodes[0]!.name : undefined);
-  return rows.filter((r) => r.node.name === home || r.node.name === "");
-}
-/** The one a bot's `agent` or `backup` names: a runtime, or a harness. */
-export const runtimeNamed = (rows: readonly RuntimeRow[], name: string) => rows.find((r) => r.r.name === name) ?? rows.find((r) => r.r.harness === name || r.r.harness.startsWith(`${name}-`));

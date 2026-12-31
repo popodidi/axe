@@ -224,11 +224,11 @@ export function ownedWork(w: OwnedWork, names = 4): string {
   ]);
 }
 
-/** What archiving `b` stops, by name. */
-export function archiveEffect(b: BotSummary, runs: readonly LiveRun[], telegram: string | null, now = Date.now()): string {
+/** What archiving `b` stops, by name; `where`: the place that brings it back. */
+export function archiveEffect(b: BotSummary, runs: readonly LiveRun[], telegram: string | null, now = Date.now(), where = "Archived in Settings"): string {
   const { ends } = ending(b, runs, now);
   const first = [...(ends ? [`ends ${ends}`] : []), "cancels what waits for it", "pauses its schedules", ...(telegram ? [`turns off ${telegram} in Telegram`] : [])];
-  return `${cap(listed(first))}, and hides it from the lists. What waited is dropped for good. The rest is kept, and Archived in Settings brings the bot back.`;
+  return `${cap(listed(first))}, and hides it from the lists. What waited is dropped for good. The rest is kept, and ${where} brings the bot back.`;
 }
 
 /** What a server says when open work stands in the way. */

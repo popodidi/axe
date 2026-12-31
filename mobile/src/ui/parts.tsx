@@ -70,20 +70,20 @@ export function Round({ icon, label, onPress, testID }: { icon: Icon; label: str
   );
 }
 
-/** A pushed screen's header: back, the title over its second line, and Search where it is offered. No line under it. */
+/** A pushed screen's header, as high at every text size, as the system's own is: back, the title over its second line, and Search where it is offered. No line under it. */
 export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void }) {
   return (
     <View style={s.header}>
       <Round icon={headerIcons.back} label="Back" testID="back" onPress={onBack} />
       <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
         <View style={s.titleLine}>
-          <T weight="600" numberOfLines={1} accessibilityRole="header" style={s.shrink}>
+          <T weight="600" numberOfLines={1} allowFontScaling={false} accessibilityRole="header" style={s.shrink}>
             {title}
           </T>
           {onTitle && <Glyph icon={actionIcons.chevronDown} size={15} />}
         </View>
         {!!subtitle && (
-          <T size="small" color="textTertiary" numberOfLines={1}>
+          <T size="small" color="textTertiary" numberOfLines={1} allowFontScaling={false}>
             {subtitle}
           </T>
         )}

@@ -895,6 +895,61 @@ pub struct Hold {
     pub task: Option<i64>,
 }
 
+/// The `iam_events` kinds of a hold the server set on a node and of its
+/// reported lapse.
+pub const HOLD_SET: &str = "admission_hold";
+const HOLD_LAPSED: &str = "admission_lapsed";
+
+/// How far a node's clock may be ahead when it says a hold ended.
+const LAPSE_SKEW: Duration = Duration::from_secs(120);
+
+/// Whether `hold` is one the server set on a node of `work` ([`HOLD_SET`])
+/// that has ended and whose lapse was not reported yet; records the report.
+/// A hold from before the server kept them is not known.
+pub fn lapse_known(
+    conn: &rusqlite::Connection,
+    work: &crate::node_work::NodeWork,
+    by: &crate::iam::By,
+    hold: &Hold,
+) -> anyhow::Result<bool> {
+    let ended =
+        time::OffsetDateTime::parse(&hold.until, &time::format_description::well_known::Rfc3339)
+            .is_ok_and(|at| at <= time::OffsetDateTime::now_utc() + LAPSE_SKEW);
+    if !ended {
+        return Ok(false);
+    }
+    let rows: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT kind, target, detail FROM iam_events WHERE kind IN (?1, ?2) ORDER BY id DESC
+              LIMIT 1000",
+        )?
+        .query_map([HOLD_SET, HOLD_LAPSED], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (kind, node, detail) in rows {
+        if serde_json::from_str::<Hold>(&detail).ok().as_ref() != Some(hold)
+            || !work.is(conn, &node)?
+        {
+            continue;
+        }
+        if kind == HOLD_LAPSED {
+            return Ok(false);
+        }
+        crate::iam::record(
+            conn,
+            by,
+            HOLD_LAPSED,
+            &node,
+            &serde_json::to_value(hold)?,
+            None,
+            crate::remote::epoch(),
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// The longest hold without `--long`.
 pub const HOLD_MAX: Duration = Duration::from_secs(30 * 60);
 /// The longest hold with `--long` (which also needs a reason).
