@@ -583,8 +583,8 @@ impl Chats {
         };
         self.put_member(chat, member, member == Who::Owner);
         self.cov.moved("member", was, "add", "in");
-        let mut old = self.threads(chat).filter(|t| !t.archived);
-        if old.any(|t| !self.sees(member, t.id)) {
+        let shut_out = |t: &Chat| !t.archived && !self.sees(member, t.id);
+        if self.threads(chat).any(shut_out) {
             self.cov
                 .join("a bot back in a chat is not in its old threads");
         }
