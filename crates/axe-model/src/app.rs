@@ -138,6 +138,9 @@ pub enum Step {
     Bounce(Id),
     /// It begins a thread, and hears first that somebody put that away.
     Late(Id),
+    /// It puts a thread away that it began there and takes it back, and has the
+    /// answer to that before it is told.
+    Back(Id),
     /// Has it in front of them, and so reads it.
     Watch(Option<Id>),
     Say(Ask),
@@ -1314,6 +1317,7 @@ impl App {
             out.push((8, Step::Glance(chat)));
             out.push((60, Step::Miss(chat)));
             out.push((4, Step::Late(chat)));
+            out.push((4, Step::Back(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
             out.push((30, Step::More(chat)));
@@ -1498,7 +1502,9 @@ impl App {
                 let can = self.answers(*c).is_some() && self.takes_back(*c).is_some();
                 open && self.connected() && self.looks.contains(c) && can
             }
-            Step::Late(c) => self.calls.is_empty() && self.can(&Step::Say(self.starts(*c))),
+            Step::Late(c) | Step::Back(c) => {
+                self.calls.is_empty() && self.can(&Step::Say(self.starts(*c)))
+            }
             Step::Swap(c) | Step::Bounce(c) => self.quiet(*c) && self.both(*c),
             Step::Early(c) | Step::Resend(c) => {
                 self.quiet(*c) && open && self.can(&Step::Other(self.at, self.posts(*c)))
@@ -1728,6 +1734,15 @@ impl App {
                     Step::Hear(usize::MAX),
                     Step::Rest,
                 ]);
+            }
+            Step::Back(c) => {
+                let chat = self.worlds[self.at].talk.chats.ids().max().unwrap() + 1;
+                let put = |on| Step::Say(Ask::Archive { chat, on });
+                let answered = [Step::Arrive(0), Step::Reply(0), Step::Rest];
+                let mut all = vec![Step::Say(self.starts(*c)), Step::Rest];
+                all.extend([put(true), Step::Rest, put(false)]);
+                all.extend(answered);
+                self.plan(all);
             }
             Step::Watch(c) => self.watched(*c),
             Step::Say(a) => self.say(a),
