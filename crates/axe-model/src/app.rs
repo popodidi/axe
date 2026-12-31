@@ -246,6 +246,9 @@ struct World {
     fresh: BTreeSet<Thing>,
     /// Those it read before it was told of them.
     early: BTreeSet<Id>,
+    /// When the messages it read last of a chat were so. It may have been let
+    /// in just then, and is told nothing if that was soon over.
+    paged: BTreeMap<Id, u64>,
     /// Chats it had that its last list does not have.
     unlisted: BTreeSet<Id>,
     /// The moment of the last answer that had a chat (or thread), and of the
@@ -686,6 +689,7 @@ impl App {
             unsure: BTreeSet::new(),
             fresh: BTreeSet::new(),
             early: BTreeSet::new(),
+            paged: BTreeMap::new(),
             unlisted: BTreeSet::new(),
             taken: BTreeMap::new(),
             hushed: BTreeMap::new(),
@@ -2067,6 +2071,7 @@ impl App {
         }
         if let Some(first) = body["messages"].list().first() {
             let (chat, first) = (first["chat_id"].num().unwrap(), first["id"].num().unwrap());
+            w.paged.insert(chat, was);
             // One asked for before it was taken out brings nothing.
             let out = w.taken.get(&chat).is_some_and(|at| *at > c.heard);
             if c.view().is_some() && !out && w.apart.remove(&chat) {
@@ -3244,7 +3249,8 @@ impl App {
                     return Err(format!("chat {chat} is not theirs any more, and loads on"));
                 }
                 // What it had before it may keep, and says that it is old.
-                let kept = v["messages"].list().is_empty() || w.untold(chat);
+                let since = w.paged.get(&chat) > w.gone.get(&chat);
+                let kept = v["messages"].list().is_empty() || w.untold(chat) || since;
                 match kept || v["status"].str() == Some("error") {
                     true => continue,
                     false => return Err(format!("it still shows what chat {chat} says")),
