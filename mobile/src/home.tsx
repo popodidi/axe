@@ -320,15 +320,17 @@ export function Home() {
             pins && !waits ? (
               <>
                 <HomePins pins={pins} inSight={inSight} moving={inSight && !past} arranging={arranging} onArrange={arrange} onHolding={setHolding} />
-                <View onLayout={(e) => (chatsAt.current = e.nativeEvent.layout.y)} style={[s.title, s.chats, arranging && s.dimmed]}>
-                  <T size="head" weight="700" accessibilityRole="header" maxFontSizeMultiplier={2} style={s.chatsWord}>
-                    Bots
-                  </T>
-                  {count > 0 && (
-                    <T size="body" color="textTertiary" maxFontSizeMultiplier={2}>
-                      {count}
+                <View onLayout={(e) => (chatsAt.current = e.nativeEvent.layout.y)} style={[s.heading, s.chats, arranging && s.dimmed]}>
+                  <View style={s.title}>
+                    <T size="head" weight="700" accessibilityRole="header" maxFontSizeMultiplier={2} style={s.chatsWord}>
+                      Bots
                     </T>
-                  )}
+                    {count > 0 && (
+                      <T size="body" color="textTertiary" maxFontSizeMultiplier={2}>
+                        {count}
+                      </T>
+                    )}
+                  </View>
                   {plus}
                 </View>
               </>
@@ -388,7 +390,8 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.6 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
-  plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignSelf: "center", alignItems: "center", justifyContent: "center" },
+  heading: { flexDirection: "row", alignItems: "center" },
+  plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignItems: "center", justifyContent: "center" },
   lit: { position: "absolute", left: LIT, flexDirection: "row", alignItems: "center", gap: GAP, borderRadius: 22, paddingHorizontal: GUTTER - LIT, paddingVertical: 8 },
   why: { paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: 8 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },

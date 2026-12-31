@@ -30,11 +30,15 @@ appId: io.axeos.mobile.edge
 - waitForAnimationToEnd: { timeout: 5000 }
 - takeScreenshot: 42-new-bot-large
 - tapOn: "Close"
+# Its row is under the bar at first.
+- swipe: { start: "50%,70%", end: "50%,30%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
 - tapOn: { id: "chat-c2" }
 - extendedWaitUntil: { visible: { id: "stop-run" }, timeout: 10000 }
 - takeScreenshot: 43-chat-large
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "New chat", timeout: 10000 }
+- swipe: { start: "50%,30%", end: "50%,80%", duration: 800 }
 # The first message makes the chat; more bots than fit get a filter.
 - tapOn: "New chat"
 - extendedWaitUntil: { visible: { id: "bot-front-desk" }, timeout: 10000 }

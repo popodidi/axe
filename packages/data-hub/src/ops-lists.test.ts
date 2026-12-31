@@ -166,6 +166,30 @@ describe("AxeDataHub operations views", () => {
     expect(listServices).toHaveBeenCalledTimes(2);
   });
 
+  it("answers readNow with what the server has, not with what a view kept", async () => {
+    let names = ["web"];
+    let refuse = false;
+    const listServices = vi.fn(async () => (refuse ? { ok: false as const, status: 500, error: "down" } : { ok: true as const, value: names.map((n) => service(n)) }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listServices }), clock: fakeClock(), coalesceMs: 0 });
+    const spec = { kind: "services.list", owner: "bot:cos" } as const;
+    hub.subscribe(spec, () => {}).unsubscribe();
+    await flush();
+    names = ["web", "api"];
+    expect(hub.snapshot(spec).services).toHaveLength(1);
+    expect((await hub.readNow(spec))!.services.map((s) => s.name)).toEqual(["api", "web"]);
+
+    // One that left before a change is not the answer.
+    const early = hub.readNow(spec);
+    names = [];
+    const [, late] = await Promise.all([early, hub.readNow(spec)]);
+    expect(late!.services).toEqual([]);
+
+    refuse = true;
+    expect(await hub.readNow(spec)).toMatchObject({ status: "error", error: "down" });
+    hub.setConnected(false);
+    expect(await hub.readNow(spec)).toBeNull();
+  });
+
   it("reads a service log tail, keeping only its text, and fails on a refusal", async () => {
     const getServiceLog = vi.fn(async (name: string) =>
       name === "web" ? { ok: true as const, value: { text: "listening on :8080\n", unavailable: null } } : { ok: false as const, status: 404, error: "no such service" },

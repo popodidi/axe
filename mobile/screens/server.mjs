@@ -64,6 +64,9 @@ fake.runtimes = [
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
 
+fake.about.harbor.allowed_nodes = ["office-mini"];
+fake.about.ledger = { agent: "claude-1", allowed_nodes: ["office-mini"] };
+
 const PINS = [
   { item: "widget:axe.pulse", size: "wide" },
   { item: "widget:axe.fleet", size: "small" },
@@ -92,6 +95,7 @@ const SCENES = {
 
 // The sample data has one fixed moment as its present: move every time to now.
 const started = Date.now();
+for (const r of fake.routines) r.next_at += (started - NOW) / 1000;
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
 const http = createServer(async (req, res) => {

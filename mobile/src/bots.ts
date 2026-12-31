@@ -10,7 +10,7 @@ import { archiveEffect, liveRuns, ownedWork, ownsWork, pauseAsk, refusedForWork,
 import { ownChoice, type Served } from "@axe-os/client-core/routing";
 import { rowsOf, runtimeNode, type RuntimeNode, type RuntimeRow } from "@axe-os/client-core/runtime-rows";
 import { Refusal } from "@axe-os/client-core/writes";
-import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
+import type { CanvasResourceSpec, HubAction } from "@axe-os/data-hub";
 import { useMemo, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Alert } from "react-native";
 import { useSession, useView, useViews } from "./hooks";
@@ -128,28 +128,18 @@ async function run(id: string, action: HubAction, said: string | ((value: unknow
 
 /** How long a dialog may wait for what it has to say. */
 const READ_MS = 6_000;
-/** A view once it has answered; null: it did not. */
-function read<S extends ViewSpec>(spec: S): Promise<ViewSnapshotFor<S> | null> {
-  return new Promise((done) => {
-    let end = () => {};
-    const late = setTimeout(() => finish(null), READ_MS);
-    const finish = (v: ViewSnapshotFor<S> | null) => {
-      clearTimeout(late);
-      done(v);
-      end();
-    };
-    const take = (v: ViewSnapshotFor<S>) => (v.status === "ready" || v.status === "error") && finish(v);
-    const sub = session.hub.subscribe(spec, take);
-    end = sub.unsubscribe;
-    take(sub.snapshot);
-  });
-}
+/** What the server says now, not what a page read before; null: it did not answer. */
+const inTime = <V,>(answer: Promise<V | null>): Promise<V | null> => {
+  let late: ReturnType<typeof setTimeout>;
+  return Promise.race([answer, new Promise<null>((done) => (late = setTimeout(() => done(null), READ_MS)))]).finally(() => clearTimeout(late));
+};
+const read = <S extends CanvasResourceSpec>(spec: S) => inTime(session.hub.readNow(spec));
 
 /** The bot and what it has running, for a dialog; told and null when the server did not say. */
 async function now(name: string): Promise<{ b: BotSummary; runs: LiveRun[] } | null> {
-  const [bots, runs, tasks] = await Promise.all([read({ kind: "bots.list" }), read(RUNS), read(TASKS)]);
-  const b = bots?.bots.find((x) => x.name === name);
-  if (b && runs && tasks) return { b, runs: liveRuns(name, runs.runs, tasks.tasks) };
+  const [bots, runs, tasks] = await Promise.all([session.hub.snapshot({ kind: "bots.list" }), read(RUNS), read(TASKS)]);
+  const b = bots.bots.find((x) => x.name === name);
+  if (b && runs?.status === "ready" && tasks?.status === "ready") return { b, runs: liveRuns(name, runs.runs, tasks.tasks) };
   tell(`${name} could not be read`, "What this would stop is not known, so nothing was done. Try again in a moment.");
   return null;
 }

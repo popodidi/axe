@@ -10,6 +10,7 @@ import { FakeServer, NOW } from "./test/fake-server";
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 const LONG = { timeout: 4000 };
+const BACKUP = { name: "nightly-backup", bot: "harbor", enabled: true, restart: "always", labels: [], status: { state: "running", restarts: 0, failures: 0 } } as never;
 
 let server: FakeServer;
 let alert: jest.SpyInstance;
@@ -84,7 +85,7 @@ test("the words of a row and of a chat's header stop growing at the gallery's si
   expect(screen.getByText("6m").props.maxFontSizeMultiplier).toBe(1.55);
   await fireEvent.press(row());
   const title = await screen.findByRole("header", { name: "harbor" }, LONG);
-  expect(title.props.maxFontSizeMultiplier).toBe(1);
+  expect(title.props.allowFontScaling).toBe(false);
 });
 
 test("a held bot shows its menu, and so does a screen reader's action", async () => {
@@ -138,7 +139,7 @@ test.each([
 ])("the line %s opens its list, with a way back", async (line, title, words) => {
   const more = new FakeServer();
   Object.assign(server, { goals: more.goals, routines: more.routines });
-  server.services = [{ name: "nightly-backup", bot: "harbor", enabled: true, restart: "always", labels: [], status: { state: "running", restarts: 0, failures: 0 } } as never];
+  server.services = [BACKUP];
   await launch();
   await page(line);
   expect(await screen.findByRole("header", { name: title }, LONG)).toBeTruthy();
@@ -278,6 +279,17 @@ test("a bot with open work is not archived: it says what, and where that is hand
   expect(dialog().text).toBe("It owns 1 open task (#418). Another bot has to take that over first. Archive it in Axe on a computer, where you choose who gets it.");
   expect(dialog().labels).toEqual(["OK"]);
   expect(writes()).toEqual([]);
+});
+
+test("work it got since its page was read counts too", async () => {
+  await launch();
+  await page();
+  expect(screen.getByLabelText("Services: None")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  server.services = [BACKUP];
+  await hold("Archive…");
+  await asked("harbor still has open work");
+  expect(dialog().text).toMatch(/^It owns 1 service \(nightly-backup\)\. /);
 });
 
 test("open work that only the server knows of is told the same way", async () => {

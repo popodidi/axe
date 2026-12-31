@@ -77,13 +77,13 @@ export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }
       <Round icon={headerIcons.back} label="Back" testID="back" onPress={onBack} />
       <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
         <View style={s.titleLine}>
-          <T weight="600" numberOfLines={1} maxFontSizeMultiplier={1} accessibilityRole="header" style={s.shrink}>
+          <T weight="600" numberOfLines={1} allowFontScaling={false} accessibilityRole="header" style={s.shrink}>
             {title}
           </T>
           {onTitle && <Glyph icon={actionIcons.chevronDown} size={15} />}
         </View>
         {!!subtitle && (
-          <T size="small" color="textTertiary" numberOfLines={1} maxFontSizeMultiplier={1}>
+          <T size="small" color="textTertiary" numberOfLines={1} allowFontScaling={false}>
             {subtitle}
           </T>
         )}
