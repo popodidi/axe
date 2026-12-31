@@ -360,8 +360,8 @@ pub enum Saw {
         run: Option<Run>,
         ask: Ask,
     },
-    /// It makes request `0` again, word for word.
-    AsksAgain(u64),
+    /// It makes request `0` again, for this work under this number.
+    AsksAgain(u64, Work, Option<i64>),
     /// Its loop makes a request the models do not know. `true`: one it
     /// writes down first.
     AsksOther(bool),
@@ -833,9 +833,19 @@ impl Whole {
                 }
                 return Ok(Some(self.sys.asks(n, work, number, run, ask)));
             }
-            Saw::AsksAgain(id) => {
-                let known = self.sys.nodes[n].calls.iter().any(|c| c.id == id);
-                need!(known, "node {n} makes request {id} again, which is over");
+            Saw::AsksAgain(id, work, number) => {
+                let calls = &mut self.sys.nodes[n].calls;
+                let Some(c) = calls.iter_mut().find(|c| c.id == id) else {
+                    return Err(format!("node {n} makes request {id} again, which is over"));
+                };
+                // A notice says the number it has now, or none.
+                if c.ask == Ask::Notice {
+                    (c.work, c.number) = (work, number);
+                }
+                need!(
+                    (c.work, c.number) == (work, number),
+                    "node {n} makes request {id} again, for {work} under {number:?}"
+                );
                 self.at[n].busy = true;
             }
             Saw::AsksOther(noted) => {

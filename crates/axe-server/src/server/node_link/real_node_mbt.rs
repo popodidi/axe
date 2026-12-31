@@ -780,7 +780,7 @@ impl Rig {
                                 return Err(format!("said again, {said} became {v}"));
                             }
                             let id = *id;
-                            self.b.model.saw(n, Saw::AsksAgain(id))?;
+                            self.b.model.saw(n, Saw::AsksAgain(id, work, number))?;
                             id
                         }
                         None => {
