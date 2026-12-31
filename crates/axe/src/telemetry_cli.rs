@@ -29,7 +29,8 @@ pub const DRAFT_TYPE: &str = "application/vnd.axe.problem-report+json";
 pub enum SwitchName {
     /// Version check and crash reports. Off turns `usage` off too
     Basic,
-    /// Which features are used and how fast they run
+    /// Which features and models are used, how fast they run and how much text
+    /// goes in and out
     Usage,
 }
 
@@ -301,7 +302,7 @@ pub fn status(as_json: bool) -> Result<()> {
     let on = |b: bool| if b { "on" } else { "off" };
     println!("basic    {:<4} version check and crash reports", on(basic));
     println!(
-        "usage    {:<4} features used and how fast they run",
+        "usage    {:<4} features and models used, speed, amount of text and run results",
         on(usage)
     );
     if !why.is_empty() {
