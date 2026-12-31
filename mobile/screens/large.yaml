@@ -6,6 +6,42 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "Search", timeout: 60000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - takeScreenshot: 29-chats-large
+# Bots, and changes that stay: nothing below needs ledger or what harbor runs.
+# Clear of the bar at the bottom.
+- swipe: { start: "50%,60%", end: "50%,45%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- longPressOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }
+- takeScreenshot: 39-bot-menu-large
+- tapOn: "Settings"
+- extendedWaitUntil: { visible: { id: "line-runtime" }, timeout: 10000 }
+- takeScreenshot: 40-bot-large
+- scrollUntilVisible: { element: { id: "line-name" }, direction: DOWN, centerElement: true }
+- tapOn: { id: "line-name" }
+- extendedWaitUntil: { visible: { id: "rename-input" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "rename-input" }
+- eraseText: 10
+- inputText: "accounts"
+- takeScreenshot: 41-rename-large
+- pressKey: Enter
+- extendedWaitUntil: { notVisible: { id: "rename-input" }, timeout: 10000 }
+- tapOn: "Close"
+- extendedWaitUntil: { visible: "accounts, .*", timeout: 10000 }
+- tapOn: { id: "new-bot-button" }
+- extendedWaitUntil: { visible: { id: "new-bot-name" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 42-new-bot-large
+- tapOn: "Close"
+# Its row is under the bar at first.
+- swipe: { start: "50%,70%", end: "50%,30%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: "chat-c2" }
+- extendedWaitUntil: { visible: { id: "stop-run" }, timeout: 10000 }
+- takeScreenshot: 43-chat-large
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }
+- swipe: { start: "50%,30%", end: "50%,80%", duration: 800 }
 # The first message makes the chat.
 - scrollUntilVisible: { element: { id: "chat-bfront-desk" }, centerElement: true, timeout: 40000 }
 - tapOn: { id: "chat-bfront-desk" }
@@ -44,6 +80,9 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
 - scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
+# All the way up: its middle must not be under the header.
+- swipe: { start: "50%,35%", end: "50%,75%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
 - tapOn: "Search"
 # The keyboard comes up under the field: a tap on the way hits a key.
 - waitForAnimationToEnd: { timeout: 5000 }

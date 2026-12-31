@@ -60,7 +60,7 @@ on a name with bindings on it, or take away another principal's access to the
 bot (`iam::rename_access`); the owner renames it then, and sets the access
 again. A bot open to `local_bots` is owner-only under its new name, and what
 the owner granted the bot itself (access to another bot) stays with the old
-one. A node key changes no bot's name or retro settings. Everything keyed by the bot's
+one. A node key changes no bot. Everything keyed by the bot's
 id stays as it is: session, identity, conduct, notes, wakes, schedules,
 goal links, runs, messages, cards and pins. The
 references that hold the name as text move in one transaction: the owner of

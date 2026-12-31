@@ -80,7 +80,7 @@ removes them, so replace them in your scripts.
 
 | Old | New |
 |---|---|
-| `POST /api/claim` (the v0.16 CLI command `task claim`) | None: a node claims ready tasks and runs them (`axe node`, or `axe node --once` for one pass) |
+| `POST /api/claim` (the v0.16 CLI command `task claim`; from v0.20 not with a node key) | None: a node claims ready tasks and runs them (`axe node`, or `axe node --once` for one pass) |
 | `POST /api/subscriptions/remove` | `DELETE /api/subscriptions` with the same body |
 | `GET /api/bots/{bot}/services` | `GET /api/services?owner=bot:NAME` |
 | `heartbeat_seconds` in `GET /api/bots/{name}` | None: it is always 0 |

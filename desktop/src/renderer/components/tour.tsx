@@ -46,7 +46,7 @@ import { useConnection } from "../use-connection";
 import { useWorkspace } from "../workspace-store";
 import { WorkingGlyph } from "./bot-status";
 import { CLOUD_CONSOLE } from "./profile-setup";
-import { renameProblem } from "./rename-bot";
+import { renameProblem } from "@axe-os/client-core/bot-manage";
 import styles from "./tour.module.css";
 
 /** Starts the tour in the main chat, or goes on with it; null where it cannot run. */

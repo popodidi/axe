@@ -4,8 +4,8 @@
  * and Settings → Bots offer the same actions and ask the same before one that
  * stops work or cannot be undone. Resume and bringing back do not ask.
  */
-import { archiveEffect, ownedWork, ownsWork, pauseAsk, refusedForWork, resetAsk, stopAsk, type OwnedWork } from "@axe-os/client-core/bots";
-import { actionIcons, type Icon } from "@axe-os/tokens";
+import { botMenu, openWork, ownsSaid, workViews, type BotMenuItem } from "@axe-os/client-core/bot-manage";
+import { archiveEffect, ownedWork, ownsWork, pauseAsk, refusedForWork, resetAsk, stopAsk } from "@axe-os/client-core/bots";
 import { Alert, AlertDialog, Select, useToast, type ActionItem } from "@axe-os/ui";
 import { useState, type ReactNode } from "react";
 import type { BotSummary } from "../../shared/api-types";
@@ -19,21 +19,11 @@ import { RenameBot } from "./rename-bot";
 import { pic } from "./settings-page";
 import styles from "./bots-settings.module.css";
 
-export const botIcons = {
-  settings: [["circle", { cx: 8, cy: 8, r: 2 }], ["path", { d: "M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05" }]],
-  pause: [["path", { d: "M5.75 3.5v9M10.25 3.5v9" }]],
-  resume: [["path", { d: "M5.25 3.25v9.5L12.5 8z" }]],
-  stop: [["rect", { x: 4.25, y: 4.25, width: 7.5, height: 7.5, rx: 1 }]],
-  reset: [["path", { d: "M13 8a5 5 0 1 1-1.5-3.55M13 2.5V5h-2.5" }]],
-  rename: actionIcons.rename,
-  archive: actionIcons.archive,
-} as const satisfies Record<string, Icon>;
-
 type AskKind = "pause" | "stop" | "reset" | "archive" | "rename";
 type Asked = { profile: string; k: AskKind; bot: string; open: boolean };
 
 /** One action as a menu shows it. */
-export type BotItem = { id: "settings" | "pause" | "resume" | "stop" | "reset" | "rename" | "archive"; label: string; icon: Icon; note?: string; danger?: true; disabled?: boolean; group: number; act: () => void };
+export type BotItem = BotMenuItem & { note?: string; act: () => void };
 
 export type BotActions = {
   writes: BotWrites;
@@ -53,23 +43,18 @@ export function useBotActions({ profile, active = true, says = false, onSettings
   if (asked && (asked.profile !== profile || !active)) setAsked(null);
   const ask: BotActions["ask"] = (k, bot) => setAsked({ profile, k, bot, open: true });
   const resume = (bot: string) => writes.run(`resume ${bot}`, { type: "resumeBot", bot }, () => `${bot} is back at work`);
-  const has = (right: Parameters<BotWrites["can"]>[0]) => !writes.gone.has(right);
-
-  const items: BotActions["items"] = (b, where) => {
-    const out: (BotItem | false)[] = [
-      where === "menu" && !!onSettings && { id: "settings", label: "Settings", icon: botIcons.settings, group: 0, act: () => onSettings({ k: "detail", name: b.name }) },
-      where === "menu" &&
-        (b.state === "paused"
-          ? has("resumeBot") && { id: "resume", label: "Resume", icon: botIcons.resume, group: 1, disabled: !writes.can("resumeBot") || writes.busy(`resume ${b.name}`), act: () => void resume(b.name) }
-          : has("pauseBot") && { id: "pause", label: "Pause…", icon: botIcons.pause, group: 1, disabled: !writes.can("pauseBot"), act: () => ask("pause", b.name) }),
-      where === "menu" && has("stopBot") && { id: "stop", label: "Stop run…", icon: botIcons.stop, group: 1, note: b.live_run !== null ? "live" : undefined, disabled: !writes.can("stopBot") || b.live_run === null, act: () => ask("stop", b.name) },
-      has("renameBot") && { id: "rename", label: "Rename…", icon: botIcons.rename, group: 2, disabled: !writes.can("renameBot"), act: () => ask("rename", b.name) },
-      where === "page" && has("resetBot") && { id: "reset", label: "Reset session…", icon: botIcons.reset, group: 2, disabled: !writes.can("resetBot"), act: () => ask("reset", b.name) },
-      has("archiveBot") && { id: "archive", label: "Archive…", icon: botIcons.archive, group: where === "page" ? 3 : 2, danger: true, disabled: !writes.can("archiveBot"), act: () => ask("archive", b.name) },
-    ];
-    // An archived one can only be brought back, on its page.
-    return out.filter((i): i is BotItem => i !== false && (!b.archived || i.id === "settings"));
-  };
+  const items: BotActions["items"] = (b, where) =>
+    botMenu(b, where, writes)
+      .filter((i) => i.id !== "settings" || !!onSettings)
+      .map((i) => ({
+        ...i,
+        ...(i.id === "stop" && b.live_run !== null ? { note: "live" } : {}),
+        act: () => {
+          if (i.id === "settings") onSettings?.({ k: "detail", name: b.name });
+          else if (i.id === "resume") void resume(b.name);
+          else ask(i.id, b.name);
+        },
+      }));
   const native: BotActions["native"] = (b) => {
     const by = new Map(items(b, "menu").filter((i) => !i.disabled).map((i) => [i.id, i.act]));
     const add = (name: keyof ItemActions, id: BotItem["id"]) => (by.has(id) ? { [name]: by.get(id)! } : {});
@@ -131,27 +116,9 @@ function StopDialog({ k, bot, open, writes, onClose }: DialogProps & { k: "pause
   );
 }
 
-/** Open work of `bot`, as far as the views tell; the server has the last word. */
-function useOwnedWork(bot: string): { work: OwnedWork; ready: boolean } {
-  const owner = `bot:${bot}`;
-  const tasks = useView({ kind: "tasks.list", owner, state: "active" });
-  const goals = useView({ kind: "goals.list", bot });
-  const routines = useView({ kind: "routines.list", owner });
-  const services = useView({ kind: "services.list", owner });
-  const tunnels = useView({ kind: "tunnels.list" });
-  const theirs = tunnels?.tunnels.filter((t) => t.owner === owner && t.state === "open").length ?? 0;
-  const mine = (services?.services ?? []).filter((s) => s.bot === bot || s.owner === owner);
-  return {
-    work: {
-      tasks: (tasks?.tasks ?? []).filter((t) => t.state !== "done").map((t) => t.id),
-      goals: (goals?.goals ?? []).filter((g) => g.owner === owner && g.state !== "done" && g.state !== "dropped").map((g) => g.name),
-      routines: (routines?.routines ?? []).filter((r) => !r.archived).map((r) => r.name || r.title),
-      services: mine.map((s) => s.name),
-      // A service's tunnel goes with the service.
-      tunnels: Math.max(0, theirs - mine.filter((s) => s.tunnel).length),
-    },
-    ready: [tasks, goals, routines, services, tunnels].every((s) => s?.status === "ready" || s?.status === "error"),
-  };
+function useOwnedWork(bot: string) {
+  const v = workViews(bot);
+  return openWork(bot, { tasks: useView(v.tasks), goals: useView(v.goals), routines: useView(v.routines), services: useView(v.services), tunnels: useView(v.tunnels) });
 }
 
 function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) {
@@ -185,7 +152,7 @@ function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) 
           await writes.send({ type: "archiveBot", bot, ...(target ? { transferTo: target } : {}) });
         } catch (e) {
           if (!(e instanceof Refusal) || !refusedForWork(e.said) || target) throw e;
-          setMore(/\bowns (.*?)(?:;|$)/i.exec(e.said)?.[1] ?? "open work");
+          setMore(ownsSaid(e.said));
           throw new Error("It owns open work. Choose who gets it.");
         }
         toast.success(`${bot} is archived`, target ? `Its open work is now ${target}'s.` : undefined, aboutBot(bot));

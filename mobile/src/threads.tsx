@@ -13,6 +13,8 @@ import { T } from "./ui/text";
 
 export const TILE = 38;
 export const GAP = 12;
+/** The most the words of a list of chats grow: at an iPhone's largest text a row still holds its name, state and time. */
+export const MOST = 1.55;
 
 export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
 
@@ -39,10 +41,10 @@ export function Tile({ name, working, size = TILE }: { name: string; working: bo
 
 export function Unread({ n }: { n: number }) {
   const theme = useTheme();
-  const scale = useScale(3);
+  const scale = useScale(MOST);
   return (
     <View accessibilityLabel={`${n} unread`} style={[s.unread, { minWidth: 22 * scale, height: 22 * scale, backgroundColor: theme.accentBlueBg, borderColor: theme.accentBlue + "66" }]}>
-      <T size="small" weight="600" color="accentBlue">
+      <T size="small" weight="600" color="accentBlue" maxFontSizeMultiplier={MOST}>
         {n}
       </T>
     </View>
@@ -79,17 +81,17 @@ export function ThreadRow({ t, now, inset = GUTTER, manage = false, onPress }: {
         style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}
       >
         <View style={[s.dot, { width: inset }]}>{unread && <Dot color="accentBlue" size={7} />}</View>
-        <T numberOfLines={scale > 1.3 ? 2 : 1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : t.archived_at ? "textTertiary" : "textSecondary"} style={s.fill}>
+        <T numberOfLines={scale > 1.3 ? 2 : 1} maxFontSizeMultiplier={MOST} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : t.archived_at ? "textTertiary" : "textSecondary"} style={s.fill}>
           {title}
         </T>
         {t.archived_at && (
-          <T size="sub" color="textTertiary">
+          <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST}>
             Archived
           </T>
         )}
         {working && <Mark working />}
         {unread && <Unread n={t.unread} />}
-        <T size="sub" color="textTertiary" weight={unread ? "600" : "400"}>
+        <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST} weight={unread ? "600" : "400"}>
           {time}
         </T>
       </Pressable>
@@ -116,7 +118,7 @@ export function AllThreadsRow({ count, inset = GUTTER, onPress }: { count: numbe
       <View style={[s.dot, { width: inset }]}>
         <Glyph icon={actionIcons.search} size={15} />
       </View>
-      <T size="body" color="textTertiary" style={s.fill}>
+      <T size="body" color="textTertiary" maxFontSizeMultiplier={MOST} style={s.fill}>
         {label}
       </T>
     </Pressable>

@@ -4,11 +4,11 @@
  * read of `GET /api/bots`, the bots without a chat, and their ⌘K entries.
  */
 import { cmdkItems } from "@axe-os/client-core";
+import { renameProblem } from "@axe-os/client-core/bot-manage";
 import { describe, expect, it } from "vitest";
 import { botNameProblem, botsFrom, unchatted } from "../shared/api-types";
 import { botOf, chatOf } from "../test/mock-api";
 import { FIRST_BOT, setupNode } from "./components/first-run";
-import { renameProblem } from "./components/rename-bot";
 import { installProblem, signInProblem, startProblem } from "./first-run-words";
 
 describe("bots (State d)", () => {

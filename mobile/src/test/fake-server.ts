@@ -3,7 +3,7 @@
  * a booking service. Here it sits behind the app's own `fetch` and `WebSocket`;
  * screens/server.mjs serves it to the app on a real phone.
  */
-import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, Pin, PinSize, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
+import type { BotDetail, BotRun, Chat, ChatMessage, NodeSample, NewBot, NodeSummary, Pin, PinSize, RoutineSummary, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -80,6 +80,18 @@ export class FakeServer {
     message(210, 21, "owner", "Is it safe?"),
   ];
   bots = ["ledger", "harbor", "scout", "front-desk"];
+  /** What the server knows of a bot beside its name. */
+  about: Record<string, Partial<BotDetail> & { backup?: string; queued?: number; next_wake?: string; allowed_nodes?: string[]; telegram?: string }> = {
+    harbor: { agent: "claude-1", backup: "codex-1", identity: "Runs the web shop: orders, stock and the calendar.", conduct: "Ask before anything customers see changes.", queued: 1, next_wake: new Date(T0 + 40 * 60_000).toISOString(), telegram: "harbor_shop_bot" },
+  };
+  /** What becomes of the next changes of a bot, in their order; `lose`: the connection breaks before the server has it. */
+  changes: ("lose" | { status: number; error: string })[] = [];
+  /** The bot routes this server does not have, by their last part. */
+  lacks: string[] = [];
+  goals = [{ id: 1, name: "faster-checkout", state: "active", owner: "bot:harbor", intent: "Checkout answers in under half a second, also on a Saturday.", deadline: null, budget_cost_week: null, budget_attention_week: null, labels: [], bots: ["harbor"], created_at: at(9000), updated_at: at(60) }];
+  routines: RoutineSummary[] = [{ id: 5, name: "evening-check", cron: "0 18 * * *", timezone: "UTC", title: "Check the day's orders", owner: "bot:harbor", labels: [], enabled: true, archived: false, next_at: (T0 + 8 * 3_600_000) / 1000, latest_task: 418, created_at: at(9000), updated_at: at(60) }];
+  /** What each bot cost in a week. */
+  costs: Record<string, number> = { harbor: 12.4, ledger: 3.1 };
   /** The bots this key may not write to. */
   unreachable: string[] = [];
   private nextChat = 60;
@@ -261,7 +273,7 @@ export class FakeServer {
     if (init.headers.authorization !== `Bearer ${this.key}`) return reply(401, { error: "unauthorized" });
     if (path === "/api/version") return reply(200, { version: this.version, protocol: 6, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads", "chat_ws_topics"] });
     if (this.refused.includes(path)) return reply(403, { error: "forbidden" });
-    if (path === "/api/bots") return reply(200, this.bots.map((name) => ({ name, agent: "claude", state: "active", archived: false, live_run: null })));
+    if (path === "/api/bots" && init.method === "GET") return reply(200, this.bots.map((name) => this.bot(name)));
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
       const q = new URLSearchParams(query);
@@ -345,6 +357,77 @@ export class FakeServer {
     return this.item(path, new URLSearchParams(query), init, reply);
   }
 
+  /** A bot as the list has it; its page has the rest too. */
+  bot(name: string) {
+    const live = this.botRuns.find((r) => r.bot === name && !r.ended_at);
+    const { identity: _i, conduct: _c, telegram: _t, ...about } = this.about[name] ?? {};
+    return { name, agent: "claude", state: "active", archived: false, live_run: live?.id ?? null, ...about };
+  }
+
+  /** Reads or changes one bot, or makes one. */
+  private changeBot(name: string | undefined, what: string | undefined, init: { method: string; body?: string }, reply: (status: number, body: unknown) => object) {
+    if (name !== undefined && !this.bots.includes(name)) return reply(404, { error: `bot ${name} not found` });
+    const full = (n: string) => ({ identity: "", conduct: "", notes: "", nudge_after_seconds: 600, labels: [], repos: [], ...this.about[n], ...this.bot(n) });
+    if (init.method === "GET") {
+      const username = this.about[name!]?.telegram;
+      return reply(200, what === "channels" ? { channels: username ? [{ kind: "telegram", bot: name, state: "active", username, chats: [1], owner_paired: true, has_token: true }] : [] } : full(name!));
+    }
+    const route = what ?? (init.method === "PATCH" ? "edit" : "create");
+    if (this.lacks.includes(route)) return reply(404, { error: `no route for ${init.method} /api/bots` });
+    const how = this.changes.shift();
+    if (how === "lose") {
+      this.up = false;
+      this.drop();
+      throw new TypeError("Network request failed");
+    }
+    if (how) return reply(how.status, { error: how.error });
+    const body = JSON.parse(init.body || "{}") as { bot?: NewBot; node?: string; to?: string; agent?: string; backup?: string };
+    const set = (n: string, more: (typeof this.about)[string]) => (this.about[n] = { ...this.about[n], ...more });
+    let said: unknown = {};
+    switch (route) {
+      case "create": {
+        const made = body.bot!;
+        if (this.bots.includes(made.name)) return reply(409, { error: `bot ${made.name} already exists` });
+        this.bots.push(made.name);
+        set(made.name, { agent: made.agent, identity: made.identity ?? "" });
+        said = this.bot(made.name);
+        break;
+      }
+      case "edit":
+        set(name!, { ...(body.agent ? { agent: body.agent } : {}), ...(body.backup ? { backup: body.backup === "none" ? undefined : body.backup } : {}) });
+        said = full(name!);
+        break;
+      case "resume":
+        set(name!, { state: "active" });
+        break;
+      case "rename": {
+        const to = body.to!;
+        if (this.bots.includes(to)) return reply(409, { error: `bot ${to} already exists` });
+        this.bots = this.bots.map((b) => (b === name ? to : b));
+        this.about[to] = this.about[name!]!;
+        this.chats = this.chats.map((c) => ({ ...c, title: c.title === name ? to : c.title, members: c.members.map((m) => (m.principal === `bot:${name}` ? { ...m, principal: `bot:${to}` } : m)) }));
+        for (const r of this.botRuns) if (r.bot === name) (r as { bot: string }).bot = to;
+        said = { bot: this.bot(to) };
+        break;
+      }
+      case "archive": {
+        const open = this.tasks.filter((t) => t.owner === `bot:${name}` && t.state !== "done").length;
+        if (open) return reply(409, { error: `cannot archive ${name}: it owns ${open} open task(s); give them to another bot` });
+        set(name!, { archived: true, state: "paused" });
+        said = { bot: name, state: "paused", wakes: 0, schedules: [], services: [] };
+        break;
+      }
+      case "pause":
+        set(name!, { state: "paused" });
+    }
+    if (route === "pause" || route === "stop" || route === "archive") {
+      for (const r of this.botRuns) if (r.bot === name && !r.ended_at) Object.assign(r, { ended_at: at(0), exit_code: 143, stop_reason: "kill", live: false });
+      this.chats = this.chats.map((c) => (c.members.some((m) => m.principal === `bot:${name}`) ? ({ ...c, status: "idle", thread_summary: c.thread_summary && { ...c.thread_summary, working: 0 } } as Chat) : c));
+    }
+    this.touch("bots", "chats", "runs");
+    return reply(200, said);
+  }
+
   /** Tasks, runs, docs, files and connected Desktops. */
   private item(path: string, q: URLSearchParams, init: { method: string; body?: string }, reply: (status: number, body: unknown) => object) {
     const none = () => reply(404, { error: "not found" });
@@ -386,10 +469,21 @@ export class FakeServer {
       const facets = Object.fromEntries(kinds.map((k) => [k, { status: this.denied.includes(k) ? "denied" : "ok", has_more: false, next_cursor: null, hint: null }]));
       return reply(200, { q: q.get("q"), items: found, facets, next_cursor: null });
     }
+    const bot = /^\/api\/bots(?:\/([^/]+)(?:\/(channels|pause|resume|stop|rename|archive))?)?$/.exec(path);
+    if (bot && !(bot[2] === "stop" && JSON.parse(init.body || "{}").context)) return this.changeBot(bot[1] && decodeURIComponent(bot[1]), bot[2], init, reply);
+    if (path === "/api/rules") return reply(200, []);
+    if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
+    if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
+    if (path === "/api/tunnels") return reply(200, []);
+    if (path === "/api/stats/cost") {
+      const part = { "24h": 0.2, "7d": 1, "30d": 4 }[q.get("since") ?? "7d"] ?? 1;
+      const rows = Object.entries(this.costs).map(([key, cost]) => ({ key, cost: cost * part, runs: 9 }));
+      return reply(200, { total: { cost: rows.reduce((n, r) => n + r.cost, 0), runs: 18 }, breakdowns: { bot: rows } });
+    }
     if (path === "/api/nodes") return reply(200, this.nodes);
     if (path === "/api/node/metrics") return reply(200, { current: this.loads[q.get("node")!] ?? null, points: [] });
     if (path === "/api/runtimes") return reply(200, { runtimes: this.nodes.length && q.get("node") !== this.nodes[0].name ? [] : this.runtimes, harnesses: [] });
-    if (path === "/api/services") return reply(200, this.services);
+    if (path === "/api/services") return reply(200, this.services.filter((s) => !q.get("owner") || `bot:${s.bot}` === q.get("owner")));
     if (path === "/api/tasks") {
       const state = q.get("state");
       const tasks = this.tasks.filter((t) => (state ? t.state === state : q.get("all") || t.state !== "done") && (!q.get("owner") || t.owner === q.get("owner")));

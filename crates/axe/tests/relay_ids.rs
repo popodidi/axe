@@ -98,6 +98,18 @@ fn tunnel(srv: &Server) -> (String, String) {
             "GET /tunnel/auth?tunnel={id}&next=/ HTTP/1.1\r\nHost: {PORTAL}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
         ),
     );
+    // A node's key is no visitor's: it is sent to the sign-in, with no code.
+    let by_node = send(
+        srv,
+        &format!(
+            "GET /tunnel/auth?tunnel={id}&next=/ HTTP/1.1\r\nHost: {PORTAL}\r\nAuthorization: Bearer {}\r\n\r\n",
+            srv.node_key()
+        ),
+    );
+    assert!(
+        by_node.contains("/login?next=") && !by_node.contains("code="),
+        "{by_node}"
+    );
     let code = loc
         .split("code=")
         .nth(1)

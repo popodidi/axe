@@ -1393,6 +1393,49 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("counts replies told at one moment when their message is off the newest page", async () => {
+    const all = [makeMsg(1, 1, "root")];
+    const listMessages = vi.fn(async (chatId: number, q: { before?: number; limit?: number }) => ({
+      ok: true as const,
+      value: chatId === 1 ? structuredClone(all.filter((m) => m.id < (q.before ?? Infinity)).slice(-(q.limit ?? 100))) : [],
+    }));
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 1 });
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), thread] }), listMessages }) });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    const view = hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    view.unsubscribe();
+    // The server has all of it before the app is told.
+    const at = "2026-12-17T00:00:20Z";
+    all[0]!.thread = { chat_id: 11, reply_count: 3, last_at: at, unread: 3 };
+    all.push(makeMsg(30, 1, "later"), makeMsg(31, 1, "later still"));
+    for (const id of [20, 21, 22]) hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 1, message: makeMsg(id, 11, "reply", { at }) });
+    for (const m of all.slice(1)) hub.applyEvent({ type: "message", chat_id: 1, message: m });
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).find((m) => m.id === 1)?.thread?.reply_count).toBe(3);
+    hub.dispose();
+  });
+
+  it("keeps what was told since it was let back into a chat, and nothing from before a gap", async () => {
+    const all = [1, 2].map((id) => makeMsg(id, 1, `m${id}`));
+    const listMessages = vi.fn(async (_: number, q: { limit?: number }) => ({ ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) }));
+    const chat = makeChat(1);
+    const joined = (at: string) => ({ ...chat, members: chat.members.map((m) => ({ ...m, joined_at: at })) });
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [chat] }), listMessages }), clock: new FakeClock(), coalesceMs: 0 });
+    hub.setPrincipal(chat.members[0]!.principal);
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    // Message 3 was said while it was out.
+    all.push(...[3, 4, 5, 6].map((id) => makeMsg(id, 1, `m${id}`)));
+    hub.applyEvent({ type: "chat_changed", chat: joined("2026-12-18T00:00:00Z") } as never);
+    for (const m of all.slice(3)) hub.applyEvent({ type: "message", chat_id: 1, message: m });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([4, 5, 6]);
+    hub.dispose();
+  });
+
   it("keeps a chat read when a list from before that comes later", async () => {
     const lists = [deferred<Result<Chat[]>>(), deferred<Result<Chat[]>>()];
     let n = 0;

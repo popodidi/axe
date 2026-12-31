@@ -345,23 +345,31 @@ fn a_nack_reoffers_under_a_new_fence_and_old_fences_are_refused() {
     assert!(f2 > f1, "{f1} then {f2}");
     n.answer(&second, "accepted");
     let old = n
-        .op(&srv, "claim", json!({"task":1,"claim":"c1","fence":f1}))
+        .op(
+            &srv,
+            "claim",
+            json!({"task":1,"claim":"dispatch:c1","fence":f1}),
+        )
         .unwrap();
     assert_eq!(old, json!("None"));
     let claimed = n
-        .op(&srv, "claim", json!({"task":1,"claim":"c1","fence":f2}))
+        .op(
+            &srv,
+            "claim",
+            json!({"task":1,"claim":"dispatch:c1","fence":f2}),
+        )
         .unwrap();
     assert!(claimed.get("Claimed").is_some(), "{claimed}");
     stale(n.op(
         &srv,
         "prepare",
-        json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused","fence":f1}),
+        json!({"task":1,"claim":"dispatch:c1","agent":"fixture","mode":"new","log":"/unused","fence":f1}),
     ));
     let run = n
         .op(
             &srv,
             "prepare",
-            json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused","fence":f2}),
+            json!({"task":1,"claim":"dispatch:c1","agent":"fixture","mode":"new","log":"/unused","fence":f2}),
         )
         .unwrap();
     let run = run.as_i64().unwrap_or_else(|| run["run"].as_i64().unwrap());
@@ -439,7 +447,7 @@ fn pushed_run(srv: &Server, n: &mut Node, task: i64) -> (i64, i64) {
     assert_eq!(offer["work"]["id"], task, "{offer}");
     let f = offer["fence_token"].as_i64().unwrap();
     n.answer(&offer, "accepted");
-    let claim = format!("c{task}");
+    let claim = format!("dispatch:{task}");
     let claimed = n
         .op(srv, "claim", json!({"task":task,"claim":claim,"fence":f}))
         .unwrap();
@@ -1354,10 +1362,11 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     let generation = n.generation.clone();
     // The run it has, from before the server was upgraded.
     add_task(&srv);
-    let claim = json!({"task":1,"claim":"c1"});
+    let claim = json!({"task":1,"claim":"dispatch:c1"});
     let claim = common::dispatched_at(&srv.db, "n1", "claim", claim);
     n.op(&srv, "claim", claim).unwrap();
-    let body = json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused"});
+    let body =
+        json!({"task":1,"claim":"dispatch:c1","agent":"fixture","mode":"new","log":"/unused"});
     let run = n.op(&srv, "prepare", body).unwrap().as_i64().unwrap();
     let reg = register_before(&srv, "n1", &generation);
     let min = i64::from(axe::version::MIN_NODE_PROTOCOL);
@@ -1369,10 +1378,10 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     for (op, body) in [
         ("ready", json!({})),
         ("bot_ready", json!({})),
-        ("claim", json!({"claim":"c2"})),
+        ("claim", json!({"claim":"dispatch:c2"})),
         ("bot_claim", json!({"bot":"b1","claim":"c3"})),
         // Work it was offered before it showed what it is.
-        ("claim", json!({"task":1,"claim":"c2","fence":1})),
+        ("claim", json!({"task":1,"claim":"dispatch:c2","fence":1})),
     ] {
         upgrade_required(n.op(&srv, op, body));
     }

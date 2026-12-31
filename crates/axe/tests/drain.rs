@@ -257,10 +257,10 @@ fn protect_needs_a_live_run_and_is_refused_while_aborting() {
                 "body":common::dispatched_at(&s.db, "fixture", name, body)}),
         )
     };
-    op("claim", serde_json::json!({"claim":"c"}));
+    op("claim", serde_json::json!({"claim":"dispatch:c"}));
     let run = op(
         "prepare",
-        serde_json::json!({"task":1,"claim":"c","agent":"fixture","mode":"fresh",
+        serde_json::json!({"task":1,"claim":"dispatch:c","agent":"fixture","mode":"fresh",
             "session_id":null,"log":"/tmp/x","session":null,"event":{}}),
     );
     let run = run.as_i64().or(run["result"].as_i64()).unwrap();

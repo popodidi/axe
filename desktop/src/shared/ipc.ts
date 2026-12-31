@@ -5,7 +5,7 @@
  * Main runs on every payload before it touches the network or the disk.
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
-import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, ROLE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
 import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
@@ -695,8 +695,6 @@ export const TEXT_CAP = 32 * 1024;
 /** Draft wire strings can include mentions and uploaded attachment metadata on top of `TEXT_CAP`. */
 export const DRAFT_WIRE_CAP = TEXT_CAP + 8 * 1024;
 export const KEY_CAP = 128;
-/** A new bot's role (its identity): one calm line, with room to spare. */
-export const ROLE_CAP = 2000;
 const SHA = /^[0-9a-f]{64}$/;
 const MIME = /^[a-z0-9.+-]+\/[a-z0-9.+-]+(;[ a-z0-9=._+-]+)*$/i;
 

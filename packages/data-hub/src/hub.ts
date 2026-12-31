@@ -290,7 +290,7 @@ type NodeSttSlice = {
   lastUnobservedAt: number | null;
 };
 
-type CanvasResourceSpec = Extract<
+export type CanvasResourceSpec = Extract<
   ViewSpec,
   | { kind: "bot.detail" }
   | { kind: "node.detail" }
@@ -1033,6 +1033,24 @@ export class AxeDataHub {
         }
       },
     };
+  }
+
+  /**
+   * Asks the server for `spec` now and answers with that, never with what is
+   * kept: for a question about what a change would stop. Null while not connected.
+   */
+  async readNow<S extends CanvasResourceSpec>(spec: S): Promise<ViewSnapshotFor<S> | null> {
+    if (!this.connected) return null;
+    const epoch = this.epoch;
+    this.retainSpec(spec);
+    try {
+      // One already on its way may have left before the last change.
+      await this.canvasViews.get(canvasKey(spec))?.inFlight?.promise;
+      await this.fetchCanvasView(spec, true);
+      return this.connected && epoch === this.epoch ? (this.project(spec) as ViewSnapshotFor<S>) : null;
+    } finally {
+      this.releaseSpec(spec);
+    }
   }
 
   /** Projects a fresh snapshot for `spec` without subscribing. */

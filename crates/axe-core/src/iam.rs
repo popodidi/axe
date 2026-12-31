@@ -175,21 +175,12 @@ const BOT_PERMS: &[&str] = &[
     "rc.drive",
 ];
 
-/// The node role: its own routes and the reads (and doc writes) its run
-/// workspaces make, the attachments its bot runs fetch and the wakes its
-/// housekeeper queues (`bot.control`: the node runs every bot).
-const NODE_PERMS: &[&str] = &[
-    "meta.read",
-    "dispatcher.claim",
-    "dispatcher.report",
-    "task.rw",
-    "doc.rw",
-    "repo.rw",
-    "bot.read",
-    "bot.self",
-    "bot.control",
-    "stats.read",
-];
+/// The node role: the node protocol (`/api/dispatcher/...`) and what anyone
+/// signed in may read. The few other calls a node makes (its run
+/// workspaces' reads, its housekeeping) are named one by one in
+/// `crates/axe-service/src/node_access.rs` and reach only its own work
+/// (`node_work.rs`).
+const NODE_PERMS: &[&str] = &["meta.read", "dispatcher.claim", "dispatcher.report"];
 
 /// The built-in roles and their permissions (`*`: every one).
 pub const ROLES: &[(&str, &[&str])] = &[
