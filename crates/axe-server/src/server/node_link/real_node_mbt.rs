@@ -1759,10 +1759,11 @@ impl Watch {
     /// counts is the time in which none of its threads waited for a
     /// processor or for the disk, or the time they had a processor.
     fn stuck(&mut self) -> Option<String> {
-        let last = std::mem::replace(&mut self.looked, Instant::now());
-        if Watch::on_disk() {
-            self.disk += last.elapsed();
+        let (on_disk, now) = (Watch::on_disk(), Instant::now());
+        if on_disk {
+            self.disk += now - self.looked;
         }
+        self.looked = now;
         let said = std::fs::read_to_string(&self.file).unwrap_or_default();
         if said != self.said {
             (self.said, self.since, self.had) = (said, Instant::now(), Watch::threads());
