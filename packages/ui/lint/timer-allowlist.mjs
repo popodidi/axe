@@ -26,6 +26,11 @@ export const timerAllowlist = [
   },
   {
     file: "packages/data-hub/src/hub.ts",
+    in: "touch",
+    why: "gathers changes that come together into one read; the chat list is read once more only when a change came while it was read",
+  },
+  {
+    file: "packages/data-hub/src/hub.ts",
     in: "scheduleRunLogPoll",
     why: "the tail of a run log a view has open: no topic says a log grew; it stops when the run ends",
   },

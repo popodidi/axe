@@ -2782,7 +2782,7 @@ export class AxeDataHub {
     if (withParent) return true;
     // Whether its parent counts one that is new here only the list tells.
     if (existing) this.countInParent(existing.data, c, ++this.liveSeq, false);
-    else if (this.countOf(c).total > 0) this.touch("chats", { force: true });
+    else if (this.countOf(c).total > 0) void this.fetchChatsList(true);
     return true;
   }
 
