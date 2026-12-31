@@ -1948,6 +1948,179 @@ fn the_owner_prunes_threads_nobody_wrote_in() {
     assert_ne!(open(empty_root), empty);
 }
 
+/// An echo bot: a socket on the chat as `bot:<name>`, answering every
+/// message that woke it (`flags.woke`) with a reply to it, until `stop`.
+fn echo_bot(
+    url: String,
+    key: String,
+    chat: i64,
+    name: &'static str,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::thread::JoinHandle<usize> {
+    std::thread::spawn(move || {
+        use tungstenite::client::IntoClientRequest;
+        let host = url.trim_start_matches("http://").to_string();
+        let s = std::net::TcpStream::connect(&host).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut req = format!("ws://{host}/api/chat/ws")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("authorization", format!("Bearer {key}").parse().unwrap());
+        let (mut ws, _) = tungstenite::client(req, s).unwrap();
+        let me = format!("bot:{name}");
+        let mut replies = 0;
+        let mut n = 0;
+        while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            let Frame::Json(v) = frame(&mut ws) else {
+                continue;
+            };
+            if v["type"] != "message" || v["chat_id"] != chat {
+                continue;
+            }
+            let m = &v["message"];
+            let woke = m["flags"]["woke"].as_array().cloned().unwrap_or_default();
+            if !woke.iter().any(|w| w == me.as_str()) {
+                continue;
+            }
+            n += 1;
+            // A new text each time (letters, not digits): no repetition.
+            let text = format!("{name} heard {} {}", m["sender"], "z".repeat(n % 40 + 1));
+            let r = ureq::post(&format!("{url}/api/chats/{chat}/messages"))
+                .set("Authorization", &format!("Bearer {key}"))
+                .send_json(
+                    json!({"actor": me, "text": text, "reply_to": m["id"], "client": "test_api"}),
+                );
+            match r {
+                Ok(_) => replies += 1,
+                Err(ureq::Error::Status(429, _)) => {}
+                Err(e) => panic!("{name}: {e}"),
+            }
+        }
+        replies
+    })
+}
+
+/// Reads the owner's socket until nothing comes for `quiet`: the messages.
+fn until_quiet(ws: &mut Ws, quiet: Duration) -> Vec<Value> {
+    ws.get_mut().set_read_timeout(Some(quiet)).unwrap();
+    let mut got = Vec::new();
+    loop {
+        match frame(ws) {
+            Frame::Json(v) if v["type"] == "message" => got.push(v["message"].clone()),
+            Frame::Json(_) => {}
+            Frame::Quiet => return got,
+            Frame::Close(c) => panic!("closed: {c:?}"),
+        }
+    }
+}
+
+/// Two echo bots in their own chat answer every wake. A bot's ask starts a
+/// chain that ends at a guard (the hop cap or the pair cooldown); during
+/// it the owner's message to a still wakes a in their chat. The owner's one
+/// socket sees every message of the bot chat once, in order, with no gaps,
+/// and the owner may not post there.
+#[test]
+fn echo_bots_stop_at_the_guard_and_the_owner_reads_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    for n in ["a", "b"] {
+        add_bot(&srv, dir.path(), n);
+    }
+    srv.ok(&["bot", "access", "allow", "a", "bot:b"]);
+    srv.ok(&["bot", "access", "allow", "b", "bot:a"]);
+    let oa = owner_chat(&srv, "a");
+    let (s, g) = send(
+        &srv,
+        "POST",
+        "/api/chats",
+        json!({"actor": "bot:a", "with": ["bot:b"]}),
+    );
+    assert_eq!(s, 201, "{g}");
+    let gid = g["id"].as_i64().unwrap();
+    let mut owner = chat_socket(&srv, "").unwrap();
+    catch_up(&mut owner);
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let bots: Vec<_> = ["a", "b"]
+        .into_iter()
+        .map(|n| {
+            let key = common::key_for(&srv.db, &format!("bot:{n}"));
+            echo_bot(srv.url.clone(), key, gid, n, stop.clone())
+        })
+        .collect();
+    // The bots' sockets are up once a message reaches them: wait for the
+    // subscriptions on the metric.
+    wait_for("echo bot sockets", || {
+        ureq::get(&format!("{}/metrics", srv.url))
+            .call()
+            .unwrap()
+            .into_string()
+            .unwrap()
+            .lines()
+            .any(|l| l == "axe_chat_clients 3")
+    });
+    let mut seen: Vec<Value> = Vec::new();
+    let mut cooled = false;
+    for round in 0..8 {
+        let o = say(&srv, gid, "bot:a", &format!("round {round}: hello b"), None);
+        let oid = o["id"].as_i64().unwrap();
+        let got: Vec<Value> = until_quiet(&mut owner, Duration::from_millis(2500))
+            .into_iter()
+            .filter(|m| m["chat_id"] == gid)
+            .collect();
+        assert!(got.iter().any(|m| m["id"] == oid), "{got:#?}");
+        // The chain ended: at the hop cap, or held by the pair cooldown.
+        let bot_msgs = got.len();
+        assert!(bot_msgs <= 16, "round {round}: {bot_msgs} bot messages");
+        assert!(
+            got.iter()
+                .any(|m| m["flags"]["hop_capped"] == true || m["flags"]["throttled"].is_string()),
+            "round {round}: the chain did not reach a guard: {got:#?}"
+        );
+        for m in &got {
+            if m["hops"].as_i64().unwrap() >= chat::MAX_HOPS {
+                assert!(m["flags"]["woke"].is_null(), "{m}");
+                assert_eq!(m["flags"]["hop_capped"], true, "{m}");
+            }
+        }
+        if got
+            .iter()
+            .any(|m| m["flags"]["throttled"] == "pair_cooldown")
+        {
+            cooled = true;
+        }
+        seen.extend(got);
+        if cooled && round >= 1 {
+            break;
+        }
+    }
+    assert!(cooled, "the pair never cooled down");
+    // The owner still reaches a in their chat, and may not post in theirs.
+    let o = say(&srv, oa, "owner", "still there?", None);
+    assert_eq!(o["flags"]["woke"], json!(["bot:a"]), "{o}");
+    let (s, _) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{gid}/messages"),
+        json!({"text": "stop it", "client": "test_api"}),
+    );
+    assert_eq!(s, 403);
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let replies: usize = bots.into_iter().map(|h| h.join().unwrap()).sum();
+    assert!(replies > 0);
+    // Every message, once and in order, as the REST log has it.
+    let ids: Vec<i64> = seen.iter().map(|m| m["id"].as_i64().unwrap()).collect();
+    let log = srv.get(&format!("/api/chats/{gid}/messages?after=0&limit=500"));
+    let all: Vec<i64> = log["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, all);
+}
+
 /// The live socket: catch-up from `after=`, live messages, edits, read
 /// cursors; a member removed gets `chat_removed` and keeps its socket; a
 /// revoked credential is closed with 4004; a client that stops reading is
@@ -2427,6 +2600,37 @@ fn a_chat_with_a_bot_is_not_introduced_as_the_owners() {
     let s = system(&chat.with_chat_bots(&["bot:b".to_string()]));
     assert!(s.contains("## Talking to bot:b (axe_chat)"), "{s}");
     assert!(!s.contains(OWNER), "{s}");
+}
+
+/// On a server open to everyone no key says which run posts, so a bot's
+/// message goes on from the newest one of anyone else (`chat::Chain::Latest`):
+/// the chain stops at the cap there too.
+#[test]
+fn without_a_run_the_newest_message_counts_for_the_chain() {
+    let (_d, mut c) = rig();
+    link(&c, "a", "b");
+    let pair = chat::pair(&mut c, &chat::NoopSink, "bot:a", "b", T0).unwrap();
+    for i in 1..=chat::MAX_HOPS + 1 {
+        let who = if i % 2 == 1 { "bot:a" } else { "bot:b" };
+        let p = Post {
+            text: format!("ping {i}"),
+            client: "headless_cli".into(),
+            ..Post::default()
+        };
+        let at = T0 * 1000;
+        let m = chat::post_from(
+            &mut c,
+            &chat::NoopSink,
+            who,
+            pair.id,
+            &p,
+            at,
+            chat::Chain::Latest,
+        )
+        .unwrap();
+        assert_eq!(m.hops, i);
+        assert_eq!(m.flags["woke"].is_null(), i >= chat::MAX_HOPS, "{m:?}");
+    }
 }
 
 /// Every page of `chat::page` for `who` and `q`, `limit` at a time: the

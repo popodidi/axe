@@ -1,6 +1,6 @@
 //! The real server beside the Chat and Retry models (`axe_model::talk`):
 //! random sequences of what the owner's two devices, two bots, their runs
-//! and the clock do, all at once.
+//! and the clock do, in any order.
 //!
 //! Every request goes through the server's own request handling, with real
 //! keys, and every client follows the real chat WebSocket. A run starts
@@ -61,7 +61,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`Talk::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 508;
+const SEED: u64 = 811;
 const STEPS: u64 = 200;
 const THREADS: u64 = 4;
 const NODE: &str = "na";
@@ -640,6 +640,8 @@ struct Rig {
     numbers: u64,
     /// The server's words when it last refused something.
     refused: RefCell<String>,
+    /// The first answer to each request that has a number.
+    answers: RefCell<BTreeMap<(String, String, String), (u16, Value)>>,
 }
 
 impl Drop for Rig {
@@ -701,6 +703,7 @@ impl Rig {
             runs: vec![],
             numbers: 0,
             refused: RefCell::default(),
+            answers: RefCell::default(),
         };
         rig.connect_node();
         rig
@@ -888,6 +891,15 @@ impl Rig {
             &path,
             &body,
         );
+        // Sent again, it has its first answer to the letter, unless the key
+        // does not work any more.
+        if let Some(id) = id.as_ref().filter(|_| status != 401) {
+            let sent = (id.clone(), path, body.to_string());
+            let first = (status, v.clone());
+            let mut answers = self.answers.borrow_mut();
+            let kept = answers.entry(sent).or_insert_with(|| first.clone());
+            assert_eq!(*kept, first, "the answer to a request sent again");
+        }
         let body = match (status, ask) {
             (429, _) => {
                 let s = v["retry_after"].as_i64().unwrap();
@@ -1141,7 +1153,8 @@ impl Subject for Rig {
                     let run = i as Id + 1;
                     let answer = Ask::Post {
                         chat: r.chat,
-                        text: format!("{} {run}", NAMES[r.bot]),
+                        // New words each time: only the chain's length stops it.
+                        text: self.model.text(false),
                         reply: None,
                         buttons: false,
                     };
@@ -1156,6 +1169,9 @@ impl Subject for Rig {
             }
         }
         self.calm()?;
+        if !self.model.rests() {
+            return Err("the bots never stop answering each other".into());
+        }
         for key in [Key::Desk, Key::Bot(0), Key::Bot(1)] {
             self.compare_list(key)?;
             for chat in self.model.chats.ids().collect::<Vec<_>>() {

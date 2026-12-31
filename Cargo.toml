@@ -101,7 +101,8 @@ httparse = "1"
 futures-util = { version = "0.3", default-features = false }
 socket2 = "0.6"
 
-# The models think after every step of a random test: worth compiling well.
+# Most of what a random test waits for is the model thinking after every step
+# and SQLite: worth compiling well.
 [profile.dev.package.axe-model]
 opt-level = 2
 

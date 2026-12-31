@@ -451,10 +451,9 @@ impl Chats {
 
     /// A message the asker asks for by its chat.
     fn seen_message(&mut self, chat: Id, id: Id) -> Yes<Message> {
-        match self.messages.get(&id) {
-            Some(m) if m.chat == chat => Ok(m.clone()),
-            _ => Err(No::NotFound),
-        }
+        let m = self.messages.get(&id).filter(|m| m.chat == chat).cloned();
+        self.check("the message is in the chat", m.is_some(), No::NotFound)?;
+        Ok(m.unwrap())
     }
 
     fn wrote_in(&mut self, c: &Chat, who: Who) -> Yes<()> {
@@ -847,6 +846,11 @@ impl Chats {
                 No::Wait(least.clamp(1, 60), most.clamp(1, 60)),
             )?;
         }
+        let lately = |m: &&Message| m.sender == by.who && m.at > self.now - MINUTE;
+        if !from_bot && self.messages.values().filter(lately).count() >= RATE {
+            self.cov
+                .join("the owner says more in a minute than a bot may");
+        }
         let answered = match d.reply {
             Some(r) => Some(self.seen_message(chat, r)?.sender),
             None => None,
@@ -896,6 +900,15 @@ impl Chats {
             buttons: d.buttons,
             thread: None,
         };
+        if d.key.is_some() {
+            let others = self.messages.values().filter(|m| m.key == d.key);
+            for m in others {
+                self.cov.join(match m.chat == chat {
+                    true => "a key of another sender is a new message",
+                    false => "a key of another chat is a new message",
+                });
+            }
+        }
         self.messages.insert(id, m);
         self.set_read(chat, by.who, id);
         self.say(Event::Posted { chat, id });
@@ -1048,6 +1061,13 @@ impl Chats {
         let given = self.take_where(run, true, due);
         if given.len() > 1 {
             self.cov.join("messages of a burst wake the bot once");
+        }
+        // The newest message of the burst, given or not: never quiet yet.
+        let fresh = |w: &&Wake| (w.bot, w.chat) == (bot, chat) && !w.again;
+        let last = self.wakes.iter().rfind(fresh);
+        let last = last.map(|w| self.messages[&w.message].at);
+        if last.is_some_and(|at| now < at + QUIET) {
+            self.cov.join("a burst that goes on too long wakes the bot");
         }
         self.say(Event::Context { bot, chat });
         Some((run, given))

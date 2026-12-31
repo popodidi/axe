@@ -24,7 +24,7 @@ use crate::chat::*;
 use crate::coverage::Declared;
 use crate::link::{Link, State as Conn};
 use crate::retry::{Known, Memory, Request, State};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// An offer that has no answer yet is claimed within this time: a node that
@@ -360,9 +360,12 @@ pub struct Talk {
     pub offered: Vec<(usize, Id)>,
     /// When the first of them was.
     asked: Ms,
-    /// Offers that had nothing left to give the run, and when. The server
-    /// waits before it offers those again on the same link, a minute at most.
-    pub turned_away: Vec<(usize, Id, Ms)>,
+    /// Answers of the node to those, that the server looks at when it next
+    /// has runs to offer: whether it took the run.
+    answers: Vec<((usize, Id), bool)>,
+    /// Offers that had nothing left to give the run: when, and how many in a
+    /// row. The server does not offer those again for a moment.
+    held: BTreeMap<(usize, Id), (Ms, u32)>,
     phone: bool,
     restarts: u32,
     /// What was announced since the last look.
@@ -415,7 +418,8 @@ impl Talk {
             numbers: 0,
             offered: vec![],
             asked: 0,
-            turned_away: vec![],
+            answers: vec![],
+            held: BTreeMap::new(),
             phone: true,
             restarts: 0,
             heard: vec![],
@@ -814,20 +818,28 @@ impl Talk {
             let due = self.chats.due(bot, &self.offered);
             want.extend(due.into_iter().map(|c| (bot, c)));
         }
-        // One turned away may come now or later, never one that is not due.
-        let waits = |o: &(usize, Id)| {
-            let away = &self.turned_away;
-            away.iter()
-                .any(|(b, c, at)| (*b, *c) == *o && self.chats.now - at < MINUTE)
-        };
-        want.retain(|o| seen.contains(o) || !waits(o));
+        for (o, took) in std::mem::take(&mut self.answers) {
+            let before = self.held.remove(&o).map_or(0, |(_, n)| n);
+            if !took {
+                self.held.insert(o, (self.chats.now, before + 1));
+            }
+        }
+        let now = self.chats.now;
+        // A second, then twice as long each time; forgotten a minute later.
+        let until = |(at, n): &(Ms, u32)| at + (1000 << (n - 1).min(6)).min(MINUTE);
+        self.held.retain(|_, h| now < until(h) + MINUTE);
+        let held = |o: &(usize, Id)| self.held.get(o).is_some_and(|h| now < until(h));
+        let ready = want.len();
+        want.retain(|o| !held(o));
+        if ready > 0 {
+            let all = want.len() == ready;
+            self.chats.cov.guard("a refused offer waits", all);
+        }
         if seen != want {
             return Err(format!(
                 "runs are due for {want:?}, the server offers {seen:?}"
             ));
         }
-        self.turned_away
-            .retain(|(b, c, _)| !seen.contains(&(*b, *c)));
         if self.offered.is_empty() {
             self.asked = self.chats.now;
         }
@@ -838,10 +850,7 @@ impl Talk {
     pub fn claim(&mut self, bot: usize, chat: Id) -> Option<(Id, Vec<Given>)> {
         self.offered.retain(|o| *o != (bot, chat));
         let run = self.chats.claim(bot, chat);
-        if run.is_none() {
-            self.turned_away.retain(|(b, c, _)| (*b, *c) != (bot, chat));
-            self.turned_away.push((bot, chat, self.chats.now));
-        }
+        self.answers.push(((bot, chat), run.is_some()));
         run
     }
 
@@ -869,7 +878,12 @@ impl Talk {
                 self.requests.push(Sent {
                     key: *key,
                     ask: ask.clone(),
-                    own: own.then(|| format!("k{}", self.numbers)),
+                    // Every other one is a key that others use too: it stands
+                    // for one message of one sender in one chat.
+                    own: own.then(|| match self.numbers % 4 {
+                        n @ (0 | 1) => format!("shared-{n}"),
+                        _ => format!("k{}", self.numbers),
+                    }),
                     id: self.numbers,
                     request,
                     copies: vec![self.numbers],
@@ -913,11 +927,13 @@ impl Talk {
                 self.chats.now += ms;
             }
             Step::Relink => {
-                self.turned_away.clear();
+                self.answers.clear();
+                self.held.clear();
                 self.chats.cov.fault("the node connects again");
             }
             Step::Restart => {
-                self.turned_away.clear();
+                self.answers.clear();
+                self.held.clear();
                 for i in 0..self.clients.len() {
                     if self.connected(i) {
                         self.cut(i);
@@ -1034,7 +1050,6 @@ impl Talk {
             return false;
         }
         let there = |c: Id| c != QUIET_CHAT && self.chats.ids().any(|x| x == c);
-        let known = |m: Id| self.chats.message(m).is_some();
         let own = match (a, key) {
             (Ask::Take { run, .. }, Key::Run(r)) => *run == r && self.works(key),
             (Ask::Take { .. }, _) => false,
@@ -1043,7 +1058,7 @@ impl Talk {
             }
             _ => true,
         };
-        own && a.chat().is_none_or(there) && a.message().is_none_or(known)
+        own && a.chat().is_none_or(there)
     }
 
     pub fn can(&self, step: &Step) -> bool {
@@ -1172,15 +1187,27 @@ impl Talk {
                         );
                     }
                 }
+                // Not in this chat: of another one, or not there at all.
+                let other = (1..=c.newest()).rev().find(|id| !log.contains(id));
+                for id in [other.unwrap_or(1), c.newest() + 9] {
+                    let text = self.text(false);
+                    add(1, post(self.text(false), Some(id), false));
+                    add(1, Ask::Open { chat, id });
+                    add(1, Ask::Delete { chat, id });
+                    add(1, Ask::Edit { chat, id, text });
+                    let data = "yes";
+                    add(1, Ask::Press { chat, id, data });
+                }
                 let on = !c.is_archived(chat);
                 add(if on { 1 } else { 8 }, Ask::Archive { chat, on });
                 let all = !c.wakes_on_all(chat);
                 add(if all { 3 } else { 1 }, Ask::Wake { chat, all });
                 for member in [Who::Owner, Who::Bot(0), Who::Bot(1)] {
                     match c.is_member(chat, member) {
-                        true => add(1, Ask::Remove { chat, who: member }),
+                        true if member == Who::Owner => add(1, Ask::Remove { chat, who: member }),
+                        true => add(3, Ask::Remove { chat, who: member }),
                         false => add(
-                            if log.len() > 2 { 2 } else { 1 },
+                            if log.len() > 2 { 4 } else { 2 },
                             Ask::Add { chat, who: member },
                         ),
                     }
@@ -1271,7 +1298,7 @@ impl Talk {
             }
             if c.is_member(chat, Who::Owner) {
                 out.push((scale(10), Step::Burst(Key::Desk, chat, false, 4, 0)));
-                out.push((scale(1), Step::Burst(Key::Desk, chat, true, RATE + 1, 0)));
+                out.push((scale(6), Step::Burst(Key::Desk, chat, true, RATE + 1, 0)));
                 // Never quiet for long, until the bot wakes all the same.
                 let gap = QUIET - 100;
                 let n = (BURST * 1000 / gap) as usize + 2;
@@ -1281,6 +1308,28 @@ impl Talk {
         out.push((scale(1500), Step::Pass));
         for (b, chat) in &self.offered {
             out.push((scale(1500), Step::Claim(*b, *chat)));
+            // The message goes before the run comes for it.
+            let wakes = c.wakes.iter().filter(|w| w.taken.is_none());
+            for w in wakes.filter(|w| (w.bot, w.chat) == (*b, *chat)) {
+                let (chat, id) = (c.message(w.message).unwrap().chat, w.message);
+                out.push((scale(150), Step::Do(Key::Desk, Ask::Delete { chat, id })));
+            }
+        }
+        let turned = self.answers.iter().filter(|(_, took)| !took);
+        let held: BTreeSet<Id> = turned
+            .map(|(o, _)| o.1)
+            .chain(self.held.keys().map(|o| o.1))
+            .collect();
+        for chat in held {
+            let text = self.text(false);
+            let (reply, buttons) = (None, false);
+            let ask = Ask::Post {
+                chat,
+                text,
+                reply,
+                buttons,
+            };
+            out.push((scale(600), Step::Do(Key::Desk, ask)));
         }
         for (i, _) in c.runs.iter().enumerate().filter(|(_, r)| r.open) {
             out.push((scale(300), Step::End(i as Id + 1, true)));
@@ -1297,10 +1346,10 @@ impl Talk {
             out.push((scale(w), Step::Later(ms)));
         }
         out.push((scale(60), Step::Restart));
-        let relink = if self.turned_away.is_empty() { 40 } else { 600 };
+        let relink = if self.held.is_empty() { 40 } else { 200 };
         out.push((scale(relink), Step::Relink));
-        for i in 0..self.clients.len() {
-            let there = self.clients[i].link.state != Conn::Refused;
+        for (i, client) in self.clients.iter().enumerate() {
+            let there = client.link.state != Conn::Refused;
             out.push((scale(if there { 500 } else { 10 }), Step::Dial(i, false)));
             out.push((scale(if there { 300 } else { 1 }), Step::Dial(i, true)));
             out.push((scale(400), Step::Serve(i)));
@@ -1352,7 +1401,7 @@ impl Talk {
         if let Some((b, c)) = self.offered.first() {
             return Some(Step::Claim(*b, *c));
         }
-        if !self.turned_away.is_empty() {
+        if !self.held.is_empty() || self.answers.iter().any(|(_, took)| !took) {
             return Some(Step::Relink);
         }
         None
@@ -1399,7 +1448,7 @@ impl Talk {
         format!(
             "{links:?} {requests:?} {:?} {:?} {:?} {} {} {:?}",
             self.offered,
-            self.turned_away,
+            self.held,
             self.chats.runs,
             self.chats.now,
             self.phone,
@@ -1467,6 +1516,7 @@ pub fn declared() -> Declared {
             "a pair of bots, in a minute",
             "a pair of bots, in an hour",
             "a read position moves on",
+            "a refused offer waits",
             "a thread is one layer deep",
             "an offered run still has a message",
             "only the owner says who reaches whom",
@@ -1478,6 +1528,7 @@ pub fn declared() -> Declared {
             "the key works",
             "the members reach each other",
             "the message has the button",
+            "the message is in the chat",
             "the message is not deleted",
             "the writer deletes its own",
             "the writer edits its own",
@@ -1498,6 +1549,9 @@ pub fn declared() -> Declared {
         joins: own(&[
             "a bot taken out is told so",
             "a bot's message wakes the other bot",
+            "a burst that goes on too long wakes the bot",
+            "a key of another chat is a new message",
+            "a key of another sender is a new message",
             "a message during a run wakes the bot after it",
             "a message has one thread",
             "a message of a run that was cut off is given again",
@@ -1512,6 +1566,7 @@ pub fn declared() -> Declared {
             "a thread started again is the same thread",
             "an owner's message wakes the bot",
             "messages of a burst wake the bot once",
+            "the owner says more in a minute than a bot may",
         ]),
     }
 }
