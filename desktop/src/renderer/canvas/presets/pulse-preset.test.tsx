@@ -333,7 +333,8 @@ describe("axe.pulse while hidden", () => {
   }
 
   it("animates while shown, and draws no frame and asks for nothing once hidden", () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    // Midday, so the hour it is hidden for stays within one day.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: new Date(2026, 0, 14, 12) });
     const { show, specs, touch } = mountShown({ visible: true });
     step();
     const running = draws;
@@ -354,6 +355,20 @@ describe("axe.pulse while hidden", () => {
     expect(draws).toBeGreaterThan(drawn);
     expect(frames.length).toBeGreaterThan(0);
     expect(specs.slice(asked).map((s) => s.kind).sort()).toEqual(["stats.attention", "stats.history", "tasks.list"]);
+  });
+
+  it("asks for the new day's spend too when midnight passed while it was hidden", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: new Date(2026, 0, 14, 23, 30) });
+    const { show, specs } = mountShown({ visible: true });
+    const spendSince = () => specs.flatMap((s) => (s.kind === "stats.cost" ? [new Date(s.since!).getTime()] : []));
+    expect(spendSince()).toEqual([new Date(2026, 0, 1).getTime()]);
+    show(false);
+    const asked = specs.length;
+    act(() => void vi.advanceTimersByTime(3_600_000));
+    expect(specs).toHaveLength(asked);
+    show(true);
+    expect(specs.slice(asked).map((s) => s.kind).sort()).toEqual(["stats.attention", "stats.cost", "stats.history", "tasks.list"]);
+    expect(spendSince().at(-1)).toBe(new Date(2026, 0, 2).getTime());
   });
 
   it("draws nothing when it opens hidden", () => {
