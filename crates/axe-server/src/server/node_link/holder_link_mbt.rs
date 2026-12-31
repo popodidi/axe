@@ -522,6 +522,7 @@ impl Rig {
                 relay.remove(NODE[n]);
                 drop(relay);
                 st.push.disconnected(NODE[n], &w.link.connection);
+                st.live.disconnected(&st.conn(), NODE[n]).unwrap();
                 st.changes.bump(&Topics::of([Topic::Node]));
             }
         }
