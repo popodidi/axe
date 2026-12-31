@@ -15,6 +15,8 @@ const LINE = 22;
 const SEND = 36;
 /** From this text size on, the buttons stand under the text: beside it they would leave room for a few letters only. */
 const UNDER = 1.6;
+/** What stands above the text grows this far, to leave the text its room. */
+const CHIP = 1.6;
 
 type Chip = { id: string; title: string; text?: string; close: string; onClose: () => void };
 /** The button at the left; pressed on, it opens the keyboard. */
@@ -54,7 +56,7 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
       multiline
       value={text}
       onChangeText={onText}
-      style={[s.input, !under && s.fill, { color: theme.textPrimary, maxHeight: 6 * LINE * scale + 22 }]}
+      style={[s.input, under ? { flexShrink: 1, minHeight: LINE * scale + 22 } : s.fill, { color: theme.textPrimary, maxHeight: 6 * LINE * scale + 22 }]}
     />
   );
   return (
@@ -62,11 +64,11 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
       {chips.map((chip) => (
         <View key={chip.id} style={s.chip} testID={chip.id}>
           <View style={s.fill} accessible accessibilityLabel={chip.text === undefined ? chip.title : `${chip.title}: ${chip.text}`} accessibilityLiveRegion="polite">
-            <T size="small" weight="600" color="textSecondary" numberOfLines={1}>
+            <T size="small" weight="600" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={CHIP}>
               {chip.title}
             </T>
             {chip.text !== undefined && (
-              <T size="small" color="textTertiary" numberOfLines={1}>
+              <T size="small" color="textTertiary" numberOfLines={1} maxFontSizeMultiplier={CHIP}>
                 {chip.text}
               </T>
             )}
@@ -172,7 +174,8 @@ export function Editor({ m, busy, onSave, onClose }: { m: ChatMessage; busy: boo
 }
 
 const s = StyleSheet.create({
-  box: { marginHorizontal: 12, marginBottom: 8, minHeight: 50, borderRadius: 26, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 20, paddingRight: 7 },
+  // Where the keyboard leaves too little room the text gives way, and scrolls.
+  box: { flexShrink: 1, marginHorizontal: 12, marginBottom: 8, minHeight: 50, borderRadius: 26, borderWidth: StyleSheet.hairlineWidth, paddingLeft: 20, paddingRight: 7 },
   line: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   chip: { flexDirection: "row", alignItems: "center", paddingTop: 6 },
   fill: { flex: 1 },

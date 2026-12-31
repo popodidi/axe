@@ -23,7 +23,7 @@ import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../../back";
 import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
@@ -359,6 +359,8 @@ export default function ChatScreen() {
   // The keyboard covers the bottom inset: the box keeps no room for both.
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
+  // At the largest text sizes the box needs the room of the line above it.
+  const large = useWindowDimensions().fontScale >= 2;
   const rootHeld = held !== null && held.m.id === root?.id;
 
   return (
@@ -424,13 +426,13 @@ export default function ChatScreen() {
       ) : (
         <Notice title={view?.error ? "Couldn't load this chat" : loaded ? (readOnly || thread ? "No messages yet" : startWith(title)) : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
       )}
-      <View style={{ paddingBottom: keyboard ? 0 : insets.bottom }}>
+      <View style={{ flexShrink: 1, paddingBottom: keyboard ? 0 : insets.bottom }}>
         {!!problem && (
           <T size="sub" color="statusDanger" accessibilityRole="alert" style={s.problem}>
             {problem}
           </T>
         )}
-        {chat && !readOnly && draftRoot === null && <StatusLine chat={chat} />}
+        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} />}
         {(chat || newBot !== null) &&
           !readOnly &&
           (chat?.archived_at ? (

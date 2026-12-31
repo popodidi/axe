@@ -39,6 +39,7 @@ appId: io.axeos.mobile.edge
 - longPressOn: ".*Three invoices are late.*"
 - tapOn: "Reply"
 - extendedWaitUntil: { visible: "Replying to ledger.*", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "thread-button" }
 - extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }

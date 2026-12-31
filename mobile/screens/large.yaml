@@ -24,6 +24,8 @@ appId: io.axeos.mobile.edge
 - longPressOn: ".*Who rings the school.*"
 - tapOn: "Reply"
 - extendedWaitUntil: { visible: "Replying to yourself.*", timeout: 10000 }
+# The keyboard lifts the box: a tap on the way hits a key.
+- waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "thread-button" }
 - extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
