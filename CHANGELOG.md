@@ -55,7 +55,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **An idle server writes far less.** A server with a connected node wrote its database every few seconds, even when nobody used it. It now saves node status, node CPU and memory history and the last use of keys together every 2.5 minutes and when it stops, so a continuous backup of an idle server uploads about a tenth of the files. What you see stays current. A server that is killed loses at most the last 2.5 minutes of that history. See [Architecture](https://github.com/popodidi/axe/blob/main/docs/user/concepts/architecture.md).
 - **An audio file sent to a bot arrives as a file.** A `.wav`, `.m4a` or `.mp3` file, or music in `.ogg`, attached to an axe chat reached the bot as a voice message that could not be transcribed. The bot now gets the file, with what you wrote beside it. Voice notes are transcribed as before. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **A bot at work in a thread shows it.** The chat list of Axe (macOS) and the phone app marks a bot as working also when its run is in a thread and not in the chat itself. The server never counted those, so the mark stayed off.
-- **A bot you take out of a chat stays out.** When a bot was removed from a chat during its run, and that run was then cut off, for example by a restart of its node, the bot was woken once more for that chat. It no longer is.
+- **A bot you take out of a chat is not woken for its old messages.** When a bot was removed from a chat during its run, and that run was then cut off, for example by a restart of its node, the bot was woken again for the messages it had been given there. It no longer is.
 
 ## v0.18.1
 

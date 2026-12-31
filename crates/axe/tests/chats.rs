@@ -307,23 +307,28 @@ fn a_chat_session_is_kept_while_a_message_is_unanswered() {
     assert_eq!(kinds, ["shrink_deferred", "shrink"]);
 }
 
-/// A run that is cut off gives its messages back, for the next run. A bot
-/// taken out of the chat during its run gets none back: it is not woken for
-/// a chat it has left.
+/// A run that is cut off gives back what it was given, for the next run. A
+/// bot taken out of the chat during its run does not get the chat's messages
+/// back: it is not woken for a chat it has left. A wake that is no message
+/// of the chat, such as its own note, returns all the same.
 #[test]
-fn a_cut_off_run_gives_nothing_back_in_a_chat_its_bot_left() {
-    for left in [false, true] {
+fn a_cut_off_run_gives_no_messages_back_in_a_chat_its_bot_left() {
+    for (left, note, want) in [(false, true, 2), (true, true, 1), (true, false, 0)] {
         let (_d, mut c) = rig();
         let id = new_chat(&mut c, "owner", &["b"], None).id;
         let key = chat::context_key(id);
         post(&mut c, "owner", id, "hello", T0 * 1000);
+        if note {
+            let (me, own) = (Actor::new("bot:b"), Some(key.as_str()));
+            bot::add_wake_in(&mut c, &me, "b", T0, "look again", None, None, own, T0).unwrap();
+        }
         let run = claim(&mut c, "b", &key, (T0 + 1) * 1000).unwrap().run;
         if left {
             chat::remove_member(&mut c, &chat::NoopSink, "owner", id, "bot:b", T0 + 2).unwrap();
         }
         bot::finish(&c, run, None, "dispatcher_stopped", None, None, T0 + 3).unwrap();
-        let back = if left { vec![] } else { vec![(key, 1)] };
-        assert_eq!(queued(&c, "b"), back, "left: {left}");
+        let back: i64 = queued(&c, "b").iter().map(|(_, n)| n).sum();
+        assert_eq!(back, want, "left: {left}, note: {note}");
     }
 }
 
