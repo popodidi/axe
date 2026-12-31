@@ -1531,15 +1531,23 @@ impl Pushed {
     }
 
     /// The number to push `services` under, when they differ from the last
-    /// ones pushed on this link; [`Pushed::pushed`] once they are queued.
-    pub fn push(&self, services: &[Service]) -> Option<u64> {
-        (self.sent.as_deref() != Some(&declared(services))).then_some(self.seq + 1)
+    /// ones pushed on this link. They count as sent from here on, before the
+    /// frame is queued: the node may answer it at once, and an answer that
+    /// asks for them again ([`Pushed::told`]) must not be overwritten.
+    /// [`Pushed::unsent`] when they could not be queued.
+    pub fn push(&mut self, services: &[Service]) -> Option<u64> {
+        let new = declared(services);
+        if self.sent.as_ref() == Some(&new) {
+            return None;
+        }
+        self.sent = Some(new);
+        self.seq += 1;
+        Some(self.seq)
     }
 
-    /// `services` went out ([`Pushed::push`]).
-    pub fn pushed(&mut self, services: &[Service]) {
-        self.seq += 1;
-        self.sent = Some(declared(services));
+    /// The last [`Pushed::push`] did not go out: the next one sends again.
+    pub fn unsent(&mut self) {
+        self.sent = None;
     }
 }
 
@@ -2003,6 +2011,20 @@ mod tests {
             (d.timezone.as_str(), d.timeout_seconds, d.catch_up),
             ("UTC", TIMEOUT_DEFAULT, true)
         );
+    }
+
+    #[test]
+    fn a_node_that_asks_again_as_a_push_goes_out_gets_another() {
+        let list = [svc(true, Status::default())];
+        let mut p = Pushed::default();
+        p.told(Report::default());
+        assert_eq!(p.push(&list), Some(1));
+        assert_eq!(p.push(&list), None, "it has these");
+        // The frame is with the node, whose answer names no push.
+        p.told(Report::default());
+        assert_eq!(p.push(&list), Some(2), "it asked for them again");
+        p.unsent();
+        assert_eq!(p.push(&list), Some(3), "the last one did not go out");
     }
 
     #[test]
