@@ -1671,7 +1671,7 @@ export class AxeDataHub {
           const seq = ++this.liveSeq;
           const prev = this.chats.get(a.chatId)?.data;
           const next = res.value;
-          this.upsertChat(next, seq, asked);
+          if (!this.upsertChat(next, seq, asked)) return res as HubActionResult<A>;
           this.addChatToList(next.id);
           this.recountThreads(next);
           this.syncThreadSlicesForChat(next);
@@ -2698,16 +2698,17 @@ export class AxeDataHub {
 
   // ---- Normalized Entity Helpers -----------------------------------------
 
-  /** Takes `c`; the answer to an action not, if something newer was told since that was `asked`. */
-  private upsertChat(c: Chat, liveRev: number, asked = Infinity): void {
+  /** Takes `c`; the answer to an action not (false), if something newer was told since that was `asked`. */
+  private upsertChat(c: Chat, liveRev: number, asked = Infinity): boolean {
     const existing = this.chats.get(c.id);
-    if ((existing && existing.liveRev > asked) || this.removedAfter(c.id, asked)) return;
+    if ((existing && existing.liveRev > asked) || this.removedAfter(c.id, asked)) return false;
     this.chats.set(c.id, {
       data: c,
       rev: ++this.entityRev,
       liveRev: Math.max(existing?.liveRev ?? 0, liveRev),
     });
     this.countInParent(existing?.data, c, liveRev);
+    return true;
   }
 
   /** A thread changed: what its parent counts of it changes as much. */
@@ -2779,7 +2780,7 @@ export class AxeDataHub {
     this.messages.set(rec.data.id, { data: { ...rec.data, thread }, rev: ++this.entityRev, liveRev: rec.liveRev, threadRev });
   }
 
-  /** Whether its thread was taken: what is known of that may be newer. */
+  /** Whether its thread was taken: what is known of that may be newer, or only seem so. */
   private mergeRestMessage(m: ChatMessage, startSeq: number): boolean {
     const existing = this.messages.get(m.id);
     const newer = existing && existing.liveRev > startSeq ? existing.data : m;
@@ -2795,7 +2796,7 @@ export class AxeDataHub {
       liveRev: existing?.liveRev ?? 0,
       threadRev: existing?.threadRev ?? 0,
     });
-    return taken;
+    return taken && !gone;
   }
 
   /** Hangs the thread of an answer from message `msgId`, if it was not archived or taken away since that was `asked`. */
