@@ -123,8 +123,14 @@ pub enum Step {
     /// It is taken out and let in again and is told neither that nor what was
     /// said meanwhile.
     Miss(Id),
-    /// The same, while older messages and what it said itself are on their way.
+    /// It is let in when it is in already, while older messages are on their
+    /// way.
     Swap(Id),
+    /// What it said is answered, and told, before the page from after that.
+    Early(Id),
+    /// What it said got no answer; it says that again when the chat has more
+    /// than it loads.
+    Resend(Id),
     /// It is told that it is out, and has only from the list that it is in
     /// again; then the chat changes.
     Bounce(Id),
@@ -1025,6 +1031,33 @@ impl App {
         talk::Step::Do(Key::Desk, post)
     }
 
+    /// Nothing is on its way, and it can open that chat.
+    fn quiet(&self, chat: Id) -> bool {
+        let there = self.socket.as_ref().is_some_and(|s| s.hello && !s.dead);
+        self.calls.is_empty() && self.connected() && there && self.can(&Step::Look(chat))
+    }
+
+    /// Others say so many things there.
+    fn says(&self, chat: Id, n: usize) -> Vec<Step> {
+        vec![Step::Other(self.at, self.posts(chat)); n]
+    }
+
+    /// The app says something there.
+    fn own(&self, chat: Id) -> Step {
+        match self.posts(chat) {
+            talk::Step::Do(_, ask) => Step::Say(ask),
+            _ => unreachable!(),
+        }
+    }
+
+    /// A chat it has forgotten has more than it loads at once.
+    fn fills(&self, chat: Id) -> Vec<Step> {
+        let mut all = vec![Step::Later(LINGER + 1000), Step::Rest];
+        all.extend(self.says(chat, LOG + 2));
+        all.push(Step::Rest);
+        all
+    }
+
     /// The app is a bot's, and that bot and the owner are in that chat.
     fn both(&self, chat: Id) -> bool {
         let w = &self.worlds[self.at];
@@ -1207,6 +1240,8 @@ impl App {
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
             out.push((if few { 60 } else { 0 }, Step::Bury(chat)));
             out.push((if few { 60 } else { 0 }, Step::Swap(chat)));
+            out.push((if few { 4 } else { 0 }, Step::Early(chat)));
+            out.push((if few { 4 } else { 0 }, Step::Resend(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
@@ -1399,9 +1434,9 @@ impl App {
                 open && self.connected() && self.looks.contains(c) && can
             }
             Step::Late(c) => self.calls.is_empty() && self.can(&Step::Say(self.starts(*c))),
-            Step::Swap(c) => {
-                let quiet = self.calls.is_empty() && self.connected() && live.is_some();
-                quiet && self.can(&Step::Look(*c)) && self.both(*c)
+            Step::Swap(c) => self.quiet(*c) && self.both(*c),
+            Step::Early(c) | Step::Resend(c) => {
+                self.quiet(*c) && open && self.can(&Step::Other(self.at, self.posts(*c)))
             }
             Step::Bounce(c) => self.calls.is_empty() && self.can(&Step::Miss(*c)),
             Step::Miss(c) => {
@@ -1537,8 +1572,13 @@ impl App {
                 // Now it shows that message too.
                 all.extend([Step::Further(*c), Step::Overtake(reply), Step::Rest]);
                 // Its own reply it has before the one that came first.
-                all.extend([other, Step::Say(own), Step::Arrive(0), Step::Reply(0)]);
+                let own = [other, Step::Say(own), Step::Arrive(0), Step::Reply(0)];
+                all.extend(own.clone());
                 all.push(Step::Rest);
+                // And what it asks for then gets lost with the connection.
+                all.extend(own);
+                all.extend([Step::Serve, Step::Hear(usize::MAX), Step::Arrive(0)]);
+                all.extend([Step::Drop(0), Step::Cut(true), Step::Rest]);
                 self.plan(all);
             }
             Step::Glance(c) => {
@@ -1571,21 +1611,30 @@ impl App {
                 self.plan(all);
             }
             Step::Swap(c) => {
-                let (at, who) = (self.at, self.worlds[self.at].who());
-                let desk = |a| Step::Other(at, talk::Step::Do(Key::Desk, a));
-                let talk::Step::Do(_, own) = self.posts(*c) else {
-                    unreachable!()
-                };
-                let says = desk(own.clone());
-                // More than it loads at once.
-                let mut all = vec![says.clone(); LOG + 2];
-                all.extend([Step::Look(*c), Step::Rest]);
-                all.extend([Step::Further(*c), Step::Arrive(0), Step::Say(own)]);
-                all.extend([Step::Arrive(0), Step::Cut(true)]);
-                all.extend([desk(Ask::Remove { chat: *c, who }), says.clone()]);
-                all.push(desk(Ask::Add { chat: *c, who }));
-                all.extend(vec![says; LOG + 1]);
+                let who = self.worlds[self.at].who();
+                let again = talk::Step::Do(Key::Desk, Ask::Add { chat: *c, who });
+                let mut all = self.fills(*c);
+                all.extend([Step::Look(*c), Step::Rest, Step::Further(*c)]);
+                all.push(Step::Overtake(again));
+                all.extend(self.says(*c, LOG + 1));
                 all.push(Step::Newest);
+                self.plan(all);
+            }
+            Step::Early(c) => {
+                let mut all = self.fills(*c);
+                all.extend([Step::Look(*c), self.own(*c), Step::Arrive(2)]);
+                all.extend(self.says(*c, LOG + 1));
+                all.extend([Step::Reply(0), Step::Serve, Step::Hear(usize::MAX)]);
+                all.push(Step::Rest);
+                self.plan(all);
+            }
+            Step::Resend(c) => {
+                let mut all = self.fills(*c);
+                all.extend([self.own(*c), Step::Arrive(0), Step::Drop(0)]);
+                all.extend(self.says(*c, LOG + 1));
+                all.extend([Step::Serve, Step::Hear(usize::MAX), Step::Look(*c)]);
+                all.extend([Step::Arrive(0), Step::Arrive(0)]);
+                all.extend([Step::Reply(0), Step::Reply(0), Step::Rest]);
                 self.plan(all);
             }
             Step::Bounce(c) => {
@@ -1594,7 +1643,7 @@ impl App {
                 let mut all = vec![desk(Ask::Remove { chat: *c, who }), Step::Serve];
                 all.extend([Step::Hear(usize::MAX), Step::Cut(true)]);
                 all.push(desk(Ask::Add { chat: *c, who }));
-                all.extend(vec![Step::Other(at, self.posts(*c)); LOG + 1]);
+                all.extend(self.says(*c, LOG + 1));
                 all.extend([Step::Rest, Step::Other(at, self.posts(*c)), Step::Rest]);
                 all.extend([true, false].map(|on| desk(Ask::Archive { chat: *c, on })));
                 all.push(Step::Rest);
