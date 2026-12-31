@@ -1310,8 +1310,9 @@ describe("AxeDataHub", () => {
   it("counts a thread once when a search finds it and its chat", async () => {
     let status = "idle";
     const rows = () => [
-      makeChat(1, { thread_summary: { total: 1, unread: 0, working: status === "working" ? 1 : 0 } }),
+      makeChat(1, { thread_summary: { total: 2, unread: 0, working: status === "working" ? 1 : 0 } }),
       makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 100, last_message: 101, status }),
+      makeChat(12, { kind: "thread", parent_chat_id: 1, root_message_id: 102, last_message: 103 }),
     ];
     const listChats = vi.fn(async () => ({ ok: true as const, value: rows() }));
     const pageChats = vi.fn(async () => ({ ok: true as const, value: { chats: rows(), next: null } }));
@@ -1433,6 +1434,75 @@ describe("AxeDataHub", () => {
     for (const m of all.slice(3)) hub.applyEvent({ type: "message", chat_id: 1, message: m });
     await new Promise((r) => setImmediate(r));
     expect(hub.getMessages(1).map((m) => m.id)).toEqual([4, 5, 6]);
+    hub.dispose();
+  });
+
+  it("does not take an older page that was asked for before it was let back in", async () => {
+    const all = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => makeMsg(id, 1, `m${id}`));
+    const older = deferred<Result<ChatMessage[]>>();
+    const listMessages = vi.fn(async (_: number, q: { before?: number; limit?: number }) =>
+      q.before ? older.promise : { ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) },
+    );
+    const chat = makeChat(1);
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [chat] }), listMessages }) });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    const loading = hub.action({ type: "loadOlderMessages", chatId: 1, limit: 2 });
+    all.push(...[9, 10, 11, 12].map((id) => makeMsg(id, 1, `m${id}`)));
+    hub.applyEvent({ type: "chat_changed", chat: { ...chat, members: chat.members.map((m) => ({ ...m, joined_at: "2026-12-18T00:00:00Z" })) } } as never);
+    older.resolve({ ok: true, value: all.slice(4, 6) });
+    await loading;
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([11, 12]);
+    hub.dispose();
+  });
+
+  it("reads a message again when its thread is quiet, also after that failed once", async () => {
+    const clock = new FakeClock();
+    const at = (n: number) => new Date(Date.parse("2026-12-17T00:00:00Z") + n * 1000).toISOString();
+    const root = makeMsg(1, 1, "root", { thread: { chat_id: 11, reply_count: 1, last_at: at(10), unread: 0 } });
+    let down = false;
+    let single = 0;
+    const listMessages = vi.fn(async (_: number, q: { before?: number; limit?: number }) => {
+      if (q.before) single++;
+      const now = structuredClone(root);
+      await new Promise<void>((r) => void clock.setTimeout(r, 200));
+      return down && q.before ? { ok: false as const, status: 500, error: "down" } : { ok: true as const, value: [now] };
+    });
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 1, last_message: 10 });
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), thread] }), listMessages }), clock });
+    const run = async (ms: number) => {
+      for (let i = 0; i < ms; i += 50) {
+        clock.advance(50);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    const reply = (id: number) => {
+      root.thread = { ...root.thread!, reply_count: root.thread!.reply_count + 1, last_at: at(Math.max(id, 21)) };
+      return () => hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 1, message: makeMsg(id, 11, "r", { at: at(id) }) });
+    };
+    const count = () => hub.getMessages(1)[0]!.thread?.reply_count;
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await run(500);
+    const [first, second] = [reply(20), reply(21)];
+    second();
+    first();
+    for (let id = 22; id < 62; id++) {
+      reply(id)();
+      await run(100);
+    }
+    await run(2_000);
+    expect(count()).toBe(43);
+    expect(single).toBeLessThanOrEqual(3);
+
+    down = true;
+    const [third, fourth] = [reply(62), reply(63)];
+    fourth();
+    third();
+    await run(2_000);
+    expect(count()).toBe(45);
     hub.dispose();
   });
 
