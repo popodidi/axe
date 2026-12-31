@@ -1521,6 +1521,34 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("keeps a message deleted that was deleted while older ones load, also after a clean-up", async () => {
+    const all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`));
+    const older = deferred<Result<ChatMessage[]>>();
+    const listMessages = vi.fn(async (_: number, q: { before?: number; limit?: number }) =>
+      q.before ? older.promise : { ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) },
+    );
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages }) });
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    const load = () => hub.action({ type: "loadOlderMessages", chatId: 1, limit: 2 });
+    const loads = [load(), load()];
+    // The page was read before this.
+    const page = structuredClone(all.slice(0, 2));
+    hub.applyEvent({ type: "message_deleted", chat_id: 1, message: makeMsg(2, 1, "", { flags: { deleted: true } }) } as never);
+    hub.prune();
+    older.resolve({ ok: true, value: page });
+    // Both have the same one.
+    expect(await Promise.all(loads)).toEqual(Array(2).fill({ ok: true, value: { loaded: 2, hasMore: true } }));
+    expect(listMessages).toHaveBeenCalledTimes(2);
+    expect(hub.getMessages(1).map((m) => [m.id, m.text])).toEqual([
+      [1, "m1"],
+      [2, ""],
+      [3, "m3"],
+      [4, "m4"],
+    ]);
+    hub.dispose();
+  });
+
   it("reads a message again when its thread is quiet, also after that failed once", async () => {
     const clock = new FakeClock();
     const at = (n: number) => new Date(Date.parse("2026-12-17T00:00:00Z") + n * 1000).toISOString();

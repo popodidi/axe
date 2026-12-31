@@ -198,6 +198,8 @@ type MessagesSlice = {
   error: string | null;
   hasMore: boolean;
   loadingOlder: boolean;
+  /** That load. */
+  older: Promise<Result<{ loaded: number; hasMore: boolean }>> | null;
   /** Those with maybe something missing after them: gone with the next page, unless it has them. */
   apart: Set<number>;
   /** Messages it did not have that got a reply while a page was on its way. */
@@ -842,6 +844,7 @@ export class AxeDataHub {
           error: null,
           hasMore: true,
           loadingOlder: false,
+          older: null,
           apart: new Set(),
           replied: new Set(),
           updatedAt: 0,
@@ -1986,6 +1989,7 @@ export class AxeDataHub {
         error: null,
         hasMore: false,
         loadingOlder: false,
+        older: null,
         apart: new Set(),
         replied: new Set(),
         updatedAt: this.clock.now(),
@@ -2180,7 +2184,16 @@ export class AxeDataHub {
     return removedAt !== undefined && removedAt > seq;
   }
 
-  private async loadOlderMessages(chatId: number, limit: number): Promise<Result<{ loaded: number; hasMore: boolean }>> {
+  /** One at a time: another call for the same chat gets what the first one loads. */
+  private loadOlderMessages(chatId: number, limit: number): Promise<Result<{ loaded: number; hasMore: boolean }>> {
+    const slice = this.messagesByChat.get(chatId);
+    if (slice?.older) return slice.older;
+    const older = this.readOlderMessages(chatId, limit);
+    if (slice?.loadingOlder) slice.older = older;
+    return older;
+  }
+
+  private async readOlderMessages(chatId: number, limit: number): Promise<Result<{ loaded: number; hasMore: boolean }>> {
     const slice = this.messagesByChat.get(chatId);
     if (!slice || slice.status !== "ready") {
       return { ok: true, value: { loaded: 0, hasMore: false } };
@@ -2209,6 +2222,7 @@ export class AxeDataHub {
     }
 
     slice.loadingOlder = false;
+    slice.older = null;
     if (this.removedAfter(chatId, startSeq)) {
       this.notifyMessages(chatId);
       return { ok: true, value: { loaded: 0, hasMore: false } };
@@ -2966,6 +2980,7 @@ export class AxeDataHub {
         error: null,
         hasMore: true,
         loadingOlder: false,
+        older: null,
         apart: new Set(),
         replied: new Set(),
         updatedAt: 0,
@@ -3658,7 +3673,7 @@ export class AxeDataHub {
     const loading = new Set<number>();
     for (const s of this.messagesByChat.values()) {
       for (const id of s.ids) liveMsgIds.add(id);
-      if (s.inFlight) loading.add(s.chatId);
+      if (s.inFlight || s.loadingOlder) loading.add(s.chatId);
     }
     for (const [id, rec] of this.messages) {
       if (!liveMsgIds.has(id) && !loading.has(rec.data.chat_id)) this.messages.delete(id);
@@ -5090,6 +5105,7 @@ export class AxeDataHub {
     }
     for (const s of this.messagesByChat.values()) {
       s.loadingOlder = false;
+      s.older = null;
       if (s.inFlight) {
         s.inFlight.controller.abort();
         s.inFlight = null;
