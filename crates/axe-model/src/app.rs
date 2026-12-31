@@ -1343,7 +1343,6 @@ impl App {
     fn new_epoch(&mut self) {
         self.epoch += 1;
         self.at_once = false;
-        self.broken.extend(self.calls.iter().filter_map(Call::view));
     }
 
     fn turned_away(&mut self, status: &'static str) {

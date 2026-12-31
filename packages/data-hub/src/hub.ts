@@ -502,6 +502,8 @@ export class AxeDataHub {
   private connected: boolean;
   private principal: string;
   private viewing = new Set<number>();
+  /** Those of them in which something was said that is not marked as read yet. */
+  private seenChats = new Set<number>();
 
   // Normalized entity tables
   private chats = new Map<number, EntityRecord<Chat>>();
@@ -701,6 +703,12 @@ export class AxeDataHub {
   /** Updates the chat IDs currently visible in a focused window (suppresses unread increments). */
   setViewing(chatIds: Iterable<number>): void {
     this.viewing = new Set(chatIds);
+    // It may have been left before anything was read.
+    for (const id of this.seenChats) {
+      if (this.viewing.has(id)) continue;
+      this.seenChats.delete(id);
+      this.touch("chats", { force: true });
+    }
   }
 
   /** Updates connection state; transitioning to `true` loads any cold subscribed views. */
@@ -731,6 +739,7 @@ export class AxeDataHub {
     this.nodes.clear();
     this.removedChats.clear();
     this.goneChats.clear();
+    this.seenChats.clear();
 
     const chatsRefCount = this.chatsList.refCount;
     this.chatsList = {
@@ -1536,6 +1545,7 @@ export class AxeDataHub {
       const isViewing = asked !== undefined || this.viewing.has(chat.id);
       // Whoever says something has read what was said before it.
       const addUnread = m.sender === this.principal ? -chat.unread : isViewing ? 0 : 1;
+      if (asked === undefined && isViewing) this.seenChats.add(chat.id);
       const updatedChat: Chat = {
         ...chat,
         last_message: m.id,
@@ -1558,6 +1568,7 @@ export class AxeDataHub {
 
   /** This principal has read chat `chatId` up to message `seq`. */
   private readUpTo(chatId: number, seq: number): void {
+    this.seenChats.delete(chatId);
     const chat = this.chats.get(chatId)?.data;
     if (!chat || chat.unread === 0) return;
     // Only the server can count what came after it.
