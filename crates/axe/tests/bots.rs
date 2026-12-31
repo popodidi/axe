@@ -268,8 +268,25 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         rc: false,
         rc_clients: Vec::new(),
     };
+    // The reply shape comes last; a run in no axe_chat chat has no limit to know.
+    let (rest, shape) = system.split_once("\n# Reply shape\n\n").unwrap();
+    assert!(
+        shape.contains("starts with the answer") && !shape.contains("--long"),
+        "{shape}"
+    );
+    let shape = |context| {
+        let facts = off.clone().in_context(context, None);
+        let b = bot::get(&rig.db(), "b").unwrap();
+        bot::full_system_prompt(&b, &facts, &[], "\nLISTED\n")
+    };
+    let chat = shape(Some("axe_chat:7"));
+    let (_, last) = chat.split_once("\nLISTED\n").unwrap();
+    assert!(
+        last.starts_with("\n# Reply shape\n") && last.contains("over 700 characters"),
+        "{last}"
+    );
     assert_eq!(
-        system,
+        rest,
         format!(
             "{}\n\n{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
             bot::protocol(&off).trim_end(),
