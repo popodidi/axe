@@ -18,7 +18,7 @@ import { expect, it } from "vitest";
 import { applyViewPatch, AxeDataHub, computePatch, type HubAction, type ViewSnapshot, type ViewSpec } from "@axe-os/data-hub";
 import { bridgeTransport } from "../hub/bridge-transport";
 import { ClientBridge, type WsLike } from "./client-bridge";
-import { Model, ModelStopped } from "./model";
+import { Model, ModelStopped } from "../../test/axe-model";
 
 /** What it reaches is checked. When it misses something after a change, look
  * first why that no longer happens; then raise its weight in `app.rs`. */
@@ -262,7 +262,11 @@ async function sequence(edge: boolean, trace: string[] = []): Promise<string | n
       const next = model.ask<{ over?: true; step: string; do: Do[] }>({ ask: "next" });
       if (next.over) return null;
       trace.push(next.step);
-      for (const d of next.do) await app.carryOut(d);
+      for (const d of next.do) {
+        const done = app.carryOut(d);
+        // Two things at the same moment: nothing that waits runs between them.
+        if (!d.rush) await done;
+      }
       const saw = app.saw();
       trace.push(...saw.did.map(words));
       model.ask({ ask: "saw", ...saw });

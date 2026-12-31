@@ -79,7 +79,9 @@ impl Runner {
         let num = |k: &str| q[k].num().unwrap_or_default() as u64;
         match q["ask"].str().unwrap_or_default() {
             "begin" => {
-                let seed = num("seed").wrapping_mul(1_000_003).wrapping_add(num("case"));
+                let seed = num("seed")
+                    .wrapping_mul(1_000_003)
+                    .wrapping_add(num("case"));
                 let mut rng = Rng(seed);
                 self.edge = rng.below(2) == 0;
                 self.left = num("steps") / 2 + rng.below(num("steps") / 2 + 1);
@@ -107,7 +109,12 @@ impl Runner {
             "report" => {
                 let d = crate::app::declared();
                 Ok(map([
-                    ("text", self.reached.report(q["title"].str().unwrap_or_default(), &d).into()),
+                    (
+                        "text",
+                        self.reached
+                            .report(q["title"].str().unwrap_or_default(), &d)
+                            .into(),
+                    ),
                     ("missing", list(self.reached.missing(&d))),
                 ]))
             }

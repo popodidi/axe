@@ -798,7 +798,10 @@ impl Rig {
         }
         let to = self.model.who(self.model.clients[i].key);
         let want = self.model.serve(i, closed)?;
-        let mut want: Vec<Json> = want.iter().map(|f| WIRE.frame(&self.version, to, f)).collect();
+        let mut want: Vec<Json> = want
+            .iter()
+            .map(|f| WIRE.frame(&self.version, to, f))
+            .collect();
         if closed == Some(RELOAD) {
             // It may have been closed before all of the greeting was out.
             want.truncate(frames.len());
@@ -910,7 +913,11 @@ impl Rig {
         self.read(key, "/api/chats")?;
         let reader = self.model.who(key);
         let parents = self.model.chats.ids().find(|c| {
-            let threads = self.model.chats.ids().map(|t| self.model.chats.thread_of(t));
+            let threads = self
+                .model
+                .chats
+                .ids()
+                .map(|t| self.model.chats.thread_of(t));
             threads.flatten().filter(|(p, _)| p == c).count() > 1
         });
         let mut pages = vec!["kind=direct".into(), "kind=thread&archived=true".into()];
@@ -934,7 +941,10 @@ impl Rig {
         let log = format!("/api/chats/{id}/messages?limit=");
         self.read(key, &format!("{log}500"))?;
         self.read(key, &format!("{log}2&before={}", self.model.chats.newest()))?;
-        self.read(key, &format!("{log}2&after={}", self.model.chats.newest() / 2))
+        self.read(
+            key,
+            &format!("{log}2&after={}", self.model.chats.newest() / 2),
+        )
     }
 
     fn checked(&mut self, step: &Step) -> Result<(), String> {
@@ -1160,7 +1170,10 @@ fn a_client_is_told_the_version() {
     let r = crate::server::protocol_gate(min, &req).unwrap();
     let v = parsed(&r);
     let want = wire::too_old(i64::from(min));
-    assert_eq!((r.status, v["min_protocol"].as_i64()), (want.0, want.1["min_protocol"].num()));
+    assert_eq!(
+        (r.status, v["min_protocol"].as_i64()),
+        (want.0, want.1["min_protocol"].num())
+    );
 }
 
 /// The limits the model counts by are the server's.

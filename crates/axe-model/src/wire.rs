@@ -334,7 +334,11 @@ impl Wire {
         let query = words(query);
         let word = |k: &str| query.iter().find(|(w, _)| *w == k).map(|(_, v)| v.as_str());
         let num = |k: &str| word(k).and_then(|v| v.parse::<Id>().ok());
-        let parts: Vec<&str> = path.strip_prefix("/api/chats")?.split('/').skip(1).collect();
+        let parts: Vec<&str> = path
+            .strip_prefix("/api/chats")?
+            .split('/')
+            .skip(1)
+            .collect();
         let all = |c: &[Shown]| list(c.iter().map(|c| self.chat(c)));
         let which = Which {
             archived: matches!(word("archived"), Some("1" | "true")),
@@ -487,7 +491,11 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
             ("DELETE", path, map([]))
         }
         Ask::Read { chat, seq } => ("POST", one(chat) + "/read", map([("seq", (*seq).into())])),
-        Ask::New(with) => ("POST", "/api/chats".into(), map([("with", principals(with))])),
+        Ask::New(with) => (
+            "POST",
+            "/api/chats".into(),
+            map([("with", principals(with))]),
+        ),
         Ask::Pair(b) => {
             let b = map([("with", NAMES[*b].into())]);
             ("POST", "/api/chats/pair".into(), b)
@@ -509,7 +517,11 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
 /// What a request asks for, the key that goes with it and the program it is
 /// from: the way back of [`request`].
 pub fn asked(method: &str, path: &str, body: &Json) -> Option<(Ask, Option<String>, Client)> {
-    let parts: Vec<&str> = path.strip_prefix("/api/chats")?.split('/').skip(1).collect();
+    let parts: Vec<&str> = path
+        .strip_prefix("/api/chats")?
+        .split('/')
+        .skip(1)
+        .collect();
     let id = |s: &str| s.parse::<Id>().ok();
     let text = || body["text"].str().map(String::from);
     let bot = |v: &Json| {

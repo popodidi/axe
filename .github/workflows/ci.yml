@@ -361,6 +361,10 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
+      # desktop/src/test/axe-model.ts builds crates/axe-model with it.
+      - name: WebAssembly for the shared models
+        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        run: rustup target add wasm32-unknown-unknown
       - name: Lint, typecheck, unit and model-based tests, build
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: |

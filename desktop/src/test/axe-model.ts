@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const REPO = resolve(import.meta.dirname, "../../../..");
+const REPO = resolve(import.meta.dirname, "../../..");
 const SOURCES = join(REPO, "crates/axe-model/src");
 const CACHE = join(REPO, "node_modules/.cache/axe-model");
 const TARGET = "wasm32-unknown-unknown";

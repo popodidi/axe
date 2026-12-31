@@ -107,6 +107,8 @@ pub enum Step {
     Wake,
     /// To a server, with a key that works.
     Go(usize),
+    /// The same, just as that answer comes.
+    Slip(usize, usize),
     Quit,
 }
 
@@ -284,7 +286,11 @@ impl World {
             _ => false,
         };
         let mut replies = c.ids().filter(below).flat_map(|t| c.log(t));
-        let was = |id: &Id| self.was.get(&Thing::Said(*id)).is_some_and(|w| w[0].0 <= at);
+        let was = |id: &Id| {
+            self.was
+                .get(&Thing::Said(*id))
+                .is_some_and(|w| w[0].0 <= at)
+        };
         let new = |id: &Id| Some(*id) > had && was(id);
         match replies.any(|id| new(&id)) {
             true => self.unsure.insert(thing),
@@ -327,8 +333,15 @@ impl World {
     }
 
     fn said_then(&self, thing: Thing, at: &Json) -> bool {
-        let Thing::Chat(chat) = thing else { return false };
-        let of = self.talk.chats.log(chat).into_iter().map(|m| self.was.get(&Thing::Said(m)));
+        let Thing::Chat(chat) = thing else {
+            return false;
+        };
+        let of = self
+            .talk
+            .chats
+            .log(chat)
+            .into_iter()
+            .map(|m| self.was.get(&Thing::Said(m)));
         let mut said = of.flatten().filter_map(|w| w[0].1.as_ref());
         said.any(|m| plain("updated_at", &m["at"]) == *at)
     }
@@ -389,7 +402,10 @@ impl Call {
         let further = ["before=", "cursor="].iter().any(|p| self.path.contains(p));
         let of = |c: &str| match self.path.split_once("parent_chat_id=") {
             Some((_, id)) => format!("threads {}", id.split('&').next().unwrap()),
-            None => c.split(['/', '?']).nth(3).map_or("chats".into(), |id| format!("log {id}")),
+            None => c
+                .split(['/', '?'])
+                .nth(3)
+                .map_or("chats".into(), |id| format!("log {id}")),
         };
         (read && !further).then(|| of(&self.path))
     }
@@ -628,7 +644,9 @@ impl App {
                 self.fits(&step).then_some(step).or_else(|| self.follow())
             }
             Going::Overtake(None) => {
-                let next = [Step::Serve, Step::Hear(usize::MAX)].into_iter().find(|s| self.can(s));
+                let next = [Step::Serve, Step::Hear(usize::MAX)]
+                    .into_iter()
+                    .find(|s| self.can(s));
                 if next != Some(Step::Serve) {
                     self.going = Going::No;
                 }
@@ -740,8 +758,7 @@ impl App {
     }
 
     fn key_works(&self) -> bool {
-        self.worlds[self.at].talk.works(self.worlds[self.at].key)
-            && self.token == self.good_token()
+        self.worlds[self.at].talk.works(self.worlds[self.at].key) && self.token == self.good_token()
     }
 
     fn good_token(&self) -> String {
@@ -817,7 +834,11 @@ impl App {
             (9, Step::Rest),
         ];
         // The first it hears of a key that is gone can be an answer.
-        let n = if self.connected() && !self.key_works() { 30 } else { 6 };
+        let n = if self.connected() && !self.key_works() {
+            30
+        } else {
+            6
+        };
         for i in 0..3 {
             out.push((n, Step::Arrive(i)));
             out.push((n, Step::Reply(i)));
@@ -851,7 +872,10 @@ impl App {
         for chat in self.looks.iter().copied().filter(|_| !elsewhere) {
             let text = w.talk.text(false);
             // More than the server keeps for one client.
-            near.push((1, talk::Step::Burst(Key::Desk, chat, false, talk::QUEUE / 2 + 1, 0)));
+            near.push((
+                1,
+                talk::Step::Burst(Key::Desk, chat, false, talk::QUEUE / 2 + 1, 0),
+            ));
             let threads: Vec<Id> = c
                 .ids()
                 .filter(|t| c.thread_of(*t).is_some_and(|(p, _)| p == chat))
@@ -911,7 +935,9 @@ impl App {
         }
         let some: u64 = near.iter().map(|(n, _)| n).sum();
         let scale = (total / some.max(1)).max(1);
-        let near = near.into_iter().map(|(n, s)| (n * scale, Step::Other(i, s)));
+        let near = near
+            .into_iter()
+            .map(|(n, s)| (n * scale, Step::Other(i, s)));
         out.extend(near);
         out
     }
@@ -924,6 +950,9 @@ impl App {
         for i in 0..2 {
             let n = if stuck { 40 } else { 3 };
             out.push((if i == self.at { n } else { n / 2 }, Step::Go(i)));
+            for at in 0..3 {
+                out.push((30, Step::Slip(at, i)));
+            }
         }
         out.push((if stuck { 30 } else { 1 }, Step::Again));
         // What it can see, it can use.
@@ -954,13 +983,26 @@ impl App {
                 },
             );
             say(5, Ask::Start { chat, text: text() });
-            say(2, Ask::Archive { chat, on: !c.is_archived(chat) });
+            say(
+                2,
+                Ask::Archive {
+                    chat,
+                    on: !c.is_archived(chat),
+                },
+            );
             let Some(log) = self.log(chat) else { continue };
             for m in log["messages"].list().iter().rev().take(3) {
                 let id = m["id"].num().unwrap();
                 say(3, Ask::Open { chat, id });
                 if m["sender"].str() == Some(&me.principal()) {
-                    say(4, Ask::Edit { chat, id, text: text() });
+                    say(
+                        4,
+                        Ask::Edit {
+                            chat,
+                            id,
+                            text: text(),
+                        },
+                    );
                     say(2, Ask::Delete { chat, id });
                 }
                 if !m["flags"]["buttons"].is_null() {
@@ -1031,7 +1073,10 @@ impl App {
             .socket
             .as_ref()
             .map(|s| (s.written.len(), s.dead, s.made));
-        format!("{worlds:?} {moves:?} {calls:?} {written:?} {:?}", self.going)
+        format!(
+            "{worlds:?} {moves:?} {calls:?} {written:?} {:?}",
+            self.going
+        )
     }
 
     fn nth(&self, i: usize, answered: bool) -> Option<usize> {
@@ -1101,6 +1146,11 @@ impl App {
             Step::More(c) => self.threads(*c).is_some_and(|t| !t["next"].is_null()),
             Step::Again | Step::Wake | Step::Quit => !self.quit,
             Step::Go(_) => true,
+            Step::Slip(i, _) => {
+                let read =
+                    |at: usize| self.calls[at].act.is_none() && self.calls[at].world == self.at;
+                self.nth(*i, true).is_some_and(read)
+            }
         }
     }
 
@@ -1131,7 +1181,8 @@ impl App {
                 self.act("frame", frame);
             }
             Step::Ghost => {
-                self.cov.fault("something comes on a connection it has ended");
+                self.cov
+                    .fault("something comes on a connection it has ended");
                 let frame = self.ghost.take().unwrap();
                 self.act("frame", frame);
             }
@@ -1165,7 +1216,8 @@ impl App {
             }
             Step::Leave(c) => {
                 self.looks.remove(c);
-                self.failed.retain(|v| v == "chats" || !v.ends_with(&format!(" {c}")));
+                self.failed
+                    .retain(|v| v == "chats" || !v.ends_with(&format!(" {c}")));
                 self.w().must.retain(|(chat, _)| chat != c);
                 self.act("look", map([("chat", (*c).into()), ("on", false.into())]));
                 if self.watch == Some(*c) {
@@ -1191,6 +1243,17 @@ impl App {
                 self.act("wake", map([]));
             }
             Step::Go(i) => self.go(*i),
+            Step::Slip(i, to) => {
+                self.reply(self.nth(*i, true).unwrap(), false);
+                self.cov
+                    .fault("an answer comes as it goes to another server");
+                self.go(*to);
+                // All at once.
+                let n = self.todo.len() - 1;
+                for d in &mut self.todo[..n] {
+                    *d = std::mem::replace(d, Json::Null).with("rush", true);
+                }
+            }
             Step::Quit => {
                 self.haunt();
                 self.anew();
@@ -1215,7 +1278,8 @@ impl App {
     fn turned_away(&mut self, status: &'static str) {
         self.epoch += 1;
         self.cov.join(format!("the app is told: {status}"));
-        self.cov.moved("connection", self.name(), "refuse", "refused");
+        self.cov
+            .moved("connection", self.name(), "refuse", "refused");
         self.fate = Some(status);
         self.drop_socket();
     }
@@ -1439,8 +1503,14 @@ impl App {
         }
         // It keeps what it knows, if it heard anything since it asked.
         let had = self.had;
-        let whole = body["messages"].list().iter().map(|m| Thing::Said(m["id"].num().unwrap()));
-        let chats = body["chats"].list().iter().map(|c| Thing::Chat(c["id"].num().unwrap()));
+        let whole = body["messages"]
+            .list()
+            .iter()
+            .map(|m| Thing::Said(m["id"].num().unwrap()));
+        let chats = body["chats"]
+            .list()
+            .iter()
+            .map(|c| Thing::Chat(c["id"].num().unwrap()));
         for thing in whole.chain(chats) {
             if let Thing::Said(id) = thing {
                 w.fresh.insert(thing);
@@ -1482,7 +1552,8 @@ impl App {
         if !thread["last_message"].is_null() {
             if let Some(parent) = thread["parent_chat_id"].num() {
                 w.unsure.insert(Thing::Chat(parent));
-                w.unsure.insert(Thing::Said(thread["root_message_id"].num().unwrap()));
+                w.unsure
+                    .insert(Thing::Said(thread["root_message_id"].num().unwrap()));
             }
         }
         // Its own words it shows at once.
@@ -1496,12 +1567,19 @@ impl App {
                     .fault("the answer to what it did comes after a newer update");
             }
             // What was said before it, and is told later, may be counted or not.
-            let before = w.messages_of(chat).into_iter().any(|m| Some(m) > had && m < id);
+            let before = w
+                .messages_of(chat)
+                .into_iter()
+                .any(|m| Some(m) > had && m < id);
             if let Some((_, root)) = w.talk.chats.thread_of(chat).filter(|_| before) {
                 w.unsure.insert(Thing::Said(root));
             }
             // What it said may have gone with the chat, or came after that.
-            let before = self.acts.iter().find(|a| Some(a.n) == c.act).map(|a| a.heard);
+            let before = self
+                .acts
+                .iter()
+                .find(|a| Some(a.n) == c.act)
+                .map(|a| a.heard);
             if w.taken.get(&chat).copied() <= before {
                 self.expect(chat, id);
                 if !self.connected() {
@@ -1563,7 +1641,11 @@ impl App {
     /// The app ends its connection, and something is still on its way on it.
     fn haunt(&mut self) {
         self.ghost = None;
-        if let Some(s) = self.socket.clone().filter(|s| !s.dead && !s.written.is_empty()) {
+        if let Some(s) = self
+            .socket
+            .clone()
+            .filter(|s| !s.dead && !s.written.is_empty())
+        {
             let w = &mut self.worlds[self.at];
             let f = w.talk.read(w.client()).expect("a frame for each moment");
             let text = w.wire.frame(&w.build.version(), w.who(), &f).to_string();
@@ -1728,7 +1810,10 @@ impl App {
                 // That there is one, and not how many replies it has.
                 let was = w.was.get(&Thing::Said(*root)).into_iter().flatten();
                 let there = |j: &Option<Json>| j.as_ref().is_some_and(|j| !j["thread"].is_null());
-                let since = was.filter(|(t, j)| *t <= at && there(j)).map(|(t, _)| *t).next();
+                let since = was
+                    .filter(|(t, j)| *t <= at && there(j))
+                    .map(|(t, _)| *t)
+                    .next();
                 w.tell(Thing::Replies(*root), since.unwrap_or(0));
             }
             Frame::Removed(chat) => {
@@ -1826,7 +1911,11 @@ impl App {
 
     fn more(&mut self, kind: &str, chat: &str, c: Id, limit: usize) {
         let n = self.number();
-        let v = [("type", kind.into()), (chat, c.into()), ("limit", limit.into())];
+        let v = [
+            ("type", kind.into()),
+            (chat, c.into()),
+            ("limit", limit.into()),
+        ];
         self.acts.push(Act {
             n,
             ask: None,
@@ -1873,7 +1962,11 @@ impl App {
             "open" => self.opened(n, at, e),
             "shut" => self.shut(n, at),
             "ping" => {
-                if let Some(s) = self.socket.as_mut().filter(|s| s.n == n && s.made && !s.dead) {
+                if let Some(s) = self
+                    .socket
+                    .as_mut()
+                    .filter(|s| s.n == n && s.made && !s.dead)
+                {
                     (s.heard, s.due) = (at, at + DEAD);
                 }
                 Ok(())
@@ -1942,7 +2035,11 @@ impl App {
                     let client = (PROGRAM.0.to_string(), PROGRAM.1.to_string());
                     let want = wire::asked(&method, path, &e["body"]);
                     let own = a.own.clone();
-                    let client = if ask.keyed() { client } else { Default::default() };
+                    let client = if ask.keyed() {
+                        client
+                    } else {
+                        Default::default()
+                    };
                     if want != Some((ask.clone(), own, client)) {
                         return Err(format!("the person said {ask:?}"));
                     }
@@ -2066,19 +2163,18 @@ impl App {
         if self.quit {
             return Ok(());
         }
-        let say = |want: &str| {
-            Err(format!(
-                "it says it is {:?}, and it is {want}",
-                self.status
-            ))
-        };
+        let say = |want: &str| Err(format!("it says it is {:?}, and it is {want}", self.status));
         let connected = self.connected();
         match self.fate {
             Some(f) if self.status != f => return say(f),
             Some(_) => {}
             None if REFUSED.contains(&self.status.as_str()) => return say("not turned away"),
             None if connected != (self.status == "connected") => {
-                return say(if connected { "connected" } else { "not connected" })
+                return say(if connected {
+                    "connected"
+                } else {
+                    "not connected"
+                })
             }
             None => {}
         }
@@ -2100,11 +2196,13 @@ impl App {
 
     fn view<'a>(&'a self, kind: &str, chat: Id) -> Option<&'a Json> {
         let mut all = self.shown[kind].list().iter();
-        all.find(|v| v["chat"].num() == Some(chat)).map(|v| &v["view"])
+        all.find(|v| v["chat"].num() == Some(chat))
+            .map(|v| &v["view"])
     }
 
     fn log(&self, chat: Id) -> Option<&Json> {
-        self.view("logs", chat).filter(|v| v["status"].str() == Some("ready"))
+        self.view("logs", chat)
+            .filter(|v| v["status"].str() == Some("ready"))
     }
 
     fn threads(&self, chat: Id) -> Option<&Json> {
@@ -2134,7 +2232,11 @@ impl App {
         }
         for (chat, id) in &self.worlds[self.at].must {
             let Some(log) = self.log(*chat) else { continue };
-            if !log["messages"].list().iter().any(|m| m["id"].num() == Some(*id)) {
+            if !log["messages"]
+                .list()
+                .iter()
+                .any(|m| m["id"].num() == Some(*id))
+            {
                 return Err(format!("it was told of message {id} and does not show it"));
             }
         }
@@ -2149,7 +2251,10 @@ impl App {
         let since = |thing: Thing| -> Vec<&Json> {
             let from = w.told.get(&thing).copied().unwrap_or_default();
             let first = was.iter().rposition(|(at, _)| *at <= from).unwrap_or(0);
-            was[first..].iter().filter_map(|(_, j)| j.as_ref()).collect()
+            was[first..]
+                .iter()
+                .filter_map(|(_, j)| j.as_ref())
+                .collect()
         };
         let all = since(thing);
         if all.is_empty() {
@@ -2169,23 +2274,39 @@ impl App {
                 (_, v) => v,
             };
             let sure = w.known(thing, field, v.clone());
-            let count = sure["unread"].num().or(sure.num().filter(|_| field == "unread"));
+            let count = sure["unread"]
+                .num()
+                .or(sure.num().filter(|_| field == "unread"));
             if count.is_some_and(|n| !(0..=w.others(thing)).contains(&n)) {
-                return Err(format!("{thing:?} has {v} unread, and not even that much was said"));
+                return Err(format!(
+                    "{thing:?} has {v} unread, and not even that much was said"
+                ));
             }
-            let threads = w.talk.chats.ids().filter(|t| w.talk.chats.thread_of(*t).is_some());
+            let threads = w
+                .talk
+                .chats
+                .ids()
+                .filter(|t| w.talk.chats.thread_of(*t).is_some());
             let threads = threads.count() as i64;
             let most = ["total", "working"].map(|k| sure[k].num().unwrap_or(0));
             if field == "thread_summary" && most.iter().any(|n| !(0..=threads).contains(n)) {
-                return Err(format!("{thing:?} has {v}, and there are {threads} threads"));
+                return Err(format!(
+                    "{thing:?} has {v}, and there are {threads} threads"
+                ));
             }
             let v = seen(v);
             // One update changes one number of several.
-            let one = |v: &Json, k: &str| if v.is_null() { Json::Null } else { v[k].clone() };
-            let so = match &v {
-                Json::Map(m) if field.starts_with("thread") => {
-                    m.keys().all(|k| since.iter().any(|j| one(&seen(&j[field]), k) == m[k]))
+            let one = |v: &Json, k: &str| {
+                if v.is_null() {
+                    Json::Null
+                } else {
+                    v[k].clone()
                 }
+            };
+            let so = match &v {
+                Json::Map(m) if field.starts_with("thread") => m
+                    .keys()
+                    .all(|k| since.iter().any(|j| one(&seen(&j[field]), k) == m[k])),
                 // A chat moves with what is said in it, seen or not.
                 _ if field == "updated_at" && w.said_then(thing, &v) => true,
                 _ => since.iter().any(|j| seen(&j[field]) == v),
@@ -2193,7 +2314,9 @@ impl App {
             if !so {
                 let real: Vec<String> = since.iter().map(|j| j[field].to_string()).collect();
                 let real = real.join(", ");
-                return Err(format!("{field} of {thing:?} is not {v}, since it was told only {real}"));
+                return Err(format!(
+                    "{field} of {thing:?} is not {v}, since it was told only {real}"
+                ));
             }
         }
         for (field, _) in fields(all[all.len() - 1]) {
@@ -2215,11 +2338,18 @@ impl App {
         let w = &self.worlds[self.at];
         let (who, all) = (w.who(), &w.talk.chats);
         // Whether it has what is so: not, if it says that it could not load it.
-        let ready = |view: String, v: &Json| match (self.failed.contains(&view), v["status"].str()) {
+        let ready = |view: String, v: &Json| match (self.failed.contains(&view), v["status"].str())
+        {
             (false, Some("ready")) => Ok(true),
             (true, Some("error")) => Ok(false),
-            (true, _) => Err(format!("it could not load {view}, and says {}", v["status"])),
-            _ => Err(format!("{view} never loads: {} {}", v["status"], v["error"])),
+            (true, _) => Err(format!(
+                "it could not load {view}, and says {}",
+                v["status"]
+            )),
+            _ => Err(format!(
+                "{view} never loads: {} {}",
+                v["status"], v["error"]
+            )),
         };
         let loaded = ready("chats".into(), &self.shown["chats"])?;
         let chats = self.shown["chats"]["chats"].list();
@@ -2257,7 +2387,11 @@ impl App {
             }
             let mut fresh = true;
             let log = all.log(chat);
-            let ids: Vec<Id> = v["messages"].list().iter().filter_map(|m| m["id"].num()).collect();
+            let ids: Vec<Id> = v["messages"]
+                .list()
+                .iter()
+                .filter_map(|m| m["id"].num())
+                .collect();
             let least = log.len().min(LOG);
             if ids.len() < least || !log.ends_with(&ids) {
                 return Err(format!("chat {chat} says {log:?}, it shows {ids:?}"));
@@ -2327,9 +2461,7 @@ impl App {
             }
             // It is in front of someone who does not see what was said.
             "unread" | "thread_summary" if blind(thing) => Json::Null,
-            "status" if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => {
-                Json::Null
-            }
+            "status" if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => Json::Null,
             _ => v,
         };
         for (field, v) in fields(now) {
@@ -2340,7 +2472,10 @@ impl App {
             }
         }
         if now["thread"].is_null() && !shown["thread"].is_null() && !w.old_thread(thing) {
-            return Err(format!("{thing:?} has no thread, it shows {}", shown["thread"]));
+            return Err(format!(
+                "{thing:?} has no thread, it shows {}",
+                shown["thread"]
+            ));
         }
         Ok(())
     }
@@ -2377,6 +2512,7 @@ pub fn declared() -> Declared {
             "the connection is lost while it says something",
             "it connects anew while it says something",
             "it goes to another server and an answer of the old one comes",
+            "an answer comes as it goes to another server",
             "something comes on a connection it has ended",
             "a message comes twice",
             "the connection is not made",
