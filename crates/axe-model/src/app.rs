@@ -1575,10 +1575,10 @@ impl App {
                 let own = [other, Step::Say(own), Step::Arrive(0), Step::Reply(0)];
                 all.extend(own.clone());
                 all.push(Step::Rest);
-                // And what it asks for then gets lost with the connection.
+                // And what it asks for then gets lost.
                 all.extend(own);
                 all.extend([Step::Serve, Step::Hear(usize::MAX), Step::Arrive(0)]);
-                all.extend([Step::Drop(0), Step::Again, Step::Rest]);
+                all.extend([Step::Drop(0), Step::Rest]);
                 self.plan(all);
             }
             Step::Glance(c) => {

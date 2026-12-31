@@ -3137,7 +3137,6 @@ export class AxeDataHub {
 
     slice.loadingMore = false;
     if (!res.ok) {
-      slice.next = null;
       slice.error = res.error;
       slice.rev++;
       this.notifyThreads(key);
