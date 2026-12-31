@@ -92,7 +92,8 @@ pub enum Step {
     Rest,
     /// The same, but the newest answer always comes first.
     Newest,
-    /// The same, but the server has the newest request first.
+    /// The same, but the server has the newest request first, and the app
+    /// hears of all that before it has the answers.
     Crossed,
     // The servers.
     /// What others do on server `.0`.
@@ -858,6 +859,13 @@ impl App {
         if self.crossed && left > 0 {
             return Some(Step::Arrive(left - 1));
         }
+        if self.crossed && !self.calls.is_empty() {
+            // First what it is told, then the answers as it asked.
+            let hears = [Step::Serve, Step::Hear(usize::MAX)];
+            let first = (0..self.calls.len()).min_by_key(|i| self.calls[*i].n);
+            let hears = hears.into_iter().find(|s| self.can(s));
+            return hears.or(first.map(Step::Reply));
+        }
         if self.newest && !self.calls.is_empty() {
             let left = self.calls.iter().any(|c| c.got.is_none());
             return Some(match left {
@@ -1194,13 +1202,13 @@ impl App {
             let n = if few { n * (4 + busy.min(8)) } else { 0 };
             out.push((n, Step::Look(chat)));
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
-            out.push((if few { 12 } else { 0 }, Step::Bury(chat)));
+            out.push((if few { 60 } else { 0 }, Step::Bury(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
             out.push((2, Step::Leave(chat)));
             out.push((8, Step::Glance(chat)));
-            out.push((6, Step::Miss(chat)));
+            out.push((20, Step::Miss(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
             out.push((30, Step::More(chat)));
@@ -1538,11 +1546,9 @@ impl App {
                 let says = Step::Other(at, self.posts(*c));
                 let mut all = vec![
                     Step::Cut(true),
-                    Step::Rest,
                     desk(Ask::Remove { chat: *c, who }),
                     says.clone(),
-                    Step::Serve,
-                    Step::Hear(usize::MAX),
+                    Step::Rest,
                     desk(Ask::Add { chat: *c, who }),
                 ];
                 all.extend(vec![says; LOG]);
