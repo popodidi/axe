@@ -1435,7 +1435,8 @@ export class AxeDataHub {
         if (e.chat.kind === "thread" && e.chat.parent_chat_id != null) {
           const wasArchived = !!prev?.archived_at;
           const isArchived = !!e.chat.archived_at;
-          if (wasArchived !== isArchived && e.chat.root_message_id != null) {
+          // One it did not know (it was let in) may hang from a message it shows.
+          if ((!prev || wasArchived !== isArchived) && e.chat.root_message_id != null) {
             this.syncRootMessageThreadArchived(e.chat.parent_chat_id, e.chat.root_message_id, e.chat, isArchived, seq);
           }
         }
@@ -2826,6 +2827,12 @@ export class AxeDataHub {
     this.bumpThreadSummary(known.parent_chat_id, msgId, thread.id, null, liveRev);
   }
 
+  /** A message of the chat may be on its way, from before its thread was so. */
+  private missedThread(chatId: number): void {
+    const flight = this.messagesByChat.get(chatId)?.inFlight;
+    if (flight) flight.missed = true;
+  }
+
   private bumpThreadSummary(
     parentChatId: number,
     rootMessageId: number,
@@ -2834,12 +2841,7 @@ export class AxeDataHub {
     liveRev: number,
   ): void {
     const existing = this.messages.get(rootMessageId);
-    if (!existing) {
-      // The message may be on its way, from before it had a thread.
-      const flight = this.messagesByChat.get(parentChatId)?.inFlight;
-      if (flight) flight.missed = true;
-      return;
-    }
+    if (!existing) return this.missedThread(parentChatId);
     if (existing.data.chat_id !== parentChatId) return;
     const prev = existing.data.thread;
     this.setThread(
@@ -3145,7 +3147,7 @@ export class AxeDataHub {
     seq: number,
   ): void {
     const rec = this.messages.get(rootMessageId);
-    if (!rec) return;
+    if (!rec) return this.missedThread(parentChatId);
     if (archived || thread.last_message == null) {
       this.setThread(rec, archived ? null : { chat_id: thread.id, reply_count: 0, last_at: null, unread: 0 }, seq);
     } else {
