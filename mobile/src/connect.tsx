@@ -1,40 +1,17 @@
-import { colors, controlHeight, radius } from "@axe-os/tokens";
+import { colors, controlHeight } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
-import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from "react-native";
+import { useRef, useState, type ComponentRef } from "react";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, View, type TextInput } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { parseAddress, validKey } from "./address";
 import { probe } from "./probe";
 import { safeFetch, session } from "./session";
 import { useTheme } from "./theme";
+import { Field } from "./ui/field";
 import { Glyph, warningIcon } from "./ui/glyphs";
 import { Action } from "./ui/parts";
 import { MONO, T } from "./ui/text";
 
-function Field({ label, trailing, inputRef, ...input }: { label: string; trailing?: ReactNode; inputRef?: Ref<ComponentRef<typeof TextInput>> } & TextInputProps) {
-  const theme = useTheme();
-  return (
-    <View style={s.field}>
-      <T size="body" weight="500">
-        {label}
-      </T>
-      <View style={[s.box, { backgroundColor: theme.surface2 }]}>
-        <TextInput
-          ref={inputRef}
-          accessibilityLabel={label}
-          autoCapitalize="none"
-          autoCorrect={false}
-          spellCheck={false}
-          placeholderTextColor={theme.textTertiary}
-          selectionColor={theme.accentBlue}
-          style={[s.input, { color: theme.textPrimary }]}
-          {...input}
-        />
-        {trailing}
-      </View>
-    </View>
-  );
-}
 
 /** `address`: filled in when a known server needs a new key. */
 export function Connect({ address: known = "", onDone }: { address?: string; onDone?: () => void }) {
@@ -173,8 +150,6 @@ const s = StyleSheet.create({
   field: { gap: 8 },
   /** Two dashes in a row join into one in the text font. */
   command: { fontFamily: MONO },
-  box: { flexDirection: "row", alignItems: "center", borderRadius: radius.lg, minHeight: 50 },
-  input: { flex: 1, fontSize: 17, paddingHorizontal: 16, paddingVertical: 12, minHeight: 50 },
   paste: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, paddingHorizontal: 16, justifyContent: "center" },
   warning: { gap: 10 },
   line: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },

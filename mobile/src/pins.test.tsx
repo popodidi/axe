@@ -151,7 +151,7 @@ test("the tiles stand above the chats, each with its own first content", async (
   expect(within(tile("widget:axe.services")).getByText("Running")).toBeTruthy();
   expect(within(tile("widget:axe.services")).queryByText("web")).toBeNull();
   expect(within(tile("widget:axe.services")).queryAllByRole("button")).toEqual([]);
-  expect(screen.getByRole("header", { name: "Chats" })).toBeTruthy();
+  expect(screen.getByRole("header", { name: "Bots" })).toBeTruthy();
 });
 
 test("each size shows as much as it has room for", async () => {

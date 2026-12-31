@@ -528,7 +528,7 @@ test("a thread's first message leads back to its place in the chat, and its pres
   // Back leads to the list, not to the same chat again.
   await fireEvent.press(button("Back"));
   await waitFor(() => expect(screen.queryByLabelText("Message harbor")).toBeNull());
-  expect(screen.getByText("Chats")).toBeTruthy();
+  expect(screen.getByText("Bots")).toBeTruthy();
 });
 
 test("all threads: the filter, the archived ones and the order are Desktop's", async () => {

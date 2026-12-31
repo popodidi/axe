@@ -1,6 +1,6 @@
 /** Any item, drawn by its kind, and one layer of a page that shows several: what lies under the top one stays as it was, out of sight and out of reach. */
 import { widgetOf, type DescribedWidget } from "@axe-os/client-core";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { itemOf, type Item } from "../links";
 import { useTheme } from "../theme";
@@ -35,12 +35,21 @@ function ItemView({ item }: { item: Item }) {
   }
 }
 
-/** `covered`: something else is over it, though nothing in this page is. */
-export function Layer({ target, top, covered = false, back, close, full = false }: { target: string; top: boolean; covered?: boolean; back?: () => void; close: () => void; full?: boolean }) {
+type LayerProps = { top: boolean; /** Something else is over it, though nothing in this page is. */ covered?: boolean; back?: () => void; close: () => void; full?: boolean };
+
+export function Layer({ target, ...rest }: { target: string } & LayerProps) {
+  const item = useMemo<Item>(() => itemOf(target) ?? { kind: "other", ref: target.slice(0, 200) }, [target]);
+  return (
+    <Over {...rest}>
+      <ItemView item={item} />
+    </Over>
+  );
+}
+
+export function Over({ top, covered = false, back, close, full = false, children }: LayerProps & { children: ReactNode }) {
   const theme = useTheme();
   const shown = top && !covered;
   const sheet = useMemo<Sheet>(() => ({ shown, back, close, full }), [shown, back, close, full]);
-  const item = useMemo<Item>(() => itemOf(target) ?? { kind: "other", ref: target.slice(0, 200) }, [target]);
   return (
     <SheetContext.Provider value={sheet}>
       <View
@@ -49,7 +58,7 @@ export function Layer({ target, top, covered = false, back, close, full = false 
         accessibilityElementsHidden={!top}
         importantForAccessibility={top ? "auto" : "no-hide-descendants"}
       >
-        <ItemView item={item} />
+        {children}
       </View>
     </SheetContext.Provider>
   );

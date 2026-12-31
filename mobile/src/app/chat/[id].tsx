@@ -18,6 +18,8 @@ import {
   STATE_LABEL,
   type MessageAction,
 } from "@axe-os/client-core";
+import { botIcons } from "@axe-os/client-core/bot-manage";
+import { liveRuns } from "@axe-os/client-core/bots";
 import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
@@ -26,7 +28,8 @@ import { Alert, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } fr
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../../back";
 import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useUnsent, useView } from "../../hooks";
-import { follow } from "../../links";
+import { askStopChat, useBots, useRights } from "../../bots";
+import { follow, openBot } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
 import { openSearch } from "../../search";
@@ -55,8 +58,10 @@ const boxWith = (bot: string) => `bot:${bot}`;
 
 const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: actionIcons.delete };
 
-/** What the bot does now; a tap opens that run, or the last one. */
+/** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. */
 function StatusLine({ chat }: { chat: Chat }) {
+  const rights = useRights();
+  const b = useBots()?.find((x) => x.name === botsOf(chat)[0]);
   const state = botState(chat.status);
   const working = state === "working";
   const bot = botsOf(chat)[0];
@@ -64,24 +69,43 @@ function StatusLine({ chat }: { chat: Chat }) {
   if (!bot) return null;
   // The chat's status can come before its new run: the last one is not what the bot does now.
   const opens = !!run && run.live === working;
+  const stop = opens && working && b && !rights.gone.has("stopBot");
   return (
-    <Pressable
-      accessible
-      accessibilityRole={opens ? "button" : undefined}
-      accessibilityLabel={`${bot} ${STATE_LABEL[state]}${opens ? `, open ${working ? "this run" : "the last run"}` : ""}`}
-      disabled={!opens}
-      onPress={() => run && void follow(`run:bot/${run.id}`)}
-      style={({ pressed }) => [s.status, pressed && s.pressed]}
-    >
-      <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
-      <T size="sub" weight="500" color={working ? "textPrimary" : "textSecondary"}>
-        {bot}
-      </T>
-      <T size="sub" color="textTertiary">
-        {STATE_LABEL[state]}
-      </T>
-      {opens && <Glyph icon={chevronIcon} size={12} />}
-    </Pressable>
+    <View style={s.statusLine}>
+      <Pressable
+        accessible
+        accessibilityRole={opens ? "button" : undefined}
+        accessibilityLabel={`${bot} ${STATE_LABEL[state]}${opens ? `, open ${working ? "this run" : "the last run"}` : ""}`}
+        disabled={!opens}
+        onPress={() => run && void follow(`run:bot/${run.id}`)}
+        style={({ pressed }) => [s.status, pressed && s.pressed]}
+      >
+        <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
+        <T size="sub" weight="500" color={working ? "textPrimary" : "textSecondary"}>
+          {bot}
+        </T>
+        <T size="sub" color="textTertiary">
+          {STATE_LABEL[state]}
+        </T>
+        {opens && <Glyph icon={chevronIcon} size={12} />}
+      </Pressable>
+      {stop && (
+        <Pressable
+          testID="stop-run"
+          accessibilityRole="button"
+          accessibilityLabel="Stop run"
+          accessibilityState={{ disabled: !rights.can("stopBot") }}
+          disabled={!rights.can("stopBot") || rights.busy(`stop ${bot}`)}
+          onPress={() => askStopChat(b, chat.id, liveRuns(bot, [run], []))}
+          style={({ pressed }) => [s.stop, pressed && s.pressed]}
+        >
+          <Glyph icon={botIcons.stop} color={rights.can("stopBot") ? "textSecondary" : "textTertiary"} />
+          <T size="sub" weight="500" color={rights.can("stopBot") ? "textSecondary" : "textTertiary"}>
+            Stop run
+          </T>
+        </Pressable>
+      )}
+    </View>
   );
 }
 
@@ -97,7 +121,7 @@ function useRoot(rootId: number | null, parentId: number | null): { root: ChatMe
   return { root, above };
 }
 
-/** What the title opens: the chat's threads and its bot's runs, and what can be done with the open thread. */
+/** What the title opens: the chat's threads, its bot's runs and page, and what can be done with the open thread. */
 function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; onArchive?: () => void; onClose: () => void }) {
   const threads = useInlineThreads(chat.id, known);
   const count = Math.max(chat.thread_summary?.total ?? 0, threads.length);
@@ -110,7 +134,7 @@ function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat
     else router.push(to);
   };
   return (
-    <Menu label="Threads and runs" at={at} side="center" onClose={onClose}>
+    <Menu label="Threads, runs and settings" at={at} side="center" onClose={onClose}>
       {count > 0 && (
         <T size="sub" weight="500" color="textTertiary" accessibilityRole="header" style={s.section}>
           Threads
@@ -128,6 +152,7 @@ function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat
       </Picked>
       {count > 0 && <View style={s.gap} />}
       <MenuItem icon={kindIcons.runs} label="Runs" onPress={() => router.push({ pathname: "/runs/[id]", params: { id: chat.id } })} />
+      {botsOf(chat).length === 1 && <MenuItem icon={botIcons.settings} label="Settings" onPress={() => openBot(botsOf(chat)[0]!)} />}
       {onArchive && <MenuItem icon={actionIcons.archive} label={ACTION_WORDS.archive} onPress={onArchive} />}
     </Menu>
   );
@@ -347,7 +372,7 @@ export default function ChatScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" onSearch={openSearch} />
+        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={openSearch} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
@@ -455,7 +480,9 @@ const s = StyleSheet.create({
   list: { paddingHorizontal: GUTTER, paddingVertical: 8 },
   problem: { paddingHorizontal: GUTTER, paddingBottom: 12 },
   replies: { paddingTop: 14, paddingBottom: 6 },
-  status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
+  statusLine: { flexDirection: "row", alignItems: "center" },
+  stop: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, paddingHorizontal: GUTTER },
+  status: { flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
   section: { paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 2 },
   gap: { height: 12 },
   reactions: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 8 },

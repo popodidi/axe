@@ -11,7 +11,7 @@
  * word.
  */
 import { headerIcons } from "@axe-os/tokens";
-import { BACKUP_NOTE, botIcons, createProblem, EMPTY_BOT, firstLine, pickOf, RUNTIME_BUSY, runsOnWords, runtimeChoices, runtimeEdit, runtimeSaid, stuckNote, telegramWords, workFacts, works, workViews, type NewBotDraft } from "@axe-os/client-core/bot-manage";
+import { BACKUP_NOTE, botIcons, EMPTY_BOT, firstLine, notCreated, pickOf, RUNTIME_BUSY, runsOnWords, runtimeChoices, runtimeEdit, runtimeSaid, stuckNote, telegramWords, workFacts, works, workViews, type NewBotDraft } from "@axe-os/client-core/bot-manage";
 import { archiveSummary, botNow, nodesEdit, nodesEffect, RUNTIME_CHANGE_NOTE, type ArchiveChange } from "@axe-os/client-core/bots";
 import { place } from "@axe-os/client-core/runtime-rows";
 import { display } from "@axe-os/client-core/runtimes";
@@ -948,10 +948,9 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
     try {
       await writes.send({ type: "createBot", bot: made });
     } catch (e) {
-      const said = e instanceof Refusal ? e.said : "";
-      const text = createProblem(said || (e instanceof Error ? e.message : String(e)), made.name);
-      if (/is taken/.test(text)) setRefused({ name: made.name, text });
-      else setFailed(e instanceof Refusal && (e.status === 0 || e.status === 403) ? e.message : text);
+      const { taken, text } = notCreated(e, made.name);
+      if (taken) setRefused({ name: made.name, text });
+      else setFailed(text);
       setBusy(false);
       return;
     }

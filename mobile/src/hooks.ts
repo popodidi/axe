@@ -79,7 +79,7 @@ export function usePinNames(pins: readonly Pin[] | null, inSight = true): (item:
 export type MadeWidget = StoreWidgetSummary & { /** Who made it, in a row: "Made by ledger". */ by: string };
 
 /** Several hub views at once, live, by their keys. */
-function useViews<S extends ViewSpec>(specs: readonly S[], inSight: boolean): Record<string, ViewSnapshotFor<S>> {
+export function useViews<S extends ViewSpec>(specs: readonly S[], inSight: boolean): Record<string, ViewSnapshotFor<S>> {
   const keys = JSON.stringify(specs);
   const [got, setGot] = useState<Record<string, ViewSnapshotFor<S>>>({});
   const pauses = useRef<((paused: boolean) => void)[]>([]);

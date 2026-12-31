@@ -437,37 +437,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
   }
 
-  /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */
-  async listGoals(
-    q?: import("@axe-os/data-hub").GoalsQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").Goal[]>> {
-    const p = new URLSearchParams();
-    if (q?.state) p.set("state", q.state);
-    if (q?.bot) p.set("bot", q.bot);
-    if (q?.label) p.set("label", q.label);
-    const qs = p.toString();
-    const r = await this.request<unknown>("GET", `/api/goals${qs ? `?${qs}` : ""}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Goal[]) : [] };
-  }
-
-  /** `GET /api/routines`: every routine (`?owner=`, `?label=`); the hub keeps a summary of each. */
-  async listRoutines(q?: import("@axe-os/data-hub").RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>> {
-    const p = new URLSearchParams();
-    if (q?.owner) p.set("owner", q.owner);
-    if (q?.label) p.set("label", q.label);
-    const qs = p.toString();
-    const r = await this.request<unknown>("GET", `/api/routines${qs ? `?${qs}` : ""}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? r.value : [] };
-  }
-
-  async listTunnels(signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").Tunnel[]>> {
-    const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
-    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Tunnel[]) : [] } : r;
-  }
-
   getTunnel(tunnelId: string, signal?: AbortSignal) {
     return this.request<import("@axe-os/api-types").TunnelDetail>("GET", `/api/tunnels/${encodeURIComponent(tunnelId)}`, undefined, signal);
   }
@@ -566,18 +535,5 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     } catch {
       // Best-effort revocation; local cookie removal still clears the partition.
     }
-  }
-
-  getStats(metric: "cost" | "history" | "attention" | "flow", q?: import("@axe-os/api-types").StatsQuery, signal?: AbortSignal) {
-    const p = new URLSearchParams();
-    if (q?.since) p.set("since", q.since);
-    if (q?.until) p.set("until", q.until);
-    if (q?.breakdown) p.set("breakdown", q.breakdown);
-    if (q?.stepDays !== undefined) p.set("step_days", String(q.stepDays));
-    if (q?.tz) p.set("tz", q.tz);
-    if (q?.bot) p.set("bot", q.bot);
-    if (q?.heatmapDays !== undefined) p.set("heatmap_days", String(q.heatmapDays));
-    const qs = p.toString();
-    return this.request<import("@axe-os/api-types").StatsData>("GET", `/api/stats/${metric}${qs ? `?${qs}` : ""}`, undefined, signal);
   }
 }

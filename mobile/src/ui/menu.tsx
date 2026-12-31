@@ -60,14 +60,20 @@ export function Menu({ label, at, side, x, over, lit, onClose, children }: { lab
   );
 }
 
-export function MenuItem({ icon, label, danger = false, onPress }: { icon: Icon; label: string; danger?: boolean; onPress: () => void }) {
+export function MenuItem({ icon, label, note, danger = false, disabled = false, onPress }: { icon: Icon; label: string; /** A second line. */ note?: string; danger?: boolean; disabled?: boolean; onPress: () => void }) {
   const pick = usePick();
+  const color = disabled ? "textTertiary" : danger ? "statusDanger" : undefined;
   return (
-    <Pressable accessibilityRole="menuitem" accessibilityLabel={label} onPress={() => pick(onPress)} style={({ pressed }) => [s.item, pressed && s.pressed]}>
-      <Glyph icon={icon} color={danger ? "statusDanger" : "textSecondary"} />
-      <T color={danger ? "statusDanger" : "textPrimary"} style={s.label}>
-        {label}
-      </T>
+    <Pressable accessibilityRole="menuitem" accessibilityLabel={[label, note].filter(Boolean).join(", ")} accessibilityState={{ disabled }} disabled={disabled} onPress={() => pick(onPress)} style={({ pressed }) => [s.item, pressed && s.pressed]}>
+      <Glyph icon={icon} color={color ?? "textSecondary"} />
+      <View style={s.label}>
+        <T color={color ?? "textPrimary"}>{label}</T>
+        {!!note && (
+          <T size="sub" color="textTertiary">
+            {note}
+          </T>
+        )}
+      </View>
     </Pressable>
   );
 }

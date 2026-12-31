@@ -61,6 +61,18 @@ The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
 
+## Bots
+
+The home screen lists the bots. Holding one opens its menu; its page
+(`src/app/bot/[name].tsx`, `src/item/bot.tsx`) opens from there and from its name
+in a chat. What a bot's page says, which actions a menu has and what a change
+would stop come from `packages/client-core` (`bot-manage.ts`, `bots.ts`,
+`cost.ts`, `runtime-rows.ts`), for Desktop too. The changes themselves are
+data-hub's; `src/bots.ts` asks before those that stop something and says why one
+did not go through. Nothing is kept to be sent later: without a connection an
+action is off. An action the key may not do is off with the reason, and one the
+server does not know is not shown.
+
 ## New chat
 
 The button beside Search lists the bots (`src/app/new-chat.tsx`), those without a

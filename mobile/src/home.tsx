@@ -1,20 +1,22 @@
-/** Desktop's chat list (chat-rail.tsx): the same rows, order and words, from client-core. */
+/** The bots with their chats, as Desktop's side panel has them (chat-rail.tsx): the same rows, order and words, from client-core. Held, a bot shows its menu. */
 import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
-import { unchatted, type Chat } from "@axe-os/api-types";
-import { ago, chatRailItems, chatSubtitle, type ChatRailItem } from "@axe-os/client-core";
+import { unchatted, type BotSummary, type Chat } from "@axe-os/api-types";
+import { ago, chatRailItems, chatSubtitle, railBot, withBots, type ChatRailItem } from "@axe-os/client-core";
 import { router, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { BackHandler, FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { heldMenu, useBots, useLiveRuns, useRights } from "./bots";
 import { Connect } from "./connect";
 import { useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
 import { session } from "./session";
-import { openBots } from "./links";
+import { openBots, openNewBot } from "./links";
 import { openSearch } from "./search";
 import { GUTTER, useTheme } from "./theme";
-import { AllThreadsRow, GAP, openChat, openNewChat, ThreadRow, TILE, Tile, Unread } from "./threads";
+import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile, Unread } from "./threads";
 import { HomePins } from "./tiles/home-pins";
-import { composeIcon, Dot, Glyph, Mark, useScale } from "./ui/glyphs";
+import { composeIcon, Dot, Glyph, Mark, plusIcon, useScale } from "./ui/glyphs";
+import { Menu, MenuItem } from "./ui/menu";
 import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
 
@@ -38,7 +40,64 @@ function Threads({ parent, total, known, now }: { parent: number; total: number;
   );
 }
 
-function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now: number }) {
+/** What a row shows, in the list and lit above its menu. */
+function Face({ item, subtitle, unread, working, time }: { item: ChatRailItem; subtitle: string; unread: number; working: boolean; time: string }) {
+  return (
+    <>
+      <Tile name={item.label} working={working} />
+      <View style={s.fill}>
+        <T size="row" numberOfLines={1} maxFontSizeMultiplier={MOST} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "textPrimary" : "textSecondary"}>
+          {item.label}
+        </T>
+        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
+          {subtitle}
+        </T>
+      </View>
+      <View style={s.side}>
+        {unread > 0 ? <Unread n={unread} /> : working ? <Mark working /> : null}
+        <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST}>
+          {time}
+        </T>
+      </View>
+    </>
+  );
+}
+
+/** How far the lit row reaches past its words. */
+const LIT = 6;
+
+/** What can be done with a held bot, over its row (Desktop's ··· menu). */
+function BotMenu({ b, at, onClose, children }: { b: BotSummary; at: { y: number; height: number }; onClose: () => void; children: ReactNode }) {
+  const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const rights = useRights();
+  const live = useLiveRuns(b.name).filter((r) => r.kind !== "task").length;
+  const why = rights.why(["pauseBot", "resumeBot", "stopBot", "archiveBot"]);
+  return (
+    <Menu
+      label={b.name}
+      at={at.y + at.height + 8}
+      over={at.y - 8}
+      side="left"
+      lit={<View style={[s.lit, { top: at.y, width: width - 2 * LIT, minHeight: at.height, backgroundColor: theme.surface2 }]}>{children}</View>}
+      onClose={onClose}
+    >
+      {heldMenu(b, rights).map((i) => (
+        <MenuItem key={i.id} icon={i.icon} label={i.label} note={i.id !== "stop" ? undefined : b.live_run === null ? "Nothing is running" : live ? `${live} live` : undefined} danger={i.danger} disabled={i.disabled} onPress={i.act} />
+      ))}
+      {!!why && (
+        <T size="sub" color="textTertiary" style={s.why}>
+          {why}
+        </T>
+      )}
+    </Menu>
+  );
+}
+
+function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot it is the chat of; held, the row offers its menu. */ bot: BotSummary | undefined; chats: Chat[]; now: number }) {
+  const row = useRef<ComponentRef<typeof View>>(null);
+  const [held, setHeld] = useState<{ y: number; height: number } | null>(null);
+  const hold = b && (() => void row.current?.measureInWindow((_x, y, _w, height) => setHeld({ y, height })));
   const [open, setOpen] = useState(item.chatId !== null && opened.has(item.chatId));
   const scale = useScale();
   const { chatId, bot } = item;
@@ -69,41 +128,31 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
         <View style={[s.eye, { width: TILE * scale }]}>
           <Glyph icon={kindIcons.readonly} size={19} />
         </View>
-        <T size="body" numberOfLines={1} color="textSecondary" style={[s.shrink, { marginLeft: GAP - 8 }]}>
+        <T size="body" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textSecondary" style={[s.shrink, { marginLeft: GAP - 8 }]}>
           {item.label}
         </T>
-        <T size="sub" color="textTertiary">
+        <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST}>
           {time}
         </T>
       </Pressable>
     );
 
   const subtitle = notSent ? `${notSent} ${notSent === 1 ? "message" : "messages"} not sent yet` : chatSubtitle(item);
+  const face = <Face item={item} subtitle={subtitle} unread={unread} working={working} time={time} />;
   return (
     <View>
-      <View style={[s.chat, { minHeight: ROW * scale }]}>
+      <View ref={row} collapsable={false} style={[s.chat, { minHeight: ROW * scale }]}>
         <Pressable
           testID={`chat-${item.id}`}
           accessibilityRole="button"
+          accessibilityActions={hold && [{ name: "longpress", label: `Actions for ${b.name}` }]}
+          onAccessibilityAction={hold}
+          onLongPress={hold}
           accessibilityLabel={[item.label, subtitle, unread > 0 && `${unread} unread`, time].filter(Boolean).join(", ")}
           onPress={press}
           style={({ pressed }) => [s.main, pressed && s.pressed]}
         >
-          <Tile name={item.label} working={working} />
-          <View style={s.fill}>
-            <T size="row" numberOfLines={1} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "textPrimary" : "textSecondary"}>
-              {item.label}
-            </T>
-            <T size="sub" numberOfLines={1} color="textTertiary">
-              {subtitle}
-            </T>
-          </View>
-          <View style={s.side}>
-            {unread > 0 ? <Unread n={unread} /> : working ? <Mark working /> : null}
-            <T size="sub" color="textTertiary">
-              {time}
-            </T>
-          </View>
+          {face}
         </Pressable>
         {hasThreads && (
           <Pressable
@@ -118,6 +167,11 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
           </Pressable>
         )}
       </View>
+      {held && b && (
+        <BotMenu b={b} at={held} onClose={() => setHeld(null)}>
+          {face}
+        </BotMenu>
+      )}
       {expanded && <Threads parent={chatId} total={item.threadTotal} known={known} now={now} />}
     </View>
   );
@@ -137,7 +191,8 @@ export function Home() {
   const [signIn, setSignIn] = useState(false);
   const now = useNow();
   const chats = useView({ kind: "chats.summary" });
-  const bots = useView({ kind: "bots.list" });
+  const bots = useBots();
+  const { gone } = useRights();
   const me = conn.principal;
   const focused = useIsFocused();
   const inSight = useAttended() && focused;
@@ -168,13 +223,14 @@ export function Home() {
 
   const { lines, count } = useMemo(() => {
     const all = chats?.chats ?? [];
-    const items = chatRailItems(all, me, chats?.status === "ready" ? unchatted(bots?.bots ?? [], all, me) : []);
+    const items = withBots(chatRailItems(all, me, chats?.status === "ready" ? unchatted(bots ?? [], all, me) : []), bots);
     const readOnly = items.filter((i) => i.readOnly);
     const mine = items.filter((i) => !i.readOnly);
     const lines: Line[] = mine.map((item) => ({ key: item.id, item }));
     if (readOnly.length) lines.push({ key: "read-only", count: readOnly.length }, ...readOnly.map((item) => ({ key: item.id, item })));
     return { lines, count: mine.length };
   }, [chats, bots, me]);
+  const by = useMemo(() => new Map(bots?.filter((b) => !b.archived).map((b) => [b.name, b])), [bots]);
 
   if (conn.status === "unauthorized") {
     if (signIn) return <Connect address={server?.url} onDone={() => setSignIn(false)} />;
@@ -194,7 +250,7 @@ export function Home() {
   const heading = (
     <>
       <T size="title" weight="700" accessibilityRole="header" maxFontSizeMultiplier={1.4} style={!!pins && s.chatsWord}>
-        Chats
+        Bots
       </T>
       {count > 0 && (
         <T size="body" color="textTertiary" maxFontSizeMultiplier={1.6}>
@@ -202,6 +258,11 @@ export function Home() {
         </T>
       )}
     </>
+  );
+  const plus = !gone.has("createBot") && !arranging && (
+    <Pressable testID="new-bot-button" accessibilityRole="button" accessibilityLabel="New bot" onPress={openNewBot} style={({ pressed }) => [s.plus, pressed && s.pressed]}>
+      <Glyph icon={plusIcon} size={22} color="textPrimary" />
+    </Pressable>
   );
   const ground = [s.ground, { backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }];
   const status = conn.status !== "connected" && <Dot color={dot} />;
@@ -219,7 +280,7 @@ export function Home() {
         ) : (
           <>
             {pins ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Chats, ${count}`} accessibilityHint="Goes to the top" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={s.title}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Bots, ${count}`} accessibilityHint="Goes to the top" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={s.title}>
                 {heading}
               </Pressable>
             ) : (
@@ -234,6 +295,7 @@ export function Home() {
                 <Glyph icon={actionIcons.chevronDown} size={15} />
               </Pressable>
             )}
+            {plus}
           </>
         )}
         {arranging && (
@@ -260,13 +322,14 @@ export function Home() {
                 <HomePins pins={pins} inSight={inSight} moving={inSight && !past} arranging={arranging} onArrange={arrange} onHolding={setHolding} />
                 <View onLayout={(e) => (chatsAt.current = e.nativeEvent.layout.y)} style={[s.title, s.chats, arranging && s.dimmed]}>
                   <T size="head" weight="700" accessibilityRole="header" maxFontSizeMultiplier={2} style={s.chatsWord}>
-                    Chats
+                    Bots
                   </T>
                   {count > 0 && (
                     <T size="body" color="textTertiary" maxFontSizeMultiplier={2}>
                       {count}
                     </T>
                   )}
+                  {plus}
                 </View>
               </>
             ) : undefined
@@ -277,7 +340,7 @@ export function Home() {
           renderItem={({ item: l }) => (
             <View pointerEvents={arranging ? "none" : "auto"} style={arranging && s.dimmed}>
               {"item" in l ? (
-                <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
+                <ChatRow item={l.item} bot={by.get(railBot(l.item) ?? "")} chats={chats?.chats ?? []} now={now} />
               ) : (
                 <View style={s.section}>
                   <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
@@ -292,9 +355,9 @@ export function Home() {
           )}
           ListEmptyComponent={
             conn.status === "offline" ? undefined : loading || waits ? (
-              <Notice title={conn.status === "connected" ? "Loading chats…" : "Connecting…"} />
+              <Notice title={conn.status === "connected" ? "Loading your bots…" : "Connecting…"} />
             ) : (
-              <Notice title={chats.error ? "Couldn't load your chats" : "No chats yet"} detail={chats.error ?? "Bots on this server appear here."} />
+              <Notice title={chats.error ? "Couldn't load your bots" : "No bots yet"} detail={chats.error ?? "Make one to get started."} />
             )
           }
         />
@@ -325,6 +388,9 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.6 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
+  plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignSelf: "center", alignItems: "center", justifyContent: "center" },
+  lit: { position: "absolute", left: LIT, flexDirection: "row", alignItems: "center", gap: GAP, borderRadius: 22, paddingHorizontal: GUTTER - LIT, paddingVertical: 8 },
+  why: { paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: 8 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
   list: { paddingTop: 16 },
   listTop: { paddingTop: 10 },

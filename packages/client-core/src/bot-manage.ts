@@ -3,16 +3,16 @@
  * may be refused, the form that makes one, and what its page says of its work
  * and its runtimes.
  */
-import { botNameProblem, ROLE_CAP, runtimeReady, type BotDetail, type BotEdit, type BotSummary, type NewBot } from "@axe-os/api-types";
+import { botNameProblem, ROLE_CAP, runtimeReady, type BotDetail, type BotEdit, type BotSummary, type Goal, type NewBot } from "@axe-os/api-types";
 import type { GoalsListSnapshot, HubAction, RoutinesListSnapshot, ServicesListSnapshot, StatsCostSnapshot, TasksListSnapshot, TunnelsListSnapshot } from "@axe-os/data-hub";
 import { actionIcons, type Icon } from "@axe-os/tokens";
-import type { OwnedWork } from "./bots";
+import { heldWake, type OwnedWork } from "./bots";
 import { cardState, type CardState, type Channel } from "./channels";
 import { botCost, usd } from "./cost";
 import { heldBack, type Served } from "./routing";
 import { runtimeNamed, when, type RuntimeNode, type RuntimeRow } from "./runtime-rows";
 import { display } from "./runtimes";
-import { sentence, type Refused, type WriteKind } from "./writes";
+import { Refusal, sentence, type WriteKind } from "./writes";
 
 export const botIcons = {
   settings: [["circle", { cx: 8, cy: 8, r: 2 }], ["path", { d: "M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05" }]],
@@ -78,6 +78,8 @@ export function rightOf(a: HubAction): BotRight {
     return e.add_labels || e.remove_labels || e.repos ? "names" : "about";
   }
   if (a.type === "resetTelegramOwner") return "telegramOwner";
+  // One chat's run.
+  if (a.type === "stopRun") return "stopBot";
   if (a.type in MAY) return a.type as BotRight;
   return "telegram";
 }
@@ -110,6 +112,16 @@ export function renameProblem(error: string, bot: string, to: string): string {
   if (/already exists|stays reserved/i.test(error)) return `${to} is taken. Pick another name.`;
   return `Could not rename ${bot}: ${error}`;
 }
+
+/** Why a form's change did not go through; `taken`: another name may. */
+type NotDone = { taken: boolean; text: string };
+const notDone = (e: unknown, plain: (error: string) => string): NotDone => {
+  const text = plain((e instanceof Refusal && e.said) || (e instanceof Error ? e.message : String(e)));
+  const taken = /is taken/.test(text);
+  return { taken, text: !taken && e instanceof Refusal && (e.status === 0 || e.status === 403 || e.old) ? e.message : text };
+};
+export const notRenamed = (e: unknown, bot: string, to: string) => notDone(e, (error) => renameProblem(error, bot, to));
+export const notCreated = (e: unknown, name: string) => notDone(e, (error) => createProblem(error, name));
 
 // ---- a new one -----------------------------------------------------------------
 
@@ -193,7 +205,22 @@ export function openWork(bot: string, { tasks, goals, routines, services, tunnel
 export const ownsSaid = (error: string) => /\bowns (.*?)(?:;|$)/i.exec(error)?.[1] ?? "open work";
 
 /** "Next at 18:00" today, "Next Mon 09:00" later. */
-const nextAt = (at: number) => `Next ${new Date(at * 1000).toDateString() === new Date().toDateString() ? "at " : ""}${when(at)}`;
+export const nextAt = (at: number) => `Next ${new Date(at * 1000).toDateString() === new Date().toDateString() ? "at " : ""}${when(at)}`;
+
+const GOAL: Record<string, string> = { active: "Active", proposed: "Proposed", paused: "Paused", done: "Done", dropped: "Dropped" };
+export const goalStateWord = (g: Pick<Goal, "state">) => GOAL[g.state] ?? g.state;
+
+/** When it wakes next: `in 40 min`; null: nothing is due. `more`: what else there is to say of it. */
+export function nextWake(b: BotSummary, now = Date.now()): { text: string; more: string } | null {
+  if (!b.queued && !b.next_wake) return null;
+  const at = b.next_wake ? Date.parse(b.next_wake) : now;
+  const min = Math.ceil((at - now) / 60_000);
+  const held = heldWake({ next_wake: b.next_wake ?? null, wake_hold: b.wake_hold });
+  const due = min <= 0 ? "now" : min < 60 ? `in ${min} min` : min < 24 * 60 ? `in ${Math.round(min / 60)} h` : when(at / 1000, now);
+  const waiting = b.queued && b.queued > 1 ? `${b.queued} wakes wait for it.` : "";
+  const why = held ? `Its runtime cannot work${held.until ? ` until ${when(Date.parse(held.until) / 1000, now)}` : " now"}: ${held.why}.` : b.state === "paused" ? "It is paused: what is due waits until it is resumed." : "";
+  return { text: held || b.state === "paused" ? "Waits" : due, more: [`${min <= 0 ? "Due now" : `Due ${when(at / 1000, now)}`}.`, waiting, why].filter(Boolean).join(" ") };
+}
 
 /** What it has going, a few words each; null: not known. */
 export function workFacts(bot: string, { goals, services, routines, cost }: Pick<WorkData, "goals" | "services" | "routines" | "cost">): Record<"goals" | "services" | "routines" | "cost", string | null> {

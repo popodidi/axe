@@ -1,9 +1,9 @@
 /** Renames a bot from any of its menus: its chats, tasks and routines keep it. */
-import { renameProblem } from "@axe-os/client-core/bot-manage";
+import { notRenamed } from "@axe-os/client-core/bot-manage";
 import { Button, Dialog, Input } from "@axe-os/ui";
 import { useRef, useState } from "react";
 import { botNameProblem } from "../../shared/api-types";
-import { Refusal, type BotWrites } from "../bot-writes";
+import type { BotWrites } from "../bot-writes";
 import styles from "./rename-bot.module.css";
 
 export function RenameBot({ bot, send, onRenamed, onClose }: { bot: string; send: BotWrites["send"]; onRenamed?: (to: string) => void; onClose: () => void }) {
@@ -21,7 +21,7 @@ export function RenameBot({ bot, send, onRenamed, onClose }: { bot: string; send
       onRenamed?.(typed);
       onClose();
     } catch (e) {
-      setRefused({ name: typed, text: e instanceof Refusal && (e.status === 0 || e.status === 403) ? e.message : renameProblem(e instanceof Refusal ? e.said || e.message : String(e), bot, typed) });
+      setRefused({ name: typed, text: notRenamed(e, bot, typed).text });
       setBusy(false);
     }
   };

@@ -15,6 +15,8 @@ export class Refusal extends Error {
     readonly said: string,
     /** The key may not do this at all: the action is off now. */
     readonly off = false,
+    /** The server does not know it. */
+    readonly old = false,
   ) {
     super(message);
   }
@@ -71,7 +73,7 @@ export function refusals<R extends string>(kind: WriteKind<R>) {
         refused.set(profile, r.status === 403 ? { ...now, denied: new Set(now.denied).add(right) } : { ...now, gone: new Set(now.gone).add(right) });
         changed();
       }
-      throw new Refusal(r.status === 403 ? mayNot([right]) : old ? "This server is too old for that. Update it to use it here." : kind.plain(r.error), r.status, r.error, r.status === 403);
+      throw new Refusal(r.status === 403 ? mayNot([right]) : old ? "This server is too old for that. Update it to use it here." : kind.plain(r.error), r.status, r.error, r.status === 403, old);
     },
   };
 }

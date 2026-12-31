@@ -6,6 +6,35 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "Search", timeout: 60000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - takeScreenshot: 29-chats-large
+# Bots, and changes that stay: nothing below needs ledger or what harbor runs.
+- longPressOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }
+- takeScreenshot: 39-bot-menu-large
+- tapOn: "Settings"
+- extendedWaitUntil: { visible: { id: "line-runtime" }, timeout: 10000 }
+- takeScreenshot: 40-bot-large
+- scrollUntilVisible: { element: { id: "line-name" }, direction: DOWN, centerElement: true }
+- tapOn: { id: "line-name" }
+- extendedWaitUntil: { visible: { id: "rename-input" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "rename-input" }
+- eraseText: 10
+- inputText: "accounts"
+- takeScreenshot: 41-rename-large
+- pressKey: Enter
+- extendedWaitUntil: { notVisible: { id: "rename-input" }, timeout: 10000 }
+- tapOn: "Close"
+- extendedWaitUntil: { visible: "accounts, .*", timeout: 10000 }
+- tapOn: { id: "new-bot-button" }
+- extendedWaitUntil: { visible: { id: "new-bot-name" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 42-new-bot-large
+- tapOn: "Close"
+- tapOn: { id: "chat-c2" }
+- extendedWaitUntil: { visible: { id: "stop-run" }, timeout: 10000 }
+- takeScreenshot: 43-chat-large
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
 # The first message makes the chat; more bots than fit get a filter.
 - tapOn: "New chat"
 - extendedWaitUntil: { visible: { id: "bot-front-desk" }, timeout: 10000 }

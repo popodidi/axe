@@ -5,7 +5,9 @@
  * for the messages since the last one seen.
  */
 import { ServerLink, type ConnState } from "@axe-os/client-core";
-import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
+import { botWrites } from "@axe-os/client-core/bot-manage";
+import { refusals } from "@axe-os/client-core/writes";
+import { AxeDataHub, type HubAction, type HubEvent } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
@@ -35,6 +37,9 @@ export const safeFetch = ((url: string, init: RequestInit) => fetch(url, { ...in
   url: string,
   init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal },
 ) => Promise<Response>;
+
+/** The one server the app is connected to, for `refusals`. */
+export const SERVER = "server";
 
 /** How long a message may take over the socket after the server has it. */
 const SETTLE_MS = 2_000;
@@ -68,6 +73,8 @@ export class Session {
   readonly writing: Writing;
   readonly presses: Presses;
   readonly pins: Pins;
+  /** What the server refused for good: the actions that are off, or not shown. */
+  readonly refused = refusals(botWrites);
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
@@ -99,6 +106,8 @@ export class Session {
     });
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
+      // Connected again: another key, or a newer server.
+      if (conn.status === "connected" && this.snapshot.conn.status !== "connected") this.refused.forget(SERVER);
       this.hub.setPrincipal(conn.principal);
       this.hub.setConnected(conn.status === "connected" || conn.status === "reconnecting");
       this.set({ conn });
@@ -173,6 +182,9 @@ export class Session {
     this.hub.reset();
     this.set({ server: null });
   }
+
+  /** Changes a bot. Nothing is sent without the connection, or later; why it was refused is thrown in plain words (`Refusal`). */
+  change = <T = unknown>(action: HubAction) => this.refused.send<T>(SERVER, this.snapshot.conn.status !== "connected", (a) => this.hub.action(a), action);
 
   /** A stored file's bytes, as they come. */
   file(sha256: string, signal: AbortSignal) {

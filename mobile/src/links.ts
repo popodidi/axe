@@ -86,6 +86,15 @@ export const openBots = () => {
   if (!again()) router.push("/new-chat");
 };
 
+/** The page of a bot: what it does, runs on and has going, and what can be done with it. */
+export const openBot = (name: string) => {
+  if (!again()) router.push({ pathname: "/bot/[name]", params: { name } });
+};
+
+export const openNewBot = () => {
+  if (!again()) router.push("/new-bot");
+};
+
 const segments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const docTarget = (path: string, version?: string) => `/d/${segments(path)}${version ? `?version=${encodeURIComponent(version)}` : ""}`;
 export const blobTarget = (sha256: string, name?: string) => `/b/${sha256}${name ? `/${encodeURIComponent(name)}` : ""}`;
