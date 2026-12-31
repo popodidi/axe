@@ -14,6 +14,7 @@ import datetime as dt
 import json
 import os
 import queue
+import random
 import shutil
 import signal
 import socket
@@ -38,10 +39,17 @@ def epoch(at: str) -> float:
     return dt.datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def free_port(want: int = 0) -> int:
+    """`want` if it is free, else another port. Below the range the system
+    gives to outgoing connections, which could take it before axe does."""
+    while True:
+        port = want or random.randrange(20000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                want = 0
 
 
 def binary(args, out: Path) -> Path:
@@ -192,7 +200,8 @@ def cmd_run(args) -> int:
         case, rep = job
         if stop.is_set():
             return
-        port = slots.get()
+        # A slot keeps its port: it is in the prompt, so a new one costs the cache.
+        port = free_port(slots.get())
         try:
             row = ev.attempt(case, rep, port)
         except Exception as e:  # the harness failed, not the bot
