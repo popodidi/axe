@@ -254,6 +254,9 @@ jobs:
         run: python3 scripts/check_telemetry.py HEAD^1
       - name: Release gate and profiling helper tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      # The harness only: the eval itself needs a model login.
+      - name: Bot prompt eval helper tests
+        run: python3 -m unittest discover -s tools/prompt-eval -p 'test_*.py'
 
   backport-safety:
     if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/v')
