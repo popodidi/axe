@@ -457,6 +457,8 @@ struct Socket {
     /// When the app last heard anything on it, and by when it must have.
     heard: Ms,
     due: Ms,
+    /// It woke up since then, and has given it a last, shorter time.
+    probed: bool,
     /// From which moment each frame on its way is.
     written: VecDeque<u64>,
 }
@@ -1370,7 +1372,7 @@ impl App {
             Step::Twice => {
                 self.cov.fault("a message comes twice");
                 let s = self.socket.as_mut().unwrap();
-                (s.heard, s.due) = (self.now, self.now + DEAD);
+                (s.heard, s.due, s.probed) = (self.now, self.now + DEAD, false);
                 let n = s.n;
                 let frame = self.last.clone().unwrap().with("socket", n);
                 self.act("frame", frame);
@@ -1447,7 +1449,9 @@ impl App {
             }
             Step::Wake => {
                 if let Some(s) = &mut self.socket {
-                    s.due = s.due.min(self.now + DEAD_AWAKE);
+                    if !std::mem::replace(&mut s.probed, true) {
+                        s.due = self.now + DEAD_AWAKE;
+                    }
                     if s.dead {
                         self.cov.fault("it wakes up with a dead connection");
                     }
@@ -1976,7 +1980,7 @@ impl App {
             let Some(at) = s.written.pop_front() else {
                 break;
             };
-            (s.heard, s.due) = (self.now, self.now + DEAD);
+            (s.heard, s.due, s.probed) = (self.now, self.now + DEAD, false);
             let socket = s.n;
             let w = &mut self.worlds[self.at];
             let i = w.client();
@@ -2256,7 +2260,7 @@ impl App {
                     .as_mut()
                     .filter(|s| s.n == n && s.made && !s.dead)
                 {
-                    (s.heard, s.due) = (at, at + DEAD);
+                    (s.heard, s.due, s.probed) = (at, at + DEAD, false);
                 }
                 Ok(())
             }
@@ -2406,6 +2410,7 @@ impl App {
             dead: false,
             heard: at,
             due: at + DEAD,
+            probed: false,
             written: VecDeque::new(),
         });
         Ok(())
