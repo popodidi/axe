@@ -1607,6 +1607,23 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("reads no message again at the first load, also when a live update comes before the list", async () => {
+    const roots = [1, 2, 3].map((id) => makeMsg(id, 1, `m${id}`, { thread: { chat_id: id + 10, reply_count: 1, last_at: "2026-12-17T00:00:01Z", unread: 0 } }));
+    const threads = roots.map((m) => makeChat(m.id + 10, { kind: "thread", parent_chat_id: 1, root_message_id: m.id, last_message: m.id + 20 }));
+    const page = deferred<Result<ChatMessage[]>>();
+    const listMessages = vi.fn(async () => page.promise);
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), ...threads] }), listMessages }) });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    hub.applyEvent({ type: "chat_changed", chat: makeChat(2) } as never);
+    await new Promise((r) => setImmediate(r));
+    page.resolve({ ok: true, value: roots });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1)).toHaveLength(3);
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    hub.dispose();
+  });
+
   it("asks for the list again when a late update of a chat has no threads yet", async () => {
     const summary = (total: number) => makeChat(1, { thread_summary: { total, unread: 0, working: 0 } });
     const listChats = vi.fn(async () => ({ ok: true as const, value: [summary(1)] }));
