@@ -85,6 +85,8 @@ export class FakeServer {
   private nextChat = 60;
   /** What becomes of the next sends: the answer or the message itself is lost, or it is refused. */
   sends: ("lose-answer" | "lose" | "refuse")[] = [];
+  /** What becomes of the next threads started from the message box. */
+  starts: ("lose-answer" | "lose" | "refuse")[] = [];
   /** What becomes of the next presses: the press is made and its answer lost, or it is refused. */
   presses: ("lose-answer" | "refuse")[] = [];
   /** Open sockets carry nothing any more and never close, as after a change of network. */
@@ -317,6 +319,26 @@ export class FakeServer {
     if (path === "/api/bot-runs") {
       const q = new URLSearchParams(query);
       return reply(200, this.botRuns.filter((r) => (!q.get("bot") || r.bot === q.get("bot")) && (!q.get("context") || r.context === q.get("context"))));
+    }
+    const starts = /^\/api\/chats\/(\d+)\/threads$/.exec(path);
+    if (starts) {
+      const how = this.starts.shift();
+      if (how === "lose") throw new TypeError("Network request failed");
+      if (how === "refuse") return reply(403, { error: "forbidden" });
+      const { text, idempotency_key, reply_to = null } = JSON.parse(init.body!) as { text: string; idempotency_key: string; reply_to?: number };
+      const parent = this.chats.find((c) => c.id === Number(starts[1]))!;
+      let m = this.byKey(idempotency_key);
+      let t = m && this.chats.find((c) => c.root_message_id === m!.id);
+      if (m && !t) return reply(400, { error: `idempotency_key was already used by message #${m.id} without a thread` });
+      if (!m || !t) {
+        const id = this.nextChat++;
+        m = message(this.next(), parent.id, "owner", text, { reply_to, flags: { idempotency_key }, thread: { chat_id: id, reply_count: 0, last_at: null, unread: 0 } } as never);
+        t = { ...parent, id, kind: "thread", title: text.slice(0, 60), parent_chat_id: parent.id, root_message_id: m.id, unread: 0, last_message: null, updated_at: at(0) } as Chat;
+        this.post(m);
+        this.addChat(t);
+      }
+      if (how === "lose-answer") throw new TypeError("Network request failed");
+      return reply(201, { message: m, thread: t });
     }
     if (/^\/api\/chats\/\d+\/read$/.test(path)) return reply(200, {});
     if (one) return reply(200, this.chats.find((c) => c.id === Number(one[1])));

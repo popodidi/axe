@@ -19,7 +19,6 @@ import {
   createSlashCommandRegistry,
   DEFAULT_SLASH_COMMANDS,
   matchSlashCommands,
-  parseLeadingSlashCommand,
   resolveSlashCommand,
   type SlashCommandDescriptor,
 } from "./components/slash-commands";
@@ -52,26 +51,7 @@ describe("slash-command registry & parser", () => {
     }
   });
 
-  it("parses leading /command tokens and leaves paths, URLs, comments, and mid-text literals untouched", () => {
-    expect(parseLeadingSlashCommand("/thread")).toEqual({ name: "thread", hasSeparator: false, args: "" });
-    expect(parseLeadingSlashCommand("/thread   ")).toEqual({ name: "thread", hasSeparator: true, args: "" });
-    expect(parseLeadingSlashCommand("/thread hello world")).toEqual({
-      name: "thread",
-      hasSeparator: true,
-      args: "hello world",
-    });
-    expect(parseLeadingSlashCommand("/thread\nline two")).toEqual({
-      name: "thread",
-      hasSeparator: true,
-      args: "line two",
-    });
-    // Safe literals: never parsed as commands
-    expect(parseLeadingSlashCommand("/usr/local/bin")).toBeNull();
-    expect(parseLeadingSlashCommand("https://example.com/thread")).toBeNull();
-    expect(parseLeadingSlashCommand("// comment")).toBeNull();
-    expect(parseLeadingSlashCommand("hello /thread")).toBeNull();
-    expect(parseLeadingSlashCommand(" /thread leading space")).toBeNull();
-    // Unknown command parses token, but does NOT resolve in registry
+  it("leaves an unknown command as text", () => {
     expect(resolveSlashCommand(DEFAULT_SLASH_COMMANDS, "/unknown hello")).toBeNull();
   });
 

@@ -79,10 +79,6 @@ const SCENES = {
     fake.touch("docs");
     fake.setPins(TILES);
   },
-  bots: () => {
-    fake.bots.push("atlas", "cedar", "porter", "willow");
-    fake.touch("bots");
-  },
   fuller: () => {
     const doc = fake.docs["widgets/storage/glance.json"];
     doc.content = doc.content.replace('"percent":72', '"percent":81');

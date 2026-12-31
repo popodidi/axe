@@ -259,7 +259,8 @@ test("a draft and a message that was not sent are there after a restart", async 
 
   const place = () => ({ server: server.origin, principal: "owner" });
   const sent: string[][] = [];
-  const again = new Writing(store, place, async (_, text, key) => (sent.push([text, key]), { ok: true, value: message(900, 1, "owner", text) }));
+  const none = async () => ({ ok: false, status: 0, error: "" }) as const;
+  const again = new Writing(store, place, async (_, text, key) => (sent.push([text, key]), { ok: true, value: message(900, 1, "owner", text) }), none);
   expect(again.draft(1)).toBe("Half a thought");
   expect(again.draft(2)).toBe("");
   const [u] = again.unsentIn(1);
@@ -273,7 +274,7 @@ test("a draft and a message that was not sent are there after a restart", async 
 
   await act(async () => appState("active"));
   await act(() => session.disconnect());
-  expect(new Writing(store, place, async () => ({ ok: false, status: 0, error: "" })).draft(1)).toBe("");
+  expect(new Writing(store, place, none, none).draft(1)).toBe("");
 });
 
 test("the message box: not in a chat one only reads, and the list tells what was not sent", async () => {

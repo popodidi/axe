@@ -69,6 +69,23 @@ test("every request carries the key and the protocol; a client names itself on w
   expect(r.asked.at(-1)!.body).toContain('"client":"test"');
 });
 
+test("a thread starts with its first message, once per key, and names the message it replies to", async () => {
+  const r = rig();
+  await r.link.start();
+  const m = { chatId: 3, text: "hi", attachments: [], idempotencyKey: "k" };
+  r.net.down = true;
+  const lost = r.link.startThread({ ...m, replyTo: 7 });
+  await r.tick();
+  r.net.down = false;
+  await r.tick();
+  expect((await lost).ok).toBe(true);
+  await r.link.startThread(m);
+  const [first, again, plain] = r.asked.filter((a) => a.url.endsWith("/api/chats/3/threads")).map((a) => a.body!);
+  expect(JSON.parse(first!)).toEqual({ text: "hi", attachments: [], idempotency_key: "k", reply_to: 7, client: "test" });
+  expect(again).toBe(first);
+  expect(JSON.parse(plain!)).not.toHaveProperty("reply_to");
+});
+
 test("close code 4000 reconnects at once from the last message, and tells the client to refetch", async () => {
   const r = rig();
   await r.link.start();

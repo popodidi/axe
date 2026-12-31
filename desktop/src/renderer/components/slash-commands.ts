@@ -8,6 +8,7 @@
 import type { EditorState } from "prosemirror-state";
 import type { Attachment, Chat } from "../../shared/api-types";
 import type { AxeApi } from "../../shared/ipc";
+import { parseLeadingSlashCommand, THREAD_COMMAND, THREAD_PLACEHOLDER, type ParsedLeadingSlashCommand } from "@axe-os/client-core";
 import { unwrap } from "../api";
 
 /** Concise one-line capability hint shared across chat composer surfaces. */
@@ -126,7 +127,6 @@ export interface ActiveSlashTrigger {
 }
 
 const SLASH_TRIGGER_RE = /^\/([a-z0-9_-]*)$/i;
-const LEADING_COMMAND_RE = /^\/([a-z][a-z0-9_-]*)(?:([\t \r\n]+)([\s\S]*))?$/i;
 
 /**
  * Detects an active leading `/` command token being typed at the start of the
@@ -164,28 +164,6 @@ export function detectSlashTrigger(state: EditorState): ActiveSlashTrigger | nul
     to,
     query: match[1].toLowerCase(),
     raw: textBefore,
-  };
-}
-
-export interface ParsedLeadingSlashCommand {
-  name: string;
-  args: string;
-  hasSeparator: boolean;
-}
-
-/**
- * Parses a leading `/command` token at the start of serialized composer text.
- * Returns `null` for ordinary text, code (`// ...`), file paths (`/usr/bin`),
- * URLs, or mid-message `/thread`.
- */
-export function parseLeadingSlashCommand(text: string): ParsedLeadingSlashCommand | null {
-  if (!text.startsWith("/")) return null;
-  const m = LEADING_COMMAND_RE.exec(text);
-  if (!m) return null;
-  return {
-    name: m[1].toLowerCase(),
-    hasSeparator: m[2] !== undefined,
-    args: m[3] ?? "",
   };
 }
 
@@ -260,9 +238,9 @@ export function getAvailableSlashCommand(
 
 /** Built-in `/thread` command: atomically posts root message, opens thread, wakes bot only in thread. */
 export const THREAD_SLASH_COMMAND: SlashCommandDescriptor = {
-  name: "thread",
+  name: THREAD_COMMAND,
   icon: "thread",
-  placeholder: "Start a thread…",
+  placeholder: THREAD_PLACEHOLDER,
   usage: "/thread <message>",
   description: "Send message and open a thread",
   keywords: ["new", "start", "topic"],

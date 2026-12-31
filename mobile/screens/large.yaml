@@ -6,11 +6,9 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "Search", timeout: 60000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - takeScreenshot: 29-chats-large
-# The first message makes the chat; more bots than fit get a filter.
-- tapOn: "New chat"
-- extendedWaitUntil: { visible: { id: "bot-front-desk" }, timeout: 10000 }
-- takeScreenshot: 30-new-chat-large
-- tapOn: { id: "bot-front-desk" }
+# The first message makes the chat.
+- scrollUntilVisible: { element: { id: "chat-bfront-desk" }, centerElement: true, timeout: 40000 }
+- tapOn: { id: "chat-bfront-desk" }
 - extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
 # An iPhone reads an empty box as its label and its placeholder, both the same.
@@ -19,24 +17,30 @@ appId: io.axeos.mobile.edge
 - tapOn: "Send"
 - extendedWaitUntil: { notVisible: "Start a conversation with front-desk", timeout: 10000 }
 - extendedWaitUntil: { visible: ".*Who rings the school.*", timeout: 10000 }
-- takeScreenshot: 31-first-message-large
+# Now it has a chat, a thread can start in it.
+- extendedWaitUntil: { visible: { id: "thread-button" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 32-box-large
+- longPressOn: ".*Who rings the school.*"
+- tapOn: "Reply"
+- extendedWaitUntil: { visible: "Replying to yourself.*", timeout: 10000 }
+- tapOn: { id: "thread-button" }
+- extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 33-new-thread-reply-large
+- tapOn: "Cancel reply"
+- inputText: "Plan the spring term"
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 34-new-thread-large
+- tapOn: "Send"
+- extendedWaitUntil: { visible: "No replies yet", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 35-thread-started-large
 # By its id: Android's keyboard has a Back of its own.
 - tapOn: { id: "back" }
-- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
-- runScript: { file: scene.js, env: { SCENE: "bots" } }
-- tapOn: "New chat"
-- extendedWaitUntil: { visible: { id: "bots-filter" }, timeout: 10000 }
-- tapOn: { id: "bots-filter" }
-- waitForAnimationToEnd: { timeout: 5000 }
-- inputText: "will"
-- extendedWaitUntil: { notVisible: { id: "bot-atlas" }, timeout: 10000 }
-- assertVisible: "willow, New"
-- takeScreenshot: 32-bots-filter-large
-- tapOn: { id: "bot-willow" }
-- extendedWaitUntil: { visible: "Start a conversation with willow", timeout: 10000 }
-- waitForAnimationToEnd: { timeout: 5000 }
+- extendedWaitUntil: { visible: { id: "thread-button" }, timeout: 10000 }
 - tapOn: { id: "back" }
-- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }
 - tapOn: "Search"
 # The keyboard comes up under the field: a tap on the way hits a key.
 - waitForAnimationToEnd: { timeout: 5000 }

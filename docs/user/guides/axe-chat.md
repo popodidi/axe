@@ -53,7 +53,9 @@ to name a new thread on creation). To post a new root message and immediately
 open its thread in one atomic operation (waking bots only in the new thread
 context, never in the parent chat), use `axe chat send --new-thread 7 'text'`
 (optional `--thread-title 'Short title'`, or `POST /api/chats/<id>/threads`
-returning `{"message": ..., "thread": ...}`). `axe chat log` marks a message
+returning `{"message": ..., "thread": ...}`). In Axe (macOS) that is `/thread`
+before the message; on the phone, the thread button in the message box, or
+`/thread` too. `axe chat log` marks a message
 that has an active thread (`[thread 9: 3 replies]`) and `axe chat log 9` reads it.
 A thread opened without a title takes the first 80 characters of its root
 message and is marked untitled (`policy.title_auto: true` on the chat). A bot
