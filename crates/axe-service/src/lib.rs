@@ -32,6 +32,7 @@ mod host;
 mod iam_ops;
 mod label_ops;
 mod meta_ops;
+mod node_access;
 mod node_ops;
 mod notify_ops;
 mod op;
@@ -52,6 +53,7 @@ mod tunnel_ops;
 pub use caller::{Caller, Class, Work};
 pub use error::ServiceError;
 pub use host::{ExplainOn, Host, Service};
+pub use node_access::node_reads_bot;
 pub use op::{encode_segment, Body, Op, OpKind, Reply, Request, Route};
 
 /// Every operation the service layer serves, grouped by noun.

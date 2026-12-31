@@ -558,7 +558,14 @@ fn drop_alert_failed(principal: &str, bot: &str) {
 /// Whether `ctx` may make the request: its route's permission
 /// ([`route_perm`]) on its resource. A route the table does not name is the
 /// owner's alone.
-pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String]) -> Gate {
+/// `token` is the key that names a node's node.
+pub(super) fn permits(
+    st: &State,
+    ctx: &iam::Ctx,
+    token: Option<i64>,
+    method: &str,
+    path: &[String],
+) -> Gate {
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
     // The service layer checks its operations itself, once, at dispatch
     // (`axe_service::Service::dispatch`).
@@ -576,17 +583,50 @@ pub(super) fn permits(st: &State, ctx: &iam::Ctx, method: &str, path: &[String])
             ))
         };
     };
+    // A node fetches the files of its own bots' messages (voice notes).
+    let node_file = iam::kind_of(&ctx.principal) == "node" && is_bot_file(method, &p);
+    let mut audited = None;
     type Checked = (bool, String, Option<String>, Option<&'static str>);
     let checked = super::reading(|| -> Result<Checked> {
         let conn = st.conn();
         let own = iam::acts_as(&conn, ctx)?;
-        let ok = iam::check(&conn, ctx, perm, &resource)?;
+        let mut ok = iam::check(&conn, ctx, perm, &resource)?;
+        if let (false, true, Some(bot)) = (ok, node_file, resource.strip_prefix("bot:")) {
+            ok = axe_service::node_reads_bot(&conn, token, bot)?;
+            if !ok && st.cfg.server.node_binding == crate::config::NodeBinding::Audit {
+                audited = Some(resource.clone());
+                ok = true;
+            }
+        }
         let policy = match resource.strip_prefix("bot:") {
             Some(bot) if !ok => Some(iam::reach_policy(&conn, bot)?),
             _ => None,
         };
         Ok((ok, resource, own, policy))
     });
+    if let Some(bot) = audited {
+        let by = iam::By {
+            token_id: token,
+            actor: ctx.principal.clone(),
+        };
+        let detail = serde_json::json!({"principal": ctx.principal, "method": method,
+            "route": axe_core::metrics::route(path), "class": "node", "mode": "audit"});
+        let why = format!("{bot} is not {}'s work", ctx.principal);
+        let now = axe_core::remote::epoch();
+        if let Err(e) = super::writing(|| {
+            iam::record(
+                &st.conn(),
+                &by,
+                "would_deny",
+                &bot,
+                &detail,
+                Some(&why),
+                now,
+            )
+        }) {
+            axe_core::warn!("axe server: node would_deny: {e:#}");
+        }
+    }
     match checked {
         Ok((true, ..)) => Gate::Ok,
         Ok((false, resource, own, policy)) => {
@@ -730,8 +770,10 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
             Gate::Forbidden(Denial::plain(&t.principal, SHELL_REFUSAL.into()))
         }
         Cred::Token { enforce: false, .. } => Gate::Ok,
-        Cred::Ops => permits(st, &ops_ctx(), &req.method, &req.path),
-        Cred::Token { t, enforce: true } => permits(st, &t.ctx(), &req.method, &req.path),
+        Cred::Ops => permits(st, &ops_ctx(), None, &req.method, &req.path),
+        Cred::Token { t, enforce: true } => {
+            permits(st, &t.ctx(), Some(t.id), &req.method, &req.path)
+        }
         Cred::None => Gate::Unauthorized,
     }
 }
@@ -746,6 +788,23 @@ fn shell_route(method: &str, path: &[String]) -> bool {
     axe_service::route(method, &p).is_some()
         || p != ["api", "claim"]
             && route_perm(method, &p).is_some_and(|(perm, _)| iam::shell_may(perm, method == "GET"))
+}
+
+/// Whether the request's bearer is a node's key.
+pub(super) fn is_node(st: &State, req: &Request) -> bool {
+    matches!(&req.auth(st).cred, Cred::Token { t, .. } if iam::kind_of(&t.principal) == "node")
+}
+
+/// Whether a route streams a file of a bot's message: an attachment, or a
+/// voice input's audio.
+fn is_bot_file(method: &str, path: &[&str]) -> bool {
+    method == "GET"
+        && matches!(
+            path,
+            ["api", "bots", _, "tg", "file", _]
+                | ["api", "bots", _, "tg", "file", _, _]
+                | ["api", "bots", _, "wakes", _, "voice"]
+        )
 }
 
 /// The permission an explicit transport adapter needs and the resource it

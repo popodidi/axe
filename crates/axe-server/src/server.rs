@@ -562,9 +562,23 @@ fn node_wide(st: &State) -> Result<Option<String>> {
 /// Has the node set or release its admission hold (a file on its host).
 fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> {
     let node = node_wide(st)?;
+    let hold = job.get("hold").cloned();
     let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
+    }
+    // Kept so that its lapse, which the node reports, reaches who set it
+    // (`admission::lapse_known`).
+    if let (Some(hold), Some(node)) = (hold, node) {
+        let by = iam::By {
+            token_id: None,
+            actor: hold["set_by"].as_str().unwrap_or(iam::OWNER).to_string(),
+        };
+        let target = node_bind::of_dispatcher(&node);
+        let kind = admission::HOLD_SET;
+        if let Err(e) = iam::record(&st.conn(), &by, kind, &target, &hold, None, remote::epoch()) {
+            axe_core::warn!("axe server: admission hold on {node} not recorded: {e:#}");
+        }
     }
     Ok(v)
 }
@@ -1326,6 +1340,10 @@ impl axe_service::Host for State {
 
     fn owned_work_enforced(&self) -> bool {
         self.cfg.server.owned_work == crate::config::OwnedWork::Enforce
+    }
+
+    fn node_binding_enforced(&self) -> bool {
+        self.cfg.server.node_binding == crate::config::NodeBinding::Enforce
     }
 
     fn rule_runtimes(
@@ -3448,7 +3466,7 @@ fn gate(st: &State, req: &Request) -> access::Gate {
     if ctx.role_override.is_none() && ctx.principal == iam::OWNER {
         return access::Gate::Ok;
     }
-    access::permits(st, &ctx, &req.method, &req.path)
+    access::permits(st, &ctx, None, &req.method, &req.path)
 }
 
 /// `/healthz`, and `/metrics` while `[metrics] enabled`: what probes and
@@ -4981,11 +4999,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let mut result = Vec::new();
             for run in runs {
                 let owner = db::run_owner(&conn, run.id)?;
-                if run.ended_at.is_some()
-                    && owner
-                        .as_deref()
-                        .is_none_or(|id| Some(id) == b["id"].as_str())
-                {
+                let its = match owner.as_deref() {
+                    _ if run.ended_at.is_none() => false,
+                    Some(id) => Some(id) == b["id"].as_str(),
+                    None => remote::may_adopt(&conn, remote::field(&b, "id")?, run.task_id)?,
+                };
+                if its {
                     result.push(run);
                 }
             }
@@ -5519,7 +5538,9 @@ fn tunnel_auth_route(st: &State, req: &Request) -> (u16, String) {
     if open.is_public() {
         return (302, format!("Location: {}{next}\r\n", h.tunnel_url(id)));
     }
-    if (owner_shell(st, req) || !authorized(st, req)) && session(st, req).is_none() {
+    // Nor does a node open a tunnel as a visitor.
+    let visitor = !owner_shell(st, req) && !access::is_node(st, req) && authorized(st, req);
+    if !visitor && session(st, req).is_none() {
         let back = format!(
             "/tunnel/auth?tunnel={id}&next={}",
             channel::pct_encode(next)

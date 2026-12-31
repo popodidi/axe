@@ -149,7 +149,7 @@ impl Rig {
             &self.conn,
             &json!({"dispatcher": NODES[n], "generation": gen,
                 "operation_id": format!("op-{}", self.seq), "op": "claim",
-                "body": {"task": task, "claim": format!("c{}", self.seq), "fence": fence}}),
+                "body": {"task": task, "claim": format!("dispatch:{}", self.seq), "fence": fence}}),
             &scope,
         )
         .unwrap_or_else(|e| panic!("claim failed: {e:#}"))
