@@ -61,11 +61,12 @@ restart, leases are not expired for 60 s while nodes reconnect and report
 their live runs (`reattach_runs`); on every reconnect, and every 5 minutes
 on a live link, the server ends the node's open task runs it no longer
 reports (`reconciled`), so a run end the server never took heals without a
-node restart. A run the node began less than 2 minutes ago goes on, also when
-the server had started it before an outage: that report may be older than it.
-A node from before v0.17 that asks for work instead gets HTTP 426
-`upgrade_required` and pauses (`server/node_gate.rs`): it finishes its runs,
-gets no new work, and work with another allowed node goes there ([Upgrade to
+node restart. A run whose agent got its token less than 2 minutes ago is
+kept, because the report may be older than it; one the node had not started
+yet ends, and its agent never starts. A node from before v0.17 that asks for
+work instead gets HTTP 426 `upgrade_required` and pauses
+(`server/node_gate.rs`): it finishes its runs, gets no new work, and work
+with another allowed node goes there ([Upgrade to
 v0.17](../getting-started/upgrade-to-v0.17.md)).
 
 **Few writes when idle.** A connected node renews its own lease every few

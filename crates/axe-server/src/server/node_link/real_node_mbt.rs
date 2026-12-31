@@ -1998,8 +1998,11 @@ fn started_late(rig: &mut Rig) -> Result<Node, String> {
         rig.all(Step::Later(1))?;
         rig.flow(|m, d| *d == Do::Hear(n) || m.asks(d, t, Ask::Key))?;
     }
-    is!(rig.b.model.tasks[0].open.is_some());
-    is!(rig.can(&Do::Hear(n)));
+    // The node knows the run by now, and its list does not name it.
+    let run = rig.b.model.tasks[0].open.map(|o| o.run);
+    is!(run.is_some_and(|r| rig.b.model.at[n].runs.contains_key(&r)));
+    let first = rig.b.model.nodes[n].link.up.front();
+    is!(first.is_some_and(|m| matches!(&m.message, Msg::Runs(_, open) if open.is_empty())));
     Ok(n)
 }
 
@@ -2029,6 +2032,14 @@ fn late_key(rig: &mut Rig) -> Result<(), String> {
     rig.step(&Do::Hear(n))?;
     is!(rig.b.model.tasks[0].open.is_none());
     is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    let started = |rig: &Rig| {
+        let mut runs = rig.b.model.at.iter().flat_map(|m| m.runs.values());
+        runs.any(|m| m.work == t && m.pid.is_some())
+    };
+    for _ in 0..15 {
+        rig.live(1)?;
+        is!(!started(rig));
+    }
     let now = rig.b.model.now;
     rig.all(Step::Put(0, TaskState::Pending(now), false))?;
     rig.live(15)?;
