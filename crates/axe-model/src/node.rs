@@ -28,6 +28,8 @@ pub type Pid = u64;
 
 /// A drained program cuts what may be cut after this long.
 pub const CUT_AFTER: Secs = 20;
+/// It lets its bots finish for this long once its tasks ended.
+const BOT_GRACE: Secs = 60;
 /// It asks again this often.
 const CUT_EVERY: Secs = 10;
 /// A node ends a connection on which it hears nothing for this long.
@@ -85,6 +87,8 @@ pub struct Mine {
     /// The node wrote it down: it lists the run on a new connection.
     pub noted: bool,
     pub pid: Option<Pid>,
+    /// It had a process.
+    ran: bool,
     /// Its process is over.
     pub over: bool,
     /// The ends the node may tell of, by what happened to it.
@@ -146,6 +150,8 @@ pub struct Machine {
     pub busy: bool,
     /// Told to stop, it gave a request up: it may not end well.
     gave_up: bool,
+    /// When it last had a task's process, or was not to go.
+    tasks_on: Secs,
     /// Something went wrong between it and the server since it started.
     trouble: bool,
     /// What it wrote down then is not known: it may refuse to start.
@@ -198,6 +204,7 @@ impl Machine {
             old_offers: VecDeque::new(),
             busy: false,
             gave_up: false,
+            tasks_on: 0,
             trouble: false,
             doubt: false,
             wrote: false,
@@ -254,7 +261,8 @@ impl Machine {
     /// All it has open are runs whose end it told, and it has some.
     fn only_told(&self) -> bool {
         let mut runs = self.runs.values();
-        !self.runs.is_empty() && self.claims.is_empty() && runs.all(|m| m.told)
+        let never = |m: &Mine| m.work.0 == Kind::Task && m.told && !m.ran;
+        !self.busy && !self.runs.is_empty() && self.claims.is_empty() && runs.all(never)
     }
 
     fn run_of(&self, pid: Pid) -> Option<Run> {
@@ -614,6 +622,11 @@ impl Whole {
             if let (Life::Draining(since), false) = (&mut m.life, m.saw) {
                 *since = now;
             }
+            let mut runs = m.runs.values();
+            let task = runs.any(|r| r.work.0 == Kind::Task && r.pid.is_some());
+            if task || !m.leaves() {
+                m.tasks_on = now;
+            }
             let silence = now - m.heard;
             // The services it held by a number are forgotten, running or not.
             m.forgot |= silence >= SELF_FENCE;
@@ -736,6 +749,7 @@ impl Whole {
                 key: None,
                 noted,
                 pid: None,
+                ran: false,
                 over: false,
                 doomed: !ends.is_empty(),
                 ends,
@@ -865,7 +879,8 @@ impl Whole {
             }
             // Told to stop while the server cannot be reached: it cannot
             // say what ended, and starts again only once that is settled.
-            // It may end well when only the answers to that were lost.
+            // It may end well when all it has open are runs that never had a
+            // process, whose end it told, answered or not.
             Saw::Exits(well)
                 if matches!(self.at[n].life, Life::Stopping(_))
                     && (self.at[n].busy || self.at[n].gave_up)
@@ -1069,7 +1084,7 @@ impl Whole {
                 "{work} starts on node {n}, which has no new key for it"
             );
             let read = !at.unread && !at.unsure;
-            let free = read && at.wants(work.1).is_some_and(|t| t.number.is_none());
+            let free = read && !at.leaves() && at.wants(work.1).is_some_and(|t| t.number.is_none());
             let new = Serves {
                 pid,
                 number: number.flatten().filter(|_| !free),
@@ -1090,7 +1105,7 @@ impl Whole {
             m.pid.is_none() && !m.over,
             "run {run:?} of {work} starts twice on node {n}"
         );
-        m.pid = Some(pid);
+        (m.pid, m.ran) = (Some(pid), true);
         Ok(())
     }
 
@@ -1099,9 +1114,12 @@ impl Whole {
         let at = &mut self.at[n];
         let leaves = at.leaves();
         let stopping = matches!(at.life, Life::Stopping(_));
-        // One that goes keeps its bots and services until its tasks ended.
-        let tasks = |m: &Mine| m.work.0 == Kind::Task && m.pid.is_some();
-        let ends = stopping || (leaves && !at.runs.values().any(tasks));
+        // One that goes keeps its bots until its tasks ended, and gives them
+        // some time then; its services go with the last of them.
+        let live = |k: Kind| at.runs.values().any(|m| m.work.0 == k && m.pid.is_some());
+        let over = leaves && !live(Kind::Task) && now + 1 >= at.tasks_on + BOT_GRACE;
+        let ends_bots = stopping || over;
+        let ends = ends_bots || (leaves && !live(Kind::Task) && !live(Kind::Bot));
         if self.sys.nodes[n].removed {
             at.services.retain(|_, p| p.pid != pid);
             for m in at.runs.values_mut().filter(|m| m.pid == Some(pid)) {
@@ -1150,7 +1168,7 @@ impl Whole {
             m.ends.insert(End::Stopped);
         }
         // A program that goes ends its bots, and one told to stop all.
-        if stopping || (ends && work.0 == Kind::Bot) {
+        if stopping || (ends_bots && work.0 == Kind::Bot) {
             m.ends.insert(End::NodeStopped);
         }
         need!(

@@ -661,14 +661,11 @@ impl Rig {
     }
 
     fn look_at_processes(&mut self, n: Node) -> Result<(), String> {
-        // A task that ended may be why its node ends the rest.
+        // That tasks ended may be why its node ends bots, and those services.
         let mut procs = self.at[n].procs.clone();
         let runs = &self.b.model.at[n].runs;
-        let task = |p: &Pid| {
-            runs.values()
-                .any(|m| m.work.0 == Kind::Task && m.pid == Some(*p))
-        };
-        procs.sort_by_key(|p| !task(p));
+        let kind = |p: &Pid| runs.values().find(|m| m.pid == Some(*p));
+        procs.sort_by_key(|p| kind(p).map_or(Kind::Service, |m| m.work.0));
         for pid in procs {
             if !alive(pid) {
                 if trace() {
@@ -1019,7 +1016,11 @@ impl Rig {
             let open = self.of_open_run(n, &req);
             let r = self.serve(&req);
             if let Some(open) = open.filter(|_| r.status != 503) {
-                if open != (r.status == 200) {
+                let right = match open {
+                    true => r.status == 200,
+                    false => matches!(r.status, 400..=409),
+                };
+                if !right {
                     let v = String::from_utf8_lossy(&req.body);
                     return Err(format!("answered {}, its run open: {open}: {v}", r.status));
                 }
@@ -2001,7 +2002,8 @@ fn late_start(rig: &mut Rig) -> Result<(), String> {
 /// A node's loop waits for an answer while a list of its services comes, and
 /// the connection is a new one when it looks: that list counts no more.
 fn list_of_an_old_connection(rig: &mut Rig) -> Result<(), String> {
-    let s = 1;
+    // One that stops at once when asked.
+    let s = 0;
     rig.boot()?;
     rig.live(6)?;
     let t = Work(Kind::Task, 0);
