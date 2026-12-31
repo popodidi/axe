@@ -288,7 +288,8 @@ pub enum Step {
     /// So many messages, with so much time between them; `same`: that all
     /// say the same.
     Burst(Key, Id, bool, usize, Ms),
-    /// The owner says something in each chat with that bot.
+    /// The owner says something in each chat with that bot, and waits until
+    /// it wakes the bot.
     Each(usize),
     /// Sent, with or without a key of its own.
     Send(Key, Ask, bool),
@@ -1081,7 +1082,7 @@ impl Talk {
                 let there = *c != QUIET_CHAT && self.chats.ids().any(|x| x == *c);
                 there && self.key_can(*k) && self.can(&Step::Later(*n as Ms * gap))
             }
-            Step::Each(b) => !self.with(*b).is_empty(),
+            Step::Each(b) => !self.with(*b).is_empty() && self.can(&Step::Later(QUIET)),
             Step::Arrive(i, _) | Step::Lose(i) => request(i).is_some_and(|r| !r.copies.is_empty()),
             Step::GiveUp(i) => request(i).is_some_and(|r| r.request.state == State::Sent),
             Step::Again(i, anew) => request(i)

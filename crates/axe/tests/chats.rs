@@ -4293,9 +4293,13 @@ fn bot_manages_titles_and_archives_in_own_owner_chats_only() {
         )
         .is_err());
 
-        // Removed from parent direct chat while still active in thread: thread
-        // is no longer rooted in bot:a's active owner direct chat -> Forbidden.
+        // Removed from the parent direct chat, it is out of its threads too.
         chat::remove_member(&mut c, &sink, "owner", direct.id, "bot:a", T0 + 15).unwrap();
+        assert!(chat::get(&c, "bot:a", owner_th.id).is_err());
+
+        // Added to the thread alone: the thread is not rooted in bot:a's
+        // active owner direct chat -> Forbidden.
+        chat::add_member(&mut c, &sink, "owner", owner_th.id, "bot:a", T0 + 15).unwrap();
         let err = chat::set(
             &mut c,
             &sink,

@@ -1030,6 +1030,7 @@ impl Rig {
                     };
                     self.ask(Key::Desk, &a)?;
                 }
+                self.take(&Step::Later(axe_model::chat::QUIET))?;
             }
             Step::Arrive(i, heard) => self.arrive(*i, *heard)?,
             Step::Reuse(i) => self.reuse(*i)?,
