@@ -13,6 +13,8 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.ClientCertRequest
@@ -121,7 +123,15 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
     view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
       override fun onComplete(id: Long) {
         view.invalidate()
-        view.postOnAnimation { view.postOnAnimation { if (web === view) onDrawn(Unit) } }
+        view.postOnAnimation {
+          view.postOnAnimation {
+            if (web !== view) return@postOnAnimation
+            onDrawn(Unit)
+            view.sayChanged()
+            // What a screen reader gets of the page can come after its pixels.
+            view.postDelayed({ if (web === view) view.sayChanged() }, 1000)
+          }
+        }
       }
     })
   }
@@ -250,6 +260,17 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       setDownloadListener { _, _, _, _, _ -> }
       webViewClient = Client()
       webChromeClient = Chrome()
+    }
+
+    /**
+     * Has a screen reader read the page anew. It keeps what it read, and Chromium
+     * does not always say that an empty page has got its first content.
+     */
+    fun sayChanged() {
+      if (context.getSystemService(AccessibilityManager::class.java)?.isEnabled != true) return
+      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+      event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+      sendAccessibilityEventUnchecked(event)
     }
 
     fun hasDrawn(): Boolean {

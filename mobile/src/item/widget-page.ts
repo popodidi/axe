@@ -70,8 +70,9 @@ export const BEFORE = `(() => {
  * with the children it had. When something is put into an element that a reader
  * does not see itself (a plain div), the copy of the one around it stays as it
  * was: a reader that looked before finds an empty page for good. Web views before
- * 138 do that (https://issues.chromium.org/issues/353777615). So each element around a change changes too, in the same frame: it gets an
- * empty comment, and loses it at once.
+ * 138 do that (https://issues.chromium.org/issues/353777615). So each element
+ * around a change changes too, in the same frame: it gets an empty comment, and
+ * loses it at once.
  */
 export const FRESH = `(() => {
   "use strict";
