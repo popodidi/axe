@@ -8,7 +8,10 @@ import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 
-/** What the pictures show was said. */
+/**
+ * What the pictures show was said. Home lists what is unread first, the newest on
+ * top: ledger, scout, harbor for its unread thread. The walks look for them there.
+ */
 function past(s) {
   s.at(9999);
   for (const bot of ["ledger", "harbor", "scout"]) s.makes("owner", bot);
@@ -28,13 +31,6 @@ function past(s) {
   s.thread(2, feed.id, 20, { title: "Calendar sync bug" });
   s.at(64);
   s.says("bot:harbor", 20, "Found it: the feed ends at midnight.");
-  s.at(46);
-  s.says("owner", 1, "How did December go?", { id: 101 });
-  s.says(
-    "bot:ledger",
-    1,
-    "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
-  );
   s.at(36);
   s.says("bot:harbor", 4, "The calendar is back.");
   s.rest();
@@ -54,7 +50,13 @@ function past(s) {
   s.run("harbor", 21);
   s.at(5);
   s.says("bot:scout", 3, "Nobody complained today.");
-  s.reads(3);
+  s.at(4);
+  s.says("owner", 1, "How did December go?");
+  s.says(
+    "bot:ledger",
+    1,
+    "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
+  );
 }
 
 // The sample data has one fixed moment as its present: move every time to now.

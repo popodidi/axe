@@ -34,10 +34,16 @@ case $platform in
   android) export OUT_HOST=10.0.2.2 ;;
   ios) OUT_HOST=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')"); export OUT_HOST ;;
 esac
-node "$here/server.mjs" &
-server=$!
-trap 'kill $server' EXIT
-curl -fsS --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
+# It remembers what is read and written, as a server does: each walk gets a new one.
+server=
+stop() { [ -z "$server" ] || { kill "$server" && wait "$server"; } 2> /dev/null || true; }
+trap stop EXIT
+serve() {
+  stop
+  node "$here/server.mjs" &
+  server=$!
+  curl -fsS --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
+}
 
 case $platform in
   android)
@@ -83,6 +89,7 @@ walk() { # <flow> <light|dark> <log dir> <seconds>
   local try end
   for try in 1 2; do
     rm -rf "$out/$3"
+    serve
     reach
     mode "$2"
     end=0
