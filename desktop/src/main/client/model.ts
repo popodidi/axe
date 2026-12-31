@@ -7,7 +7,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const REPO = resolve(import.meta.dirname, "../../../..");
@@ -21,15 +21,19 @@ function built(): string {
   const file = join(CACHE, `${hash.digest("hex").slice(0, 16)}.wasm`);
   if (existsSync(file)) return file;
   mkdirSync(CACHE, { recursive: true });
-  const part = `${file}.${process.pid}`;
+  // Another run may build them too.
+  const dir = mkdtempSync(join(CACHE, "build-"));
+  const part = join(dir, "axe_model.wasm");
   const args = ["--edition", "2021", "--crate-name", "axe_model", "--crate-type", "cdylib", "--target", TARGET, "-O", "-C", "strip=debuginfo", "-o", part, join(SOURCES, "lib.rs")];
   try {
     execFileSync("rustc", args, { cwd: REPO, stdio: ["ignore", "inherit", "pipe"], encoding: "utf8" });
   } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
     throw new Error(`The models do not build (they need \`rustup target add ${TARGET}\`):\n${(e as { stderr?: string }).stderr ?? String(e)}`);
   }
   for (const old of readdirSync(CACHE)) if (old.endsWith(".wasm")) rmSync(join(CACHE, old), { force: true });
   renameSync(part, file);
+  rmSync(dir, { recursive: true, force: true });
   return file;
 }
 

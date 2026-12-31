@@ -183,6 +183,9 @@ struct World {
     told: BTreeMap<Thing, u64>,
     /// Messages it must show in a chat it looks at.
     must: BTreeSet<(Id, Id)>,
+    /// Chats it said something in while it was not connected. More may have
+    /// been said since than its next page has: then it shows only that.
+    apart: BTreeSet<Id>,
     /// What it was told counts replies that it is yet to be told of. It
     /// cannot know that, and may count them again, until it reads them anew.
     unsure: BTreeSet<Thing>,
@@ -192,9 +195,12 @@ struct World {
     fresh: BTreeSet<Thing>,
     /// Those it read before it was told of them.
     early: BTreeSet<Id>,
-    /// Threads the server told it of that it may not see: it does that when
-    /// one was begun before a bot was let into the chat.
+    /// Threads the server told it of that it may not see: it does that with
+    /// those begun before a bot was let into the chat.
     beyond: BTreeSet<Id>,
+    /// Chats whose status changed because a message that waited for a bot was
+    /// deleted, and since when: the server tells that only of the message.
+    hushed: BTreeMap<Id, u64>,
     /// How much it had heard when a chat was last taken away from it.
     taken: BTreeMap<Id, u64>,
 }
@@ -233,6 +239,24 @@ impl World {
         }
     }
 
+    /// The same, after `ask`.
+    fn note_after(&mut self, ask: &Ask, at: u64) {
+        let status = |w: &World| -> BTreeMap<Id, Json> {
+            let last = |(t, was): (&Thing, &Was)| match (t, was.last()) {
+                (Thing::Chat(c), Some((_, Some(j)))) => Some((*c, j["status"].clone())),
+                _ => None,
+            };
+            w.was.iter().filter_map(last).collect()
+        };
+        let before = status(self);
+        self.note(at);
+        if matches!(ask, Ask::Delete { .. }) {
+            let other = |(c, s): &(Id, Json)| before.get(c).is_some_and(|b| b != s);
+            let new: Vec<_> = status(self).into_iter().filter(other).collect();
+            self.hushed.extend(new.into_iter().map(|(c, _)| (c, at)));
+        }
+    }
+
     /// The app is told live how `thing` was at that moment.
     fn tell(&mut self, thing: Thing, at: u64) {
         let t = self.told.entry(thing).or_default();
@@ -243,12 +267,14 @@ impl World {
         self.told.get(&thing).is_some_and(|t| *t > at)
     }
 
-    /// Whether it was told of a reply to that message after that moment.
-    fn heard_reply(&self, root: Id, at: u64) -> bool {
+    /// Whether it was told after that moment of a thread that hangs from that
+    /// message, or of a reply.
+    fn heard_below(&self, root: Id, at: u64) -> bool {
         let c = &self.talk.chats;
         let below = |t: &Id| c.thread_of(*t).is_some_and(|(_, r)| r == root);
         let mut replies = c.ids().filter(below).flat_map(|t| c.log(t));
-        replies.any(|id| self.told_later(Thing::Said(id), at))
+        self.told_later(Thing::Replies(root), at)
+            || replies.any(|id| self.told_later(Thing::Said(id), at))
     }
 
     /// The app has `thing` as it was at that moment, and has heard of the
@@ -532,11 +558,13 @@ impl App {
             was: BTreeMap::new(),
             told: BTreeMap::new(),
             must: BTreeSet::new(),
+            apart: BTreeSet::new(),
             unsure: BTreeSet::new(),
             fresh: BTreeSet::new(),
             early: BTreeSet::new(),
             beyond: BTreeSet::new(),
             taken: BTreeMap::new(),
+            hushed: BTreeMap::new(),
         };
         let mut app = App {
             edge,
@@ -799,9 +827,11 @@ impl App {
             (8, Step::Flow(30)),
             (9, Step::Rest),
         ];
+        // The first it hears of a key that is gone can be an answer.
+        let n = if self.connected() && !self.key_works() { 30 } else { 6 };
         for i in 0..3 {
-            out.push((6, Step::Arrive(i)));
-            out.push((6, Step::Reply(i)));
+            out.push((n, Step::Arrive(i)));
+            out.push((n, Step::Reply(i)));
             out.push((1, Step::Spoil(i)));
             out.push((1, Step::Drop(i)));
         }
@@ -1290,7 +1320,10 @@ impl App {
         let t = &mut self.worlds[i].talk;
         t.take(s)?;
         t.settle();
-        self.worlds[i].note(at);
+        match s {
+            talk::Step::Do(_, ask) => self.worlds[i].note_after(ask, at),
+            _ => self.worlds[i].note(at),
+        }
         Ok(())
     }
 
@@ -1325,7 +1358,7 @@ impl App {
                 w.talk.take(&talk::Step::Later(1))?;
                 let a: Answer = w.talk.ask(w.key, &ask, own.as_ref(), None);
                 w.talk.settle();
-                w.note(self.moment);
+                w.note_after(&ask, self.moment);
                 let body = match &a.body {
                     Body::Wait(s, _) => {
                         map([("error", "refused".into()), ("retry_after", (*s).into())])
@@ -1404,8 +1437,17 @@ impl App {
             let last = w.was[&chat].last().unwrap();
             removed |= w.told_later(chat, was) && last.1.is_none();
         }
+        if !body["chats"].is_null() {
+            w.hushed.retain(|_, at| *at > was);
+        }
         for c in body["chats"].list() {
             late |= w.told_later(Thing::Chat(c["id"].num().unwrap()), was);
+        }
+        if let Some(first) = body["messages"].list().first() {
+            let (chat, first) = (first["chat_id"].num().unwrap(), first["id"].num().unwrap());
+            if w.apart.remove(&chat) {
+                w.must.retain(|(c, id)| *c != chat || *id >= first);
+            }
         }
         // It keeps what it knows, if it heard anything since it asked.
         let had = self.had;
@@ -1414,8 +1456,8 @@ impl App {
         for thing in whole.chain(chats) {
             if let Thing::Said(id) = thing {
                 w.fresh.insert(thing);
-                // One it heard of meanwhile it counts only if it had the message.
-                if !w.heard_reply(id, was) {
+                // What it heard of meanwhile it knows only if it had the message.
+                if !w.heard_below(id, was) {
                     w.fresh.insert(Thing::Replies(id));
                 }
                 if Some(id) > had && c.act.is_none() {
@@ -1449,6 +1491,11 @@ impl App {
             true => &body,
             false => &body["thread"],
         };
+        if let Some(id) = thread["id"].num().filter(|_| !thread["parent_chat_id"].is_null()) {
+            if !w.talk.chats.sees(w.who(), id) {
+                w.beyond.insert(id);
+            }
+        }
         if !thread["last_message"].is_null() {
             if let Some(parent) = thread["parent_chat_id"].num() {
                 w.unsure.insert(Thing::Chat(parent));
@@ -1474,6 +1521,9 @@ impl App {
             let before = self.acts.iter().find(|a| Some(a.n) == c.act).map(|a| a.heard);
             if w.taken.get(&chat).copied() <= before {
                 self.expect(chat, id);
+                if !self.connected() {
+                    self.w().apart.insert(chat);
+                }
             }
         }
     }
@@ -1676,6 +1726,9 @@ impl App {
                 self.expect(m.chat, m.id);
             }
             Frame::Updated(_, m) | Frame::Deleted(_, m) => {
+                if matches!(f, Frame::Deleted(..)) {
+                    w.hushed.clear();
+                }
                 w.tell(Thing::Said(m.id), at);
                 if m.thread.is_some() {
                     w.tell(Thing::Replies(m.id), at);
@@ -2237,6 +2290,11 @@ impl App {
             }
             for m in v["messages"].list() {
                 let id = m["id"].num().unwrap();
+                // What was said while it could not see the chat, and was never
+                // told live, changes without a word.
+                if Some(id) > self.had {
+                    continue;
+                }
                 match w.fresh.contains(&Thing::Said(id)) {
                     true => self.is_so(Thing::Said(id), m)?,
                     false => fresh = false,
@@ -2261,7 +2319,7 @@ impl App {
             let open = |c: &Id| mine(c) && all.sees(who, *c) && !all.is_archived(*c);
             let want: BTreeSet<Id> = all.ids().filter(open).collect();
             let got = v["chats"].list().iter().filter_map(|c| c["id"].num());
-            let got: BTreeSet<Id> = got.collect();
+            let got: BTreeSet<Id> = got.filter(|c| all.sees(who, *c) || !w.beyond.contains(c)).collect();
             if !got.is_subset(&want) || (v["next"].is_null() && got != want) {
                 return Err(format!("chat {chat} has the threads {want:?}, not {got:?}"));
             }
@@ -2293,6 +2351,9 @@ impl App {
             }
             // It is in front of someone who does not see what was said.
             (_, "unread" | "thread_summary") if blind(thing) => Json::Null,
+            (_, "status") if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => {
+                Json::Null
+            }
             (Who::Bot(_), "unread") => Json::Null,
             (Who::Bot(_), "thread_summary" | "thread") if !v.is_null() => v.with("unread", 0i64),
             _ => v,

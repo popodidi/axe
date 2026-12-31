@@ -30,6 +30,8 @@ const SEED = Number(process.env.AXE_MBT_SEED) || PINNED;
 const VERSION = "0.19.0";
 const LOG = 4;
 const PAGE = 2;
+/** What the app's clock says at first: long after 0, as on every machine. */
+const START = Date.UTC(2030, 0, 1);
 
 type Do = { do: string } & Record<string, never>;
 type Done = Record<string, unknown>;
@@ -54,7 +56,7 @@ class App {
   private changed = true;
 
   private readonly clock = {
-    now: () => this.now,
+    now: () => START + this.now,
     setTimeout: (fn: () => void, ms: number) => {
       this.timers.set(++this.numbers, { at: this.now + ms, fn });
       return this.numbers;
