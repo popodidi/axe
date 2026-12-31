@@ -3547,7 +3547,8 @@ fn chat_page_parent_chat_id_and_thread_summary_rollup() {
     let (t3, _) = chat::thread(&mut c, &chat::NoopSink, "owner", ca, r3, T0 + 22).unwrap();
     let (tb, _) = chat::thread(&mut c, &chat::NoopSink, "owner", cb, rb, T0 + 23).unwrap();
 
-    // Replies: bot:a sends 2 unread messages in t1; owner sends 1 in t2; t3 stays empty; bot:b sends 1 in tb.
+    // Replies: the owner asks and bot:a sends 2 unread messages in t1; owner sends 1 in t2; t3 stays empty; bot:b sends 1 in tb.
+    let _ = post(&mut c, "owner", t1.id, "Any news?", (T0 + 29) * 1000);
     let m1 = post(&mut c, "bot:a", t1.id, "Checking logs", (T0 + 30) * 1000);
     let m2 = post(&mut c, "bot:a", t1.id, "Found 409", (T0 + 31) * 1000);
     let _ = post(&mut c, "owner", t2.id, "Closing this", (T0 + 32) * 1000);
@@ -3567,24 +3568,8 @@ fn chat_page_parent_chat_id_and_thread_summary_rollup() {
     )
     .unwrap();
 
-    // Mark t1 as having a live run on bot:a's context so working == 1.
-    let bot_a_id: i64 = c
-        .query_row("SELECT id FROM bots WHERE name='a'", [], |r| r.get(0))
-        .unwrap();
-    c.execute(
-        "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
-         VALUES(?1, 'claude', 'fresh', 'c1', 'n1', 'g1', '2026-12-18T00:00:00Z')",
-        [bot_a_id],
-    )
-    .unwrap();
-    let run_id = c.last_insert_rowid();
-    c.execute(
-        "INSERT INTO bot_contexts(bot_id, context_key, channel, chat_id, live_run_id, created_at)
-         VALUES(?1, ?2, 'axe_chat', ?3, ?4, '2026-12-18T00:00:00Z')
-         ON CONFLICT(bot_id, context_key) DO UPDATE SET live_run_id=?4",
-        rusqlite::params![bot_a_id, format!("chat:{}", t1.id), t1.id, run_id],
-    )
-    .unwrap();
+    // Bot a's run takes the owner's message in t1: working == 1.
+    claim(&mut c, "a", &chat::context_key(t1.id), (T0 + 50) * 1000).unwrap();
 
     // Verify thread_summary on ca: excludes archived t2 and empty t3; counts t1 (unread=2, working=1).
     let list = chat::list(&c, "owner", None, false).unwrap();

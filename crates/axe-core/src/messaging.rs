@@ -812,7 +812,7 @@ fn attach_thread_summaries(conn: &Connection, who: &str, chats: &mut [Chat]) -> 
                COALESCE(SUM(
                  CASE WHEN EXISTS(
                    SELECT 1 FROM bot_contexts bc
-                   WHERE bc.context_key = 'chat:' || t.id AND bc.live_run_id IS NOT NULL
+                   WHERE bc.context_key = '{CHANNEL}:' || t.id AND bc.live_run_id IS NOT NULL
                  ) THEN 1 ELSE 0 END
                ), 0) AS working
              FROM chats t
