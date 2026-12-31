@@ -221,6 +221,12 @@ fn server(path: &Path) -> Arc<State> {
     let mut cfg = crate::config::Config::default();
     cfg.docs.dir = shared("docs.git");
     cfg.blobs.dir = shared("blobs");
+    let docs = {
+        // Each open writes the shared repository: one test at a time.
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        crate::doc::Store::open(&cfg.docs, path).unwrap()
+    };
     let conn = db::open_cached(path, 256).unwrap();
     conn.execute_batch("PRAGMA synchronous=OFF").unwrap();
     let form_page = cfg.forms.page_for(None).unwrap();
@@ -250,7 +256,7 @@ fn server(path: &Path) -> Arc<State> {
         blobs: crate::blob::Store::open(&cfg.blobs, path).unwrap(),
         hosts: None,
         form_page,
-        docs: crate::doc::Store::open(&cfg.docs, path).unwrap(),
+        docs,
         refs: Default::default(),
         forms: crate::form::Forms::open(beside("forms.json"), remote::epoch()),
         setup: crate::setup::Dismissals::open(beside("setup.json")),

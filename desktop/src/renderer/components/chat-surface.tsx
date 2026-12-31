@@ -61,7 +61,7 @@ import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { flushSync } from "react-dom";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, type Decision } from "@axe-os/client-core";
+import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, startWith, type Decision } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -1233,7 +1233,7 @@ export function ChatSurface({
           readOnly={readOnly}
           canThread={canThread}
           onOpenThread={handlePrimaryOpenThread}
-          empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
+          empty={readOnly ? "No messages yet" : startWith(title)}
           jump={jump?.chat === chat.id ? jump : null}
           greet={readOnly ? undefined : greet}
           canFind={canFind}

@@ -30,7 +30,7 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
-import { chatTitle } from "@axe-os/client-core";
+import { chatNotOpened, chatTitle } from "@axe-os/client-core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
@@ -269,7 +269,7 @@ export function Hud({
         s.setChat(c.id);
         if (!opts?.preserveForm || store.getState().form !== "hidden") s.focusComposer(c.id);
       } catch (e) {
-        setPairError(`Could not open a chat with ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        setPairError(chatNotOpened(name, e instanceof Error ? e.message : String(e)));
       } finally {
         setPairing(null);
       }

@@ -16,6 +16,9 @@ export const GAP = 12;
 
 export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
 
+/** The chat with a bot that has none yet: empty, and made with its first message. */
+export const openNewChat = (bot: string) => router.push({ pathname: "/chat/[id]", params: { id: "new", bot } });
+
 export function Tile({ name, working, size = TILE }: { name: string; working: boolean; size?: number }) {
   const theme = useTheme();
   const scale = useScale();

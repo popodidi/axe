@@ -7,13 +7,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Connect } from "./connect";
-import { act, useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
+import { useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
 import { session } from "./session";
+import { openBots } from "./links";
 import { openSearch } from "./search";
 import { GUTTER, useTheme } from "./theme";
-import { AllThreadsRow, GAP, openChat, ThreadRow, TILE, Tile, Unread } from "./threads";
+import { AllThreadsRow, GAP, openChat, openNewChat, ThreadRow, TILE, Tile, Unread } from "./threads";
 import { HomePins } from "./tiles/home-pins";
-import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
+import { composeIcon, Dot, Glyph, Mark, useScale } from "./ui/glyphs";
 import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
 
@@ -39,7 +40,6 @@ function Threads({ parent, total, known, now }: { parent: number; total: number;
 
 function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now: number }) {
   const [open, setOpen] = useState(item.chatId !== null && opened.has(item.chatId));
-  const [problem, setProblem] = useState("");
   const scale = useScale();
   const { chatId, bot } = item;
   const hasThreads = chatId !== null && item.threadTotal > 0;
@@ -52,13 +52,9 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
   const written = useMemo(() => (chatId === null ? [] : [chatId, ...chats.filter((c) => c.parent_chat_id === chatId).map((c) => c.id)]), [chats, chatId]);
   const notSent = useNotSent(written);
 
-  const press = async () => {
-    if (chatId !== null) return openChat(chatId);
-    if (bot === null) return;
-    setProblem("");
-    const r = await act({ type: "pairChat", bot });
-    if (r.ok) openChat(r.value.id);
-    else setProblem(r.error);
+  const press = () => {
+    if (chatId !== null) openChat(chatId);
+    else if (bot !== null) openNewChat(bot);
   };
   const toggle = () => {
     if (chatId === null) return;
@@ -69,7 +65,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
 
   if (item.readOnly)
     return (
-      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={() => void press()} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
+      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={press} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
         <View style={[s.eye, { width: TILE * scale }]}>
           <Glyph icon={kindIcons.readonly} size={19} />
         </View>
@@ -90,7 +86,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
           testID={`chat-${item.id}`}
           accessibilityRole="button"
           accessibilityLabel={[item.label, subtitle, unread > 0 && `${unread} unread`, time].filter(Boolean).join(", ")}
-          onPress={() => void press()}
+          onPress={press}
           style={({ pressed }) => [s.main, pressed && s.pressed]}
         >
           <Tile name={item.label} working={working} />
@@ -99,7 +95,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
               {item.label}
             </T>
             <T size="sub" numberOfLines={1} color="textTertiary">
-              {problem || subtitle}
+              {subtitle}
             </T>
           </View>
           <View style={s.side}>
@@ -136,6 +132,7 @@ export function Home() {
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
   const bar = BAR * useScale(1.4);
+  const under = Math.max(bottom, 12);
   const { conn, server } = useSession();
   const [signIn, setSignIn] = useState(false);
   const now = useNow();
@@ -206,6 +203,7 @@ export function Home() {
       )}
     </>
   );
+  const ground = [s.ground, { backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }];
   const status = conn.status !== "connected" && <Dot color={dot} />;
   return (
     <SafeAreaView style={s.fill} edges={["top", "left", "right"]}>
@@ -274,7 +272,7 @@ export function Home() {
             ) : undefined
           }
           keyExtractor={(l) => l.key}
-          contentContainerStyle={[s.list, { paddingBottom: bar + Math.max(bottom, 12) + 24 }, !lines.length && s.grow, !!pins && s.listTop]}
+          contentContainerStyle={[s.list, { paddingBottom: bar + under + 24 }, !lines.length && s.grow, !!pins && s.listTop]}
           indicatorStyle={theme === colors.light ? "black" : "white"}
           renderItem={({ item: l }) => (
             <View pointerEvents={arranging ? "none" : "auto"} style={arranging && s.dimmed}>
@@ -303,16 +301,17 @@ export function Home() {
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}
         <View style={s.foot} pointerEvents="box-none">
-          <Fade bottom size={bar + Math.max(bottom, 12) + 24} />
-          <Pressable
-            accessibilityRole="search"
-            accessibilityLabel="Search"
-            onPress={openSearch}
-            style={({ pressed }) => [s.search, { minHeight: bar, borderRadius: bar / 2, marginBottom: Math.max(bottom, 12), backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }, pressed && s.pressed]}
-          >
-            <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
-            <T maxFontSizeMultiplier={1.6}>Search</T>
-          </Pressable>
+          {/* Rows fade out behind the bar: none shows below it. */}
+          <Fade bottom size={bar + under + 24} solid={under + bar / 2} />
+          <View style={[s.floating, { marginBottom: under }]}>
+            <Pressable accessibilityRole="search" accessibilityLabel="Search" onPress={openSearch} style={({ pressed }) => [s.search, ground, { minHeight: bar, borderRadius: bar / 2 }, pressed && s.pressed]}>
+              <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
+              <T maxFontSizeMultiplier={1.6}>Search</T>
+            </Pressable>
+            <Pressable testID="new-chat" accessibilityRole="button" accessibilityLabel="New chat" onPress={openBots} style={({ pressed }) => [s.round, ground, { width: bar, height: bar, borderRadius: bar / 2 }, pressed && s.pressed]}>
+              <Glyph icon={composeIcon} size={21} color="textPrimary" />
+            </Pressable>
+          </View>
         </View>
       </View>
     </SafeAreaView>
@@ -334,7 +333,10 @@ const s = StyleSheet.create({
   dimmed: { opacity: 0.35 },
   done: { minHeight: controlHeight.touch, borderRadius: 22, justifyContent: "center", paddingHorizontal: 18 },
   foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
-  search: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: GUTTER, paddingHorizontal: 22, borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth },
+  floating: { flexDirection: "row", gap: 10, marginHorizontal: GUTTER },
+  ground: { borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth, boxShadow: "0 6px 20px rgba(0, 0, 0, 0.08)" },
+  search: { flex: 1, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 22 },
+  round: { alignItems: "center", justifyContent: "center" },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },

@@ -2,7 +2,7 @@
  * The chat list, as every client shows it: which chats, in which order, and
  * in which words. Each client draws the rows its own way.
  */
-import { botsOf, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "@axe-os/api-types";
+import { botsOf, chatWith, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "@axe-os/api-types";
 
 export type BotState = "working" | "waiting" | "idle" | "archived";
 
@@ -370,3 +370,24 @@ export function botsInOrder(bots: readonly BotSummary[], chats: Chat[], me: stri
   }
   return [...there].sort((a, b) => (at.get(a.name) ?? 0) - (at.get(b.name) ?? 0));
 }
+
+/** A bot New chat offers. `chatId` null: there is no chat with it yet. */
+export type NewChatBot = { name: string; chatId: number | null; paused: boolean };
+
+/**
+ * The bots a chat can be started or gone on with: those without a chat first,
+ * then the others in the chat list's order. `query` narrows them by name.
+ */
+export function newChatBots(bots: readonly BotSummary[], chats: Chat[], me: string, query = ""): NewChatBot[] {
+  const term = query.trim().toLowerCase();
+  const all = botsInOrder(bots, chats, me)
+    .filter((b) => b.name.toLowerCase().includes(term))
+    .map((b) => ({ name: b.name, chatId: chatWith(chats, b.name, me)?.id ?? null, paused: b.state === "paused" }));
+  return [...all.filter((b) => b.chatId === null), ...all.filter((b) => b.chatId !== null)];
+}
+
+/** What a chat with nothing in it says. */
+export const startWith = (bot: string) => `Start a conversation with ${bot}`;
+
+/** What to tell when the server did not give a chat with `bot`. */
+export const chatNotOpened = (bot: string, why: string) => `Could not open a chat with ${bot}: ${why}`;
