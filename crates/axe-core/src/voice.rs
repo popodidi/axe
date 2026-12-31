@@ -1,6 +1,6 @@
 //! Voice input on any channel, keyed on the bot wake: a Telegram voice note
-//! (`bot_messages.kind = 'voice'`) and an `axe_chat` message with an
-//! `audio/*` attachment (`chat_messages`) take one path. The node fetches a
+//! (`bot_messages.kind = 'voice'`) and an `axe_chat` message with a voice note
+//! attached (`chat_messages`, [`is_voice_note`]) take one path. The node fetches a
 //! wake's audio (`GET /api/bots/<bot>/wakes/<wake>/voice`, [`audio`]),
 //! transcribes it (`transcribe.rs`) and stores the result on the source row
 //! with [`set_transcript`]; the prompt line (`transcribe::prompt_text`) and
@@ -12,17 +12,25 @@ use serde_json::Value;
 use crate::bot::Message;
 use crate::transcribe::Transcript;
 
-/// The `audio/*` attachment of a chat message: its blob and mime.
+/// Whether a chat attachment is a voice note: Opus in WebM or Ogg, by its
+/// type or by a name a recorder gives (`isVoice` in packages/api-types). Any
+/// other audio file is a plain attachment. [`chat_audio_sql`] is the same
+/// rule in SQL.
+pub fn is_voice_note(a: &Value) -> bool {
+    let lower = |k: &str| a[k].as_str().unwrap_or("").to_ascii_lowercase();
+    let mime = lower("mime");
+    (mime.starts_with("audio/webm") || mime.starts_with("audio/ogg"))
+        && (mime.contains("opus") || lower("name").starts_with("voice"))
+}
+
+/// The voice note of a chat message: its blob and mime.
 pub fn audio_attachment(attachments: &Value) -> Option<(String, String)> {
-    attachments.as_array()?.iter().find_map(|a| {
-        let mime = a["mime"].as_str()?;
-        mime.starts_with("audio/")
-            .then(|| Some((a["sha256"].as_str()?.to_string(), mime.to_string())))?
-    })
+    let a = attachments.as_array()?.iter().find(|a| is_voice_note(a))?;
+    Some((a["sha256"].as_str()?.into(), a["mime"].as_str()?.into()))
 }
 
 /// Whether a wake's message is a voice input: a Telegram voice note, or an
-/// `axe_chat` message with an audio attachment.
+/// `axe_chat` message with a voice note attached.
 pub fn is_voice(m: &Message) -> bool {
     match m.chat {
         Some(_) => audio_attachment(&m.attachments).is_some(),
@@ -35,12 +43,13 @@ pub fn needs_transcript(m: &Message) -> bool {
     is_voice(m) && m.flags.get("transcript").is_none_or(Value::is_null)
 }
 
-/// SQL: chat message `alias` (a `chat_messages` row) has an audio
-/// attachment.
+/// SQL: chat message `alias` (a `chat_messages` row) has a voice note
+/// attached: [`is_voice_note`] (`LIKE` ignores ASCII case).
 pub fn chat_audio_sql(alias: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM json_each({alias}.attachments) a
-          WHERE json_extract(a.value,'$.mime') LIKE 'audio/%')"
+          WHERE (a.value->>'$.mime' LIKE 'audio/webm%' OR a.value->>'$.mime' LIKE 'audio/ogg%')
+            AND (a.value->>'$.mime' LIKE '%opus%' OR a.value->>'$.name' LIKE 'voice%'))"
     )
 }
 
@@ -176,7 +185,7 @@ mod tests {
     fn a_voice_input_is_one_check_for_every_channel() {
         assert!(is_voice(&msg("voice", None, json!([]))));
         assert!(!is_voice(&msg("text", None, json!([]))));
-        let audio = json!([{"sha256":"ab","name":"v.ogg","mime":"audio/ogg"}]);
+        let audio = json!([{"sha256":"ab","name":"voice.ogg","mime":"audio/ogg"}]);
         assert!(is_voice(&msg("text", Some(3), audio.clone())));
         assert!(!is_voice(&msg(
             "text",

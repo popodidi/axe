@@ -412,7 +412,7 @@ fn a_voice_message_for_a_live_run_is_transcribed_without_a_poll() {
     let sha = r.srv.ok(&["blob", "add", clip.to_str().unwrap()]);
     let sha = sha.split_whitespace().next().unwrap();
     say(json!({"text": "", "client": "headless_cli", "attachments":
-        [{"sha256": sha, "name": "v.ogg", "mime": "audio/ogg", "size": 4}]}));
+        [{"sha256": sha, "name": "voice.ogg", "mime": "audio/ogg", "size": 4}]}));
     let transcript = || -> Option<String> {
         let c = rusqlite::Connection::open(&r.srv.db).unwrap();
         c.busy_timeout(Duration::from_secs(10)).unwrap();
