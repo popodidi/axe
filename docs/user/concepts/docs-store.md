@@ -159,7 +159,7 @@ like any skill, so runs get it from there instead of a machine install:
 
 **Bundles.** Every bot's system prompt starts with the bot protocol, which
 is core (`crates/axe-core/src/bot_protocol.md`: runs and wakes, memory,
-subscriptions, goals, authority, the Telegram commands and cards). A bundle's
+events, authority, the Telegram commands and cards). A bundle's
 `prompt.md` is text a bot carries after it: the bot inlines it, ordered by
 its `order:` front matter, before its identity and conduct. Bundles hold
 opinions, such as [`bundles/responsive`](../../../bundles/README.md); load and attach

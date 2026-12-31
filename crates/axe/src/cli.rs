@@ -591,8 +591,16 @@ enum SkillCmd {
         #[arg(long)]
         no_link: bool,
     },
-    /// Show the installed skill's state against this binary
+    /// Print a page of the skill, or show the installed copy's state
+    ///
+    /// `axe skill show routing` prints `references/routing.md` as this binary
+    /// has it, so it needs no installed skill. Without PAGE: the installed
+    /// skill's state against this binary
     Show {
+        /// The page, by its file name in the skill's `references` folder
+        #[arg(conflicts_with = "dir")]
+        page: Option<String>,
+        /// The installed copy, when it is not in ~/.agents/skills/axe
         #[arg(long)]
         dir: Option<PathBuf>,
     },
@@ -2272,7 +2280,7 @@ enum WebCmd {
         #[arg(long)]
         ttl: Option<String>,
         /// The page it lands on after signing in: a path such as
-        /// '/bots/cos?tab=board' (a bot's board), or `board` for the board
+        /// '/bots/atlas?tab=board' (a bot's board), or `board` for the board
         /// of --bot (default: the dashboard's first page)
         #[arg(long)]
         next: Option<String>,
@@ -6277,8 +6285,8 @@ impl ContextArgs {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot by NAME with the defaults (`axe bot add cos`: the first
-    /// bot, which owns your tasks, routines and services), or from JSON:
+    /// Create a bot by NAME with the defaults (`axe bot add atlas`: your
+    /// first bot owns your tasks, routines and services), or from JSON:
     /// name, agent (default claude), identity, conduct, notes, nudge_after
     /// (default 10m), labels (what it works on: its runs get the docs
     /// attached to each). Other local bots may reach (wake, message) it
@@ -10734,8 +10742,8 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
     let mut out = axe_core::setup::render(&s);
     if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
         out.push_str(
-            "Set up from the portal's Bots and Runtimes views, or `axe bot add cos` (the first \
-             bot owns your tasks, routines and services: pass --owner bot:cos from a shell), \
+            "Set up from the portal's Bots and Runtimes views, or `axe bot add atlas` (your first \
+             bot owns your tasks, routines and services: pass --owner bot:atlas from a shell), \
              `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
@@ -10844,7 +10852,12 @@ fn run_skill(command: &SkillCmd) -> Result<()> {
                 println!("{line}");
             }
         }
-        SkillCmd::Show { dir } => println!("{}", crate::skill::status(dir.as_deref())?),
+        SkillCmd::Show {
+            page: Some(page), ..
+        } => print!("{}", crate::skill::page(page)?),
+        SkillCmd::Show { page: None, dir } => {
+            println!("{}", crate::skill::status(dir.as_deref())?)
+        }
     }
     Ok(())
 }
@@ -11217,9 +11230,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             // and a shell's task needs an owning bot.
             println!("first task, with the stub agent (no model):");
             println!("  axe server --no-auth &");
-            println!("  axe bot add cos");
+            println!("  axe bot add atlas");
             println!(
-                "  axe task add --owner bot:cos --label demo --title \"first task\" --agent stub"
+                "  axe task add --owner bot:atlas --label demo --title \"first task\" --agent stub"
             );
             println!("  axe node --once");
             println!("  axe task list --all");

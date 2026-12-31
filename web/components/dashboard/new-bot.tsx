@@ -126,7 +126,7 @@ export function NewBot({
               autoFocus
               autoComplete="off"
               spellCheck={false}
-              placeholder="cos"
+              placeholder="atlas"
               value={name}
               onChange={(e) => setName(e.target.value.toLowerCase())}
             />

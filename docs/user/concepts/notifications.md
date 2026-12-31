@@ -108,7 +108,7 @@ allowed to write to your private chat (`axe bot channel telegram connect
 
 ```sh
 curl -X POST "$AXE_SERVER/api/notification-sinks" -H "Authorization: Bearer $KEY" \
-  -d '{"sink":"telegram","enabled":true,"config":{"bot":"cos","delay_seconds":300}}'
+  -d '{"sink":"telegram","enabled":true,"config":{"bot":"atlas","delay_seconds":300}}'
 ```
 
 A notification still unread after `delay_seconds` (default 300, at most

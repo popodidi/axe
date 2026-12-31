@@ -20,7 +20,7 @@ async function mockSetup(page: Page) {
   const steps = (): Step[] => st.done ? ["node", "runtime", "bot", "channel"].map((id) => ({ id, state: "done", detail: id === "channel" ? "tn-cos (@tn_cos_bot), axe-os (@axe_os_bot), rake-quant (@rake_quant_bot)" : undefined })) : [
     { id: "node", state: "done", detail: "node online" },
     st.runtime,
-    st.botDone ? { id: "bot", state: "done", detail: "cos" } : { id: "bot", state: "todo", unlocks: ["tasks, routines and services (each owned by a bot)", "agent that works on its own"], detail: "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)" },
+    st.botDone ? { id: "bot", state: "done", detail: "cos" } : { id: "bot", state: "todo", unlocks: ["tasks, routines and services (each owned by a bot)", "agent that works on its own"], detail: "create your first bot: `axe bot add atlas` (any name)" },
     st.botDone
       ? { id: "channel", state: "todo", unlocks: ["chat from Telegram"], detail: "connect Telegram to a bot (optional)" }
       : { id: "channel", state: "blocked", needs: ["bot"], unlocks: ["chat from Telegram"] },
@@ -85,9 +85,9 @@ test("the checklist is in Settings, and the hint shows on a fresh install until 
   await expect(panel.locator("[data-step=channel]")).toHaveAttribute("data-state", "blocked");
   await expect(panel.locator("[data-step=channel]")).toContainText("After create a bot");
   await expect(panel.locator("[data-step=node]")).toHaveAttribute("data-state", "done");
-  // No CLI hint (owner pref #5412): the server's `axe bot add cos` is the terminal's.
+  // No CLI hint (owner pref #5412): the server's `axe bot add atlas` is the terminal's.
   await expect(panel).not.toContainText("axe ");
-  await expect(panel).toContainText("Suggested first bot: cos");
+  await expect(panel).toContainText("Create your first bot");
   await expect(page.getByRole("heading", { name: "Runtimes", level: 3 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Owner", level: 3 })).toBeVisible();
   await page.screenshot({ path: info.outputPath("settings.png"), fullPage: true });

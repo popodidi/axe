@@ -58,6 +58,11 @@ sandbox, with a report of accuracy and speed and a comparison of two runs. It
 needs a logged-in runtime, so CI does not run it:
 [tools/prompt-eval](../../../tools/prompt-eval/README.md).
 
+Every run of every bot carries the built-in rules, so a unit test limits their size
+(`the_built_in_rules_stay_small` in `crates/axe-core/src/bot.rs`). Over the limit, move
+how-to text to a page in `skills/axe/references` and leave one line under "Manuals" in
+`bot_protocol.md`; rules that protect the owner stay in the prompt.
+
 ## What a release keeps working
 
 A server release works with the Axe apps, CLIs and nodes of the last two weeks

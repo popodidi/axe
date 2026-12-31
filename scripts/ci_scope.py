@@ -12,7 +12,8 @@ dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). It sets
 (`telemetry/`: Desktop writes its batches from it), the root npm workspace, the API
 types Desktop reads (`web/lib/api.ts`, generated from the Rust types) or the
 Portal icons its icon test checks (`web/app/icon.svg`, `favicon.ico`,
-`apple-icon.png`: desktop/scripts/make_icons.mjs) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
+`apple-icon.png`: desktop/scripts/make_icons.mjs) or the bots' Desktop manual
+(`skills/axe/references/desktop.md`: a test checks its commands) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
 change to `desktop/` alone leaves `ui` off. It sets `electron` (Desktop end to
 end against a real axe) with `desktop`, and when the Rust code that axe is
 built from changed (`crates/`, except the crates' own `tests/`) or the Electron
@@ -30,7 +31,8 @@ import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 UI_ROOT = {'package.json', 'package-lock.json'}
-DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg', 'web/app/favicon.ico', 'web/app/apple-icon.png'}
+DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg', 'web/app/favicon.ico', 'web/app/apple-icon.png',
+               'skills/axe/references/desktop.md'}
 
 
 def git(*args):

@@ -906,19 +906,15 @@ fn the_protocol_is_synthesized_per_context() {
     // when quoting an earlier message helps, distinction from threads, staying
     // in an existing thread, and judgement-based threading (conduct wins).
     for t in [
-        "Plain messages suit ordinary conversation; do not pass\n  `--reply-to` by default.",
-        "for attribution and authorization",
-        "Send a plain message with `axe chat send 'text'`",
-        "Use `--reply-to <id>` only when quoting a specific earlier message",
-        "Replies vs threads: `--reply-to <id>` stays in the current chat",
-        "`axe chat send --thread <id> 'text'`",
+        "Do not pass `--reply-to` by default.",
+        "for `--owner-ref`, `--approval-ref`\n  and `--why`",
+        "Send with `axe chat send 'text'`",
+        "`axe chat send --thread <id> --thread-title",
         "A wake line `in thread <T>`",
-        "stay in that thread for its follow-ups",
+        "stay in it for its follow-ups",
         "`axe chat log <T>`",
-        "When to thread is your judgement",
+        "Open one when a topic will carry its own sustained follow-ups",
         "keep the main chat for ordinary conversation, short answers and decisions",
-        "Do not open a thread for a quick exchange.",
-        "The owner's preferences in your conduct win.",
     ] {
         assert!(s.contains(t), "{t}: {s}");
     }
@@ -936,7 +932,7 @@ fn the_protocol_is_synthesized_per_context() {
     let s = system(&facts(true).in_context(Some("axe_chat:12"), None));
     assert!(
         s.contains("Current channel: axe_chat (chat 12)")
-            && s.contains("stay in that thread for its follow-ups")
+            && s.contains("stay in it for its follow-ups")
             && !s.contains("use them with `--reply-to`"),
         "{s}"
     );
@@ -944,7 +940,7 @@ fn the_protocol_is_synthesized_per_context() {
     let s = system(&facts(false).in_context(Some("axe_chat:7"), None));
     assert!(s.contains(CHAT) && !s.contains(TO_TG) && !s.contains(TG));
     assert!(!s.contains("axe tg"), "{s}");
-    assert!(s.contains("only what you send reaches the chat, never your final text"));
+    assert!(s.contains("never your final text"));
     // A Telegram context: Telegram's block, a pointer to axe_chat.
     let s = system(&facts(true).in_context(Some("telegram:42"), None));
     assert!(
@@ -958,7 +954,7 @@ fn the_protocol_is_synthesized_per_context() {
         "{s}"
     );
     // Telegram has no threads: no thread guideline there.
-    assert!(!s.contains("When to thread"), "{s}");
+    assert!(!s.contains("A thread is a chat of its own"), "{s}");
     // Background answers on Telegram (the home stays Telegram, store doc
     // harvis/docs/decisions/axe-chat-model.md §4.1, W2), never in a chat.
     let s = system(&facts(true).in_context(Some("background"), None));
@@ -3853,7 +3849,7 @@ fn thread_titles_permissions_validation_and_create_retry() {
         "protocol missing --thread-title:\n{section}"
     );
     assert!(
-        section.contains("never overwrites an existing thread's title"),
+        section.contains("the title never overwrites an existing one"),
         "protocol missing non-overwrite guidance:\n{section}"
     );
     assert!(

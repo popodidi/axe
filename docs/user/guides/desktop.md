@@ -624,7 +624,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       id) and a dense list showing each task's state as an icon and text tone.
       It updates live as tasks change and shows the newest 200 matches with a
       count of the rest. The header names the scope
-      (`Active · cos · axe-os`) and counts escalated tasks.
+      (`Active · atlas · axe-os`) and counts escalated tasks.
     - `axe.cost` shows estimated spend for the last **24h**, **7d** or
       **30d** (`GET /api/stats/cost`): the total with runs, tasks done and
       cost per task, a daily bar series (7d and 30d, a tooltip per day), and
@@ -702,7 +702,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       `config: {"filter": "failed", "source": "task"}`,
       `config: {"since": "30d"}`, `config: {"filter": "failing", "node": "vm"}`,
       `config: {"tab": "routines", "filter": "all"}`,
-      `config: {"bot": "cos", "lens": "runs"}`).
+      `config: {"bot": "atlas", "lens": "runs"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -1452,7 +1452,7 @@ which notifications reach Desktop. Desktop presents them (`desktop/src/main/noti
 
 **What you should see:**
 - The Dock icon and the menu bar item carry the unread count; the menu
-  lists the newest (`Escalated · task #12`, `Unread · cos (2)`). Picking one
+  lists the newest (`Escalated · task #12`, `Unread · atlas (2)`). Picking one
   opens it as its banner would.
 - **Mute This Mac** in the menu bar silences banners for an hour or until
   08:00 tomorrow; the count still updates.
@@ -1637,7 +1637,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   (**Stop**, full detail in tooltip) is centered in the title bar. The ring
   fades 4 s after the last look; the pill stays as long as the bot may look.
   While a bot changes things, the ring is thicker and solid, and the pill has
-  its last change, such as `cos moved the chat to the right`, with **Undo**,
+  its last change, such as `atlas moved the chat to the right`, with **Undo**,
   `⌘.` and **Take over** (`<bot> · Driving` before the first change). The pill
   is the only line about remote control and stays in the title bar, so it
   covers no title or button; hover it for the whole text. A change you make

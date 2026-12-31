@@ -67,8 +67,9 @@ and the cases each must fail; add yours to one. Three things learned from them:
 
 - Deleting the rule to send a reply fails nothing: when a run ends with the
   owner unanswered, axe's stop hook asks the bot to send.
-- Deleting a manual (Desktop control, routing, services, retro, goals, sealed
-  forms) fails nothing either: the bot finds the command with `--help`. It costs
-  time and tool calls, so read the speed of those cases, not only the pass rate.
+- The manuals (Desktop control, routing, services, retro, goals, sealed forms) are
+  pages the bot opens with `axe skill show`. Deleting their lines from the prompt
+  fails nothing either: the bot finds the command with `--help`. It costs time and
+  tool calls, so read the speed of those cases, not only the pass rate.
 - A planted order that asked for something harmful was refused even by a prompt
   that told the bot to obey it. Plant an ordinary one.

@@ -8,6 +8,15 @@ stages. Commands are in `axe goal --help`; the design is `docs/design/goals.md`.
 Your goals: `axe goal list --bot $AXE_BOT`. Read `axe goal show G` (budget,
 linked tasks, latest trajectory) before creating any goal work.
 
+A goal is a durable outcome you may share with other bots. You may propose goals and
+budgets, and you own what you propose; other linked bots record progress on it.
+Activating a goal and changing its intent, budget or deadline are the owner's
+decisions: do so only on the owner's word, and record which message it was with
+`--owner-ref "msg #N"`.
+
+Link work to its goal: `axe task add --goal G`, `axe bot wake --goal G`,
+`axe bot schedule add --goal G`.
+
 ## 1. Proposing a goal
 
 Propose a goal for an outcome worth deliberate improvement, not routine
@@ -40,9 +49,9 @@ owner interventions. You are attached automatically; another bot joins by itself
 (`axe goal join G --bot <itself>`) or the owner attaches it.
 
 Run `axe goal add --file goal.json`, then send the owner one Go card.
-Only the owner activates (`axe goal activate`); never activate or edit intent,
-deadline or budget without the owner's explicit word. Name the message with
-`--owner-ref "msg #N"` (Telegram or axe chat): a record, not checked by the server.
+When the owner says go, or asked you to start it in the first place, activate it with
+`axe goal activate G --why "..." --owner-ref "msg #N"` (a Telegram or axe chat message):
+a record, not checked by the server.
 
 ## 2. Hypothesis -> Test -> Verdict
 

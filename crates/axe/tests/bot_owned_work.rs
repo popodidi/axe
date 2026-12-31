@@ -47,7 +47,7 @@ const MISSING: &str =
 
 fn invalid(owner: &str) -> String {
     format!(
-        "invalid owner \"{owner}\": work must be owned by an active bot in the form bot:<name> (e.g. bot:cos); \"human\" and \"none\" are not valid work owners"
+        "invalid owner \"{owner}\": work must be owned by an active bot in the form bot:<name> (e.g. bot:atlas); \"human\" and \"none\" are not valid work owners"
     )
 }
 
@@ -70,7 +70,7 @@ fn a_shell_must_name_an_active_bot_for_every_work_item() {
     refused(
         &srv,
         &task,
-        &format!("{MISSING}; no bots exist yet; create one first with 'axe bot add cos'"),
+        &format!("{MISSING}; no bots exist yet; create one first with 'axe bot add atlas'"),
     );
     // `axe bot add NAME` makes one with the defaults.
     assert_eq!(ok(&srv, &["bot", "add", "cos"]).trim(), "cos");

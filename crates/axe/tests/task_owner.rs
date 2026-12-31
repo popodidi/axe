@@ -70,7 +70,7 @@ fn a_task_without_an_owner_gets_its_callers_bot_and_nobody_else_guesses() {
     let err = add(&mut c, &actor("human", None)).unwrap_err();
     assert_eq!(
         format!("{err:#}"),
-        format!("{MISSING}; no bots exist yet; create one first with 'axe bot add cos'")
+        format!("{MISSING}; no bots exist yet; create one first with 'axe bot add atlas'")
     );
     common::ensure_bot(&mut c, "ops");
     common::ensure_bot(&mut c, "tn");
@@ -142,7 +142,7 @@ fn a_work_owner_is_an_active_bot_and_nothing_is_coerced() {
         let err = add_owned(&mut c, &h, "t", Some(o)).unwrap_err();
         assert_eq!(
             format!("{err:#}"),
-            format!("invalid owner {o:?}: work must be owned by an active bot in the form bot:<name> (e.g. bot:cos); \"human\" and \"none\" are not valid work owners")
+            format!("invalid owner {o:?}: work must be owned by an active bot in the form bot:<name> (e.g. bot:atlas); \"human\" and \"none\" are not valid work owners")
         );
     }
     for o in ["bot:typo", "bot:old", "bot:"] {

@@ -293,7 +293,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
             bot::messaging_section(&off).trim_end()
         )
     );
-    for absent in ["axe tg", "/d/", "axe tunnel", "## Retro feedback"] {
+    for absent in ["axe tg", "/d/", "a link to a web app", "`Retro #N"] {
         assert!(!system.contains(absent), "{absent}: {system}");
     }
     assert!(

@@ -39,7 +39,7 @@ and `axe setup` prints it any time (`axe setup --json` for the API's JSON):
 axe setup
 # [x] Node               done: node online
 # [ ] Connect a runtime  todo: connect Claude, Codex, Antigravity, OpenCode or Pi; unlocks run tasks, routines, bots
-# [ ] Create a bot       todo: create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name); unlocks tasks, routines and services (each owned by a bot), agent that works on its own
+# [ ] Create a bot       todo: create your first bot: `axe bot add atlas` (any name); unlocks tasks, routines and services (each owned by a bot), agent that works on its own
 # [-] Connect Telegram   blocked (needs bot); unlocks chat from Telegram
 ```
 

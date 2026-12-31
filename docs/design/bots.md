@@ -330,7 +330,7 @@ and `--owner-ref` on a goal, bot or label change the one behind it: both are
 recorded as given, never verified.
 
 **Responsiveness.** A context runs one wake at a time, so a long run delays
-every new message in that context. The protocol's Responsiveness section
+every new message in that context. The protocol's Pace section
 (`crates/axe-core/src/bot_protocol.md`) covers acknowledging and offloading;
 `bundles/responsive` adds size thresholds. The dashboard tracks reply
 latency and run duration per bot so blocking shows up.

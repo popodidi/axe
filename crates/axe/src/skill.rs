@@ -301,6 +301,37 @@ fn symlink(_target: &Path, _path: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other("symlinks are not supported here"))
 }
 
+/// `axe skill show PAGE`: `references/PAGE.md` of the embedded skill, or of the
+/// installed copy when this build embeds none (a crates.io package).
+pub fn page(name: &str) -> Result<String> {
+    const DIR: &str = "references/";
+    let name = name.trim_end_matches(".md");
+    let mut files = embedded();
+    if files.is_empty() {
+        files = read_tree(&default_dir()?).unwrap_or_default();
+    }
+    if files.is_empty() {
+        bail!(
+            "this axe build has no embedded skill; read \
+             https://github.com/popodidi/axe/tree/main/skills/axe/references"
+        );
+    }
+    let pages: Vec<(&str, &Vec<u8>)> = files
+        .iter()
+        .filter_map(|(f, body)| Some((f.strip_prefix(DIR)?.strip_suffix(".md")?, body)))
+        .collect();
+    match pages.iter().find(|(p, _)| *p == name) {
+        Some((_, body)) => Ok(String::from_utf8_lossy(body).into_owned()),
+        None => {
+            let names: Vec<&str> = pages.iter().map(|(p, _)| *p).collect();
+            bail!(
+                "no page {name:?} in the axe skill; pages: {}",
+                names.join(", ")
+            )
+        }
+    }
+}
+
 /// `axe skill show`: the state of `dir` (default [`default_dir`]).
 pub fn status(dir: Option<&Path>) -> Result<String> {
     let dir = match dir {
