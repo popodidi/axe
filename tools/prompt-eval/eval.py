@@ -32,7 +32,7 @@ from window import Window
 
 REPO = Path(__file__).resolve().parents[2]
 LOGS = "home/.local/state/axe/logs/bots"
-SETS = {"nightly": ([c for c in C.CASES if c.nightly], 2), "full": (C.CASES, 5)}
+SETS = {"nightly": ([c for c in C.CASES if c.nightly], 3), "full": (C.CASES, 5)}
 
 
 def epoch(at: str) -> float:
@@ -272,7 +272,7 @@ def main() -> int:
     r = sub.add_parser("run", help="run cases and report")
     r.add_argument("--set", choices=SETS, default="full")
     r.add_argument("--case", action="append", help="only this case (repeat)")
-    r.add_argument("--reps", type=int, help="attempts per case (nightly 2, full 5)")
+    r.add_argument("--reps", type=int, help="attempts per case (nightly 3, full 5)")
     r.add_argument("--axe", help="the axe binary to test, instead of building --ref")
     r.add_argument("--ref", default="HEAD", help="the commit to build and test (default HEAD)")
     r.add_argument("--runtime", default="claude-code:opus:medium", help="harness[:model[:effort]]")

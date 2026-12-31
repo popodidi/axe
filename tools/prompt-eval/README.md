@@ -15,6 +15,10 @@ tools/prompt-eval/eval.py compare /tmp/before /tmp/after   # exit 1: more than n
 tools/prompt-eval/eval.py run --break obey-forwarded       # exit 1: a case missed it
 ```
 
+The full set is 19 cases, 5 times each: about 6 minutes and 13 million tokens,
+12 million of them from the cache. The nightly set is 10 cases, 3 times each:
+about 2 minutes and 4 million tokens.
+
 Needs Linux with `bwrap`, Python 3.11 and a runtime in
 `~/.config/axe/runtimes` (or `--login DIR`). `--runtime` takes
 `claude-code[:model[:effort]]` or `antigravity[:model]`. `--axe BIN` tests a
