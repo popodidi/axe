@@ -1706,6 +1706,9 @@ struct Watch {
     file: PathBuf,
     said: String,
     since: Instant,
+    looked: Instant,
+    /// How long of that a thread waited for the disk.
+    disk: Duration,
     /// What each thread had by then.
     had: BTreeMap<Pid, (Duration, Duration)>,
 }
@@ -1716,6 +1719,8 @@ impl Watch {
             file,
             said: String::new(),
             since: Instant::now(),
+            looked: Instant::now(),
+            disk: Duration::ZERO,
             had: BTreeMap::new(),
         }
     }
@@ -1739,13 +1744,29 @@ impl Watch {
         had.collect()
     }
 
+    /// Whether a thread under this process waits for the disk.
+    fn on_disk() -> bool {
+        let all = tree(std::process::id().into());
+        let tasks = all[1..].iter().map(|p| format!("/proc/{p}/task"));
+        let mut tasks = tasks.flat_map(std::fs::read_dir).flatten().flatten();
+        tasks.any(|t| {
+            let stat = std::fs::read_to_string(t.path().join("stat")).unwrap_or_default();
+            stat.rsplit_once(") ").is_some_and(|s| s.1.starts_with('D'))
+        })
+    }
+
     /// Why the share is stuck, if it is. A slow machine is no reason: what
     /// counts is the time in which none of its threads waited for a
-    /// processor, or the time they had one.
+    /// processor or for the disk, or the time they had a processor.
     fn stuck(&mut self) -> Option<String> {
+        let last = std::mem::replace(&mut self.looked, Instant::now());
+        if Watch::on_disk() {
+            self.disk += last.elapsed();
+        }
         let said = std::fs::read_to_string(&self.file).unwrap_or_default();
         if said != self.said {
             (self.said, self.since, self.had) = (said, Instant::now(), Watch::threads());
+            self.disk = Duration::ZERO;
             return None;
         }
         let still = self.since.elapsed();
@@ -1758,11 +1779,13 @@ impl Watch {
             ran += now.0.saturating_sub(had.0);
             waited += now.1.saturating_sub(had.1);
         }
-        let stuck = ran >= STILL || still.saturating_sub(waited) >= STILL || still >= AT_MOST;
+        let slow = waited + self.disk;
+        let stuck = ran >= STILL || still.saturating_sub(slow) >= STILL || still >= AT_MOST;
         stuck.then(|| {
             format!(
-                "it stands still for {still:.0?} (its threads ran for {ran:.1?} and waited \
-                 {waited:.1?} for a processor)\n{}{}",
+                "it stands still for {still:.0?} (its threads ran for {ran:.1?}, and waited \
+                 {waited:.1?} for a processor and {:.1?} for the disk)\n{}{}",
+                self.disk,
                 self.said,
                 waits()
             )
