@@ -388,7 +388,8 @@ fn word(mut n: usize) -> String {
 impl Talk {
     /// It begins with a chat for each two of them, and a quiet one.
     pub fn new() -> Talk {
-        let mut chats = Chats::default();
+        let mut talk = Talk::empty();
+        let chats = &mut talk.chats;
         chats.reach.extend([(0, 1), (1, 0)]);
         let first = Who::Bot(0);
         chats.create(Who::Owner, &[first]).unwrap();
@@ -398,6 +399,11 @@ impl Talk {
         chats.create(first, &[Who::Bot(1)]).unwrap();
         chats.news.clear();
         chats.cov = Default::default();
+        talk
+    }
+
+    /// A server that nobody used yet.
+    pub fn empty() -> Talk {
         let client = |key| Client {
             key,
             link: Link::new((PATIENCE / 1000) as u64),
@@ -407,7 +413,7 @@ impl Talk {
             first: 0,
         };
         Talk {
-            chats,
+            chats: Chats::default(),
             clients: CLIENTS.map(client).into(),
             requests: vec![],
             kept: Memory::default(),
@@ -619,7 +625,9 @@ impl Talk {
     fn catch_up(&self, who: Who, f: &mut Feed) -> Vec<Frame> {
         let mut out = vec![];
         for id in f.last + 1..=self.chats.newest() {
-            let m = self.chats.message(id).unwrap();
+            let Some(m) = self.chats.message(id) else {
+                continue;
+            };
             if self.chats.sees(who, m.chat) {
                 f.last = id;
                 out.push(Frame::Message(self.of(m.chat), m.clone()));

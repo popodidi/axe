@@ -18,8 +18,9 @@ Portal icons its icon test checks (`web/app/icon.svg`, `favicon.ico`,
 change to the rest of `web/` or of the Rust code alone leaves it off, and a
 change to `desktop/` alone leaves `ui` off. It sets `electron` (Desktop end to
 end against a real axe) with `desktop`, and when the Rust code that axe is
-built from changed (`crates/`, except the crates' own `tests/`) or the Electron
-download (`scripts/install_electron.mjs`). It sets `mobile` when `mobile/`,
+built from changed (`crates/`, except the crates' own `tests/`), the Electron
+download (`scripts/install_electron.mjs`) or what the phone does over its
+connection (`PHONE`: that job also runs its story with that axe). It sets `mobile` when `mobile/`,
 `packages/`, those models or the API types (`web/lib/api.ts`) changed. Changes to the build or to CI
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
 `scripts/ci_*`) set all four, and so does any other event: the release gate
@@ -33,6 +34,8 @@ import sys
 
 UI_RUST = {'crates/axe-server/src/web.rs', 'crates/axe/tests/embed_ui.rs'}
 UI_ROOT = {'package.json', 'package-lock.json'}
+# What the phone does over its connection: a story with the same axe (`npm run e2e` in mobile/).
+PHONE = {f'mobile/src/{name}.ts' for name in ('server.e2e', 'session', 'socket', 'writing', 'presses')} | {'mobile/package.json'}
 DESKTOP_WEB = {'web/lib/api.ts', 'web/app/icon.svg', 'web/app/favicon.ico', 'web/app/apple-icon.png',
                'skills/axe/references/desktop.md'}
 
@@ -62,7 +65,7 @@ def needs_desktop(paths):
 def needs_electron(paths):
     """Whether a pull request changing `paths` needs the electron-e2e job."""
     return needs_desktop(paths) or any(
-        p == 'scripts/install_electron.mjs' or p.startswith('crates/') and p.split('/')[2:3] != ['tests']
+        p == 'scripts/install_electron.mjs' or p in PHONE or p.startswith('crates/') and p.split('/')[2:3] != ['tests']
         for p in paths)
 
 

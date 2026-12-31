@@ -6,17 +6,17 @@ import * as SecureStore from "expo-secure-store";
 import { AppState, StyleSheet, type AppStateStatus } from "react-native";
 import { SAMPLE_NOW, sampleBotRuns, sampleLoad, sampleNodes, sampleRuntimes, sampleTaskRuns, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { session } from "./session";
-import { FakeServer, said } from "./test/fake-server";
+import { Server, said } from "./test/server";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 
 beforeEach(() => {
   // Each test at its own hour: a tap in the last one is long ago.
   jest.useFakeTimers({ now: SAMPLE_NOW + ++hour * 3_600_000, advanceTimers: true });
   kept.clear();
-  server = new FakeServer().install();
+  server = new Server().install();
   server.tasks = structuredClone(sampleTasks) as never;
   server.taskRuns = structuredClone(sampleTaskRuns) as never;
   server.botRuns = structuredClone(sampleBotRuns);

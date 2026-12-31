@@ -9,6 +9,7 @@
     "start": "expo start",
     "typecheck": "tsc --noEmit",
     "test": "jest",
+    "e2e": "jest --coverage=false --testMatch '<rootDir>/src/*.e2e.ts'",
     "bundle": "expo export --platform ios --platform android --output-dir dist",
     "engine": "node engine/run.mjs"
   },

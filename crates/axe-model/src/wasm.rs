@@ -4,10 +4,13 @@
 //! `begin`, then `next` until it is `over`, with what the app did and shows
 //! in between (`saw`). A sequence that failed runs again without some of its
 //! steps (`failed`, `repeat`), so the test can cut it down.
+//!
+//! `stage` and `act` are the server alone ([`crate::stage`]).
 use crate::app::{App, Program, Step};
 use crate::coverage::Coverage;
 use crate::explore::Rng;
 use crate::json::{list, map, Json};
+use crate::stage::Stage;
 use std::cell::RefCell;
 
 #[derive(Default)]
@@ -23,6 +26,7 @@ struct Runner {
     program: Option<Program>,
     version: String,
     reached: Coverage,
+    stage: Option<Stage>,
 }
 
 thread_local! {
@@ -127,6 +131,13 @@ impl Runner {
                     ("missing", list(self.reached.missing(&d))),
                 ]))
             }
+            // A server for a test that says itself what happens.
+            "stage" => {
+                let version = q["version"].str().unwrap_or_default();
+                self.stage = Some(Stage::new(num("begin") as i64, version));
+                Ok(Json::Null)
+            }
+            "act" => self.stage.as_mut().ok_or("no stage")?.answer(q),
             other => Err(format!("no such question: {other}")),
         }
     }

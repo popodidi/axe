@@ -17,7 +17,19 @@ pub type Id = i64;
 pub type Ms = i64;
 
 pub const BOTS: usize = 2;
-pub const NAMES: [&str; BOTS] = ["ada", "bo"];
+/// The names bots have: the first [`BOTS`] in the models' own sequences, and
+/// more for a [`crate::stage`].
+pub const NAMES: [&str; 9] = [
+    "ada",
+    "bo",
+    "ledger",
+    "harbor",
+    "scout",
+    "front-desk",
+    "quill",
+    "mason",
+    "calendar-sync",
+];
 
 /// A reply this deep between bots wakes nobody.
 pub const MAX_HOPS: i64 = 4;
@@ -281,6 +293,8 @@ pub struct Run {
 #[derive(Debug, Clone, Default)]
 pub struct Chats {
     pub now: Ms,
+    /// The next chat and the next message have at least these numbers.
+    pub from: (Id, Id),
     chats: BTreeMap<Id, Chat>,
     messages: BTreeMap<Id, Message>,
     /// By number, from 1.
@@ -585,9 +599,14 @@ impl Chats {
         self.chats.get_mut(&chat).unwrap().used = self.now / 1000;
     }
 
+    fn next_chat(&self) -> Id {
+        let last = self.chats.keys().next_back();
+        last.map_or(1, |c| c + 1).max(self.from.0)
+    }
+
     fn new_chat(&mut self, by: Who, of: Option<(Id, Id)>, title: String, all: bool) -> Id {
         let now = self.now / 1000;
-        let id = self.chats.keys().next_back().map_or(1, |c| c + 1);
+        let id = self.next_chat();
         let c = Chat {
             id,
             of,
@@ -853,7 +872,7 @@ impl Chats {
             let m = self.with_thread(by.who, &self.messages[&id]);
             return Ok((m, self.show(by.who, t.id), false));
         }
-        let thread = self.chats.keys().next_back().unwrap() + 1;
+        let thread = self.next_chat();
         let id = self.write(by, &c, d, Some(thread))?;
         let m = self.with_thread(by.who, &self.messages[&id]);
         Ok((m, self.show(by.who, thread), true))
@@ -1000,7 +1019,7 @@ impl Chats {
                 None => woke.push(m.who),
             }
         }
-        let id = self.newest() + 1;
+        let id = (self.newest() + 1).max(self.from.1);
         let m = Message {
             id,
             chat,

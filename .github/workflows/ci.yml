@@ -481,3 +481,12 @@ jobs:
         run: python3 scripts/ci_scope.py scope
       - uses: ./.github/actions/electron-e2e
         if: steps.scope.outputs.electron == 'true'
+      # With the axe that built: from the real server to the phone's own code,
+      # each step beside the shared models. The log tells the story.
+      - name: Server to phone
+        if: steps.scope.outputs.electron == 'true'
+        working-directory: mobile
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm ci
+          npm run e2e

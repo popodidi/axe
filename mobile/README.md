@@ -18,16 +18,19 @@ app's own process (`src/session.ts`).
 ```sh
 npm ci
 npm run typecheck
-npm test                 # unit and whole-app screen tests, on a made-up server, and the app's
-                         # connection, data and message box beside the shared models (needs rustc
-                         # and `rustup target add wasm32-unknown-unknown`)
+npm test                 # unit and whole-app screen tests, on a server the shared models play,
+                         # and the app's connection, data and message box beside them (needs
+                         # rustc and `rustup target add wasm32-unknown-unknown`)
+npm run e2e              # one story with a real axe (AXE_BIN, or a debug build of this checkout):
+                         # what is so, what the phone was told and what it shows, step by step
 npm run bundle           # what CI bundles, iOS and Android
 engine/hermes.sh /tmp/hermes && npm run engine -- /tmp/hermes
 ```
 
 The last line builds the JavaScript engine that React Native ships and runs the
 shared packages in it (`engine/`). CI runs all of these on a pull request that
-touches `mobile/` or a shared package.
+touches `mobile/` or a shared package; the story runs with Desktop's end-to-end
+suite, which builds an axe.
 
 ## Run it on a phone or emulator
 

@@ -89,13 +89,13 @@ fn template() -> &'static Template {
     T.get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let mut conn = db::open(&dir.path().join("axe.db")).unwrap();
-        for name in NAMES {
+        for name in &NAMES[..BOTS] {
             let b: bot::NewBot = serde_json::from_value(json!({ "name": name })).unwrap();
             bot::create(&mut conn, &Actor::new("human"), &b, BEGIN).unwrap();
         }
         let r = remote::register(&conn, &json!({"id": NODE, "generation": ""})).unwrap();
         let tx = conn.unchecked_transaction().unwrap();
-        for name in NAMES {
+        for name in &NAMES[..BOTS] {
             node_bind::set_allowed(&tx, name, &[node_bind::of_dispatcher(NODE)]).unwrap();
         }
         tx.commit().unwrap();
@@ -113,7 +113,7 @@ fn template() -> &'static Template {
         };
         let (phone, phone_key) = key(iam::OWNER);
         let mut keys = vec![key(iam::OWNER).1, phone_key];
-        keys.extend(NAMES.map(|n| key(&format!("bot:{n}")).1));
+        keys.extend(NAMES[..BOTS].iter().map(|n| key(&format!("bot:{n}")).1));
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .unwrap();
         drop(conn);
@@ -135,7 +135,7 @@ fn begin(t: &Template) {
         let (status, body) = http(&st, &t.keys[key], None, method, path, &body);
         assert!(status < 300, "{status} {body}");
     };
-    for (bot, name) in NAMES.iter().enumerate() {
+    for (bot, name) in NAMES[..BOTS].iter().enumerate() {
         let path = format!("/api/bots/{name}/access");
         ask(0, "DELETE", &path, json!({"principal": "local_bots"}));
         ask(0, "POST", &path, json!({"principal": NAMES[1 - bot]}));
@@ -1190,5 +1190,4 @@ fn the_model_knows_the_limits() {
         (bot::QUIET_MS, bot::BURST_CAP_SECONDS),
         (c::QUIET, c::BURST)
     );
-    assert_eq!(BOTS, NAMES.len());
 }

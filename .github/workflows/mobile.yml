@@ -87,6 +87,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: npm ci
+      # The server of the pictures comes from the shared models.
+      - run: rustup target add wasm32-unknown-unknown
       # arm64 for phones, x86_64 for the emulator.
       - name: Build
         run: |
@@ -150,6 +152,8 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/package-lock.json
       - run: npm ci
+      # The server of the pictures comes from the shared models.
+      - run: rustup target add wasm32-unknown-unknown
       # "-" is no identity at all: it only seals the app, without which the
       # simulator gives it no Keychain.
       - name: Build

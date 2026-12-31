@@ -4,19 +4,19 @@ import { router } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import { session } from "./session";
-import { FakeServer, message, NOW } from "./test/fake-server";
+import { NOW, Server } from "./test/server";
 
 // Read when the app's screens load, which is after this line.
 process.env.EXPO_PUBLIC_STORE_WIDGETS = "off";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 beforeEach(() => {
   // Each test at its own hour: a tap in the last one is long ago.
   jest.useFakeTimers({ now: NOW + ++hour * 3_600_000, advanceTimers: true });
   kept.clear();
-  server = new FakeServer().install();
+  server = new Server().install();
   server.docs["widgets/school-map/manifest.json"] = { content: "{}", author: "bot:scout" };
 });
 afterEach(async () => {
@@ -30,7 +30,7 @@ async function start(initialUrl: string) {
   await act(async () => jest.advanceTimersByTime(600));
 }
 async function openMap() {
-  server.messages.push(message(230, 2, "bot:harbor", "Map.", { refs: [{ kind: "widget", id: "school-map" }] as never }));
+  server.says("bot:harbor", 2, "Map.", { refs: [{ kind: "widget", id: "school-map" }] as never });
   await start("/chat/2");
   await fireEvent.press(await screen.findByRole("button", { name: /School map/ }));
 }

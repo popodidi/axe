@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { crc32, deflateSync } from "node:zlib";
 import { manifestOf } from "../../../packages/client-core/breakout/listener.mjs";
-import { NOW } from "../../src/test/fake-server.ts";
+import { NOW } from "../../src/test/server.ts";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const bars = read("./bars.js");

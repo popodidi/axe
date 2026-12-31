@@ -22,6 +22,11 @@ class ScopeTest(unittest.TestCase):
                      'crates/axe-server/form/app.js', 'scripts/install_electron.mjs'):
             self.assertEqual(self.jobs(path), {'electron'}, path)
 
+    def test_what_the_phone_does_over_its_connection_runs_with_a_real_axe(self):
+        for path in ('mobile/src/server.e2e.ts', 'mobile/src/session.ts', 'mobile/src/writing.ts'):
+            self.assertEqual(self.jobs(path), {'electron', 'mobile'}, path)
+        self.assertEqual(self.jobs('mobile/src/app/search.tsx'), {'mobile'})
+
     def test_desktop_selects_its_checks_and_the_electron_suite(self):
         for path in ('desktop/src/main/index.ts', 'desktop/tests/electron/rc.spec.ts', 'web/lib/api.ts',
                      'telemetry/events.json', 'telemetry/dictionaries/1.zdict', 'crates/axe-model/src/chat.rs'):

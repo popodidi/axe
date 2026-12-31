@@ -8,12 +8,12 @@ import { createHash } from "node:crypto";
 import * as closed from "../modules/closed-web-view";
 import { widgetPage } from "./item/widget-page";
 import { session } from "./session";
-import { FakeServer, message, NOW } from "./test/fake-server";
+import { NOW, Server } from "./test/server";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 const { posts } = closed as unknown as { posts: Record<string, any>[] };
 const PATH = "widgets/school-map/manifest.json";
-let server: FakeServer;
+let server: Server;
 
 const code = (n: number) => `export default () => {} // ${n}`;
 const object = { type: "object", properties: {} };
@@ -31,7 +31,7 @@ beforeEach(() => {
   jest.useFakeTimers({ now: NOW + ++hour * 3_600_000, advanceTimers: true });
   kept.clear();
   posts.length = 0;
-  server = new FakeServer().install();
+  server = new Server().install();
   publish(1);
 });
 afterEach(async () => {
@@ -45,7 +45,7 @@ async function start(initialUrl: string) {
 }
 const later = (ms = 600) => act(async () => jest.advanceTimersByTime(ms));
 const open = async () => {
-  server.messages.push(message(230, 2, "bot:harbor", "Map.", { refs: [{ kind: "widget", id: "school-map" }] as never }));
+  server.says("bot:harbor", 2, "Map.", { refs: [{ kind: "widget", id: "school-map" }] as never });
   await start("/chat/2");
   await later();
   await fireEvent.press(await screen.findByRole("button", { name: /School map/ }));

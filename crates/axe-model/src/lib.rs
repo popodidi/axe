@@ -18,6 +18,8 @@
 //!   say, what it may show.
 //! - [`wire`]: how the server writes that ([`json`]): the one place where
 //!   the models say what a request, an answer or a frame looks like.
+//! - `stage`: the server of `talk` and `wire` for a test that needs one and
+//!   is about something else.
 //! - [`explore`]: seeded random sequences of steps, shrunk when one fails.
 //! - [`coverage`]: what the sequences really reached.
 //!
@@ -38,6 +40,7 @@ pub mod link;
 pub mod node;
 pub mod parts;
 pub mod retry;
+pub mod stage;
 pub mod system;
 pub mod talk;
 #[cfg(target_arch = "wasm32")]

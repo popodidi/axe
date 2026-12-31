@@ -9,7 +9,7 @@ import MockNativeMethods from "@react-native/jest-preset/jest/MockNativeMethods"
 import { AccessibilityInfo, AppState, Dimensions, type AppStateStatus } from "react-native";
 import { forgetFiles } from "./files-kept";
 import { session } from "./session";
-import { FakeServer, NOW } from "./test/fake-server";
+import { Server, NOW } from "./test/server";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 const SALES = "widget:sales";
@@ -18,7 +18,7 @@ const MANIFEST = "widgets/sales/manifest.json";
 const LIGHT = "1".repeat(64);
 const DARK = "2".repeat(64);
 const phoneLook = jest.requireMock("react-native/Libraries/Utilities/useColorScheme").default as jest.Mock;
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 
 /** The first bytes of a PNG: all a phone's picture has to have here. */
@@ -63,7 +63,7 @@ beforeEach(() => {
   kept.clear();
   phoneLook.mockReturnValue("light");
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
-  server = new FakeServer().install();
+  server = new Server().install();
   server.docs[MANIFEST] = { content: JSON.stringify(manifest()) };
   server.refs[SALES] = { title: "Sales", version: "1.0.0", path: MANIFEST };
   server.blobs[LIGHT] = png(1100, 435);

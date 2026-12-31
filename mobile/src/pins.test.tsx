@@ -11,7 +11,7 @@ import { createGestureController } from "react-native-gesture-handler/jest-utils
 import { SAMPLE_NOW, sampleLoad, sampleNodes, sampleRuntimes, sampleServices, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { follow } from "./links";
 import { session } from "./session";
-import { FakeServer } from "./test/fake-server";
+import { Server } from "./test/server";
 import { gridOf, layOut, orderAt } from "./tiles/layout";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -20,7 +20,7 @@ const PULSE = "widget:axe.pulse";
 const FLEET = "widget:axe.fleet";
 const TASKS = "widget:axe.tasks";
 const NOTE = "doc:ops/slow-checkout.md";
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 
 beforeEach(() => {
@@ -31,7 +31,7 @@ beforeEach(() => {
   kept.clear();
   // Tiles stand where they go at once.
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
-  server = new FakeServer().install();
+  server = new Server().install();
   server.tasks = structuredClone(sampleTasks) as never;
   server.nodes = structuredClone(sampleNodes);
   server.loads = { "office-mini": sampleLoad };

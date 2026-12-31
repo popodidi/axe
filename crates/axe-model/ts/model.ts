@@ -52,11 +52,13 @@ type Exports = {
   last(): number;
 };
 
+let compiled: WebAssembly.Module | undefined;
+
 /** A fault of the model's own: it answers nothing more. */
 export class ModelStopped extends Error {}
 
 export class Model {
-  private readonly wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(built()))).exports as unknown as Exports;
+  private readonly wasm = new WebAssembly.Instance((compiled ??= new WebAssembly.Module(readFileSync(built())))).exports as unknown as Exports;
 
   /** The answer to `question`; an Error with why, when a rule does not hold. */
   ask<T>(question: Record<string, unknown>): T {
