@@ -61,7 +61,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`Talk::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 2010;
+const SEED: u64 = 3027;
 const STEPS: u64 = 200;
 const THREADS: u64 = 4;
 const NODE: &str = "na";

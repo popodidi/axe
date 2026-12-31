@@ -510,7 +510,7 @@ fn a_server_ends_old_thread_memberships_as_it_starts() {
     let ctx = axe::bot_context::ensure(&c, b, &chat::context_key(other)).unwrap();
     c.execute(
         "UPDATE bot_wakes SET context_id=?2 WHERE id=?1",
-        params![wake, ctx],
+        params![wake.0, ctx],
     )
     .unwrap();
     chat::end_left_threads(&mut c, T0 + 11).unwrap();
