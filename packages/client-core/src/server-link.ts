@@ -659,22 +659,25 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       const f = parseFrame(typeof data === "string" ? data : String(data));
       if (!f) return;
       switch (f.type) {
-        case "hello":
+        case "hello": {
           if (f.protocol < 2) {
             this.toState("server_too_old", `Server ${this.state.host} speaks chat protocol ${f.protocol}`);
             return;
           }
+          // It never got as far as this before, but chats were read meanwhile.
+          const gap = this.last === null;
           if (this.last === null) this.last = f.last;
           this.attempt = 0;
           this.dropped = false;
           this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined });
           this.onHello(ws);
-          if (resumed) this.emit({ type: "resync" });
+          if (resumed) this.emit(gap ? { type: "resync", gap } : { type: "resync" });
           if (f.notifications) {
             if (this.notif === null) this.notif = f.notifications.last;
             this.emit({ type: "notifications_sync", cursor: f.notifications });
           }
           return;
+        }
         case "ready":
           this.last = Math.max(this.last ?? 0, f.last);
           return;

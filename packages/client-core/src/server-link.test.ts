@@ -61,6 +61,22 @@ test("a pause closes the socket, and the next start catches up like after a drop
   expect(r.events).toEqual(["message", "resync", "message"]);
 });
 
+test("a connection that never got a hello before says that something may be missing", async () => {
+  const r = rig();
+  const gaps: unknown[] = [];
+  r.link.onEvent((e) => e.type === "resync" && gaps.push(e.gap));
+  await r.link.start();
+  r.sockets[0]!.tell("close", 1006, "");
+  await r.tick();
+  expect(r.sockets[1]!.url).not.toContain("after=");
+  r.hello(7);
+  r.sockets[1]!.tell("close", 1006, "");
+  await r.tick();
+  expect(r.sockets[2]!.url).toContain("after=7");
+  r.hello(7);
+  expect(gaps).toEqual([true, undefined]);
+});
+
 test("every request carries the key and the protocol; a client names itself on what it sends", async () => {
   const r = rig();
   await r.link.start();
