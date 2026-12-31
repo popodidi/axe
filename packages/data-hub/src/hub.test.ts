@@ -1437,6 +1437,25 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("asks for more threads again when that failed", async () => {
+    const all = [11, 12].map((id) => makeChat(id, { kind: "thread", parent_chat_id: 1, root_message_id: id * 10, last_message: id * 10 + 1 }));
+    let down = true;
+    const pageChats = vi.fn(async (q: { cursor?: string }) => {
+      if (!q.cursor) return { ok: true as const, value: { chats: all.slice(0, 1), next: "c" } };
+      return down ? { ok: false as const, status: 500, error: "down" } : { ok: true as const, value: { chats: all.slice(1), next: null } };
+    });
+    const hub = new AxeDataHub({ transport: makeTransport({ pageChats }) });
+    const spec = { kind: "chat.threads", parentChatId: 1, limit: 1 } as const;
+    hub.subscribe(spec, () => {});
+    await new Promise((r) => setImmediate(r));
+    await hub.action({ type: "loadMoreThreads", parentChatId: 1, limit: 1 });
+    expect(hub.snapshot(spec)).toMatchObject({ error: "down", next: "c" });
+    down = false;
+    await hub.action({ type: "loadMoreThreads", parentChatId: 1, limit: 1 });
+    expect(hub.snapshot(spec)).toMatchObject({ error: null, next: null, chats: [{ id: 11 }, { id: 12 }] });
+    hub.dispose();
+  });
+
   it("does not take an older page that was asked for before it was let back in", async () => {
     const all = [1, 2, 3, 4, 5, 6, 7, 8].map((id) => makeMsg(id, 1, `m${id}`));
     const older = deferred<Result<ChatMessage[]>>();
@@ -1501,7 +1520,11 @@ describe("AxeDataHub", () => {
     const [third, fourth] = [reply(62), reply(63)];
     fourth();
     third();
-    await run(2_000);
+    await run(5_000);
+    expect(single).toBeLessThanOrEqual(7);
+    expect(hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 2 }).status).toBe("ready");
+    down = false;
+    await run(10_000);
     expect(count()).toBe(45);
     hub.dispose();
   });

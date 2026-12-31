@@ -27,7 +27,7 @@ export const timerAllowlist = [
   {
     file: "packages/data-hub/src/hub.ts",
     in: "touch",
-    why: "gathers changes that come together into one read; the chat list is read once more only when a change came while it was read",
+    why: "gathers changes that come together into one read; the chat list is read once more only when a change came while it was read; a message that could not be read is tried again, at most once a minute",
   },
   {
     file: "packages/data-hub/src/hub.ts",

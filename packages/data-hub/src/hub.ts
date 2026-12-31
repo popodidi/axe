@@ -202,8 +202,6 @@ type MessagesSlice = {
   apart: Set<number>;
   /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
-  /** Messages to read again: if that fails, with the next page that comes. */
-  unsure: Set<number>;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -293,7 +291,7 @@ type NodeSttSlice = {
 };
 
 /** One message to read again. */
-type OneMessage = { kind: "message"; chatId: number; id: number };
+type OneMessage = { kind: "message"; chatId: number; id: number; failed?: number };
 
 export type CanvasResourceSpec = Extract<
   ViewSpec,
@@ -845,7 +843,6 @@ export class AxeDataHub {
           loadingOlder: false,
           apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
           updatedAt: 0,
           rev: 0,
           inFlight: null,
@@ -1071,10 +1068,12 @@ export class AxeDataHub {
    * Skips if fresh (unless `force: true`), coalesces bursts over `coalesceMs`,
    * and joins in-flight requests.
    */
-  touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean } = {}): void {
-    if (this.disposed || !this.connected) return;
+  touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean; after?: number } = {}): void {
+    // One message waits for the connection too: nothing else reads it again.
+    const waits = typeof scope === "object" && scope.kind === "message";
+    if (this.disposed || (!this.connected && !waits)) return;
     const force = opts.force === true;
-    if (opts.immediate || this.coalesceMs <= 0) {
+    if (opts.immediate || (this.coalesceMs <= 0 && !opts.after)) {
       this.executeTouch(scope, force);
       return;
     }
@@ -1091,16 +1090,16 @@ export class AxeDataHub {
     };
     entry.handle = this.clock.setTimeout(() => {
       this.touchTimers.delete(key);
-      if (!this.disposed && this.connected) {
+      if (!this.disposed && (this.connected || waits)) {
         this.executeTouch(entry.scope, entry.force);
       }
-    }, this.coalesceMs);
+    }, opts.after ?? this.coalesceMs);
     this.touchTimers.set(key, entry);
   }
 
   private executeTouch(scope: TouchScope | OneMessage, force: boolean): void {
     if (typeof scope === "object" && scope.kind === "message") {
-      void this.rereadMessage(scope.chatId, scope.id);
+      void this.rereadMessage(scope.chatId, scope.id, scope.failed);
       return;
     }
     if (scope === "subscribed") {
@@ -1985,7 +1984,6 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2156,9 +2154,6 @@ export class AxeDataHub {
         if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
       slice.apart.clear();
-      const unsure = [...slice.unsure].filter((id) => idSet.has(id) && id < first && !this.rereads.has(id));
-      slice.unsure.clear();
-      for (const id of unsure) void this.rereadMessage(chatId, id, true);
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2967,7 +2962,6 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
         updatedAt: 0,
         rev: 0,
         inFlight: null,
@@ -3143,7 +3137,6 @@ export class AxeDataHub {
 
     slice.loadingMore = false;
     if (!res.ok) {
-      slice.next = null;
       slice.error = res.error;
       slice.rev++;
       this.notifyThreads(key);
@@ -3244,36 +3237,35 @@ export class AxeDataHub {
 
   /**
    * Reads one message again, and once more if it changed meanwhile, when
-   * nothing more is said in its thread for a moment. When that
-   * fails, the chat is loaded, which tries it `last`.
+   * nothing more is said in its thread for a moment. It waits longer after
+   * `failed` tries, and no page would tell: the message may be further back.
    */
-  private async rereadMessage(chatId: number, id: number, last = false): Promise<void> {
-    this.messagesByChat.get(chatId)?.unsure.add(id);
-    if (!this.connected || this.disposed) return;
+  private async rereadMessage(chatId: number, id: number, failed = 0): Promise<void> {
+    if (this.disposed) return;
     if (this.rereads.has(id)) return void this.rereads.set(id, true);
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
     this.rereads.set(id, false);
     let res: Result<ChatMessage[]>;
     try {
-      res = await this.transport.listMessages(chatId, { before: id + 1, limit: 1 });
+      res = this.connected ? await this.transport.listMessages(chatId, { before: id + 1, limit: 1 }) : { ok: false, status: 0, error: "not connected" };
     } catch (e) {
       res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
     }
     if (this.disposed || reqEpoch !== this.epoch) return;
     let again = this.rereads.get(id) === true;
     this.rereads.delete(id);
-    const slice = this.messagesByChat.get(chatId);
-    if (!res.ok && slice) {
-      this.markStale(slice);
-      if (slice.refCount > 0 && !last) void this.fetchMessages(chatId, slice.limit, true);
+    if (!res.ok) {
+      const after = Math.min(1_000 * 2 ** failed, 60_000);
+      const gone = res.status === 403 || res.status === 404 || !this.messagesByChat.has(chatId) || !this.messages.has(id);
+      if (!gone) this.touch({ kind: "message", chatId, id, failed: failed + 1 }, { after });
+      return;
     }
-    const m = res.ok ? res.value.find((x) => x.id === id) : undefined;
-    if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) return;
-    if (!this.mergeRestMessage(m, startSeq)) again = true;
+    const m = res.value.find((x) => x.id === id);
+    if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) again = false;
+    else if (!this.mergeRestMessage(m, startSeq)) again = true;
     this.notifyMessages(chatId);
     if (again) this.touch({ kind: "message", chatId, id });
-    else slice?.unsure.delete(id);
   }
 
   private syncRootMessageThreadArchived(
