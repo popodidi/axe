@@ -34,7 +34,8 @@ pub const PATIENCE: Secs = 10;
 pub const SELF_FENCE: Secs = 45;
 /// The server takes nothing away this soon after its own start.
 pub const GRACE: Secs = 60;
-/// A run younger than this may be missing from what a node says it runs.
+/// A run younger than this, or whose node got a key for it later than this
+/// ago, may be missing from what the node says it runs.
 pub const UNREPORTED: Secs = 120;
 /// A node may be kept from work it refused for this long.
 const REFUSED: Secs = 121;
@@ -75,8 +76,7 @@ pub struct Process {
     pub process: u64,
     pub number: Option<i64>,
     pub stopping: bool,
-    /// It lost its hold in a way its node cannot know yet: the node slept,
-    /// or was only now told of the run.
+    /// It lost its hold in a way its node cannot know yet: the node slept.
     pub unaware: bool,
 }
 
@@ -232,8 +232,7 @@ pub struct Proc {
     pub number: i64,
     pub run: Option<Run>,
     pub stage: Stage,
-    /// It lost its hold in a way its node cannot know yet: the node slept,
-    /// or was only now told of the run.
+    /// It lost its hold in a way its node cannot know yet: the node slept.
     pub unaware: bool,
 }
 
@@ -469,8 +468,6 @@ pub struct System {
     /// have seen when it last looked.
     look: bool,
     looked: Vec<Placement>,
-    /// The runs of real nodes that ended because they did not list them.
-    pub dropped: Vec<Run>,
     /// How often the owner changed a service of each node.
     changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
@@ -569,7 +566,6 @@ impl System {
             ids: 0,
             look: true,
             looked: vec![],
-            dropped: vec![],
             said: vec![],
             ended: vec![],
             changes: [0; NODES],
@@ -1516,19 +1512,16 @@ impl System {
                     if open.contains(&o.run) {
                         continue;
                     }
-                    let gone = o.since + UNREPORTED <= now;
+                    let gone = o.keyed.unwrap_or(o.since) + UNREPORTED <= now;
                     self.cov
                         .guard("a run its node does not know ends: task", gone);
                     if gone {
                         let w = Work(Kind::Task, t);
-                        let mine = self.nodes[n].runs.get_mut(&w);
-                        if let Some(p) = mine.filter(|p| p.run == Some(o.run)) {
-                            // It was told of the run after it made this list.
-                            p.unaware = true;
+                        let mine = self.nodes[n].runs.get(&w);
+                        if mine.is_some_and(|p| p.run == Some(o.run)) {
+                            // It was told of the run after it made this list,
+                            // and gets no key for it.
                             self.cov.join("told of the run too late, it is ended: task");
-                        }
-                        if self.real {
-                            self.dropped.push(o.run);
                         }
                         self.tasks[t].lost();
                         self.cov
@@ -1674,7 +1667,13 @@ impl System {
                 }
                 Reply::Started(self.begin(w, n, number))
             }
-            Ask::Key | Ask::Activity => Reply::Done,
+            Ask::Key => {
+                if let Some(o) = self.tasks.get_mut(w.1).filter(|_| w.0 == Kind::Task) {
+                    o.open.iter_mut().for_each(|o| o.keyed = Some(now));
+                }
+                Reply::Done
+            }
+            Ask::Activity => Reply::Done,
             Ask::Cut => {
                 let o = self.open(w);
                 let may = o.is_some_and(|o| !o.stopping && !o.protected);
@@ -1784,6 +1783,7 @@ impl System {
             node,
             number,
             since: self.now,
+            keyed: None,
             stopping: false,
             protected: false,
             cut: false,

@@ -1008,8 +1008,9 @@ pub fn reconcile_node_to(
     Ok(())
 }
 
-/// Seconds a task run must be open before [`end_unreported_runs`] may end
-/// it: a run prepared while the node built its report is not in it yet.
+/// Seconds a task run must be open, and its last token old, before
+/// [`end_unreported_runs`] may end it: a run the node heard of only after it
+/// built its report is not in it yet.
 pub const UNREPORTED_GRACE_SECS: i64 = 120;
 
 /// [`UNREPORTED_GRACE_SECS`]; `$AXE_UNREPORTED_GRACE_SECONDS` overrides it
@@ -1029,6 +1030,11 @@ pub fn unreported_grace() -> i64 {
 /// revoked and its task's lease settles; a task still `in_progress` under
 /// that run's claim is escalated (`runtime`) as [`reconcile_node`] does.
 /// Returns the runs it ended.
+///
+/// A run started long ago may still be new to the node: the answer to its
+/// `prepare` was lost in an outage. Its agent starts only with the run's
+/// token, so a run that got its token within the grace goes on: the node's
+/// next report names it.
 pub fn end_unreported_runs(
     conn: &Connection,
     id: &str,
@@ -1041,7 +1047,11 @@ pub fn end_unreported_runs(
             "SELECT r.id, r.task_id, r.claim FROM runs r
                JOIN dispatch_runs d ON d.run_id = r.id
               WHERE r.ended_at IS NULL AND d.dispatcher = ?1
-                AND julianday(r.started_at) <= julianday(?2, 'unixepoch') ORDER BY r.id",
+                AND julianday(r.started_at) <= julianday(?2, 'unixepoch')
+                AND NOT EXISTS (SELECT 1 FROM tokens t
+                     WHERE t.kind = 'run' AND t.run_id = r.id
+                       AND t.context_id = 'task:' || r.task_id AND t.created_at > ?2)
+              ORDER BY r.id",
         )?
         .query_map(params![id, now - unreported_grace()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
