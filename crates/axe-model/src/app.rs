@@ -77,6 +77,9 @@ pub enum Step {
     Hear(usize),
     /// The connection is over: the app is told, or not.
     Cut(bool),
+    /// It is over and made anew before anything the app had asked for is
+    /// answered.
+    Anew,
     /// The last message comes a second time; something comes on a connection
     /// that the app has ended.
     Twice,
@@ -475,6 +478,8 @@ enum Going {
     No,
     /// So far: answer, do that, tell.
     Overtake(Option<talk::Step>),
+    /// Without the calls up to this one; so often it may still wait.
+    Anew(i64, usize),
     Flow(usize),
     /// Until nothing happens; so often it was tried, and whether it was
     /// quiet since the last time.
@@ -699,6 +704,33 @@ impl App {
                 }
                 next
             }
+            Going::Anew(old, n) => {
+                let new = self.calls.iter().position(|c| c.n > old);
+                let next = match new.map(|i| (self.calls[i].got.is_some(), i)) {
+                    Some((had, i)) => {
+                        let same = |c: &&Call| c.got.is_some() == had;
+                        let before = self.calls[..i].iter().filter(same).count();
+                        Some(if had {
+                            Step::Reply(before)
+                        } else {
+                            Step::Arrive(before)
+                        })
+                    }
+                    None => [Step::Accept(true), Step::Serve, Step::Hear(usize::MAX)]
+                        .into_iter()
+                        .find(|s| self.can(s)),
+                };
+                let waits = self.calls.iter().any(|c| c.n <= old);
+                if self.connected() || n == 0 || !waits || !self.reachable() {
+                    if self.connected() && waits {
+                        self.cov.fault("it is back before an older answer");
+                    }
+                    self.going = Going::No;
+                    return None;
+                }
+                self.going = Going::Anew(old, n - 1);
+                Some(next.unwrap_or(Step::Later(700)))
+            }
             Going::Flow(0) => {
                 self.going = Going::No;
                 None
@@ -874,6 +906,7 @@ impl App {
             (6, Step::Hear(99)),
             (2, Step::Cut(true)),
             (1, Step::Cut(false)),
+            (12, Step::Anew),
             (2, Step::Twice),
             (20, Step::Ghost),
             (5, Step::Flow(4)),
@@ -1172,6 +1205,10 @@ impl App {
             Step::Serve => live.is_some_and(|s| s.made) && w.talk.waits(w.client()),
             Step::Hear(_) => live.is_some_and(|s| !s.written.is_empty()),
             Step::Cut(_) => live.is_some_and(|s| s.made),
+            Step::Anew => {
+                let quiet = self.going == Going::No && self.connected() && live.is_some();
+                quiet && !self.calls.is_empty() && self.reachable()
+            }
             Step::Twice => live.is_some_and(|s| s.hello) && self.last.is_some(),
             Step::Ghost => self.ghost.is_some(),
             Step::Flow(_) => self.oldest().is_some(),
@@ -1237,6 +1274,11 @@ impl App {
             Step::Serve => self.serve()?,
             Step::Hear(n) => self.hear(*n)?,
             Step::Cut(told) => self.cut(*told),
+            Step::Anew => {
+                let old = self.calls.iter().map(|c| c.n).max().unwrap();
+                self.going = Going::Anew(old, 20);
+                self.cut(true);
+            }
             Step::Twice => {
                 self.cov.fault("a message comes twice");
                 let s = self.socket.as_mut().unwrap();
@@ -2705,6 +2747,7 @@ pub fn declared() -> Declared {
             "it says something again",
             "the connection is lost while it says something",
             "it connects anew while it says something",
+            "it is back before an older answer",
             "it goes to another server and an answer of the old one comes",
             "an answer comes as it goes to another server",
             "something comes on a connection it has ended",
