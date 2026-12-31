@@ -7125,9 +7125,9 @@ mod tests {
                 "actor": actor, "run_id": null, "delivered_via": null, "redelivered": false,
                 "client": client,
                 "message": msg.map(|(k, t)| serde_json::json!({
-                    "id": 2, "kind": k, "text": t, "reply_to": null, "reply_text": null,
+                    "id": 2, "kind": k, "text": t, "reply_to": 1, "reply_text": "quoted",
                     "edit_of": null, "attachments": [{"name": "a.jpg"}],
-                    "flags": {"transcript": "secret"}, "at": "",
+                    "flags": {"transcript": "secret", "reply_quote": "quoted"}, "at": "",
                 })),
             }))
             .unwrap()
@@ -7144,7 +7144,7 @@ mod tests {
         let m = out[3].message.as_ref().unwrap();
         assert_eq!(m.text, "");
         assert_eq!(m.attachments, serde_json::json!([]));
-        assert!(m.flags.get("transcript").is_none());
+        assert_eq!((&m.reply_text, &m.flags), (&None, &serde_json::json!({})));
         let b = out[4].message.as_ref().unwrap();
         assert_eq!(b.text, "t1_a");
         assert_eq!(b.attachments, serde_json::json!([]));

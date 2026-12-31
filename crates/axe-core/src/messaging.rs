@@ -1545,7 +1545,11 @@ pub fn remove_member(
     };
     for chat in &left {
         if let Some(bot) = bot {
-            if let Some(ctx) = bot_context::find(&tx, bot, &context_key(*chat))? {
+            let contexts: Vec<i64> = tx
+                .prepare("SELECT id FROM bot_contexts WHERE bot_id=?1 AND chat_id=?2")?
+                .query_map([bot, *chat], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for ctx in contexts {
                 clear_context(&tx, ctx)?;
             }
         }

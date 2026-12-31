@@ -500,7 +500,7 @@ pub fn tick(conn: &mut Connection, now: i64) -> Result<usize> {
             )?;
             fired += 1;
             let mut body = json!({"schedule":s.name,"at":ts(at),"wake":wake});
-            if place != bound {
+            if place == crate::bot_context::BACKGROUND && bound != place {
                 body["context"] = json!(place);
                 body["not_in"] = json!(bound);
             }

@@ -348,7 +348,11 @@ fn leaving_a_chat_ends_its_threads_and_moves_what_was_bound_to_it() {
         post(&mut c, "owner", chat, "hello", T0 * 1000);
         bot::add_wake_in(&mut c, &me, "b", T0, n, None, None, Some(&own), T0).unwrap();
     }
+    // The id written another way is the same context.
+    let odd = format!("axe_chat:+{}", th.id);
+    bot::add_wake_in(&mut c, &me, "b", T0, "odd", None, None, Some(&odd), T0).unwrap();
     let own = chat::context_key(th.id);
+    assert!(queued(&c, "b").contains(&(own.clone(), 3)));
     let daily = schedule::NewSchedule {
         name: "daily".into(),
         cron: "0 9 * * *".into(),
@@ -385,18 +389,18 @@ fn leaving_a_chat_ends_its_threads_and_moves_what_was_bound_to_it() {
         assert!(chat::read(&c, "bot:b", chat, None, None, 10).is_err());
     }
     let at = |n| [("background".to_string(), n)];
-    assert_eq!(queued(&c, "b"), at(2), "both notes, no message");
+    assert_eq!(queued(&c, "b"), at(3), "the notes, no message");
     post(&mut c, "owner", th.id, "anyone?", (T0 + 3) * 1000);
-    assert_eq!(queued(&c, "b"), at(2), "a message in the thread");
+    assert_eq!(queued(&c, "b"), at(3), "a message in the thread");
     assert_eq!(schedule::tick(&mut c, T0 + 86_400).unwrap(), 1);
-    assert_eq!(queued(&c, "b"), at(3), "the schedule");
+    assert_eq!(queued(&c, "b"), at(4), "the schedule");
     let bound = schedule::list(&c, "b").unwrap().remove(0);
     assert_eq!((bound.context.as_ref(), bound.enabled), (Some(&own), true));
     let note = |c: &mut Connection, n: &str| {
         bot::add_wake_in(c, &me, "b", T0, n, None, None, Some(&own), T0).unwrap()
     };
     note(&mut c, "later");
-    assert_eq!(queued(&c, "b"), at(4), "a new wake for the thread");
+    assert_eq!(queued(&c, "b"), at(5), "a new wake for the thread");
     db::escalate(
         &mut c,
         &human,
@@ -407,7 +411,7 @@ fn leaving_a_chat_ends_its_threads_and_moves_what_was_bound_to_it() {
         "decision",
     )
     .unwrap();
-    assert_eq!(queued(&c, "b"), at(5), "the watch");
+    assert_eq!(queued(&c, "b"), at(6), "the watch");
 
     // Back in the thread, what is bound to it comes there again.
     chat::add_member(&mut c, &chat::NoopSink, "owner", th.id, "bot:b", T0 + 9).unwrap();

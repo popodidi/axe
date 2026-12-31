@@ -252,13 +252,15 @@ pub fn ensure(conn: &Connection, bot: i64, key: &str) -> Result<i64> {
 /// The key of the context a new wake of bot `bot` for `key` goes to: `key`
 /// itself, or `background` when that is a chat the bot is not in (it left, or
 /// was taken out). What was bound to the chat still happens, but not there.
+/// A chat has one context, however its id was written (`axe_chat:07`).
 pub fn for_wake(conn: &Connection, bot: i64, key: &str) -> Result<String> {
-    if let Some(chat) = crate::messaging::chat_of_key(key) {
-        if !crate::messaging::bot_is_member(conn, chat, bot)? {
-            return Ok(BACKGROUND.to_string());
+    Ok(match crate::messaging::chat_of_key(key) {
+        Some(chat) if crate::messaging::bot_is_member(conn, chat, bot)? => {
+            crate::messaging::context_key(chat)
         }
-    }
-    Ok(key.to_string())
+        Some(_) => BACKGROUND.to_string(),
+        None => key.to_string(),
+    })
 }
 
 /// The id of bot `bot`'s context `key`, if it exists.
