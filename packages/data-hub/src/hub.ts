@@ -1626,7 +1626,7 @@ export class AxeDataHub {
           const t = res.value;
           this.upsertChat(t, seq, asked);
           this.addChatToList(t.id);
-          this.hangThread(a.msgId, t, seq, asked);
+          this.hangThread(a.msgId, t, seq);
           if ((this.chats.get(t.id)?.data ?? t).last_message == null) this.ensureEmptyThreadSlice(t.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
@@ -1653,7 +1653,7 @@ export class AxeDataHub {
           this.upsertChat(thread, seq, asked);
           this.addChatToList(thread.id);
           this.syncThreadSlicesForChat(thread);
-          this.hangThread(message.id, thread, seq, asked);
+          this.hangThread(message.id, thread, seq);
           if ((this.chats.get(thread.id)?.data ?? thread).last_message == null) this.ensureEmptyThreadSlice(thread.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
@@ -2706,7 +2706,9 @@ export class AxeDataHub {
   /** Takes `c`; the answer to an action not (false), if something newer was told since that was `asked`. */
   private upsertChat(c: Chat, liveRev: number, asked = Infinity): boolean {
     const existing = this.chats.get(c.id);
-    if ((existing && existing.liveRev > asked) || this.removedAfter(c.id, asked)) return false;
+    if (existing && existing.liveRev > asked) return false;
+    // Whoever is out of a chat is out of its threads.
+    if (this.removedAfter(c.id, asked) || this.removedAfter(c.parent_chat_id ?? -1, asked)) return false;
     this.chats.set(c.id, {
       data: c,
       rev: ++this.entityRev,
@@ -2804,10 +2806,10 @@ export class AxeDataHub {
     return taken && !gone;
   }
 
-  /** Hangs the thread of an answer from message `msgId`, if it was not archived or taken away since that was `asked`. */
-  private hangThread(msgId: number, thread: Chat, liveRev: number, asked: number): void {
+  /** Hangs the thread of an answer from message `msgId`, if it was not archived or taken away since. */
+  private hangThread(msgId: number, thread: Chat, liveRev: number): void {
     const known = this.chats.get(thread.id)?.data ?? thread;
-    if (known.archived_at || known.parent_chat_id == null || this.removedAfter(thread.id, asked)) return;
+    if (known.archived_at || known.parent_chat_id == null || !this.chats.has(thread.id)) return;
     this.bumpThreadSummary(known.parent_chat_id, msgId, thread.id, null, liveRev);
   }
 
