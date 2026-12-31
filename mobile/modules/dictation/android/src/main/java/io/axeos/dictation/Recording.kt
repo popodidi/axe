@@ -136,7 +136,7 @@ internal class Recording(context: Context, language: String, private val send: (
     main.postDelayed({ begin() }, if (broken > 0) 250L else 0L)
   }
 
-  /** Its scale is not fixed; in practice about -2 to 10. */
+  /** About -2 to 10. How often is up to the recognizer: Google's only tells where speech begins and ends. */
   override fun onRmsChanged(rmsdB: Float) {
     if (!over && !stopping) send(mapOf("type" to "level", "level" to ((rmsdB + 2) / 12).coerceIn(0f, 1f).toDouble()))
   }
