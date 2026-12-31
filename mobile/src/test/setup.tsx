@@ -75,3 +75,21 @@ jest.mock("../../modules/closed-web-view", () => {
     },
   };
 });
+
+/** The phone's speech recognition: a test sets what it can do and says what it hears. */
+jest.mock("../../modules/dictation", () => {
+  const cbs = new Set<Function>();
+  const en = { id: "en-US", name: "English (United States)" };
+  const fresh = () => ({ known: { on: true, phone: en, all: [en, { id: "de-DE", name: "German (Germany)" }] }, allowed: true, reason: false, id: 0, calls: [] as string[] });
+  const mic = { ...fresh(), reset: () => Object.assign(mic, fresh()), say: (e: object) => cbs.forEach((cb) => cb({ id: mic.id, ...e })) };
+  const speech = {
+    languages: async () => mic.known,
+    needsReason: async () => mic.reason,
+    allow: async () => (mic.calls.push("allow"), mic.allowed),
+    start: async (id: number, language: string) => ((mic.id = id), void mic.calls.push(`start ${language}`)),
+    stop: async () => void mic.calls.push("stop"),
+    abort: async () => void mic.calls.push("abort"),
+    listen: (cb: Function) => (cbs.add(cb), { remove: () => cbs.delete(cb) }),
+  };
+  return { mic, speech };
+});

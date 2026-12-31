@@ -89,6 +89,24 @@ text stays in the box with one key, so trying again never makes a second thread
 (`src/writing.ts`). Where a thread can start, and the command, are Desktop's
 rules, in `packages/client-core/src/commands.ts`.
 
+## Dictation
+
+The microphone in the message box writes down what is said, at the cursor, while
+it is said (`src/dictation.ts`, `src/ui/dictation.tsx`). The words go into the
+draft as they come, so a call, the lock screen or leaving the chat ends the
+recording and loses nothing. **Stop** leaves them as text, **Send** waits for the
+last words and sends the text, **✕** drops them. How words join the text and what
+the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`.
+
+`modules/dictation/` has the phone's own recognizer and no way to a speech
+service. On iPhone nothing starts unless the language works without the network,
+and each request requires that; on Android it is the on-device recognizer, there
+from Android 12 on. Without one the app says so. The languages are those ready on
+the phone; Android before 13 does not list them, so there the phone's is used.
+
+Simulators and emulators may have no recognizer. The tests use a stand-in
+(`src/test/setup.tsx`): what it hears and how fast needs a real phone.
+
 ## Search
 
 Search on the chat list and in a chat's header is Desktop's ⌘K as a page

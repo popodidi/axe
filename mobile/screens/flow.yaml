@@ -27,6 +27,10 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "chat-c1" }
 - extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
 - takeScreenshot: 4-chat-${MODE}
+# Whether this phone has speech recognition of its own or not, the app says which.
+- tapOn: { id: "voice-button" }
+- extendedWaitUntil: { visible: { id: "voice-note|voice-line" }, timeout: 15000 }
+- takeScreenshot: 44-dictation-${MODE}
 - tapOn: "Back"
 - tapOn: { id: "thread-21" }
 - extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }
