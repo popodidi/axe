@@ -503,6 +503,8 @@ export class AxeDataHub {
 
   // Normalized entity tables
   private chats = new Map<number, EntityRecord<Chat>>();
+  /** Replies counted in the thread of the message they are under, and not by a read. */
+  private countedReplies = new Set<number>();
   /** `threadRev` is the `liveRev` of a message's thread, which moves on without the message. */
   private messages = new Map<number, EntityRecord<ChatMessage> & { threadRev: number }>();
   private refs = new Map<string, RefRecord>();
@@ -511,6 +513,8 @@ export class AxeDataHub {
   private forms = new Map<string, FormRecord>();
   private nodeSttMap = new Map<string, NodeSttSlice>();
   private removedChats = new Map<number, number>(); // chatId -> liveSeq when removed
+  /** Those of them that did not come back. */
+  private goneChats = new Set<number>();
 
   // Collection indices
   private chatsList: ChatsListSlice = {
@@ -719,10 +723,12 @@ export class AxeDataHub {
 
     this.chats.clear();
     this.messages.clear();
+    this.countedReplies.clear();
     this.refs.clear();
     this.bots.clear();
     this.nodes.clear();
     this.removedChats.clear();
+    this.goneChats.clear();
 
     const chatsRefCount = this.chatsList.refCount;
     this.chatsList = {
@@ -1350,6 +1356,7 @@ export class AxeDataHub {
       case "resync": {
         this.epoch++;
         this.lastTopicSeq = 0;
+        this.countedReplies.clear();
         this.abortAllInFlight();
         if (this.connected) {
           this.refreshSubscribed(true);
@@ -1402,7 +1409,7 @@ export class AxeDataHub {
         this.syncThreadSlicesForChat(e.chat);
         this.syncChatSearchSlicesForChat(e.chat);
         // Let in again: what it said went with it.
-        if (this.removedChats.delete(e.chat.id)) {
+        if (this.goneChats.delete(e.chat.id)) {
           const back = this.messagesByChat.get(e.chat.id);
           if (back) this.markStale(back);
           if (back && back.refCount > 0) void this.fetchMessages(back.chatId, back.limit, true);
@@ -1420,6 +1427,7 @@ export class AxeDataHub {
       case "chat_removed": {
         const seq = ++this.liveSeq;
         this.removedChats.set(e.chat_id, seq);
+        this.goneChats.add(e.chat_id);
         const gone = this.chats.get(e.chat_id)?.data;
         this.chats.delete(e.chat_id);
         if (gone) this.countInParent(gone, undefined, seq);
@@ -1501,8 +1509,9 @@ export class AxeDataHub {
       const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : chat?.last_message == null;
       if (isNew) {
         this.bumpThreadSummary(pId, rId, m.chat_id, m, seq);
+        this.countedReplies.add(m.id);
         parentTouched = pId;
-      } else if (!had) {
+      } else if (!this.countedReplies.has(m.id)) {
         this.recount(pId);
       }
     }
@@ -2039,7 +2048,9 @@ export class AxeDataHub {
       // The chat was removed while this was in flight: its messages are gone,
       // not stale-but-current, so the response must not bring them back.
       if (this.removedAfter(chatId, startSeq)) {
-        if (slice.status === "loading") {
+        if (again && !this.goneChats.has(chatId) && slice.refCount > 0) {
+          void this.fetchMessages(chatId, slice.limit, true);
+        } else if (slice.status === "loading") {
           slice.status = "ready";
           slice.hasMore = false;
           slice.rev++;
@@ -2687,8 +2698,11 @@ export class AxeDataHub {
 
   /** A thread changed: what its parent counts of it changes as much. */
   private countInParent(before: Chat | undefined, thread: Chat | undefined, liveRev: number): void {
-    const parent = this.chats.get((thread ?? before)?.parent_chat_id ?? -1)?.data;
+    const rec = this.chats.get((thread ?? before)?.parent_chat_id ?? -1);
+    const parent = rec?.data;
     if (!parent?.thread_summary) return;
+    // A list from before this counts the thread as it was: neither is taken from it.
+    rec!.liveRev = Math.max(rec!.liveRev, liveRev);
     const was = this.countOf(before);
     const now = this.countOf(thread);
     if (now.total === was.total && now.unread === was.unread && now.working === was.working) return;
@@ -2909,7 +2923,11 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      if (slice.inFlight?.controller === controller) slice.inFlight = null;
+      let again = false;
+      if (slice.inFlight?.controller === controller) {
+        again = slice.inFlight.missed === true;
+        slice.inFlight = null;
+      }
 
       if (!res.ok) {
         slice.ids = [];
@@ -2937,10 +2955,11 @@ export class AxeDataHub {
       slice.next = res.value.next;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      slice.updatedAt = again ? STALE : this.clock.now();
       slice.rev++;
       this.notifyThreads(key);
       this.notifyChatsSummary();
+      if (again && slice.refCount > 0) void this.fetchThreads(parentChatId, q, archived, limit, true);
     })();
 
     slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
@@ -3012,6 +3031,7 @@ export class AxeDataHub {
     if (chat.kind !== "thread" || chat.parent_chat_id == null) return;
     for (const slice of this.chatThreads.values()) {
       if (slice.parentChatId !== chat.parent_chat_id) continue;
+      if (slice.inFlight) slice.inFlight.missed = true;
       const excluded = !slice.archived && !!chat.archived_at;
       const matchesQ = !slice.q || chat.title.toLowerCase().includes(slice.q.toLowerCase());
       const has = slice.ids.includes(chat.id);
