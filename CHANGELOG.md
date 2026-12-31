@@ -17,6 +17,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **Stricter checks on who gets an answer.** A repeated request gets its stored answer only with the key that made it, a client is not told of a new thread it can no longer see, and the list of a bot's wakes no longer shows the text a message replied to.
 - **Smaller chat fixes.** A chat no longer waits up to a minute behind another one whose run a node had just refused. How far a bot has read is shown at once, without a reload. A message you delete during a run is not given to the bot again, as empty text, when that run is cut off.
 - **A thread shows when its newest reply came.** With two replies in the same second, a message could show the time of the first of them on its thread. It now shows the newest.
+- **Chats stay right when things happen at the same moment.** In Axe (macOS) and the phone app, a chat could show something old until it was opened again: a message or edit that came while the chat was loading, unread and reply counts of threads, or what changed while the connection was away. A chat you were taken out of could come back. What you see now follows the server, also after **Retry** and after your computer wakes up.
 
 ## v0.19.0
 

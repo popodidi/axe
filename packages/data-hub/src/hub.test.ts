@@ -359,19 +359,22 @@ describe("AxeDataHub", () => {
     hub.applyEvent({ type: "message", chat_id: 1, message: makeMsg(10, 1, "hi", { sender: "bot:b1" }) });
     // Message in non-viewed chat 2 -> unread increments to 1
     hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(11, 2, "ping", { sender: "bot:b2" }) });
-    // Own message in chat 2 -> unread stays 1
-    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(12, 2, "me", { sender: "owner" }) });
-
     expect(hub.getChat(1)?.unread).toBe(0);
     expect(hub.getChat(2)?.unread).toBe(1);
 
-    await hub.action({ type: "markRead", chatId: 2, seq: 12 });
+    // An own message, from another device, reads what came before it, as on the server.
+    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(12, 2, "me", { sender: "owner" }) });
+    expect(hub.getChat(2)?.unread).toBe(0);
+    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(13, 2, "more", { sender: "bot:b2" }) });
+    expect(hub.getChat(2)?.unread).toBe(1);
+
+    await hub.action({ type: "markRead", chatId: 2, seq: 13 });
     expect(hub.getChat(2)?.unread).toBe(0);
 
     // Another message arrives then cleared by WS read_cursor_updated
-    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(13, 2, "again", { sender: "bot:b2" }) });
+    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(14, 2, "again", { sender: "bot:b2" }) });
     expect(hub.getChat(2)?.unread).toBe(1);
-    hub.applyEvent({ type: "read_cursor_updated", chat_id: 2, principal: "owner", seq: 13 });
+    hub.applyEvent({ type: "read_cursor_updated", chat_id: 2, principal: "owner", seq: 14 });
     expect(hub.getChat(2)?.unread).toBe(0);
   });
 
@@ -1287,14 +1290,16 @@ describe("AxeDataHub", () => {
     expect(msgsSnap.messages.map((m) => m.id)).toEqual([200]);
     expect(msgsSnap.messages[0]?.thread?.chat_id).toBe(21);
     expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.map((c) => c.id)).toEqual([21]);
-    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(1);
+    // A thread counts from its first reply, as on the server.
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(0);
 
     // Live WS frames arriving afterwards do not duplicate message, thread, or rollup count.
     hub.applyEvent({ type: "message", chat_id: 1, message: rootMsg });
     hub.applyEvent({ type: "thread_created", chat_id: 1, root_message_id: 200, thread: createdThread });
     expect(hub.snapshot({ kind: "chat.messages", chatId: 1, limit: 50 }).messages.map((m) => m.id)).toEqual([200]);
     expect(hub.snapshot({ kind: "chat.threads", parentChatId: 1, limit: 10 }).chats.map((c) => c.id)).toEqual([21]);
-    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(1);
+    // A thread counts from its first reply, as on the server.
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.thread_summary?.total).toBe(0);
 
     sSum.unsubscribe();
     sThreads.unsubscribe();

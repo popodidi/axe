@@ -221,6 +221,8 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** The live socket's heartbeat and deadline timers. */
   protected beat: unknown = null;
   protected deadline: unknown = null;
+  /** It was asked for an answer on waking up, and the deadline waits for that. */
+  protected probing = false;
   protected attempt = 0;
   protected dropped = false;
   protected stopped = true;
@@ -393,7 +395,9 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     if (this.stopped) return;
     const ws = this.ws;
     if (ws) {
-      this.arm(ws, this.epoch, this.deps.wakeMs);
+      // Waking up again gives it no more time.
+      if (!this.probing) this.arm(ws, this.epoch, this.deps.wakeMs);
+      this.probing = true;
       try {
         ws.ping?.();
       } catch {
@@ -414,7 +418,10 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     this.onSocketEnd();
     const ws = this.ws;
     this.ws = null;
-    ws?.close(1000);
+    if (!ws) return;
+    // What happens until the next one opens is missed, whoever closed it.
+    this.dropped = true;
+    ws.close(1000);
   }
 
   protected clearBeat() {
@@ -427,6 +434,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** (Re)starts `ws`'s deadline: dead unless it sends something within `ms`. */
   protected arm(ws: LinkSocket, epoch: number, ms = this.deps.deadMs) {
     if (this.deadline !== null) this.deps.timers.clearTimeout(this.deadline);
+    this.probing = false;
     this.deadline = this.deps.timers.setTimeout(() => {
       this.deadline = null;
       if (epoch !== this.epoch || this.ws !== ws) return;
@@ -535,15 +543,15 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       if (res.status === 401) this.toState("unauthorized", error);
       if (res.status === 426) {
         const min = (parsed as { min_protocol?: unknown } | null)?.min_protocol;
-        if (typeof min === "number" && Number.isSafeInteger(min)) this.set({ minProtocol: min });
-        this.toState("client_too_old", error);
+        const known = typeof min === "number" && Number.isSafeInteger(min);
+        this.toState("client_too_old", error, known ? { minProtocol: min } : {});
       }
       return fail(res.status, error);
     }
     return { ok: true, value: parsed as T };
   }
 
-  protected toState(status: ConnState["status"], detail?: string) {
+  protected toState(status: ConnState["status"], detail?: string, more: Partial<ConnState> = {}) {
     if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old" || status === "use_stable") {
       this.clearTimer();
       this.closeWs();
@@ -551,7 +559,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     }
     // No key at all (an imported profile: keys stay with the app that made them).
     if (status === "unauthorized" && !this.cfg.bearerToken) this.set({ status, keyless: true, detail: this.noKey() });
-    else this.set({ status, detail, keyless: undefined });
+    else this.set({ ...more, status, detail, keyless: undefined });
   }
 
   /** A write retried on network errors and 5xx with the same body (and so
