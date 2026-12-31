@@ -48,6 +48,12 @@ class Stats(unittest.TestCase):
         broken = [{**r, "pass": r["case"] != "a" and r["case"] != "b"} for r in a]
         self.assertFalse(stats.compare(a, broken)[1])
 
+    def test_only_shared_cases_are_compared(self):
+        a = attempts("x", [1, 1], [5, 5.1]) + attempts("y", [0, 0], [90, 91])
+        lines, same = stats.compare(a, attempts("x", [1, 1], [5, 5.1]))
+        self.assertTrue(same, lines)
+        self.assertIn("| passed | 2/2 | 2/2 |", lines[2])
+
     def test_fisher(self):
         # The lady tasting tea.
         self.assertAlmostEqual(stats.fisher(3, 4, 1, 4), 0.4857, places=3)

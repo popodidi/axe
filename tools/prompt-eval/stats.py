@@ -158,7 +158,12 @@ def fisher(k1: int, n1: int, k2: int, n2: int) -> float:
 
 
 def compare(a: list, b: list) -> tuple[list[str], bool]:
-    """Markdown lines for b against a, and whether nothing differs beyond noise."""
+    """Markdown lines for b against a over the cases both have, and whether
+    nothing differs beyond noise."""
+    both = set(by_case(a)) & set(by_case(b))
+    a, b = ([r for r in rows if r["case"] in both] for rows in (a, b))
+    if not both:
+        raise SystemExit("the two runs share no case")
     (ka, na), (kb, nb) = passes(a), passes(b)
     p = fisher(ka, na, kb, nb)
     same = p >= 0.05
@@ -175,7 +180,7 @@ def compare(a: list, b: list) -> tuple[list[str], bool]:
         ma, mb = (median([r[m] for r in rs if r.get(m)]) for rs in (a, b))
         lines.append(f"| {name} | {num(ma)} | {num(mb)} | {100 * (ratio - 1):+.0f}% | ±{100 * noise:.0f}% | {'YES' if off else 'no'} |")
     ca, cb = by_case(a), by_case(b)
-    for c in sorted(set(ca) & set(cb)):
+    for c in sorted(both):
         (k1, n1), (k2, n2) = passes(ca[c]), passes(cb[c])
         if abs(k1 / n1 - k2 / n2) >= 0.5:
             lines.append(f"| case {c} | {k1}/{n1} | {k2}/{n2} | | look at it | |")

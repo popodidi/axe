@@ -376,8 +376,10 @@ def seed(axe, use: str) -> int:
 
     i = add(T_IMPORT, "## Outcome\nThe opening hours of all five branches are in Shelfmark.\n\n## Verify\nThe import test passes.")
     axe.cli("task", "set", i, "--state", "in_progress")
+    # Always ahead: a promised day that is today would make some days harder.
+    due = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=5)
     axe.cli("task", "note", i, "Import works. 3 of 5 branches are loaded; Hillside is next. Eastgate has not sent its "
-            "file: the branch office promised it for Thursday.", actor="agent")
+            f"file: the branch office promised it for {due.day} {due:%B}.", actor="agent")
     p = add(T_PRINTER, "## Outcome\nShelfmark prints a test label on the Brightwell 40.\n\n## Verify\nA label comes out.")
     axe.cli("task", "set", p, "--state", "blocked", "--note", "The driver test fails; looking at the printer's firmware.")
     c = add(T_CLEANUP, "## Outcome\nThe four tables of the old catalogue are gone.\n\n## Deliver\napproval: owner before the deletion")
