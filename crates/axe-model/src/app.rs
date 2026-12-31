@@ -1541,6 +1541,8 @@ impl App {
                     Step::Rest,
                     desk(Ask::Remove { chat: *c, who }),
                     says.clone(),
+                    Step::Serve,
+                    Step::Hear(usize::MAX),
                     desk(Ask::Add { chat: *c, who }),
                 ];
                 all.extend(vec![says; LOG]);

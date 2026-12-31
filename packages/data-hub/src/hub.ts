@@ -2770,7 +2770,10 @@ export class AxeDataHub {
     rec!.liveRev = Math.max(rec!.liveRev, liveRev);
     if (same) return;
     const sum = (k: keyof ThreadCounts) => Math.max(0, parent.thread_summary![k] + now[k] - was[k]);
-    this.upsertChat({ ...parent, thread_summary: { total: sum("total"), unread: sum("unread"), working: sum("working") } }, liveRev);
+    const total = sum("total");
+    // The parent's own answer may count the change already, until the list comes.
+    const working = Math.min(total, sum("working"));
+    this.upsertChat({ ...parent, thread_summary: { total, unread: sum("unread"), working } }, liveRev);
   }
 
   /**
