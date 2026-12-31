@@ -42,6 +42,8 @@ const REFUSED: Secs = 121;
 /// A sequence is over by then: a task waiting longer for its node is
 /// escalated, which is no rule of these models.
 pub const LAST: Secs = 800;
+/// A task that ran this often is not started again: its owner looks first.
+pub const MAX_RUNS: u32 = 6;
 /// Longer than this on its way is late.
 const LATE: Secs = 5;
 
@@ -541,6 +543,7 @@ impl System {
                     pinned: None,
                     claim: None,
                     open: None,
+                    runs: 0,
                 })
                 .to_vec(),
             // A new bot is woken.
@@ -1644,10 +1647,22 @@ impl System {
                 self.announced(w, e);
                 return Reply::NotClaimed;
             }
+            // A made-up node says no limit; a real one that of its config.
+            if w.0 == Kind::Task && self.real && self.tasks[w.1].runs >= MAX_RUNS {
+                self.tasks[w.1].put(TaskState::Escalated);
+                let e = self.holder(w, "a claim is turned down", |h| {
+                    h.turned_down(n, number, now)
+                });
+                self.announced(w, e);
+                self.cov
+                    .join("ran too often, it is not claimed: task escalated");
+                return Reply::NotClaimed;
+            }
             let e = self.holder(w, "is claimed", |h| h.open(n, number, now));
             self.announced(w, e);
             if w.0 == Kind::Task {
                 let t = &mut self.tasks[w.1];
+                t.runs += 1;
                 t.put(TaskState::InProgress);
                 t.claim = Some((n, number));
                 t.pinned = Some(n);
@@ -1726,7 +1741,9 @@ impl System {
             Ask::GiveBack => {
                 let had = self.tasks[w.1].claim == Some((n, number));
                 if had {
-                    self.tasks[w.1].put(TaskState::Pending(now + 1));
+                    let t = &mut self.tasks[w.1];
+                    t.put(TaskState::Pending(now + 1));
+                    t.runs = t.runs.saturating_sub(1);
                 }
                 self.settle(w, n, number);
                 Reply::Said(had)
@@ -1788,6 +1805,7 @@ impl System {
             protected: false,
             cut: false,
             touched: false,
+            put_off: false,
         };
         match w.0 {
             Kind::Task => self.tasks[w.1].open = Some(open),
@@ -2145,6 +2163,9 @@ impl System {
                     self.cov
                         .guard("a task is put elsewhere: no abort waits", true);
                     self.tasks[t].put(to);
+                    if let Some(o) = &mut self.tasks[t].open {
+                        o.put_off = matches!(to, TaskState::Pending(at) if at > self.now);
+                    }
                 } else {
                     self.cov.guard(
                         "a task is put elsewhere: no abort waits",

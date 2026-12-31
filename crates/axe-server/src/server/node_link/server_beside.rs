@@ -479,9 +479,16 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         };
         for (t, m) in self.model.tasks.iter().enumerate() {
             let id = self.tasks[t];
-            let state: String = conn
-                .query_row("SELECT state FROM tasks WHERE id=?1", [id], |r| r.get(0))
+            let (state, runs): (String, u32) = conn
+                .query_row("SELECT state, runs FROM tasks WHERE id=?1", [id], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
                 .unwrap();
+            same(
+                format!("how many runs of task {t} count"),
+                runs.to_string(),
+                m.runs.to_string(),
+            )?;
             let at = one(
                 "SELECT CAST(strftime('%s', not_before) AS INTEGER) FROM tasks WHERE id=?1",
                 &id,

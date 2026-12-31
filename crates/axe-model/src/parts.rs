@@ -120,6 +120,8 @@ pub struct Open {
     pub cut: bool,
     /// Someone changed the task since it started.
     pub touched: bool,
+    /// The last to do so put it off to a later time.
+    pub put_off: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +134,10 @@ pub struct Task {
     /// Who claimed it, under which number, while in progress.
     pub claim: Option<(Node, i64)>,
     pub open: Option<Open>,
+    /// How many runs count toward the most it may have: each claim, but one
+    /// that was given back, that a drain or an outage cut, or that ended
+    /// well after it put its task off.
+    pub runs: u32,
 }
 
 impl Task {
@@ -165,6 +171,13 @@ impl Task {
         }
         // The run still has the task: nobody moved it on.
         let has = self.claim == Some((o.node, o.number));
+        let free = match end {
+            End::Drained => true,
+            End::Outage { .. } => has,
+            End::Clean | End::Settled => o.put_off && matches!(self.state, TaskState::Pending(_)),
+            _ => false,
+        };
+        self.runs = self.runs.saturating_sub(free.into());
         let next = match end {
             End::ResumeCrash if !o.touched => return true,
             End::Drained => TaskState::Pending(now),
