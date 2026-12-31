@@ -321,7 +321,10 @@ impl World {
         let on = |m: Id| c.message(m).is_some_and(|m| c.sees(self.who(), m.chat));
         let unseen = match (thing, field) {
             (Thing::Said(m), "thread") => !on(m),
-            (Thing::Chat(chat), "thread_summary") => !c.sees(self.who(), chat),
+            (Thing::Chat(chat), "thread_summary") => {
+                let its = |t: &Id| c.thread_of(*t).is_some_and(|(p, _)| p == chat);
+                !c.sees(self.who(), chat) || self.beyond.iter().any(its)
+            }
             _ => false,
         };
         if unseen {
