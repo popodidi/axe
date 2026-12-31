@@ -197,6 +197,9 @@ export function threadTitleProblem(raw: string): string | null {
  * with several nodes. */
 export type NewBot = { name: string; agent: string; identity: string; node?: string };
 
+/** The longest role a form for a new bot takes: one calm line, with room to spare. */
+export const ROLE_CAP = 2000;
+
 /** A blob already uploaded, as a message carries it. */
 export type Attachment = {
   sha256: string;

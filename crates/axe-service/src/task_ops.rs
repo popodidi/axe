@@ -462,7 +462,8 @@ fn show(c: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(db::get_task(&c.host.conn(true), task_id(c)?)?)
 }
 
-/// Ids no task has are answered in `missing`. Reading a task takes one
+/// Ids no task has are answered in `missing`; for a node, also the tasks
+/// that are not its own (its housekeeping then leaves their files). Reading a task takes one
 /// permission for all of them, so a caller without it gets the 403 of
 /// `task.show` for the whole request.
 fn states(c: &Call) -> Result<Reply, ServiceError> {
@@ -483,7 +484,22 @@ fn states(c: &Call) -> Result<Reply, ServiceError> {
     }
     ids.sort_unstable();
     ids.dedup();
-    Reply::ok(db::task_states(&c.host.conn(true), &ids)?)
+    let work = crate::node_access::limits(c, STATES.perm)?;
+    let conn = c.host.conn(true);
+    let mut missing = Vec::new();
+    if let Some(w) = work {
+        let mut own = Vec::new();
+        for id in ids {
+            match w.task_state(&conn, id)? {
+                true => own.push(id),
+                false => missing.push(id),
+            }
+        }
+        ids = own;
+    }
+    let mut found = db::task_states(&conn, &ids)?;
+    found.missing.extend(missing);
+    Reply::ok(found)
 }
 
 fn log(c: &Call) -> Result<Reply, ServiceError> {

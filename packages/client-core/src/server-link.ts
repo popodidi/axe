@@ -29,6 +29,10 @@ import {
   type BotView,
   type FormState,
   type FormSubmitted,
+  type Goal,
+  type StatsData,
+  type StatsQuery,
+  type Tunnel,
   type NewBot,
   type NodeDetail,
   type NodeLogs,
@@ -81,6 +85,8 @@ import {
   type NodeMetricsQuery,
   type RunKey,
   type RunsQuery,
+  type GoalsQuery,
+  type RoutinesQuery,
   type ServicesQuery,
   type TasksListQuery,
 } from "@axe-os/data-hub";
@@ -853,6 +859,36 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
     const r = await this.request<unknown>("GET", `/api/runtimes${query([["node", q.node || undefined]])}`, undefined, signal);
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
+  }
+
+  /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */
+  async listGoals(q?: GoalsQuery, signal?: AbortSignal): Promise<Result<Goal[]>> {
+    const r = await this.request<unknown>("GET", `/api/goals${query([["state", q?.state || undefined], ["bot", q?.bot || undefined], ["label", q?.label || undefined]])}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as Goal[]) : [] } : r;
+  }
+
+  /** `GET /api/routines`: every routine (`?owner=`, `?label=`); the hub keeps a summary of each. */
+  async listRoutines(q?: RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>> {
+    const r = await this.request<unknown>("GET", `/api/routines${query([["owner", q?.owner || undefined], ["label", q?.label || undefined]])}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? r.value : [] } : r;
+  }
+
+  async listTunnels(signal?: AbortSignal): Promise<Result<Tunnel[]>> {
+    const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as Tunnel[]) : [] } : r;
+  }
+
+  getStats(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>> {
+    const at = query([
+      ["since", q?.since || undefined],
+      ["until", q?.until || undefined],
+      ["breakdown", q?.breakdown || undefined],
+      ["step_days", q?.stepDays],
+      ["tz", q?.tz || undefined],
+      ["bot", q?.bot || undefined],
+      ["heatmap_days", q?.heatmapDays],
+    ]);
+    return this.request<StatsData>("GET", `/api/stats/${metric}${at}`, undefined, signal);
   }
 
   /** `GET /api/services`: every service with its status (`?owner=`, `?label=`). */

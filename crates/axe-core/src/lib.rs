@@ -45,6 +45,7 @@ pub mod node_bind;
 pub mod node_identity;
 pub mod node_metrics;
 pub mod node_watch;
+pub mod node_work;
 pub mod notification;
 pub mod owner_views;
 pub mod pin;

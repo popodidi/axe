@@ -37,7 +37,7 @@ function IconButton({ icon, label, onPress, expanded, testID }: { icon: Icon; la
   );
 }
 
-export type MenuItem = { label: string; icon: Icon; onPress: () => void };
+export type MenuItem = { label: string; icon: Icon; danger?: boolean; disabled?: boolean; onPress: () => void };
 
 /** Pins what is open to the home screen, or takes it off; without a list on the server there is nothing to say. */
 function usePinItem(item: Item | undefined, say: (words: string, failed: boolean) => void): MenuItem[] {
@@ -113,14 +113,16 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
               <Pressable
                 key={m.label}
                 accessibilityRole="menuitem"
+                accessibilityState={{ disabled: !!m.disabled }}
+                disabled={m.disabled}
                 onPress={() => {
                   setOpen(false);
                   m.onPress();
                 }}
                 style={({ pressed }) => [s.menuItem, pressed && s.pressed]}
               >
-                <Glyph icon={m.icon} size={19} color="textSecondary" />
-                <T>{m.label}</T>
+                <Glyph icon={m.icon} size={19} color={m.disabled ? "textTertiary" : m.danger ? "statusDanger" : "textSecondary"} />
+                <T color={m.disabled ? "textTertiary" : m.danger ? "statusDanger" : "textPrimary"}>{m.label}</T>
               </Pressable>
             ))}
           </View>

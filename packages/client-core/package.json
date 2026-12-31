@@ -8,16 +8,20 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./bot-manage": "./src/bot-manage.ts",
     "./bots": "./src/bots.ts",
     "./channels": "./src/channels.ts",
+    "./cost": "./src/cost.ts",
     "./fleet-nodes": "./src/fleet-nodes.ts",
     "./node-manage": "./src/node-manage.ts",
     "./routing": "./src/routing.ts",
     "./rules": "./src/rules.ts",
+    "./runtime-rows": "./src/runtime-rows.ts",
     "./runtimes": "./src/runtimes.ts",
     "./sealing": "./src/sealing.ts",
     "./stt": "./src/stt.ts",
-    "./text": "./src/text.ts"
+    "./text": "./src/text.ts",
+    "./writes": "./src/writes.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

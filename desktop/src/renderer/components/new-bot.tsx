@@ -3,37 +3,12 @@
  * show it, each with its own button and its own way to a login when no
  * runtime is ready.
  */
+import { pickOf, works, type NewBotDraft } from "@axe-os/client-core/bot-manage";
 import { Input, Select } from "@axe-os/ui";
 import { useId, type ReactNode, type RefObject } from "react";
-import { botNameProblem, runtimeReady, type NewBot } from "../../shared/api-types";
-import { ROLE_CAP } from "../../shared/ipc";
+import { botNameProblem, ROLE_CAP } from "../../shared/api-types";
 import type { RuntimeNode, RuntimeRow } from "../runtimes-data";
 import styles from "./new-bot.module.css";
-
-export type NewBotDraft = { name: string; purpose: string; node: string | null; agent: string | null };
-export const EMPTY_BOT: NewBotDraft = { name: "", purpose: "", node: null, agent: null };
-
-/** Whether a runtime can work now. */
-export const works = (r: RuntimeRow) => r.group === "working" && runtimeReady(r.r);
-
-/** The node and runtime a draft stands for now, and the bot it would make: null until it is complete. */
-export function pickOf(d: NewBotDraft, nodes: readonly RuntimeNode[], rows: readonly RuntimeRow[]) {
-  const online = nodes.filter((n) => n.online && n.view);
-  const ready = (n: RuntimeNode) => rows.some((r) => r.node.name === n.name && works(r));
-  // What was picked stays picked; else the first node that has a runtime at work.
-  const node = nodes.find((n) => n.name === d.node) ?? online.find(ready) ?? online[0];
-  const runtimes = rows.filter((r) => r.node.name === node?.name && !r.r.pending);
-  const runtime = runtimes.find((r) => r.r.name === d.agent) ?? runtimes.find(works) ?? undefined;
-  const name = d.name.trim();
-  const bot: NewBot | null = runtime && works(runtime) && node && !botNameProblem(name) && d.purpose.length <= ROLE_CAP ? { name, agent: runtime.r.name, identity: d.purpose.trim(), ...(node.name ? { node: node.name } : {}) } : null;
-  return { online, node, runtimes, runtime, bot };
-}
-
-/** Why the server did not make it. */
-export function createProblem(error: string, name: string): string {
-  if (/already exists|stays reserved|once called/i.test(error)) return `${name} is taken. Pick another name.`;
-  return `${name} could not be made: ${error}`;
-}
 
 export function NewBotForm({ id, draft, onChange, nodes, rows, problem, busy, nameRef, placed = false, onSubmit, children }: { id: string; draft: NewBotDraft; onChange: (d: NewBotDraft) => void; nodes: readonly RuntimeNode[]; rows: readonly RuntimeRow[]; /** What the server said about this name. */ problem: string | null; busy: boolean; nameRef?: RefObject<HTMLInputElement | null>; /** Where it runs is settled: not asked. */ placed?: boolean; onSubmit: () => void; /** The way to a login, when no runtime is ready. */ children?: ReactNode }) {
   const uid = useId();

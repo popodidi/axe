@@ -1561,7 +1561,7 @@ fn a_node_runs_only_work_bound_to_it() {
         Some(json!({"id": "b", "generation": g, "service": "ys"})),
     );
     assert_eq!(s, 200, "{v}");
-    // A node key's direct `POST /api/claim` takes only its node's work too.
+    // A node key takes no task by a direct `POST /api/claim`.
     srv.ok(&["task", "add", "--title", "x's second", "--owner", "bot:x"]);
     let (s, v) = call(
         &srv,
@@ -1570,7 +1570,7 @@ fn a_node_runs_only_work_bound_to_it() {
         &b,
         Some(json!({"by": "dispatch:direct"})),
     );
-    assert_eq!((s, &v["task"]), (200, &Value::Null), "{v}");
+    assert_eq!(s, 403, "{v}");
     let denied: Vec<String> = iam_rows(&srv, "deny").into_iter().map(|(t, _)| t).collect();
     for t in [
         format!("task:{xt}"),

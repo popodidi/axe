@@ -153,8 +153,18 @@ fn lapsed(c: &Call) -> Result<Reply, ServiceError> {
         h.until
     );
     let actor = Actor::new("dispatcher");
+    // A node tells who set a hold the server knows of; of any other, only
+    // its own task or bot.
+    let work = match crate::node_access::limits(c, "bot.control")? {
+        Some(w) if admission::lapse_known(&c.host.conn(false), &w, &c.caller.by, h)? => None,
+        w => w,
+    };
+    let task = match (h.task, &work) {
+        (Some(id), Some(w)) if !w.task(&c.host.conn(true), id)? => None,
+        (id, _) => id,
+    };
     let mut told = Vec::new();
-    if let Some(id) = h.task {
+    if let Some(id) = task {
         let tell = || -> anyhow::Result<()> {
             let mut conn = c.host.conn(false);
             let t = db::get_task(&conn, id)?;
@@ -176,7 +186,12 @@ fn lapsed(c: &Call) -> Result<Reply, ServiceError> {
             Err(e) => axe_core::warn!("axe server: lapsed hold: task {id}: {e:#}"),
         }
     }
-    if let Some(bot_name) = h.set_by.as_deref().and_then(|a| a.strip_prefix("bot:")) {
+    let bot_name = h.set_by.as_deref().and_then(|a| a.strip_prefix("bot:"));
+    let bot_name = match (bot_name, &work) {
+        (Some(b), Some(w)) if !w.bot(&c.host.conn(true), b)? => None,
+        (b, _) => b,
+    };
+    if let Some(bot_name) = bot_name {
         let now = remote::epoch();
         match bot::add_wake(
             &mut c.host.conn(false),

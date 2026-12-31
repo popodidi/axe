@@ -33,6 +33,34 @@ appId: io.axeos.mobile.edge
 - assertVisible: "3 replies"
 - takeScreenshot: 5-thread-${MODE}
 - tapOn: "Back"
+# A held bot, its page, and what a change asks. The dark walk meets the same bots.
+- longPressOn: { id: "chat-c2" }
+- extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }
+- takeScreenshot: 33-bot-menu-${MODE}
+- tapOn: "Settings"
+- extendedWaitUntil: { visible: { id: "line-runtime" }, timeout: 10000 }
+- extendedWaitUntil: { visible: "Cost: .*this week", timeout: 10000 }
+- takeScreenshot: 34-bot-${MODE}
+- tapOn: { id: "line-goals" }
+- extendedWaitUntil: { visible: "faster-checkout.*", timeout: 10000 }
+- takeScreenshot: 35-bot-goals-${MODE}
+- tapOn: { id: "sheet-back" }
+- tapOn: { id: "line-backup" }
+- extendedWaitUntil: { visible: { id: "pick-codex-1" }, timeout: 10000 }
+- takeScreenshot: 36-bot-backup-${MODE}
+- tapOn: { id: "sheet-back" }
+- tapOn: { id: "bot-stop" }
+- extendedWaitUntil: { visible: "(?i)cancel", timeout: 10000 }
+- takeScreenshot: 37-bot-stop-${MODE}
+- tapOn: "(?i)cancel"
+- tapOn: "Close"
+- tapOn: { id: "new-bot-button" }
+- extendedWaitUntil: { visible: { id: "new-bot-name" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "new-bot-name" }
+- inputText: "atlas"
+- takeScreenshot: 38-new-bot-${MODE}
+- tapOn: "Close"
 # A thread from the message box, first with a reply, then sent.
 - tapOn: { id: "chat-c1" }
 - extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
