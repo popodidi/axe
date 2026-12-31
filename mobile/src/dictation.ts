@@ -4,6 +4,7 @@
  * the cursor was, so whatever ends the recording, they are kept. One
  * recording at a time, and nothing is sent by it.
  */
+import { Platform } from "react-native";
 import { insertHeard, NO_SPEECH, type VoiceState } from "@axe-os/client-core";
 import type { End, Language, Languages, Speech, SpeechEvent } from "../modules/dictation";
 import type { Box, Store, Writing } from "./writing";
@@ -24,7 +25,10 @@ export const NO_ENGINE = "This phone has no speech recognition that works on the
 export const notHere = (name: string) => `The phone's own speech recognition is not ready for ${name}.`;
 export const downloading = (name: string) => `The phone is downloading ${name}. Tap the microphone again when it is there.`;
 export const TURNED_OFF = "Dictation is turned off on this iPhone. Turn it on in Settings, under General and Keyboard.";
-export const REFUSED = "Axe may not listen. Allow the microphone, and on iPhone speech recognition too, in Settings.";
+export const REFUSED = Platform.select({
+  ios: "Axe may not listen. Allow the microphone and speech recognition in Settings.",
+  default: "Axe may not listen. Allow the microphone in Settings.",
+});
 export const STOPPED = "Dictation was interrupted.";
 export const BROKE = "The phone's speech recognition stopped working. Try again.";
 export const SILENCE = "Dictation stopped after a minute without a word.";
