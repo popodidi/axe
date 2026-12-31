@@ -293,7 +293,7 @@ type NodeSttSlice = {
 };
 
 /** One message to read again. */
-type OneMessage = { kind: "message"; chatId: number; id: number };
+type OneMessage = { kind: "message"; chatId: number; id: number; failed?: number };
 
 export type CanvasResourceSpec = Extract<
   ViewSpec,
@@ -1071,10 +1071,10 @@ export class AxeDataHub {
    * Skips if fresh (unless `force: true`), coalesces bursts over `coalesceMs`,
    * and joins in-flight requests.
    */
-  touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean } = {}): void {
+  touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean; after?: number } = {}): void {
     if (this.disposed || !this.connected) return;
     const force = opts.force === true;
-    if (opts.immediate || this.coalesceMs <= 0) {
+    if (opts.immediate || (this.coalesceMs <= 0 && !opts.after)) {
       this.executeTouch(scope, force);
       return;
     }
@@ -1094,13 +1094,13 @@ export class AxeDataHub {
       if (!this.disposed && this.connected) {
         this.executeTouch(entry.scope, entry.force);
       }
-    }, this.coalesceMs);
+    }, opts.after ?? this.coalesceMs);
     this.touchTimers.set(key, entry);
   }
 
   private executeTouch(scope: TouchScope | OneMessage, force: boolean): void {
     if (typeof scope === "object" && scope.kind === "message") {
-      void this.rereadMessage(scope.chatId, scope.id);
+      void this.rereadMessage(scope.chatId, scope.id, scope.failed);
       return;
     }
     if (scope === "subscribed") {
@@ -2156,9 +2156,11 @@ export class AxeDataHub {
         if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
       slice.apart.clear();
-      const unsure = [...slice.unsure].filter((id) => idSet.has(id) && id < first && !this.rereads.has(id));
-      slice.unsure.clear();
-      for (const id of unsure) void this.rereadMessage(chatId, id, true);
+      for (const id of slice.unsure) {
+        if (this.rereads.has(id)) continue;
+        if (idSet.has(id) && id < first) this.touch({ kind: "message", chatId, id });
+        else slice.unsure.delete(id);
+      }
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -3244,10 +3246,10 @@ export class AxeDataHub {
 
   /**
    * Reads one message again, and once more if it changed meanwhile, when
-   * nothing more is said in its thread for a moment. When that
-   * fails, the chat is loaded, which tries it `last`.
+   * nothing more is said in its thread for a moment. After `failed` tries it
+   * waits longer, and in the end for the next page.
    */
-  private async rereadMessage(chatId: number, id: number, last = false): Promise<void> {
+  private async rereadMessage(chatId: number, id: number, failed = 0): Promise<void> {
     this.messagesByChat.get(chatId)?.unsure.add(id);
     if (!this.connected || this.disposed) return;
     if (this.rereads.has(id)) return void this.rereads.set(id, true);
@@ -3264,13 +3266,13 @@ export class AxeDataHub {
     let again = this.rereads.get(id) === true;
     this.rereads.delete(id);
     const slice = this.messagesByChat.get(chatId);
-    if (!res.ok && slice) {
-      this.markStale(slice);
-      if (slice.refCount > 0 && !last) void this.fetchMessages(chatId, slice.limit, true);
+    if (!res.ok) {
+      if (slice && failed < 6) this.touch({ kind: "message", chatId, id, failed: failed + 1 }, { after: 1_000 * 2 ** failed });
+      return;
     }
-    const m = res.ok ? res.value.find((x) => x.id === id) : undefined;
-    if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) return;
-    if (!this.mergeRestMessage(m, startSeq)) again = true;
+    const m = res.value.find((x) => x.id === id);
+    if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) again = false;
+    else if (!this.mergeRestMessage(m, startSeq)) again = true;
     this.notifyMessages(chatId);
     if (again) this.touch({ kind: "message", chatId, id });
     else slice?.unsure.delete(id);
