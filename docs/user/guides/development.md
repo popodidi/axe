@@ -52,6 +52,15 @@ test binaries out of it. When a step needs a single binary outside the script
 (such as `axe` for `AXE_BIN` in the Desktop tests), copy only that binary into
 the run's own temp folder and delete it in the same step or when the test ends.
 
+## Changing what a bot is told
+
+Tests do not show how a model reacts to a changed prompt. Before and after a
+change to the bot protocol, the first prompt or the axe skill, run the bot
+prompt eval: invented cases against a real model, on a throwaway server in a
+sandbox, with a report of accuracy and speed and a comparison of two runs. It
+needs a logged-in runtime, so CI does not run it:
+[tools/prompt-eval](../../../tools/prompt-eval/README.md).
+
 ## What a release keeps working
 
 A server release works with the Axe apps, CLIs and nodes of the last two weeks

@@ -83,6 +83,41 @@ owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
 /api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
+## Dictate on the phone
+
+In the phone app, the microphone in the message box writes down what you say.
+
+1. Tap the microphone. The first time, the phone asks to allow it, and an
+   iPhone also asks about speech recognition.
+2. Speak. The words appear where the cursor is, in gray italics while they may
+   still change. A level meter shows that the phone hears you, and what you
+   typed stays.
+3. **Stop** leaves the words as text to edit. **Send** waits for the last words
+   and sends the text. **✕** drops the words.
+
+A message has only text, never a recording, and nothing is sent before you tap
+**Send**. A call, a locked screen, another app or leaving the chat stops the
+microphone and keeps the words in the draft. After a minute without a word it
+stops by itself.
+
+**Your voice stays on the phone.** The app uses only speech recognition that
+works on the phone itself, and never an online service instead. That needs:
+
+| | Needs |
+|---|---|
+| iPhone | A language that iOS recognizes without the network |
+| Android | Android 12 or later, with on-device speech recognition |
+
+Without it the app says so, and you can type as before. On Android 13 or later,
+a language the phone can fetch has a **Download** button; the phone downloads it,
+not Axe. It listens in the
+phone's language; tap the language's name beside the meter to choose another of
+those ready on the phone. Android 12 does not list them, so there it is always
+the phone's.
+
+If you refused the microphone, tap **Open Settings** above the message box and allow
+it for Axe.
+
 ## Commands
 
 Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat

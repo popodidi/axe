@@ -5,6 +5,7 @@ export * from "./chat-list";
 export * from "./cmdk-filters";
 export * from "./cmdk-items";
 export * from "./commands";
+export * from "./dictation";
 export * from "./doc-kind";
 export * from "./draft";
 export * from "./draft-book";

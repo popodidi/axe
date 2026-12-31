@@ -1101,6 +1101,224 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("shows the thread of a message when only the list told of it", async () => {
+    const clock = new FakeClock();
+    const root = makeMsg(5, 1, "root");
+    const chats = [makeChat(1)];
+    const page = async () => {
+      const now = structuredClone(root);
+      await new Promise<void>((r) => void clock.setTimeout(r, 200));
+      return { ok: true as const, value: [now] };
+    };
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: structuredClone(chats) }), listMessages: page }), clock });
+    const run = async (ms: number) => {
+      for (let i = 0; i < ms; i += 50) {
+        clock.advance(50);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    await run(500);
+    // They are let in to a thread, and the list says so before the live update.
+    root.thread = { chat_id: 11, reply_count: 1, last_at: "2026-12-17T00:00:01Z", unread: 0 };
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message: 6 });
+    chats.push(thread);
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 1, context: "axe_chat:1" } as never);
+    await run(1_000);
+    hub.applyEvent({ type: "chat_changed", chat: thread } as never);
+    await run(1_000);
+    expect(hub.getMessages(1)[0]?.thread).toMatchObject({ chat_id: 11, reply_count: 1 });
+    hub.dispose();
+  });
+
+  it("reads no message again at the first load, also when a live update comes before the list", async () => {
+    const roots = [1, 2, 3].map((id) => makeMsg(id, 1, `m${id}`, { thread: { chat_id: id + 10, reply_count: 1, last_at: "2026-12-17T00:00:01Z", unread: 0 } }));
+    const threads = roots.map((m) => makeChat(m.id + 10, { kind: "thread", parent_chat_id: 1, root_message_id: m.id, last_message: m.id + 20 }));
+    const page = deferred<Result<ChatMessage[]>>();
+    const listMessages = vi.fn(async () => page.promise);
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), ...threads] }), listMessages }) });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    hub.applyEvent({ type: "chat_changed", chat: makeChat(2) } as never);
+    await new Promise((r) => setImmediate(r));
+    page.resolve({ ok: true, value: roots });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1)).toHaveLength(3);
+    expect(listMessages).toHaveBeenCalledTimes(1);
+    hub.dispose();
+  });
+
+  it("counts no late message of a thread that was archived while nobody told", async () => {
+    const clock = new FakeClock();
+    const summary = (total: number) => makeChat(1, { thread_summary: { total, unread: 0, working: 0 } });
+    const mark = { chat_id: 11, reply_count: 0, last_at: null, unread: 0 };
+    let chats = [summary(0), makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message: null })];
+    let root = makeMsg(5, 1, "root", { thread: mark });
+    const hub = new AxeDataHub({
+      transport: makeTransport({ listChats: async () => ({ ok: true as const, value: chats }), listMessages: async () => ({ ok: true as const, value: [root] }) }),
+      clock,
+    });
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        clock.advance(100);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    await run();
+    chats = [summary(0)];
+    root = makeMsg(5, 1, "root");
+    hub.applyEvent({ type: "resync" });
+    await run();
+    hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 5, message: makeMsg(7, 11, "late", { at: "2026-12-17T00:00:09Z" }) });
+    await run();
+    expect(hub.snapshot({ kind: "chats.summary" }).chats[0]?.thread_summary?.total).toBe(0);
+    expect(hub.getMessages(1)[0]?.thread ?? null).toBeNull();
+    hub.dispose();
+  });
+
+  it("takes no older thread count from a page that was asked for before a newer read", async () => {
+    const mark = (n: number) => ({ chat_id: 11, reply_count: n, last_at: n > 1 ? "2026-12-17T00:00:09Z" : "2026-12-17T00:00:01Z", unread: 0 });
+    let count = 1;
+    let slow: ReturnType<typeof deferred<Result<ChatMessage[]>>> | null = null;
+    const listMessages = vi.fn(async (_: number, q: { before?: number }) =>
+      slow && q.before === undefined ? slow.promise : { ok: true as const, value: [makeMsg(5, 1, "root", { thread: mark(count) })] },
+    );
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages }) });
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    const page = (slow = deferred<Result<ChatMessage[]>>());
+    hub.applyEvent({ type: "resync" });
+    count = 3;
+    // Told of one whose time is before the last it knows, it reads the count.
+    hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 5, message: makeMsg(8, 11, "r", { at: "2026-12-17T00:00:00Z" }) });
+    await new Promise((r) => setImmediate(r));
+    slow = null;
+    page.resolve({ ok: true, value: [makeMsg(5, 1, "root", { thread: mark(1) })] });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1)[0]?.thread?.reply_count).toBe(3);
+    hub.dispose();
+  });
+
+  it("shows a new title when a list from before it came first", async () => {
+    let title = "old";
+    const renamed = deferred<Result<Chat>>();
+    const clock = new FakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1, { title }), makeChat(2)] }), updateChat: () => renamed.promise }), clock });
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        clock.advance(100);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await run();
+    const rename = hub.action({ type: "updateChat", chatId: 1, body: { title: "new" } });
+    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(9, 2, "x") });
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 2, context: "axe_chat:2" } as never);
+    await run();
+    title = "new";
+    renamed.resolve({ ok: true, value: makeChat(1, { title }) });
+    await rename;
+    await run();
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.title).toBe("new");
+    hub.dispose();
+  });
+
+  it("takes no older chat from a list that was asked for before a newer page", async () => {
+    const thread = (last_message: number | null) => makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message, unread: last_message ? 1 : 0 });
+    const slow = deferred<Result<Chat[]>>();
+    const lists = [Promise.resolve({ ok: true as const, value: [makeChat(1)] }), slow.promise];
+    const listChats = vi.fn(async () => (await (lists.shift() ?? new Promise<never>(() => {}))) as Result<Chat[]>);
+    const pageChats = vi.fn(async () => ({ ok: true as const, value: { chats: [thread(6)], next: null } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pageChats }) });
+    const tick = () => new Promise((r) => setImmediate(r));
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await tick();
+    hub.applyEvent({ type: "resync" });
+    hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 5, message: makeMsg(6, 11, "r") });
+    hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 2 }, () => {});
+    await tick();
+    slow.resolve({ ok: true, value: [makeChat(1), thread(null)] });
+    await tick();
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 11)?.last_message).toBe(6);
+    hub.dispose();
+  });
+
+  it("shows no gap when the connection could not tell what was said before it", async () => {
+    let all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`));
+    const listMessages = vi.fn(async (_: number, q: { limit?: number }) => ({ ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) }));
+    const transport = makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages });
+    const hub = new AxeDataHub({ transport });
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    all = [...all, ...[5, 6, 7, 8].map((id) => makeMsg(id, 1, `m${id}`))];
+    hub.applyEvent({ type: "resync", gap: true });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([7, 8]);
+    // With one on the page that it had, nothing is missing.
+    all = [...all, makeMsg(9, 1, "m9")];
+    hub.applyEvent({ type: "resync", gap: true });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([7, 8, 9]);
+    // Not so with what they said meanwhile.
+    all = [...all, ...[10, 11, 12].map((id) => makeMsg(id, 1, `m${id}`))];
+    const sendMessage = async () => ({ ok: true as const, value: makeMsg(12, 1, "m12") });
+    Object.assign(transport, { sendMessage });
+    await hub.action({ type: "sendMessage", chatId: 1, text: "m12", attachments: [], idempotencyKey: "k" });
+    hub.applyEvent({ type: "resync", gap: true });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([11, 12]);
+    hub.dispose();
+  });
+
+  it("asks for the list again when an answer comes after a list that was asked for later", async () => {
+    let status: Chat["status"] = "queued";
+    const paired = deferred<Result<Chat>>();
+    const clock = new FakeClock();
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [makeChat(1, { status })] }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pairChat: () => paired.promise }), clock });
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        clock.advance(100);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    const shown = () => hub.snapshot({ kind: "chats.summary" }).chats[0]?.status;
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await run();
+    const pair = hub.action({ type: "pairChat", bot: "ada" });
+    status = "working";
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 1, context: "axe_chat:1" } as never);
+    await run();
+    expect(shown()).toBe("working");
+    paired.resolve({ ok: true, value: makeChat(1, { status: "queued" }) });
+    await pair;
+    await run();
+    expect(shown()).toBe("working");
+    expect(listChats).toHaveBeenCalledTimes(3);
+    hub.dispose();
+  });
+
+  it("asks for the list again when a late update of a chat has no threads yet", async () => {
+    const summary = (total: number) => makeChat(1, { thread_summary: { total, unread: 0, working: 0 } });
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [summary(1)] }));
+    const clock = new FakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }), clock });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await new Promise((r) => setImmediate(r));
+    hub.applyEvent({ type: "chat_changed", chat: summary(0) } as never);
+    for (let i = 0; i < 20; i++) {
+      clock.advance(100);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(listChats).toHaveBeenCalledTimes(2);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats[0]?.thread_summary?.total).toBe(1);
+    hub.dispose();
+  });
+
   it("reads a message again when its thread is quiet, also after that failed once", async () => {
     const clock = new FakeClock();
     const at = (n: number) => new Date(Date.parse("2026-12-17T00:00:00Z") + n * 1000).toISOString();

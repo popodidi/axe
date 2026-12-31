@@ -163,6 +163,12 @@ export function useMadeWidgets(on: boolean, inSight = true): { widgets: MadeWidg
 /** The draft in a chat's message box. */
 export const useDraft = (chat: Box): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
 
+/** Dictation into this message box, and what came of the last one. */
+export function useDictation(chat: Box) {
+  const { voice, note } = useSyncExternalStore(session.dictation.subscribe, session.dictation.getState);
+  return { voice: voice?.box === chat ? voice : null, note: note?.box === chat ? note : null };
+}
+
 /** What the text in a chat's message box replies to. */
 export const useReply = (chat: Box): Quoted | undefined => useSyncExternalStore(session.writing.subscribe, () => session.writing.replyIn(chat));
 
