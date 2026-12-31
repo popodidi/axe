@@ -108,7 +108,9 @@ works on the phone itself, and never an online service instead. That needs:
 | iPhone | A language that iOS recognizes without the network |
 | Android | Android 12 or later, with on-device speech recognition |
 
-Without it the app says so, and you can type as before. It listens in the
+Without it the app says so, and you can type as before. On Android 13 or later,
+a language the phone can fetch has a **Download** button; the phone downloads it,
+not Axe. It listens in the
 phone's language; tap the language's name beside the meter to choose another of
 those ready on the phone. Android 12 does not list them, so there it is always
 the phone's.

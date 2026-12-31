@@ -26,8 +26,21 @@ class DictationModule : Module() {
 
     AsyncFunction("languages") { promise: Promise ->
       val on = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-      val answer = { all: List<String>? -> promise.resolve(mapOf("on" to on, "phone" to named(Locale.getDefault().toLanguageTag()), "all" to all?.map(::named))) }
-      if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) installed(answer) else answer(null)
+      val answer = { all: List<String>?, more: List<String> ->
+        promise.resolve(mapOf("on" to on, "phone" to named(Locale.getDefault().toLanguageTag()), "all" to all?.map(::named), "more" to more.map(::named)))
+      }
+      if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) support(answer) else answer(null, emptyList())
+    }.runOnQueue(Queues.MAIN)
+
+    /** The phone's recognizer fetches a language, and may ask the person first. */
+    AsyncFunction("download") { language: String ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        SpeechRecognizer.createOnDeviceSpeechRecognizer(context).run {
+          triggerModelDownload(listening(language))
+          // It needs its connection until the request is through.
+          Handler(Looper.getMainLooper()).postDelayed({ destroy() }, 5000)
+        }
+      }
     }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("start") { id: Int, language: String ->
@@ -61,28 +74,28 @@ class DictationModule : Module() {
     if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
   }
 
-  /** The languages ready on the phone; null when its recognizer does not tell. */
+  /** The languages ready on the phone, null when its recognizer does not tell, and those it can fetch. */
   @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-  private fun installed(answer: (List<String>?) -> Unit) {
+  private fun support(answer: (List<String>?, List<String>) -> Unit) {
     val main = Handler(Looper.getMainLooper())
     val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
     var told = false
-    val tell = { all: List<String>? ->
+    val tell = { all: List<String>?, more: List<String> ->
       if (!told) {
         told = true
         recognizer.destroy()
-        answer(all)
+        answer(all, more)
       }
     }
     recognizer.checkRecognitionSupport(
       listening(null),
       { main.post(it) },
       object : RecognitionSupportCallback {
-        override fun onSupportResult(support: RecognitionSupport) = tell(support.installedOnDeviceLanguages)
-        override fun onError(error: Int) = tell(null)
+        override fun onSupportResult(support: RecognitionSupport) = tell(support.installedOnDeviceLanguages, support.supportedOnDeviceLanguages + support.pendingOnDeviceLanguages)
+        override fun onError(error: Int) = tell(null, emptyList())
       },
     )
-    main.postDelayed({ tell(null) }, 3000)
+    main.postDelayed({ tell(null, emptyList()) }, 3000)
   }
 
   private fun named(id: String): Map<String, String> {

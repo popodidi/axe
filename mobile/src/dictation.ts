@@ -9,7 +9,7 @@ import type { End, Language, Languages, Speech, SpeechEvent } from "../modules/d
 import type { Box, Store, Writing } from "./writing";
 
 /** `action`: what helps, as a button beside it. */
-export type Note = { box: Box; text: string; action?: "settings" | "language" };
+export type Note = { box: Box; text: string; action?: "settings" | "language" | { download: Language } };
 /** `words`: where what was heard stands in the draft. */
 export type Voice = { box: Box; phase: VoiceState; words: { start: number; end: number }; language: Language | null };
 export type DictationState = { voice: Voice | null; note: Note | null };
@@ -22,6 +22,8 @@ const SILENT_MS = 60_000;
 
 export const NO_ENGINE = "This phone has no speech recognition that works on the phone itself. Axe does not send your voice to a service instead, so dictation is off here.";
 export const notHere = (name: string) => `The phone's own speech recognition is not ready for ${name}.`;
+export const downloading = (name: string) => `The phone is downloading ${name}. Tap the microphone again when it is there.`;
+export const TURNED_OFF = "Dictation is turned off on this iPhone. Turn it on in Settings, under General and Keyboard.";
 export const REFUSED = "Axe may not listen. Allow the microphone, and on iPhone speech recognition too, in Settings.";
 export const STOPPED = "Dictation was interrupted.";
 export const BROKE = "The phone's speech recognition stopped working. Try again.";
@@ -174,7 +176,7 @@ export class Dictation {
       }
       if (this.run !== run) return;
       if (!known.on) return refuse(NO_ENGINE);
-      if (!language) return refuse(notHere(known.phone.name), known.all?.length ? "language" : undefined);
+      if (!language) return refuse(notHere(known.phone.name), this.help(known));
       this.asking = true;
       const reason = await speech.needsReason();
       if (reason && !(await this.parts.explain())) return this.run === run && this.finish(run, null);
@@ -206,6 +208,17 @@ export class Dictation {
     const chosen = this.parts.store.read(LANGUAGE);
     if (!known.all) return known.phone;
     return (chosen && known.all.find((l) => l.id === chosen)) || matching(known.phone.id, known.all);
+  }
+
+  /** What helps where the phone's language is not ready. */
+  private help(known: Languages): Note["action"] {
+    const more = matching(known.phone.id, known.more);
+    return more ? { download: more } : known.all?.length ? "language" : undefined;
+  }
+
+  async download(box: Box, language: Language) {
+    this.set({ note: { box, text: downloading(language.name) } });
+    await this.parts.speech.download(language.id).catch(() => this.set({ note: { box, text: notHere(language.name) } }));
   }
 
   /** Dictates in another language from now on: where it listens, it goes on in that one. */
@@ -323,7 +336,8 @@ export class Dictation {
 
   private why(run: Run, why: End): Note | null {
     const { box } = run;
-    if (why === "language") return { box, text: notHere(run.language!.name), action: this.known?.all?.length ? "language" : undefined };
+    if (why === "language") return { box, text: notHere(run.language!.name), action: this.known ? this.help(this.known) : undefined };
+    if (why === "off") return { box, text: TURNED_OFF };
     if (why === "interrupted") return { box, text: STOPPED };
     if (why === "failed") return { box, text: BROKE };
     return this.state.note;
@@ -338,7 +352,7 @@ export class Dictation {
     if (heard) this.ended = { box: run.box, at: this.placed(run).end };
     this.parts.writing.flush();
     this.set({ voice: null, note: note ?? (run.phase === "transcribing" && !heard && !dropSend ? { box: run.box, text: NO_SPEECH } : null) });
-    const send = run.send && heard && !dropSend && note?.text !== BROKE && note?.text !== STOPPED;
+    const send = run.send && heard && !dropSend && (!note || note.text === SILENCE);
     run.done.forEach((done) => done(send));
   }
 }

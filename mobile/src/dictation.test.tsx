@@ -5,7 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { Alert, Linking, StyleSheet, type AlertButton } from "react-native";
 import * as Module from "../modules/dictation";
-import { BROKE, Heard, matching, NO_ENGINE, notHere, REFUSED, SILENCE, STOPPED } from "./dictation";
+import { BROKE, downloading, Heard, matching, NO_ENGINE, notHere, REFUSED, SILENCE, STOPPED, TURNED_OFF } from "./dictation";
 import { session } from "./session";
 import { FakeServer, NOW } from "./test/fake-server";
 
@@ -240,11 +240,11 @@ test("where the system gives no reason the app gives it first", async () => {
 test("no recognizer on the phone, or none for the language, is said before anything is asked", async () => {
   await open();
   const { phone } = mic.known;
-  mic.known = { on: false, phone, all: [] };
+  mic.known = { on: false, phone, all: [], more: [] };
   await press("Start voice input");
   expect(await screen.findByText(NO_ENGINE)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Choose a language" })).toBeNull();
-  mic.known = { on: true, phone: { id: "is-IS", name: "Icelandic" }, all: [phone] };
+  mic.known = { on: true, phone: { id: "is-IS", name: "Icelandic" }, all: [phone], more: [] };
   await press("Start voice input");
   expect(await screen.findByText(notHere("Icelandic"))).toBeTruthy();
   expect(mic.calls).toEqual([]);
@@ -253,12 +253,28 @@ test("no recognizer on the phone, or none for the language, is said before anyth
   await waitFor(() => expect(mic.calls).toEqual(["allow", "start en-US"]));
 });
 
+test("a language the phone can fetch is fetched when asked, and nothing listens until then", async () => {
+  await open();
+  const { phone } = mic.known;
+  mic.known = { on: true, phone, all: [], more: [phone] };
+  await press("Start voice input");
+  await screen.findByText(notHere(phone.name));
+  await press("Download English (United States)");
+  expect(await screen.findByText(downloading(phone.name))).toBeTruthy();
+  expect(mic.calls).toEqual(["download en-US"]);
+  mic.known = { ...mic.known, all: [phone], more: [] };
+  await listen();
+});
+
 test("a recognizer that finds its language missing says so; one that breaks off keeps the words", async () => {
   await open();
   mic.known = { ...mic.known, all: null };
   await listen();
   await end("language");
   expect(await screen.findByText(notHere("English (United States)"))).toBeTruthy();
+  await listen();
+  await end("off");
+  expect(await screen.findByText(TURNED_OFF)).toBeTruthy();
   await listen();
   await hear("dear all");
   await end("failed");

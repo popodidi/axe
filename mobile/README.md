@@ -101,7 +101,8 @@ the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`
 `modules/dictation/` has the phone's own recognizer and no way to a speech
 service. On iPhone nothing starts unless the language works without the network,
 and each request requires that; on Android it is the on-device recognizer, there
-from Android 12 on. Without one the app says so. The languages are those ready on
+from Android 12 on. Without one the app says so, and offers to have an Android
+phone fetch a language it can. The languages are those ready on
 the phone; Android before 13 does not list them, so there the phone's is used.
 
 Simulators and emulators may have no recognizer. The tests use a stand-in

@@ -13,7 +13,7 @@ public final class DictationModule: Module {
     AsyncFunction("languages") { () -> [String: Any?] in
       let ready = SFSpeechRecognizer.supportedLocales().filter { SFSpeechRecognizer(locale: $0)?.supportsOnDeviceRecognition == true }
       let phone = Locale(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)
-      return ["on": !ready.isEmpty, "phone": named(phone), "all": ready.map(named)]
+      return ["on": !ready.isEmpty, "phone": named(phone), "all": ready.map(named), "more": [[String: String]]()]
     }
 
     AsyncFunction("allow") { (promise: Promise) in
@@ -173,6 +173,8 @@ private final class Recording {
         if !self.loose.isEmpty { self.send(["type": "words", "text": self.loose, "final": true]) }
         self.loose = ""
         if self.stopping { return self.end("done") }
+        // "Siri and Dictation are disabled", which no permission tells.
+        if let error = error as NSError?, error.domain == "kLSRErrorDomain", error.code == 201 { return self.end("off") }
         // One that cannot start would be started over and over.
         if error != nil, Date().timeIntervalSince(self.begun) < 1 { return self.end("failed") }
         self.recognize()

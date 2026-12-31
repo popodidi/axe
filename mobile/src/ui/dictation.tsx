@@ -123,20 +123,28 @@ const check = [["path", { d: "M3.5 8.5 6.5 11.5 12.5 4.5" }]] as const;
 /** Why there is no dictation, with what helps. */
 export function VoiceNote({ note }: { note: Note }) {
   const [menu, setMenu] = useState<number | null>(null);
-  const settings = note.action === "settings";
+  const { text, action, box } = note;
+  const [help, go] =
+    action === "settings"
+      ? ["Open Settings", () => void Linking.openSettings()]
+      : action === "language"
+        ? ["Choose a language", (y: number) => setMenu(y)]
+        : action
+          ? [`Download ${action.download.name}`, () => void session.dictation.download(box, action.download)]
+          : [];
   return (
     <View style={s.note} testID="voice-note">
-      <T size="sub" color="textSecondary" accessibilityLiveRegion="polite" maxFontSizeMultiplier={note.text === NO_ENGINE ? WORDS : 2}>
-        {note.text}
+      <T size="sub" color="textSecondary" accessibilityLiveRegion="polite" maxFontSizeMultiplier={text === NO_ENGINE ? WORDS : 2}>
+        {text}
       </T>
-      {note.action && (
-        <Pressable accessibilityRole="button" onPress={(e) => (settings ? void Linking.openSettings() : setMenu(e.nativeEvent.pageY))} style={({ pressed }) => [s.action, pressed && s.pressed]}>
+      {go && (
+        <Pressable accessibilityRole="button" onPress={(e) => go(e.nativeEvent.pageY)} style={({ pressed }) => [s.action, pressed && s.pressed]}>
           <T size="sub" weight="600" color="accentBlue" maxFontSizeMultiplier={2}>
-            {settings ? "Open Settings" : "Choose a language"}
+            {help}
           </T>
         </Pressable>
       )}
-      {menu !== null && <LanguageMenu box={note.box} at={menu} onClose={() => setMenu(null)} />}
+      {menu !== null && <LanguageMenu box={box} at={menu} onClose={() => setMenu(null)} />}
     </View>
   );
 }

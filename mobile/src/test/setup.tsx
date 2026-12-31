@@ -80,12 +80,13 @@ jest.mock("../../modules/closed-web-view", () => {
 jest.mock("../../modules/dictation", () => {
   const cbs = new Set<Function>();
   const en = { id: "en-US", name: "English (United States)" };
-  const fresh = () => ({ known: { on: true, phone: en, all: [en, { id: "de-DE", name: "German (Germany)" }] }, allowed: true, reason: false, id: 0, calls: [] as string[] });
+  const fresh = () => ({ known: { on: true, phone: en, all: [en, { id: "de-DE", name: "German (Germany)" }], more: [] as object[] }, allowed: true, reason: false, id: 0, calls: [] as string[] });
   const mic = { ...fresh(), reset: () => Object.assign(mic, fresh()), say: (e: object) => cbs.forEach((cb) => cb({ id: mic.id, ...e })) };
   const speech = {
     languages: async () => mic.known,
     needsReason: async () => mic.reason,
     allow: async () => (mic.calls.push("allow"), mic.allowed),
+    download: async (language: string) => void mic.calls.push(`download ${language}`),
     start: async (id: number, language: string) => ((mic.id = id), void mic.calls.push(`start ${language}`)),
     stop: async () => void mic.calls.push("stop"),
     abort: async () => void mic.calls.push("abort"),
