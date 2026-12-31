@@ -439,9 +439,12 @@ fn rebuild(c: &Client, cfg: &Config, loaded: Loaded, dir: &Path) -> Result<()> {
             // For reference only: the whole protocol, as for a bot with
             // every feature on.
             let facts = crate::bot::Facts::all_on();
-            let system =
-                crate::bot::system_prompt(&b, &facts, &context::bot_prompt_parts(&attached))
-                    + &context::prompt_section(&attached);
+            let system = crate::bot::full_system_prompt(
+                &b,
+                &facts,
+                &context::bot_prompt_parts(&attached),
+                &context::prompt_section(&attached),
+            );
             std::fs::write(dir.join(".axe/system.md"), system)?;
             built
         }

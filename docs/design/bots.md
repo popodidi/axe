@@ -93,7 +93,8 @@ folder would lose the session the rename is meant to keep.
 | Owner preferences and standing rules | The conduct's "Owner preferences" section | They must apply on every run. The bot records one the moment the owner states it, citing the message |
 | Wakes | User prompt of each run | The only content that is new on each wake |
 | Notes: working state (commitments, follow-ups, lessons) | First prompt of a fresh session, then the CLI (`axe bot show --notes`) | They change often; in the system prompt every edit would break the cache, and resending them on each wake would bloat context |
-| History | CLI (`axe bot log`, `axe tg log`) and the run logs | Retrieval on demand; nothing is distilled |
+| History | The last messages of the run's chat in the first prompt of a fresh session (`recent_text`), then the CLI (`axe chat log`, `axe tg log`, `axe bot log`) and the run logs | Most new sessions need only what was just said, and reading a log first costs a model call; nothing is distilled |
+| Reply shape | The last lines of the system prompt (`reply_shape`) | One rule at the end is followed better than several inside |
 
 The agent needs a way to take the system prompt and the inbox hooks: bot
 arguments, resolved with the rest of a run's config
