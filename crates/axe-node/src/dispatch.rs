@@ -593,6 +593,7 @@ impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();
         let minter = service_minter(&store);
+        let push = Arc::clone(&store.push);
         let cfg_forms_path = cfg.forms.key_path();
         let limits = node_metrics::Limits::from_env();
         if let Some(l) = limits.summary() {
@@ -653,7 +654,8 @@ impl Dispatcher {
                 cfg.run_roots(),
                 Some(url),
             )
-            .with_minter(minter),
+            .with_minter(minter)
+            .with_push(push),
             service_notices: Vec::new(),
             service_sync: None,
             declared: None,
@@ -3101,7 +3103,9 @@ impl Dispatcher {
         let silent = push.silent();
         let lost = silent >= crate::push::self_fence();
         let killed = !push.services_fenced.lock().unwrap().is_empty();
-        if killed || (lost && !self.services_fenced) {
+        // The silence may be over by now, if this loop was blocked meanwhile.
+        let lapsed = push.take_lapse();
+        if killed || lapsed || (lost && !self.services_fenced) {
             if lost {
                 // Pushed before the silence: it may name fenced ones.
                 *push.services.lock().unwrap() = None;

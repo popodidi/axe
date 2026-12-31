@@ -83,12 +83,15 @@ pub struct Push {
     /// The socket connection on which the server ended the last
     /// [`Push::ask_pass`]; 0: not yet.
     pass_done: std::sync::atomic::AtomicU64,
-    /// Live services under a lease fence: name -> process group. The node
-    /// loop refreshes it each tick.
+    /// Live services under a lease fence: name -> process group. Each start
+    /// adds its own; the node loop refreshes it each tick.
     pub service_pids: Mutex<HashMap<String, u32>>,
     /// Services the self-fence killed; the loop then forgets them until the
     /// server declares them again.
     pub services_fenced: Mutex<HashSet<String>>,
+    /// The server was heard again after the self-fence time: what it declared
+    /// before is void, until the loop has looked ([`Push::lapsed`]).
+    lapsed: AtomicBool,
     /// The telemetry last queued, so only changes are sent.
     sent: Mutex<Option<Value>>,
     /// The socket connection: one more on each reconnect.
@@ -116,6 +119,7 @@ impl Default for Push {
             pass_done: std::sync::atomic::AtomicU64::new(0),
             service_pids: Mutex::default(),
             services_fenced: Mutex::default(),
+            lapsed: AtomicBool::new(false),
             sent: Mutex::default(),
             link: std::sync::atomic::AtomicU64::new(0),
             linked: AtomicBool::new(false),
@@ -134,12 +138,36 @@ impl Push {
     /// The server answered or asked something: it is there, and renewed
     /// the node's leases before it did.
     pub fn heard(&self) {
-        *self.heard.lock().unwrap() = Instant::now();
+        let mut heard = self.heard.lock().unwrap();
+        if heard.elapsed() >= self_fence() {
+            self.lapsed.store(true, Ordering::SeqCst);
+        }
+        *heard = Instant::now();
     }
 
     /// How long the server has been silent.
     pub fn silent(&self) -> Duration {
         self.heard.lock().unwrap().elapsed()
+    }
+
+    /// For tests: the server was last heard `d` ago.
+    #[cfg(test)]
+    pub fn silent_for(&self, d: Duration) {
+        *self.heard.lock().unwrap() = Instant::now().checked_sub(d).unwrap();
+    }
+
+    /// The server was silent for the self-fence time since the loop last
+    /// looked ([`Push::take_lapse`]), whether or not it is there again:
+    /// another node may run the services this one had under a lease fence.
+    pub fn lapsed(&self) -> bool {
+        let heard = self.heard.lock().unwrap();
+        self.lapsed.load(Ordering::SeqCst) || heard.elapsed() >= self_fence()
+    }
+
+    /// Whether the server was heard again after such a silence; the loop
+    /// forgets what it had, and is told once.
+    pub fn take_lapse(&self) -> bool {
+        self.lapsed.swap(false, Ordering::SeqCst)
     }
 
     /// Asks the server for one pass (`axe node --once`): with room

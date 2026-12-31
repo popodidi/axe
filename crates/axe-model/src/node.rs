@@ -46,6 +46,9 @@ const RETRY: Secs = 12;
 /// A sequence is over by then, as in [`crate::system::LAST`].
 const LAST: Secs = 700;
 
+/// What the pinned seed must reach too.
+const KEYLESS: &str = "a service starts, and its node asked nobody";
+
 /// A fault, and the step that brings it to a node.
 pub type Goal = (&'static str, fn(Node) -> Do);
 
@@ -141,6 +144,9 @@ pub struct Machine {
     /// The services it has a new key for, to start them with, and under
     /// which number.
     keys: BTreeMap<usize, Option<i64>>,
+    /// Numbers it was told of before it was unheard for too long: it starts
+    /// no service under one, until a new list says it again.
+    void: BTreeSet<(usize, i64)>,
     /// A service failed, or could not start: it may rest until then.
     rests: BTreeMap<usize, Secs>,
     /// Offers it read on this connection.
@@ -206,6 +212,7 @@ impl Machine {
             unsure: false,
             seq: 0,
             keys: BTreeMap::new(),
+            void: BTreeSet::new(),
             rests: BTreeMap::new(),
             offers: VecDeque::new(),
             old_offers: VecDeque::new(),
@@ -261,6 +268,15 @@ impl Machine {
         let old = old.filter(|_| keeps || self.unread || self.unsure);
         let mut all = self.declared.iter().chain(old);
         all.any(|t| t.service == s && t.on && t.number == number)
+    }
+
+    /// The number it starts service `s` under when it asks for no key: that
+    /// of the last list its loop read, as far as one can tell.
+    fn starts_as(&self, s: usize) -> Option<Option<i64>> {
+        let of = |t: &&Told| t.service == s && t.on;
+        let old = self.before.iter().rev().find(of);
+        let old = old.filter(|_| self.unread || self.unsure || self.leaves());
+        old.copied().or(self.wants(s)).map(|t| t.number)
     }
 
     /// It has something open in its own books: it does not start on them.
@@ -420,6 +436,9 @@ pub struct Whole {
     pub at: Vec<Machine>,
     /// The fault this sequence brings about for sure ([`GOALS`]).
     pub goal: Option<Goal>,
+    /// The services that need no key: their node asks nobody before it
+    /// starts them.
+    pub keyless: BTreeSet<usize>,
 }
 
 impl std::ops::Deref for Whole {
@@ -447,6 +466,7 @@ impl Whole {
             sys: System::of_real_nodes(),
             at: vec![Machine::new(); NODES],
             goal: None,
+            keyless: BTreeSet::new(),
         }
     }
 
@@ -523,6 +543,7 @@ impl Whole {
                 m.busy = false;
                 m.services.clear();
                 m.keys.clear();
+                m.void.clear();
                 m.cancels.clear();
                 m.claims.clear();
                 m.declared.clear();
@@ -537,6 +558,7 @@ impl Whole {
                 (m.life, m.heard, m.busy, m.fresh) = (Life::On, now, false, true);
                 (m.gave_up, m.trouble) = (false, false);
                 m.old_offers.clear();
+                m.void.clear();
                 m.cuts.clear();
             }
             Do::Reconcile(n) => self.settled(n),
@@ -653,6 +675,11 @@ impl Whole {
             let silence = now - m.heard;
             // The services it held by a number are forgotten, running or not.
             m.forgot |= silence >= SELF_FENCE;
+            if silence > SELF_FENCE {
+                let all = m.declared.iter().chain(&m.before);
+                let held = all.filter_map(|t| Some((t.service, t.number?)));
+                m.void.extend(held.collect::<Vec<_>>());
+            }
             // Its loop looks once in each round, and not on its way from one
             // request to the next.
             if silence > SELF_FENCE && !m.busy && m.idle {
@@ -701,6 +728,11 @@ impl Whole {
                 }
             }
             Msg::Services { seq, list } => {
+                for t in &list {
+                    if let Some(f) = t.number {
+                        at.void.remove(&(t.service, f));
+                    }
+                }
                 let old = std::mem::replace(&mut at.declared, list);
                 if !at.unread && !at.unsure && !at.leaves() {
                     at.before.clear();
@@ -1128,16 +1160,29 @@ impl Whole {
     }
 
     fn up(&mut self, n: Node, work: Work, run: Option<Run>, pid: Pid) -> Res {
+        let keyless = work.0 == Kind::Service && self.keyless.contains(&work.1);
         let at = &mut self.at[n];
         need!(at.on(), "{work} starts on node {n}, which is off");
         if work.0 == Kind::Service {
             // Whatever it was told since it asked for the key: it ends a
             // service it lost a moment later ([`Whole::duties`]).
-            let number = at.keys.remove(&work.1);
+            let number = match keyless {
+                true => at.starts_as(work.1),
+                false => at.keys.remove(&work.1),
+            };
             need!(
                 number.is_some(),
-                "{work} starts on node {n}, which has no new key for it"
+                "{work} starts on node {n}, which has no new key for it (needs one: {}), or was not told to",
+                !keyless
             );
+            let void = number.flatten().filter(|f| at.void.contains(&(work.1, *f)));
+            need!(
+                void.is_none(),
+                "{work} starts on node {n} under {number:?}, which it was told before it was long unheard"
+            );
+            if keyless {
+                self.sys.cov.join(KEYLESS);
+            }
             let read = !at.unread && !at.unsure;
             let free = read && !at.leaves() && at.wants(work.1).is_some_and(|t| t.number.is_none());
             let new = Serves {
@@ -1810,7 +1855,9 @@ pub fn declared() -> Declared {
         ]),
         joins: [Kind::Bot, Kind::Service]
             .map(|k| format!("link lost, the node stops it: {}", k.name()))
-            .to_vec(),
+            .into_iter()
+            .chain([KEYLESS.to_string()])
+            .collect(),
         ..Declared::default()
     }
 }

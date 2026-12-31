@@ -45,7 +45,8 @@ use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, TaskState, Work};
 use axe_model::system::{
-    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, TASKS,
+    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, SELF_FENCE, SERVICES,
+    TASKS,
 };
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -356,6 +357,15 @@ impl Rig {
             rig.furnish(n);
         }
         rig
+    }
+
+    /// Service `s` needs no key: its node starts it without a question to
+    /// the server. Before anything else happens.
+    fn keyless(&mut self, s: usize) {
+        self.b.model.keyless.insert(s);
+        let sql = "UPDATE services SET api_token=0 WHERE name=?1";
+        let done = self.b.write(|c| Ok(c.execute(sql, [SERVICE[s]])?));
+        assert_eq!(done.unwrap(), 1);
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -1684,6 +1694,8 @@ fn a_share_of_the_suite() {
             let new = || {
                 let mut rig = Rig::new(clock.clone());
                 rig.b.model.goal = goals.next();
+                // One of the services, by the process.
+                rig.keyless(seed as usize % SERVICES);
                 rig
             };
             let r = explore(config, new, |r: Rig| all.merge(&r.b.model.cov));
@@ -2022,6 +2034,14 @@ const STORIES: &[(&str, Story)] = &[
     (
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
+    ),
+    (
+        "a service that rests, its node back after a long outage",
+        rests_through_an_outage,
+    ),
+    (
+        "a service that starts beside one whose key does not come",
+        started_beside_a_question,
     ),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
@@ -2676,6 +2696,112 @@ fn stubborn_service_cut_off(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Silent(n))?;
     rig.all(Step::Later(47))?;
     is!(!alive(pid));
+    Ok(())
+}
+
+/// A service without a key crashed, and rests while its node's loop waits for
+/// an answer in a network that is down. The other node gets the service, and
+/// the network comes back before the loop goes on: its old number is void.
+fn rests_through_an_outage(rig: &mut Rig) -> Result<(), String> {
+    let s = 0;
+    rig.keyless(s);
+    rig.boot()?;
+    rig.live(6)?;
+    let t = Work(Kind::Task, 0);
+    let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+    // It is all the node has by a number.
+    if rig.can(&Do::All(Step::Move(s, n))) {
+        rig.all(Step::Move(s, n))?;
+    }
+    if rig.can(&Do::All(Step::Move(1, 1 - n))) {
+        rig.all(Step::Move(1, 1 - n))?;
+    }
+    rig.live(20)?;
+    let runs = |rig: &Rig, n: Node| rig.b.model.at[n].services.contains_key(&s);
+    is!(runs(rig, n) && !rig.b.model.at[n].services.contains_key(&1));
+
+    // Its loop saw the crash, and waits when the service is due again.
+    rig.step(&Do::Fail(n, s))?;
+    rig.all(Step::Later(1))?;
+    rig.flow(|_, _| false)?;
+    is!(!runs(rig, n) && !rig.b.model.at[n].busy);
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy && !runs(rig, n));
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let here = |d: &Do| matches!(d, Do::Arrive(at, ..) | Do::Carry(at) if *at == n);
+    for _ in 0..80 {
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+        rig.flow(|_, d| here(d))?;
+    }
+    is!(runs(rig, 1 - n) && rig.b.model.at[n].busy);
+
+    // It is connected again; its loop has the answer before the new list.
+    rig.all(Step::Back(n))?;
+    for _ in 0..15 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| here(d))?;
+    }
+    is!(rig.b.model.at[n].linked.is_some() && rig.b.model.at[n].busy);
+    rig.flow(|_, d| *d == Do::Carry(n))?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Carry(n))?;
+        is!(!runs(rig, n) && runs(rig, 1 - n));
+    }
+    // Given back, it runs here again.
+    rig.live(10)?;
+    rig.all(Step::Move(s, n))?;
+    rig.live(20)?;
+    is!(runs(rig, n) && !runs(rig, 1 - n));
+    Ok(())
+}
+
+/// The server is not heard any more, but still answers. Two services crash; the
+/// one without a key starts, and in the same round its node asks for the key
+/// of the other: what it just started ends when the node was long unheard, as
+/// all it runs by a number, whatever its loop waits for.
+fn started_beside_a_question(rig: &mut Rig) -> Result<(), String> {
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.keyless(0);
+    rig.boot()?;
+    rig.live(6)?;
+    let n = 0;
+    if rig.can(&Do::All(Step::Move(1, n))) {
+        rig.all(Step::Move(1, n))?;
+    }
+    rig.live(20)?;
+    let crash = |rig: &mut Rig| (0..SERVICES).try_for_each(|s| rig.step(&Do::Fail(n, s)));
+    let runs = |rig: &Rig, s: usize| rig.b.model.at[n].services.contains_key(&s);
+    is!(runs(rig, 0) && runs(rig, 1));
+    // Their bot hears of the first crash only.
+    crash(rig)?;
+    rig.live(6)?;
+    is!(runs(rig, 0) && runs(rig, 1));
+
+    rig.step(&Do::Break(n))?;
+    let unheard = |rig: &Rig| rig.b.model.now - rig.b.model.at[n].heard;
+    let on = |rig: &mut Rig| {
+        rig.all(Step::Later(1))?;
+        rig.flow(|m, d| *d == Do::Dial(n) || key(m, d))
+    };
+    while unheard(rig) < SELF_FENCE - 5 {
+        on(rig)?;
+    }
+    crash(rig)?;
+    while !runs(rig, 0) {
+        is!(unheard(rig) < SELF_FENCE);
+        on(rig)?;
+    }
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    while unheard(rig) < SELF_FENCE + 2 {
+        on(rig)?;
+    }
+    is!(!runs(rig, 0) && !runs(rig, 1));
+    rig.live(30)?;
+    is!(runs(rig, 0) && runs(rig, 1));
     Ok(())
 }
 

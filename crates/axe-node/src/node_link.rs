@@ -692,8 +692,10 @@ impl Store {
                         first = false;
                     }
                     let _open = axe_core::telemetry::stream(StreamKind::ServerLink);
-                    push.heard();
+                    // First: a list of the old connection is gone before the
+                    // silence seems over.
                     push.reconnected();
+                    push.heard();
                     // Its open runs from the journal: a log is finished only
                     // once the server took the run's `finish`.
                     let frame = || {
