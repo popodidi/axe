@@ -2744,7 +2744,8 @@ impl App {
             let (chat, v) = (l["chat"].num().unwrap(), &l["view"]);
             if !all.sees(who, chat) {
                 // What it had before it may keep, and says that it is old.
-                match v["messages"].list().is_empty() || v["status"].str() == Some("error") {
+                let kept = v["messages"].list().is_empty() || w.untold(chat);
+                match kept || v["status"].str() == Some("error") {
                     true => continue,
                     false => return Err(format!("it still shows what chat {chat} says")),
                 }
