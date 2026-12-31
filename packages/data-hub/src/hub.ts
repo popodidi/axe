@@ -1441,8 +1441,10 @@ export class AxeDataHub {
         this.chats.delete(e.chat_id);
         if (gone) this.countInParent(gone, undefined, seq);
         // Its mark is only for those who are in it.
-        if (gone?.parent_chat_id != null && gone.root_message_id != null) {
-          this.syncRootMessageThreadArchived(gone.parent_chat_id, gone.root_message_id, gone, true, seq);
+        for (const rec of this.messages.values()) {
+          if (rec.data.thread?.chat_id !== e.chat_id) continue;
+          this.setThread(rec, null, seq);
+          this.notifyMessages(rec.data.chat_id);
         }
         this.chatsList.ids = this.chatsList.ids.filter((id) => id !== e.chat_id);
         this.chatsList.rev++;
@@ -2793,9 +2795,9 @@ export class AxeDataHub {
     const newer = existing && existing.liveRev > startSeq ? existing.data : m;
     // A read leaves the thread out when there is none.
     const taken = !existing || existing.threadRev <= startSeq;
-    // One archived since is not there any more.
+    // One archived or taken away since is not there any more.
     const chat = m.thread ? this.chats.get(m.thread.chat_id) : undefined;
-    const gone = chat?.data.archived_at && chat.liveRev > startSeq;
+    const gone = (chat?.data.archived_at && chat.liveRev > startSeq) || (m.thread && this.removedAfter(m.thread.chat_id, startSeq));
     const thread = !taken ? existing.data.thread : gone ? null : m.thread;
     this.messages.set(m.id, {
       data: thread === newer.thread ? newer : { ...newer, thread },
