@@ -94,3 +94,6 @@ jest.mock("../../modules/dictation", () => {
   };
   return { mic, speech };
 });
+
+// React Native's own stand-in for the text field lacks this one.
+require("react-native").TextInput.prototype.setSelection = jest.fn();

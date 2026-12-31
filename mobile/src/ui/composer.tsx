@@ -61,6 +61,12 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
     if (cursor.current) cursor.current.text = t;
     onText(t);
   };
+  // An iPhone keeps a text without the cursor where it was scrolled to: this brings the newest words into sight.
+  const follow = (at: number) => Platform.OS === "ios" && input.current?.setSelection(at, at);
+  const heard = voice?.words.end;
+  useEffect(() => {
+    if (heard !== undefined && !input.current?.isFocused()) follow(heard);
+  }, [heard, text]);
   const spoken = useRef(false);
   useEffect(() => {
     if (voice) return void (spoken.current = true);
@@ -70,6 +76,7 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
     if (at === undefined) return;
     cursor.current = { text, at };
     if (input.current?.isFocused()) input.current.setSelection(at, at);
+    else follow(at);
   }, [voice, mic, text]);
   const words = voice && voice.words.end > voice.words.start ? voice.words : null;
   const field = (

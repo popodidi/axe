@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
-import { Alert, Linking, StyleSheet, type AlertButton } from "react-native";
+import { Alert, Linking, StyleSheet, TextInput, type AlertButton } from "react-native";
 import * as Module from "../modules/dictation";
 import { BROKE, downloading, Heard, matching, NO_ENGINE, notHere, REFUSED, SILENCE, STOPPED, TURNED_OFF } from "./dictation";
 import { session } from "./session";
@@ -78,6 +78,21 @@ test("words go in at the cursor while they are spoken, and may change until they
   await listen();
   await hear("to you");
   expect(draft()).toBe("Hello Dear all, good morning to you and bye");
+});
+
+test("the newest words are scrolled into sight", async () => {
+  const { setSelection } = (TextInput as unknown as { prototype: { setSelection: jest.Mock } }).prototype;
+  await open();
+  await type("Hello and bye");
+  await cursor(5);
+  await listen();
+  await hear("dear all");
+  expect(setSelection).toHaveBeenLastCalledWith(14, 14);
+  await hear("dear all of you", true);
+  expect(setSelection).toHaveBeenLastCalledWith(21, 21);
+  await end();
+  await off();
+  expect(setSelection).toHaveBeenLastCalledWith(21, 21);
 });
 
 test("without a cursor of the person's, words go after the text", async () => {
