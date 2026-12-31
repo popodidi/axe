@@ -39,7 +39,10 @@ export class Presses {
     const before = this.of(m);
     if (before && before.state !== "failed") return;
     this.set(m, { state: "pending", data });
-    const r = await this.post(m, data, this.keys.keyFor(m, last)).catch((e: unknown): Result<ChatMessage> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : "The press failed" }));
+    const keys = this.keys;
+    const r = await this.post(m, data, keys.keyFor(m, last)).catch((e: unknown): Result<ChatMessage> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : "The press failed" }));
+    // Forgotten meanwhile: a message with that id may be another server's now.
+    if (this.keys !== keys) return;
     this.set(m, r.ok ? { state: "done", data: pressedIn(r.value, data) } : { state: "failed", error: r.error });
   }
 
