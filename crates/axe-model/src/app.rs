@@ -518,6 +518,8 @@ struct Act {
     first: bool,
     /// It was asked while what it goes back from was to be read again.
     apart: bool,
+    /// The chat it goes further back in, and whether it has to ask for that.
+    goes_back: Option<(Id, bool)>,
     waits: bool,
     done: bool,
 }
@@ -571,6 +573,8 @@ pub struct App {
     fate: Option<&'static str>,
     /// The last message it had of this server.
     had: Option<Id>,
+    /// It was connected to this server, and was not turned away since.
+    on: bool,
     /// How many answers and frames it had.
     turn: u64,
     /// How much it heard, of whatever kind; and before this step.
@@ -709,6 +713,7 @@ impl App {
             quit: true,
             fate: None,
             had: None,
+            on: false,
             heard: 0,
             turn: 0,
             heard_before: 0,
@@ -1788,6 +1793,7 @@ impl App {
         self.cov
             .moved("connection", self.name(), "refuse", "refused");
         self.fate = Some(status);
+        self.on = false;
         self.drop_socket();
     }
 
@@ -1808,6 +1814,7 @@ impl App {
         self.haunt();
         self.anew();
         (self.config, self.quit, self.had) = (self.config + 1, false, None);
+        self.on = false;
         (self.first_epoch, self.left) = (self.epoch, None);
         self.broken.clear();
         self.at = i;
@@ -2460,6 +2467,7 @@ impl App {
                 w.fresh.clear();
                 let s = self.socket.as_mut().unwrap();
                 s.hello = true;
+                self.on = true;
                 // What was said since it read a chat it is not told, if it
                 // could not say what it had.
                 for l in self.shown["logs"]
@@ -2603,6 +2611,7 @@ impl App {
             further: vec![],
             first: false,
             apart: false,
+            goes_back: None,
             n,
             ask: Some(a.clone()),
             own,
@@ -2622,6 +2631,10 @@ impl App {
         let n = self.number();
         let w = &self.worlds[self.at];
         let apart = w.apart.contains(&c) || w.joined.contains_key(&c);
+        let more = self.log(c).is_some_and(|l| l["hasMore"] == true.into());
+        let under_way = |a: &Act| !a.done && a.goes_back.is_some_and(|(of, _)| of == c);
+        let asks = more && !apart && !self.acts.iter().any(under_way);
+        let goes_back = (kind == "loadOlderMessages").then_some((c, asks));
         let v = [
             ("type", kind.into()),
             (chat, c.into()),
@@ -2631,6 +2644,7 @@ impl App {
             further: vec![],
             first: false,
             apart,
+            goes_back,
             n,
             ask: None,
             own: None,
@@ -2887,6 +2901,9 @@ impl App {
         a.done = true;
         let ok = e["ok"] == true.into();
         if a.ask.is_none() {
+            if ok && a.last.is_none() && matches!(a.goes_back, Some((_, true))) {
+                return Err("it loads nothing older, and there is more".into());
+            }
             let further = std::mem::take(&mut a.further);
             let first = a.first;
             for (chat, id) in further.into_iter().filter(|_| ok) {
@@ -2942,6 +2959,10 @@ impl App {
                 } else {
                     "not known to be"
                 })
+            }
+            // It goes on with what it can read meanwhile.
+            None if !connected && !self.away && self.on && self.status != "reconnecting" => {
+                return say("reconnecting");
             }
             None => {}
         }
@@ -3071,10 +3092,19 @@ impl App {
                 if away && marked.any(&mut marks) {
                     return Err(format!("{thing:?} is put away, and hangs from its message"));
                 }
-                (
-                    "archived_at",
-                    self.shown["chats"]["chats"].list().iter().find(is),
-                )
+                let shown = self.shown["chats"]["chats"].list().iter().find(is);
+                let parent = now["parent_chat_id"].num();
+                if !away && shown.is_none() {
+                    return Err(format!("{thing:?} is back, and is not among the chats"));
+                }
+                if let Some(v) = parent.filter(|_| !away).and_then(|c| self.threads(c)) {
+                    if !v["chats"].list().first().is_some_and(|c| is(&c)) {
+                        return Err(format!(
+                            "{thing:?} is back, and not first among the threads"
+                        ));
+                    }
+                }
+                ("archived_at", shown)
             }
             _ => {
                 let logs = self.shown["logs"].list().iter();

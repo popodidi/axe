@@ -514,8 +514,8 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
 }
 
 /// What a request asks for, the key that goes with it and the program it is
-/// from: the way back of [`request`]. None with anything in it that the server
-/// was not asked in its own test.
+/// from: the way back of [`request`]. None with anything in it that is not
+/// known here.
 pub fn asked(method: &str, path: &str, body: &Json) -> Option<(Ask, Option<String>, Client)> {
     let parts: Vec<&str> = path
         .strip_prefix("/api/chats")?
