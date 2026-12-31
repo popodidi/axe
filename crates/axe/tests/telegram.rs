@@ -2195,7 +2195,7 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
         &axe::messaging::Post {
             attachments: vec![axe::messaging::Attachment {
                 sha256: sha,
-                name: "clip.ogg".into(),
+                name: "voice.ogg".into(),
                 mime: Some("audio/ogg".into()),
                 size: None,
             }],
