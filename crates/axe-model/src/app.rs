@@ -343,6 +343,12 @@ impl World {
         };
     }
 
+    /// It was let in again where this was said, and has not read it since.
+    fn catching_up(&self, id: Id) -> bool {
+        let said = self.talk.chats.message(id);
+        said.is_some_and(|m| self.joined.contains_key(&m.chat) || self.apart.contains(&m.chat))
+    }
+
     /// It was not told that this chat was taken away.
     fn untold(&self, chat: Id) -> bool {
         let sees = self.talk.chats.sees(self.who(), chat);
@@ -2857,7 +2863,7 @@ impl App {
             let first = a.first;
             for (chat, id) in further.into_iter().filter(|_| ok) {
                 self.expect(chat, id);
-                self.begins = self.begins.or(Some(chat).filter(|_| first));
+                self.begins = self.begins.or(first.then_some(chat));
             }
             return Ok(());
         }
@@ -3095,6 +3101,20 @@ impl App {
         }
         for (field, v) in fields(shown) {
             let since = match (thing, field.as_str()) {
+                // Let in again, what it missed while it was out is to be read.
+                (Thing::Said(id), "thread") if w.catching_up(id) => {
+                    // None yet, or that thread with fewer replies.
+                    let mut had = was.iter().filter_map(|(_, j)| j.as_ref());
+                    let n = |j: &Json| j["reply_count"].num();
+                    let less = |j: &Json| {
+                        let t = &j["thread"];
+                        t["chat_id"] == v["chat_id"] && n(v) <= n(t)
+                    };
+                    if v.is_null() || had.any(less) {
+                        continue;
+                    }
+                    vec![]
+                }
                 (Thing::Said(id), "thread") => since(Thing::Replies(id)),
                 _ => vec![],
             };
