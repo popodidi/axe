@@ -11,9 +11,9 @@
  * word.
  */
 import { headerIcons } from "@axe-os/tokens";
+import { BACKUP_NOTE, botIcons, createProblem, EMPTY_BOT, firstLine, pickOf, RUNTIME_BUSY, runsOnWords, runtimeChoices, runtimeEdit, runtimeSaid, stuckNote, telegramWords, workFacts, works, workViews, type NewBotDraft } from "@axe-os/client-core/bot-manage";
 import { archiveSummary, botNow, nodesEdit, nodesEffect, RUNTIME_CHANGE_NOTE, type ArchiveChange } from "@axe-os/client-core/bots";
-import { cardState } from "@axe-os/client-core/channels";
-import { heldBack } from "@axe-os/client-core/routing";
+import { place } from "@axe-os/client-core/runtime-rows";
 import { display } from "@axe-os/client-core/runtimes";
 import { CHANGED } from "@axe-os/data-hub";
 import { ActionMenu, Alert, AlertDialog, Button, IconShapes, Input, Panel, Select, useToast } from "@axe-os/ui";
@@ -25,14 +25,13 @@ import { unwrap, useAxe } from "../api";
 import { type Draft, draftKey, drafts, newBots } from "../bot-drafts";
 import { aboutBot, mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
 import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useOwn, useView, type BotsData, type OwnView } from "../bots-data";
-import { decodeCost, usd } from "../canvas/presets/cost-preset";
 import { useHudStore, type HudStore } from "../hud-store";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow, type RuntimesData } from "../runtimes-data";
 import { INITIAL, useConnection } from "../use-connection";
-import { botIcons, menuItems, useBotActions, type BotActions } from "./bot-actions";
+import { menuItems, useBotActions, type BotActions } from "./bot-actions";
 import { BotMonogram } from "./bot-monogram";
 import { BotTelegram } from "./bot-telegram";
-import { createProblem, EMPTY_BOT, NewBotForm, pickOf, works, type NewBotDraft } from "./new-bot";
+import { NewBotForm } from "./new-bot";
 import { Waiting } from "./runtime-login";
 import { AddPage, LoginGate, useWrites } from "./runtimes-settings";
 import { APPLIES, BackLabel, BackTo, Chevron, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
@@ -167,20 +166,14 @@ function Off({ writes, since, rights }: { writes: BotWrites; since: number | nul
   return null;
 }
 
-/** A node's title; two with the same one also show their ids. */
-export function place(runtimes: RuntimesData, name: string): string {
-  const title = runtimes.nodes.find((n) => n.name === name)?.title || name;
-  return title !== name && runtimes.nodes.some((n) => n.name !== name && (n.title || n.name) === title) ? `${title} (${name.slice(0, 8)})` : title;
-}
-
 /** A runtime by name, its dot, and what is wrong with it. */
 export function RunsOn({ row, name, short = false }: { row: RuntimeRow | undefined; name: string; short?: boolean }) {
-  const wrong = row && (row.group === "offline" ? "its node is offline" : row.problem);
-  const text = `${row?.title ?? display(name)}${!short && wrong ? ` · ${wrong}` : ""}`;
+  const { title, wrong } = runsOnWords(row, name);
+  const text = `${title}${!short && wrong ? ` · ${wrong}` : ""}`;
   return (
     <>
       <span className={own.dot} data-tone={row ? toneOf(row) : "idle"} aria-hidden="true" />
-      <span className={bot.linkText} title={wrong ? `${row.title}: ${wrong}` : text}>
+      <span className={bot.linkText} title={wrong ? `${title}: ${wrong}` : text}>
         {text}
       </span>
     </>
@@ -355,14 +348,6 @@ function BotPage(p: Shared & { name: string; part: BotPart | null; onHeld: (held
   }
 }
 
-const firstLine = (text: string) =>
-  text
-    .split("\n")
-    .map((l) => l.replace(/^[#>*\-\s]+/, "").trim())
-    .find(Boolean) ?? "";
-
-const TELEGRAM = { none: "Not connected", pairing: "Waits to be paired", active: "Connected", error: "Not working", disabled: "Turned off" } as const;
-
 /** What a bot runs on, a line each that opens the page to change it (`RuntimePart`): here and in Settings → Routing. */
 export function RuntimeLinks({ d, mine, open }: { d: BotDetail; mine: readonly RuntimeRow[]; open: (part: "runtime" | "backup") => void }) {
   return (
@@ -404,7 +389,7 @@ function Overview(p: OfBot & { up: ReactNode }) {
   const d = view.bot;
   const runs = data.runsOf(b.name);
   const now = botNow(b, runs, when);
-  const telegram = cardState(view.channels.find((c) => c.kind === "telegram"));
+  const telegram = view.channels.some((c) => c.kind === "telegram") ? telegramWords(view.channels) : "";
   const nodes = nodesOf(b);
   const home = runtimes.nodes.find((n) => n.name === nodes[0]);
   const resumes = b.state === "paused";
@@ -488,7 +473,7 @@ function Overview(p: OfBot & { up: ReactNode }) {
             <Text text={(d.repos ?? []).join(", ")} none="None" />
           </Link>
           <Link label="Telegram" part="telegram" name={b.name} go={go}>
-            <Text text={telegram === "none" ? "" : TELEGRAM[telegram]} none={TELEGRAM.none} />
+            <Text text={telegram} none={telegramWords([])} />
           </Link>
           {has("about") && <Nudge d={d} writes={writes} />}
         </div>
@@ -497,27 +482,15 @@ function Overview(p: OfBot & { up: ReactNode }) {
   );
 }
 
-/** "Next at 18:00" today, "Next Mon 09:00" later. */
-const nextAt = (at: number) => `Next ${new Date(at * 1000).toDateString() === new Date().toDateString() ? "at " : ""}${when(at)}`;
-
 /** What it has going: goals, services, routines and the week's cost. */
 function Work({ name }: { name: string }) {
-  const owner = `bot:${name}`;
-  const goals = useView({ kind: "goals.list", bot: name });
-  const services = useView({ kind: "services.list", owner });
-  const routines = useView({ kind: "routines.list", owner });
-  const cost = useView({ kind: "stats.cost", since: "7d", breakdown: "bot" });
-  const known = (s: { status: string } | null) => s?.status === "ready";
-  const active = (goals?.goals ?? []).filter((g) => g.state === "active").length;
-  const all = services?.services ?? [];
-  const running = all.filter((s) => s.status.state === "running").length;
-  const next = (routines?.routines ?? []).filter((r) => r.enabled && !r.archived && r.next_at > 0).map((r) => r.next_at);
-  const spent = decodeCost(cost?.data ?? null)?.breakdowns.bot?.find((r) => r.key === name || r.key === owner)?.cost ?? 0;
+  const v = workViews(name);
+  const facts = workFacts(name, { goals: useView(v.goals), services: useView(v.services), routines: useView(v.routines), cost: useView(v.cost) });
   const cells: [string, string | null][] = [
-    ["Goals", known(goals) ? (active > 0 ? `${active} active` : "None") : null],
-    ["Services", known(services) ? (all.length === 0 ? "None" : running > 0 ? `${running} running` : `${all.length} set up`) : null],
-    ["Routines", known(routines) ? (next.length > 0 ? nextAt(Math.min(...next)) : "None") : null],
-    ["Cost this week", known(cost) ? usd(spent) : null],
+    ["Goals", facts.goals],
+    ["Services", facts.services],
+    ["Routines", facts.routines],
+    ["Cost this week", facts.cost],
   ];
   return (
     <dl className={bot.stats} data-testid="bot-work">
@@ -577,32 +550,18 @@ function useSave(writes: BotWrites) {
 export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, part }: Pick<OfBot, "b" | "view" | "mine" | "runtimes" | "writes" | "since" | "back"> & { up: ReactNode; part: "runtime" | "backup" }) {
   const group = useId();
   const d = view.bot;
-  const other = runtimeNamed(mine, (part === "runtime" ? d.backup : d.agent) ?? "")?.r.name;
-  const set = part === "runtime" ? d.agent : (d.backup ?? "");
-  const now = set ? (runtimeNamed(mine, set)?.r.name ?? set) : "";
+  const { now, choices, held, none, stuck, title } = runtimeChoices(part, d, view.served, mine);
   const [picked, setPicked] = useState<string | null>(null);
   const { busy, problem, save } = useSave(writes);
   const value = picked ?? now;
-  const usable = mine.filter((r) => !r.r.pending);
   // The server changes no runtime under a run.
   const working = part === "runtime" && b.live_run !== null;
   const off = !writes.can("runtime") || busy;
   const home = nodesOf(b)[0];
-  const title = (v: string) => usable.find((r) => r.r.name === v)?.title ?? display(v);
-  // With a more exact rule for the bot the server compares with that one's runtimes, and takes some choices without changing anything.
-  const held = (v: string) => v !== now && heldBack(view.served, part, v, d.backup ?? null);
-  const stuck = part === "backup" && held("") ? ["None"] : [];
-  stuck.push(...usable.filter((r) => held(r.r.name)).map((r) => r.title));
   const submit = async () => {
-    const done = await save(b.name, part === "runtime" ? { agent: value } : { backup: value || "none" }, part === "runtime" ? `${b.name} runs on ${title(value)}` : value ? `${title(value)} stands in for ${b.name}` : `${b.name} has no backup`);
+    const done = await save(b.name, runtimeEdit(part, value), runtimeSaid(part, b.name, value, title(value)));
     if (done === true) back();
   };
-  const choice = (v: string, content: ReactNode, disabled = false) => (
-    <label key={v || "none"} className={bot.choice} data-off={disabled || off || undefined}>
-      <input data-command="bot.manage" type="radio" name={group} value={v} checked={value === v} disabled={disabled || off} onChange={() => setPicked(v)} />
-      {content}
-    </label>
-  );
   return (
     <PageShell
       back={up}
@@ -610,7 +569,7 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
       sub={part === "runtime" ? `What ${b.name} thinks with${home ? `, on ${place(runtimes, home)}` : ""}` : `Used while ${b.name}'s runtime cannot work`}
       foot={
         <div className={own.foot}>
-          <span className={styles.hint}>{part === "runtime" ? RUNTIME_CHANGE_NOTE : "Its session starts fresh on the backup, and again on the way back."}</span>
+          <span className={styles.hint}>{part === "runtime" ? RUNTIME_CHANGE_NOTE : BACKUP_NOTE}</span>
           {!writes.gone.has("runtime") && (
             <Button data-command="bot.manage" data-control="bot-runtime-save" variant="primary" disabled={!writes.can("runtime") || working || value === now || held(value)} busy={busy} onClick={() => void submit()}>
               {part === "runtime" ? "Change runtime" : "Change backup"}
@@ -620,26 +579,27 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
       }
     >
       <Off writes={writes} since={since} rights={["runtime"]} />
-      {working && <p className={styles.hint}>{b.name} is working right now. Its runtime can change when it is done, or once you stop its run.</p>}
+      {working && <p className={styles.hint}>{RUNTIME_BUSY(b.name)}</p>}
       {problem && <Alert>{problem}</Alert>}
-      {stuck.length > 0 && <p className={styles.hint}>{`${stuck.join(" and ")} cannot be chosen here while a rule for only some of ${b.name}'s runs names other runtimes. Remove that rule under Routing first.`}</p>}
-      {usable.length === 0 && <p className={styles.hint}>{runtimes.loading ? "Loading…" : "Its node has no runtime to choose from."}</p>}
+      {stuck.length > 0 && <p className={styles.hint}>{stuckNote(b.name, stuck)}</p>}
+      {none && <p className={styles.hint}>{runtimes.loading ? "Loading…" : "Its node has no runtime to choose from."}</p>}
       <div className={`${own.card} ${bot.rows}`} role="radiogroup" aria-label={part === "runtime" ? "Runtime" : "Backup"}>
-        {part === "backup" && choice("", <span className={bot.choiceText}>None</span>, held(""))}
-        {now && !usable.some((r) => r.r.name === now) && choice(now, <span className={bot.choiceText}>{`${display(now)} · not on this node`}</span>, true)}
-        {usable.map((r) =>
-          choice(
-            r.r.name,
-            <>
-              <span className={bot.choiceText}>
-                <span className={own.name}>{r.title}</span>
-                <span className={own.facts}>{[r.group === "offline" ? "its node is offline" : r.group === "off" ? "turned off" : (r.problem ?? "Ready"), ...(r.r.name === other ? [part === "runtime" ? "its backup now" : "its runtime now"] : [])].join(" · ")}</span>
-              </span>
-              <span className={own.dot} data-tone={toneOf(r)} aria-hidden="true" />
-            </>,
-            (r.group === "off" || held(r.r.name) || (part === "backup" && r.r.name === other)) && r.r.name !== now,
-          ),
-        )}
+        {choices.map((c) => (
+          <label key={c.value || "none"} className={bot.choice} data-off={c.off || off || undefined}>
+            <input data-command="bot.manage" type="radio" name={group} value={c.value} checked={value === c.value} disabled={c.off || off} onChange={() => setPicked(c.value)} />
+            {c.row ? (
+              <>
+                <span className={bot.choiceText}>
+                  <span className={own.name}>{c.title}</span>
+                  <span className={own.facts}>{c.facts}</span>
+                </span>
+                <span className={own.dot} data-tone={toneOf(c.row)} aria-hidden="true" />
+              </>
+            ) : (
+              <span className={bot.choiceText}>{c.title}</span>
+            )}
+          </label>
+        ))}
       </div>
     </PageShell>
   );

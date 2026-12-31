@@ -1,16 +1,10 @@
 /** Renames a bot from any of its menus: its chats, tasks and routines keep it. */
+import { renameProblem } from "@axe-os/client-core/bot-manage";
 import { Button, Dialog, Input } from "@axe-os/ui";
 import { useRef, useState } from "react";
 import { botNameProblem } from "../../shared/api-types";
 import { Refusal, type BotWrites } from "../bot-writes";
 import styles from "./rename-bot.module.css";
-
-/** Why the server refused, without its command hints. */
-export function renameProblem(error: string, bot: string, to: string): string {
-  if (/is running/i.test(error)) return `${bot} is working right now. Try again once it is done.`;
-  if (/already exists|stays reserved/i.test(error)) return `${to} is taken. Pick another name.`;
-  return `Could not rename ${bot}: ${error}`;
-}
 
 export function RenameBot({ bot, send, onRenamed, onClose }: { bot: string; send: BotWrites["send"]; onRenamed?: (to: string) => void; onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);

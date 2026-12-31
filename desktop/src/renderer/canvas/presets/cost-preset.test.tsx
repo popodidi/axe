@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StatsCostSnapshot, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneBadge } from "@axe-os/client-core";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
-import { CostPreset, decodeCost, sharePct, topRows } from "./cost-preset";
+import { decodeCost } from "@axe-os/client-core/cost";
+import { CostPreset, sharePct, topRows } from "./cost-preset";
 
 afterEach(cleanup);
 
