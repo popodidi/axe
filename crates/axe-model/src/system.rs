@@ -1734,6 +1734,9 @@ impl System {
                     if self.nodes[n].link.connected()
                         || self.nodes[n].link.state == Conn::Connecting
                     {
+                        // It stopped without a word, so when it last heard
+                        // the node is lost: the node gets 60 s from here.
+                        self.nodes[n].known.1 = now + 60;
                         self.cut(n, "the server restarts");
                     }
                     self.nodes[n].old = None;

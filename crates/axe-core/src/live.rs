@@ -23,7 +23,7 @@
 //!
 //! Lock order: the database connection first, then this state.
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -82,8 +82,9 @@ pub struct Live {
     inner: Mutex<Inner>,
 }
 
-fn registry() -> &'static Mutex<HashMap<String, Arc<Live>>> {
-    static OPEN: OnceLock<Mutex<HashMap<String, Arc<Live>>>> = OnceLock::new();
+/// The open [`Live`]s by database path; each server holds its own.
+fn registry() -> &'static Mutex<HashMap<String, Weak<Live>>> {
+    static OPEN: OnceLock<Mutex<HashMap<String, Weak<Live>>>> = OnceLock::new();
     OPEN.get_or_init(Default::default)
 }
 
@@ -94,7 +95,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The open [`Live`] of `conn`'s database.
 pub fn of(conn: &Connection) -> Option<Arc<Live>> {
     let path = conn.path().filter(|p| !p.is_empty())?;
-    lock(registry()).get(path).cloned()
+    lock(registry()).get(path)?.upgrade()
 }
 
 impl Live {
@@ -125,7 +126,7 @@ impl Live {
             inner: Mutex::new(inner),
         });
         if !live.path.is_empty() {
-            lock(registry()).insert(live.path.clone(), Arc::clone(&live));
+            lock(registry()).insert(live.path.clone(), Arc::downgrade(&live));
         }
         Ok(live)
     }
@@ -290,7 +291,7 @@ impl Live {
         let mut open = lock(registry());
         if open
             .get(&self.path)
-            .is_some_and(|l| std::ptr::eq(l.as_ref(), self))
+            .is_some_and(|l| std::ptr::eq(l.as_ptr(), self))
         {
             open.remove(&self.path);
         }

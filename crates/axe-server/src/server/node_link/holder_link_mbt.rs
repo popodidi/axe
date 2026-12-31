@@ -226,7 +226,9 @@ fn server(path: &Path) -> Arc<State> {
     let form_page = cfg.forms.page_for(None).unwrap();
     let db = db::Db::with_writer(conn, path, db::READERS, 256).unwrap();
     let beside = |name: &str| path.with_file_name(name);
+    let live = axe_core::live::Live::open(&db.write().0, remote::epoch()).unwrap();
     Arc::new(State {
+        live,
         metrics: crate::metrics::Metrics::new(&[], &[]),
         config_path: beside("config.toml"),
         db_path: path.into(),
