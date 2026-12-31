@@ -912,7 +912,6 @@ impl Rig {
                                 process: pid.unwrap_or(0),
                                 number,
                                 stopping: state == "stopping",
-                                unaware: false,
                             };
                             r.runs.insert(i, p);
                         }

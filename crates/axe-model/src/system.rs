@@ -78,8 +78,6 @@ pub struct Process {
     pub process: u64,
     pub number: Option<i64>,
     pub stopping: bool,
-    /// It lost its hold in a way its node cannot know yet: the node slept.
-    pub unaware: bool,
 }
 
 /// Why a node is told to end a run.
@@ -234,8 +232,6 @@ pub struct Proc {
     pub number: i64,
     pub run: Option<Run>,
     pub stage: Stage,
-    /// It lost its hold in a way its node cannot know yet: the node slept.
-    pub unaware: bool,
 }
 
 /// What the server knows of one connection.
@@ -270,11 +266,8 @@ pub struct Peer {
     /// When the owner last said so, or ended it.
     drained: Secs,
     pub removed: bool,
-    /// Its machine sleeps, since then: it does nothing and its clock stands
-    /// still.
+    /// Its machine sleeps, since then: it does nothing. Its clock goes on.
     pub asleep: Option<Secs>,
-    /// It woke, and did not hear the server since.
-    woke: bool,
     /// The server takes its requests until then, at the least and at most.
     known: (Secs, Secs),
     /// Its owner settled what it ran: it has to dial before it gets work.
@@ -521,7 +514,6 @@ impl System {
             drained: 0,
             removed: false,
             asleep: None,
-            woke: false,
             known: (0, 0),
             void: false,
             stale: false,
@@ -763,7 +755,7 @@ impl System {
                 match answered {
                     true => {
                         p.link.spoke = now;
-                        (p.heard, p.woke) = (now, false);
+                        p.heard = now;
                         p.known = (now + 60, now + 60);
                     }
                     false => p.link.tell(Msg::Beat, now, true),
@@ -876,11 +868,6 @@ impl System {
         );
         for (n, must) in must.iter_mut().enumerate() {
             must.extend(self.cancels(n));
-        }
-        for n in 0..NODES {
-            if self.nodes[n].woke {
-                self.slept_through(n);
-            }
         }
         self.offers(seen)?;
         for (n, must) in must.iter().enumerate() {
@@ -1358,7 +1345,7 @@ impl System {
             return;
         };
         self.arrived(n, &got);
-        (self.nodes[n].heard, self.nodes[n].woke) = (now, false);
+        self.nodes[n].heard = now;
         if self.real {
             return;
         }
@@ -1371,7 +1358,6 @@ impl System {
                         number,
                         run: None,
                         stage: Stage::Asked,
-                        unaware: false,
                     };
                     p.runs.insert(work, p0);
                     self.call(n, work, Some(number), None, Ask::Claim);
@@ -1439,7 +1425,6 @@ impl System {
                         process: old.filter(same).map_or(process, |p| p.process),
                         number: t.number,
                         stopping: false,
-                        unaware: false,
                     };
                     s.insert(i, new);
                 }
@@ -2094,7 +2079,7 @@ impl System {
                 let unasked = |m: &Msg| matches!(m, Msg::Room | Msg::Runs(..) | Msg::Report(_));
                 p.old = old.filter(|m| again && unasked(m));
                 p.conn += 1;
-                (p.heard, p.woke) = (now, false);
+                p.heard = now;
                 (p.applied, p.told) = (0, None);
                 if self.real {
                     return vec![];
@@ -2258,30 +2243,9 @@ impl System {
     fn back(&mut self, n: Node) {
         let p = &mut self.nodes[n];
         p.link.silent = false;
-        let Some(since) = p.asleep.take() else {
-            return;
-        };
-        p.heard += self.now - since;
-        p.woke = true;
-        self.slept_through(n);
-    }
-
-    /// What the sleeping node `n` lost, it does not know when it wakes.
-    fn slept_through(&mut self, n: Node) {
-        let p = &mut self.nodes[n];
-        for (w, r) in &mut p.runs {
-            if r.stage == Stage::Running && !r.unaware && !self.hold[w].counts(n, r.number) {
-                r.unaware = true;
-                self.cov
-                    .join(format!("slept through the end of its hold: {}", w.0.name()));
-            }
-        }
-        for (s, r) in &mut p.services {
-            let h = &self.hold[&Work(Kind::Service, *s)];
-            if !r.unaware && r.number.is_some_and(|f| !h.counts(n, f)) {
-                r.unaware = true;
-                self.cov.join("slept through the end of its hold: service");
-            }
+        if p.asleep.take().is_some() && p.heard + SELF_FENCE <= self.now {
+            self.cov.join("slept too long, it stops what may be taken");
+            self.self_fence(n);
         }
     }
 
@@ -2605,7 +2569,7 @@ impl System {
                         && self.nodes[*n]
                             .runs
                             .get(&w)
-                            .is_some_and(|p| p.stage == Stage::Running && !p.unaware)
+                            .is_some_and(|p| p.stage == Stage::Running)
                 })
                 .collect();
             need!(on.len() < 2, "{w} runs on both nodes");
@@ -2622,8 +2586,7 @@ impl System {
             let h = &self.hold[&Work(Kind::Service, i)];
             let on: Vec<Node> = (0..NODES)
                 .filter(|n| {
-                    self.nodes[*n].asleep.is_none()
-                        && self.nodes[*n].services.get(&i).is_some_and(|p| !p.unaware)
+                    self.nodes[*n].asleep.is_none() && self.nodes[*n].services.contains_key(&i)
                 })
                 .collect();
             need!(on.len() < 2, "service {i} runs on both nodes");
@@ -2762,8 +2725,7 @@ pub fn declared() -> Declared {
             "given up, taken by the other node: bot",
             "given up, taken by the other node: service",
             "given up, taken by the other node: task",
-            "slept through the end of its hold: bot",
-            "slept through the end of its hold: service",
+            "slept too long, it stops what may be taken",
             "taken away, its key ends: service",
             "taken away, its wake waits again: bot",
             "taken away, taken by the other node: bot",

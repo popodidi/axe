@@ -1227,7 +1227,7 @@ mod tests {
         let all = [held, timed, own];
         r.sup.apply(&all, r.at(0.0));
         push.silent_for(crate::push::SELF_FENCE);
-        push.heard();
+        push.heard(crate::push::Moment::now());
         assert!(push.silent() < crate::push::SELF_FENCE);
         r.sup.tick(r.at(61.0));
         for name in ["held", "timed"] {

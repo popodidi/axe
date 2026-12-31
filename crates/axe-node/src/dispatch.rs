@@ -3012,6 +3012,9 @@ impl Dispatcher {
         let now = Instant::now();
         self.fence_services();
         self.follow_services(now);
+        // At once: a service that runs may have its first fence, and the rest
+        // of this tick may wait past the self-fence time.
+        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
         // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);

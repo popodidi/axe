@@ -4,6 +4,7 @@
 //! server side of the protocol is `remote.rs`.
 use crate::client::Client;
 use crate::db;
+use crate::push::Moment;
 use crate::remote::{epoch, field, journaled, socket_config};
 use anyhow::{bail, Context, Result};
 use axe_core::telemetry::names::StreamKind;
@@ -695,7 +696,7 @@ impl Store {
                     // First: a list of the old connection is gone before the
                     // silence seems over.
                     push.reconnected();
-                    push.heard();
+                    push.heard(Moment::now());
                     // Its open runs from the journal: a log is finished only
                     // once the server took the run's `finish`.
                     let frame = || {
@@ -710,7 +711,7 @@ impl Store {
                     };
                     // Its open runs, for the server to confirm or fence.
                     push.send(frame());
-                    let mut last = std::time::Instant::now();
+                    let mut last = Moment::now();
                     let mut reported = std::time::Instant::now();
                     // At a stop it stays until the node loop said its last word.
                     while !push.ending(&stop) {
@@ -752,8 +753,16 @@ impl Store {
                             }
                             Err(e) => return Err(e.into()),
                         };
-                        last = std::time::Instant::now();
-                        push.heard();
+                        // Not listened to for that long (the machine slept, or
+                        // this process stood still), the link may hold what
+                        // the server said long ago, and count no more: a new
+                        // one starts with what holds now.
+                        let now = Moment::now();
+                        if now.since(last) >= SILENT {
+                            bail!("the link was not read for {}s", SILENT.as_secs());
+                        }
+                        last = now;
+                        push.heard(now);
                         if !message.is_text() {
                             continue;
                         }

@@ -13,7 +13,7 @@
 //! its services do changes, after applying a push and on each new link.
 //!
 //! The self-fence ([`watch`]): when the socket has heard nothing from the
-//! server for [`SELF_FENCE`] (a monotonic clock, store doc OD-5 option A),
+//! server for [`SELF_FENCE`] ([`Moment`], store doc OD-5 option A),
 //! the node kills its live bot runs and its services under a lease fence
 //! before the server's leases on them lapse
 //! ([`axe_core::lease::RUN_TTL`]) and the server hands them on. Task runs
@@ -38,6 +38,39 @@ pub fn self_fence() -> Duration {
         .and_then(|v| v.trim().parse().ok())
         .filter(|v: &u64| *v > 0)
         .map_or(SELF_FENCE, Duration::from_secs)
+}
+
+/// A moment on a monotonic clock that also counts the time the machine is
+/// asleep, as the server's leases do. `Instant` does not, on Linux or macOS: a
+/// laptop that wakes after an hour would take the server for just heard.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment(Duration);
+
+impl Moment {
+    pub fn now() -> Moment {
+        #[cfg(target_os = "linux")]
+        const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+        // macOS: it goes on while the system is asleep (clock_gettime(3)).
+        #[cfg(not(target_os = "linux"))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW;
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: a place for one time.
+        let done = unsafe { libc::clock_gettime(CLOCK, &mut t) };
+        assert_eq!(done, 0, "the system has clock {CLOCK}");
+        Moment(Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+
+    /// How long after `earlier` it is.
+    pub fn since(self, earlier: Moment) -> Duration {
+        self.0.saturating_sub(earlier.0)
+    }
+
+    pub fn elapsed(self) -> Duration {
+        Moment::now().since(self)
+    }
 }
 
 /// A pushed dispatch waiting for the node loop.
@@ -71,7 +104,7 @@ pub struct Push {
     /// Bot runs the server cancelled (`cancel_run`): (run, reason).
     pub cancels: Mutex<Vec<(i64, String)>>,
     /// When the socket last heard from the server.
-    pub heard: Mutex<Instant>,
+    pub heard: Mutex<Moment>,
     /// Live pushed bot runs: run id -> process group.
     pub pids: Mutex<HashMap<i64, u32>>,
     /// Bot runs the self-fence killed; the loop finishes them `fenced`.
@@ -111,7 +144,7 @@ impl Default for Push {
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             cancels: Mutex::default(),
-            heard: Mutex::new(Instant::now()),
+            heard: Mutex::new(Moment::now()),
             pids: Mutex::default(),
             fenced: Mutex::default(),
             services: Mutex::default(),
@@ -135,14 +168,14 @@ impl Push {
         self.link.load(Ordering::SeqCst)
     }
 
-    /// The server answered or asked something: it is there, and renewed
-    /// the node's leases before it did.
-    pub fn heard(&self) {
+    /// The server answered or asked something, `at` that moment: it is there,
+    /// and renewed the node's leases before it did.
+    pub fn heard(&self, at: Moment) {
         let mut heard = self.heard.lock().unwrap();
-        if heard.elapsed() >= self_fence() {
+        if at.since(*heard) >= self_fence() {
             self.lapsed.store(true, Ordering::SeqCst);
         }
-        *heard = Instant::now();
+        *heard = at;
     }
 
     /// How long the server has been silent.
@@ -153,7 +186,7 @@ impl Push {
     /// For tests: the server was last heard `d` ago.
     #[cfg(test)]
     pub fn silent_for(&self, d: Duration) {
-        *self.heard.lock().unwrap() = Instant::now().checked_sub(d).unwrap();
+        *self.heard.lock().unwrap() = Moment(Moment::now().0.checked_sub(d).unwrap());
     }
 
     /// The server was silent for the self-fence time since the loop last
