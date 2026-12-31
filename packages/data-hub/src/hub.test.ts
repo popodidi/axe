@@ -1363,6 +1363,53 @@ describe("AxeDataHub", () => {
     expect(listMessages).toHaveBeenCalledTimes(1);
     hub.dispose();
   });
+
+  it("counts a reply told late when its thread hangs from an older page", async () => {
+    const at = (n: number) => `2026-12-17T00:00:${String(n).padStart(2, "0")}Z`;
+    const mark = { chat_id: 11, reply_count: 1, last_at: at(10), unread: 0 };
+    const all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`, id === 1 ? { thread: { ...mark } } : {}));
+    const listMessages = vi.fn(async (chatId: number, q: { before?: number; limit?: number }) => ({
+      ok: true as const,
+      value: chatId === 1 ? structuredClone(all.filter((m) => m.id < (q.before ?? Infinity)).slice(-(q.limit ?? 100))) : [],
+    }));
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 1, last_message: 10 });
+    const own = makeMsg(21, 11, "own", { sender: "owner", at: at(21) });
+    const hub = new AxeDataHub({
+      transport: makeTransport({
+        listChats: async () => ({ ok: true as const, value: [makeChat(1), thread] }),
+        listMessages,
+        sendMessage: async () => ({ ok: true as const, value: own }),
+      }),
+    });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    await hub.action({ type: "loadOlderMessages", chatId: 1, limit: 2 });
+    all[0]!.thread = { ...mark, reply_count: 3, last_at: at(21) };
+    await hub.action({ type: "sendMessage", chatId: 11, text: "own", attachments: [], idempotencyKey: "k" });
+    hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 1, message: makeMsg(20, 11, "bot", { at: at(20) }) });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1)[0]!.thread?.reply_count).toBe(3);
+    hub.dispose();
+  });
+
+  it("keeps a chat read when a list from before that comes later", async () => {
+    const lists = [deferred<Result<Chat[]>>(), deferred<Result<Chat[]>>()];
+    let n = 0;
+    const listChats = vi.fn(() => lists[n++]?.promise ?? Promise.resolve({ ok: true as const, value: [makeChat(1, { last_message: 10 })] }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }), clock: new FakeClock(), coalesceMs: 0 });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    lists[0]!.resolve({ ok: true, value: [makeChat(1)] });
+    await new Promise((r) => setImmediate(r));
+    hub.setViewing([1]);
+    hub.applyEvent({ type: "message", chat_id: 1, message: makeMsg(10, 1, "hi") });
+    hub.touch("chats", { force: true });
+    await hub.action({ type: "markRead", chatId: 1, seq: 10 });
+    lists[1]!.resolve({ ok: true, value: [makeChat(1, { last_message: 10, unread: 1 })] });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getChat(1)?.unread).toBe(0);
+    hub.dispose();
+  });
 });
 
 it("refreshes both panes and older placements after a comment write", async () => {

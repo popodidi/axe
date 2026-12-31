@@ -198,8 +198,10 @@ type MessagesSlice = {
   error: string | null;
   hasMore: boolean;
   loadingOlder: boolean;
-  /** It has something said before the app was connected: what came between, it may not have. */
-  apart: boolean;
+  /** Those with maybe something missing after them: gone with the next page, unless it has them. */
+  apart: Set<number>;
+  /** Messages it did not have that got a reply while a page was on its way. */
+  replied: Set<number>;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -509,6 +511,8 @@ export class AxeDataHub {
   private chats = new Map<number, EntityRecord<Chat>>();
   /** Replies counted in the thread of the message they are under, and not by a read. */
   private countedReplies = new Set<number>();
+  /** Messages being read again, and whether they changed meanwhile. */
+  private rereads = new Map<number, boolean>();
   /** `threadRev` is the `liveRev` of a message's thread, which moves on without the message. */
   private messages = new Map<number, EntityRecord<ChatMessage> & { threadRev: number }>();
   private refs = new Map<string, RefRecord>();
@@ -834,7 +838,8 @@ export class AxeDataHub {
           error: null,
           hasMore: true,
           loadingOlder: false,
-          apart: false,
+          apart: new Set(),
+          replied: new Set(),
           updatedAt: 0,
           rev: 0,
           inFlight: null,
@@ -1421,22 +1426,13 @@ export class AxeDataHub {
         this.syncThreadSlicesForChat(e.chat);
         this.syncChatSearchSlicesForChat(e.chat);
         // Let in again: what it said went with it, and its threads may be others.
-        if (this.goneChats.delete(e.chat.id)) {
-          if (e.chat.parent_chat_id != null) this.recount(e.chat.parent_chat_id);
-          for (const slice of this.chatThreads.values()) {
-            if (slice.parentChatId !== e.chat.id) continue;
-            this.markStale(slice);
-            if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true);
-          }
-          const back = this.messagesByChat.get(e.chat.id);
-          if (back) this.markStale(back);
-          if (back && back.refCount > 0) void this.fetchMessages(back.chatId, back.limit, true);
-        }
+        const back = prev !== undefined && this.joinedAt(prev) !== this.joinedAt(e.chat);
+        if (this.goneChats.delete(e.chat.id) || back) this.letInAgain(e.chat, back);
         if (e.chat.kind === "thread" && e.chat.parent_chat_id != null) {
           const wasArchived = !!prev?.archived_at;
           const isArchived = !!e.chat.archived_at;
           // One it did not know (it was let in) may hang from a message it shows.
-          if ((!prev || wasArchived !== isArchived) && e.chat.root_message_id != null) {
+          if ((!prev || back || wasArchived !== isArchived) && e.chat.root_message_id != null) {
             this.syncRootMessageThreadArchived(e.chat.parent_chat_id, e.chat.root_message_id, e.chat, isArchived, seq);
           }
         }
@@ -1520,7 +1516,7 @@ export class AxeDataHub {
     if (slice && !hadInSlice) {
       slice.ids = insertSortedUnique(slice.ids, m.id);
       slice.rev++;
-      if (!this.connected && slice.status !== "ready") slice.apart = true;
+      if (!this.connected && slice.status !== "ready") slice.apart.add(m.id);
     }
 
     let parentTouched: number | null = null;
@@ -1531,17 +1527,17 @@ export class AxeDataHub {
     if (pId != null && rId != null && !chat?.archived_at) {
       const root = this.messages.get(rId);
       const thread = root?.data.thread;
-      // Every reply to a message that was itself told is told too, from the first.
-      const fromFirst = chat?.last_message == null || (thread === undefined && !!root?.liveRev);
-      const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : fromFirst;
+      // One it was out of may have replies it was not told of.
+      const isFirst = chat !== undefined && chat.last_message == null && this.joinedAt(chat) !== undefined;
+      const isNew = thread?.last_at ? Date.parse(m.at) > Date.parse(thread.last_at) : isFirst;
       if (!root) {
-        this.missedThread(pId);
+        this.missedThread(pId, rId);
       } else if (isNew) {
         this.bumpThreadSummary(pId, rId, m.chat_id, m, seq);
         this.countedReplies.add(m.id);
         parentTouched = pId;
       } else if (!this.countedReplies.has(m.id)) {
-        this.recount(pId);
+        this.recount(pId, rId);
       }
     }
     // A read that was answered after `m` was said has counted it already.
@@ -1576,7 +1572,12 @@ export class AxeDataHub {
     const chat = this.chats.get(chatId)?.data;
     // A list on its way may be from before that.
     if (!chat && this.chatsList.inFlight) this.chatsList.inFlight.missed = true;
-    if (!chat || chat.unread === 0) return;
+    if (!chat) return;
+    if (chat.unread === 0) {
+      // The same for this one.
+      this.chats.get(chatId)!.liveRev = ++this.liveSeq;
+      return;
+    }
     // Only the server can count what came after it.
     if (seq < (chat.last_message ?? 0)) return this.touch("chats", { force: true });
     const live = ++this.liveSeq;
@@ -1948,7 +1949,8 @@ export class AxeDataHub {
         error: null,
         hasMore: false,
         loadingOlder: false,
-        apart: false,
+        apart: new Set(),
+          replied: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2058,6 +2060,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    if (!slice.loadingOlder) slice.replied.clear();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -2105,19 +2108,19 @@ export class AxeDataHub {
       const idSet = new Set<number>();
       for (const m of res.value) {
         // A thread counted on meanwhile may count a reply twice, or be archived.
-        if (!this.mergeRestMessage(m, startSeq)) again = true;
+        if (!this.mergeRestMessage(m, startSeq) || slice.replied.has(m.id)) void this.rereadMessage(chatId, m.id);
         idSet.add(m.id);
       }
       // Preserve messages that arrived via WS while REST was in flight, or older
       // pages loaded.
-      const apart = slice.apart;
-      slice.apart = false;
+      const first = res.value[0]?.id ?? 0;
+      const last = res.value.at(-1)?.id ?? 0;
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
-        if (rec && (rec.liveRev > startSeq || (!apart && res.value.length > 0 && id < res.value[0]!.id))) {
-          idSet.add(id);
-        }
+        const live = rec !== undefined && rec.liveRev > startSeq;
+        if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
+      slice.apart.clear();
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2153,6 +2156,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    if (!slice.inFlight) slice.replied.clear();
     slice.loadingOlder = true;
     this.notifyMessages(chatId);
 
@@ -2179,7 +2183,7 @@ export class AxeDataHub {
     const existing = new Set(slice.ids);
     let added = 0;
     for (const m of res.value) {
-      this.mergeRestMessage(m, startSeq);
+      if (!this.mergeRestMessage(m, startSeq) || slice.replied.has(m.id)) void this.rereadMessage(chatId, m.id);
       if (!existing.has(m.id)) {
         existing.add(m.id);
         added++;
@@ -2753,7 +2757,10 @@ export class AxeDataHub {
     rec!.liveRev = Math.max(rec!.liveRev, liveRev);
     if (same) return;
     const sum = (k: keyof ThreadCounts) => Math.max(0, parent.thread_summary![k] + now[k] - was[k]);
-    this.upsertChat({ ...parent, thread_summary: { total: sum("total"), unread: sum("unread"), working: sum("working") } }, liveRev);
+    const total = sum("total");
+    // The parent's own answer may count the change already, until the list comes.
+    const working = Math.min(total, sum("working"));
+    this.upsertChat({ ...parent, thread_summary: { total, unread: sum("unread"), working } }, liveRev);
   }
 
   /**
@@ -2762,6 +2769,32 @@ export class AxeDataHub {
    */
   private recountThreads(chat: Chat): void {
     if ((chat.thread_summary?.total ?? 0) > 0) this.touch("chats", { force: true });
+  }
+
+  private joinedAt(chat: Chat): string | undefined {
+    return chat.members.find((m) => m.principal === this.principal && !m.left_at)?.joined_at;
+  }
+
+  /**
+   * It was out of `chat` for a while, and not told what was said: its messages
+   * and threads are read again. `known`: nor was it told that it was out.
+   */
+  private letInAgain(chat: Chat, known: boolean): void {
+    if (chat.parent_chat_id != null) {
+      this.recount(chat.parent_chat_id, chat.root_message_id ?? undefined);
+      // Its parent's count is from while it was out, or from before.
+      if (known) this.touch("chats", { force: true });
+    }
+    for (const slice of this.chatThreads.values()) {
+      if (slice.parentChatId !== chat.id) continue;
+      this.markStale(slice);
+      if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true);
+    }
+    const slice = this.messagesByChat.get(chat.id);
+    if (!slice) return;
+    this.markStale(slice);
+    slice.apart = new Set(slice.ids);
+    if (slice.refCount > 0) void this.fetchMessages(slice.chatId, slice.limit, true);
   }
 
   /** What a thread adds to its parent's summary, from its first message until it is archived. */
@@ -2783,6 +2816,10 @@ export class AxeDataHub {
       rev: ++this.entityRev,
       liveRev: existing?.liveRev ?? 0,
     });
+    if (existing && this.joinedAt(existing.data) !== this.joinedAt(c)) {
+      this.letInAgain(c, true);
+      return true;
+    }
     if (withParent) return true;
     // Whether its parent counts one that is new here only the list tells.
     if (existing) this.countInParent(existing.data, c, ++this.liveSeq, false);
@@ -2844,9 +2881,9 @@ export class AxeDataHub {
   }
 
   /** A message of the chat may be on its way, from before its thread was so. */
-  private missedThread(chatId: number): void {
-    const flight = this.messagesByChat.get(chatId)?.inFlight;
-    if (flight) flight.missed = true;
+  private missedThread(chatId: number, rootId: number): void {
+    const slice = this.messagesByChat.get(chatId);
+    if (slice?.inFlight || slice?.loadingOlder) slice.replied.add(rootId);
   }
 
   private bumpThreadSummary(
@@ -2857,7 +2894,7 @@ export class AxeDataHub {
     liveRev: number,
   ): void {
     const existing = this.messages.get(rootMessageId);
-    if (!existing) return this.missedThread(parentChatId);
+    if (!existing) return this.missedThread(parentChatId, rootMessageId);
     if (existing.data.chat_id !== parentChatId) return;
     const prev = existing.data.thread;
     this.setThread(
@@ -2885,7 +2922,8 @@ export class AxeDataHub {
         error: null,
         hasMore: true,
         loadingOlder: false,
-        apart: false,
+        apart: new Set(),
+          replied: new Set(),
         updatedAt: 0,
         rev: 0,
         inFlight: null,
@@ -3148,11 +3186,39 @@ export class AxeDataHub {
   }
 
   /** Loads chat `chatId` again: how many replies its messages have only the server knows. */
-  private recount(chatId: number): void {
+  private recount(chatId: number, rootId?: number): void {
     const slice = this.messagesByChat.get(chatId);
     if (!slice) return;
+    if (rootId !== undefined) {
+      // The newest page may not have that one any more.
+      if (slice.ids.includes(rootId)) return void this.rereadMessage(chatId, rootId);
+      return this.missedThread(chatId, rootId);
+    }
     this.markStale(slice);
     if (slice.refCount > 0) void this.fetchMessages(chatId, slice.limit, true);
+  }
+
+  /** Reads one message again, and once more if it changed meanwhile. */
+  private async rereadMessage(chatId: number, id: number): Promise<void> {
+    if (!this.connected || this.disposed) return;
+    if (this.rereads.has(id)) return void this.rereads.set(id, true);
+    const reqEpoch = this.epoch;
+    const startSeq = this.liveSeq;
+    this.rereads.set(id, false);
+    let res: Result<ChatMessage[]>;
+    try {
+      res = await this.transport.listMessages(chatId, { before: id + 1, limit: 1 });
+    } catch (e) {
+      res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+    }
+    if (this.disposed || reqEpoch !== this.epoch) return;
+    let again = this.rereads.get(id) === true;
+    this.rereads.delete(id);
+    const m = res.ok ? res.value.find((x) => x.id === id) : undefined;
+    if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) return;
+    if (!this.mergeRestMessage(m, startSeq)) again = true;
+    this.notifyMessages(chatId);
+    if (again) void this.rereadMessage(chatId, id);
   }
 
   private syncRootMessageThreadArchived(
@@ -3163,13 +3229,13 @@ export class AxeDataHub {
     seq: number,
   ): void {
     const rec = this.messages.get(rootMessageId);
-    if (!rec) return this.missedThread(parentChatId);
+    if (!rec) return this.missedThread(parentChatId, rootMessageId);
     if (archived || thread.last_message == null) {
       this.setThread(rec, archived ? null : { chat_id: thread.id, reply_count: 0, last_at: null, unread: 0 }, seq);
     } else {
       // Not all of its replies were told.
       if (!rec.data.thread) this.setThread(rec, null, rec.threadRev);
-      this.recount(parentChatId);
+      this.recount(parentChatId, rootMessageId);
     }
     this.notifyMessages(parentChatId);
   }
@@ -4929,6 +4995,7 @@ export class AxeDataHub {
 
   /** Ends every request; a further page on its way does not count either. */
   private abortAllInFlight(): void {
+    this.rereads.clear();
     if (this.chatsList.inFlight) {
       this.chatsList.inFlight.controller.abort();
       this.chatsList.inFlight = null;
