@@ -198,6 +198,8 @@ type MessagesSlice = {
   error: string | null;
   hasMore: boolean;
   loadingOlder: boolean;
+  /** It has something said before the app was connected: what came between, it may not have. */
+  apart: boolean;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -823,6 +825,7 @@ export class AxeDataHub {
           error: null,
           hasMore: true,
           loadingOlder: false,
+          apart: false,
           updatedAt: 0,
           rev: 0,
           inFlight: null,
@@ -1408,8 +1411,13 @@ export class AxeDataHub {
         this.recountThreads(e.chat);
         this.syncThreadSlicesForChat(e.chat);
         this.syncChatSearchSlicesForChat(e.chat);
-        // Let in again: what it said went with it.
+        // Let in again: what it said went with it, and its threads may be others.
         if (this.goneChats.delete(e.chat.id)) {
+          for (const slice of this.chatThreads.values()) {
+            if (slice.parentChatId !== e.chat.id) continue;
+            this.markStale(slice);
+            if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true);
+          }
           const back = this.messagesByChat.get(e.chat.id);
           if (back) this.markStale(back);
           if (back && back.refCount > 0) void this.fetchMessages(back.chatId, back.limit, true);
@@ -1497,6 +1505,7 @@ export class AxeDataHub {
     if (slice && !hadInSlice) {
       slice.ids = insertSortedUnique(slice.ids, m.id);
       slice.rev++;
+      if (!this.connected && slice.status !== "ready") slice.apart = true;
     }
 
     let parentTouched: number | null = null;
@@ -1612,8 +1621,8 @@ export class AxeDataHub {
           const t = res.value;
           this.upsertChat(t, seq, asked);
           this.addChatToList(t.id);
-          if (!(this.chats.get(t.id)?.data ?? t).archived_at) this.bumpThreadSummary(a.chatId, a.msgId, t.id, null, seq);
-          if (t.last_message == null) this.ensureEmptyThreadSlice(t.id);
+          this.hangThread(a.msgId, t, seq, asked);
+          if ((this.chats.get(t.id)?.data ?? t).last_message == null) this.ensureEmptyThreadSlice(t.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
         }
@@ -1639,8 +1648,8 @@ export class AxeDataHub {
           this.upsertChat(thread, seq, asked);
           this.addChatToList(thread.id);
           this.syncThreadSlicesForChat(thread);
-          if (!(this.chats.get(thread.id)?.data ?? thread).archived_at) this.bumpThreadSummary(a.chatId, message.id, thread.id, null, seq);
-          if (thread.last_message == null) this.ensureEmptyThreadSlice(thread.id);
+          this.hangThread(message.id, thread, seq, asked);
+          if ((this.chats.get(thread.id)?.data ?? thread).last_message == null) this.ensureEmptyThreadSlice(thread.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
         }
@@ -1915,6 +1924,7 @@ export class AxeDataHub {
         error: null,
         hasMore: false,
         loadingOlder: false,
+        apart: false,
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2052,6 +2062,7 @@ export class AxeDataHub {
           void this.fetchMessages(chatId, slice.limit, true);
         } else if (slice.status === "loading") {
           slice.status = "ready";
+          slice.updatedAt = STALE;
           slice.hasMore = false;
           slice.rev++;
           this.notifyMessages(chatId);
@@ -2073,10 +2084,13 @@ export class AxeDataHub {
         if (!this.mergeRestMessage(m, startSeq)) again = true;
         idSet.add(m.id);
       }
-      // Preserve messages that arrived via WS while REST was in flight (or older pages loaded).
+      // Preserve messages that arrived via WS while REST was in flight, or older
+      // pages loaded.
+      const apart = slice.apart;
+      slice.apart = false;
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
-        if (rec && (rec.liveRev > startSeq || (res.value.length > 0 && id < res.value[0]!.id))) {
+        if (rec && (rec.liveRev > startSeq || (!apart && res.value.length > 0 && id < res.value[0]!.id))) {
           idSet.add(id);
         }
       }
@@ -2784,6 +2798,13 @@ export class AxeDataHub {
     return taken;
   }
 
+  /** Hangs the thread of an answer from message `msgId`, if it was not archived or taken away since that was `asked`. */
+  private hangThread(msgId: number, thread: Chat, liveRev: number, asked: number): void {
+    const known = this.chats.get(thread.id)?.data ?? thread;
+    if (known.archived_at || known.parent_chat_id == null || this.removedAfter(thread.id, asked)) return;
+    this.bumpThreadSummary(known.parent_chat_id, msgId, thread.id, null, liveRev);
+  }
+
   private bumpThreadSummary(
     parentChatId: number,
     rootMessageId: number,
@@ -2825,6 +2846,7 @@ export class AxeDataHub {
         error: null,
         hasMore: true,
         loadingOlder: false,
+        apart: false,
         updatedAt: 0,
         rev: 0,
         inFlight: null,
