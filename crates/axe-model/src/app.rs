@@ -389,14 +389,6 @@ impl World {
         said.any(|m| plain("updated_at", &m["at"]) == *at)
     }
 
-    /// It is a message further back than one page.
-    fn is_far(&self, thing: Thing) -> bool {
-        let Thing::Said(id) = thing else { return false };
-        let c = &self.talk.chats;
-        let log = c.message(id).map(|m| c.log(m.chat)).unwrap_or_default();
-        !log.iter().rev().take(LOG).any(|m| *m == id)
-    }
-
     fn old_thread(&self, thing: Thing) -> bool {
         matches!(thing, Thing::Said(m) if !self.fresh.contains(&Thing::Replies(m)))
     }
@@ -2956,10 +2948,6 @@ impl App {
         };
         let mask = |field: &str, v: Json| match field {
             "thread" if w.old_thread(thing) => Json::Null,
-            // It reads one page anew, and what it is unsure of may be before that.
-            "thread" if w.unsure.contains(&thing) && w.is_far(thing) && !v.is_null() => {
-                v.without("reply_count").without("unread")
-            }
             // It is in front of someone who does not see what was said.
             "unread" | "thread_summary" if blind(thing) => Json::Null,
             "status" if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => Json::Null,
