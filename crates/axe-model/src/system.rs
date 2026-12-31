@@ -1,0 +1,2436 @@
+//! Two nodes and a server with tasks, bots and services on them: a
+//! [`Holder`] for each piece of work, a [`Link`] for each node, the thin
+//! parts of the primitives, and what each node believes it runs.
+//!
+//! A test takes [`Step`]s, does the same to the real program, and passes in
+//! what it saw where the program may choose. The system says what must have
+//! come of it, or why what it saw is wrong.
+//!
+//! Joins happen only through what a model announces ([`System::announced`],
+//! [`System::spoke`]).
+//!
+//! It leaves out: which node is best for a piece of work; what a removed
+//! node still runs (it is told nothing any more).
+use crate::coverage::{Coverage, Declared};
+use crate::holder::{Event, Holder, State as Hold};
+use crate::link::{Got, Link, State as Conn};
+use crate::parts::{Bot, End, Kind, Open, Run, Seen, Service, Task, TaskState, Work};
+use crate::{Node, Secs};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+pub const NODES: usize = 2;
+pub const TASKS: usize = 3;
+pub const BOTS: usize = 2;
+pub const SERVICES: usize = 2;
+/// Whose queue each task is in: two share one, so that one of them held
+/// must not keep the other back.
+pub const QUEUES: [usize; TASKS] = [0, 0, 1];
+
+/// A message unanswered this long ends the link; a quiet link gets a sign of
+/// life this often; an offer waits this long.
+pub const PATIENCE: Secs = 10;
+/// A node that heard nothing for this long stops what may be taken from it.
+pub const SELF_FENCE: Secs = 45;
+/// The server takes nothing away this soon after its own start.
+pub const GRACE: Secs = 60;
+/// A run younger than this may be missing from what a node says it runs.
+pub const UNREPORTED: Secs = 120;
+/// A node may be kept from work it refused for this long.
+const REFUSED: Secs = 121;
+/// A sequence is over by then: a task waiting longer for its node is
+/// escalated, which is no rule of these models.
+pub const LAST: Secs = 800;
+/// Longer than this on its way is late.
+const LATE: Secs = 5;
+
+pub fn works() -> impl Iterator<Item = Work> {
+    let of = |k: Kind, n: usize| (0..n).map(move |i| Work(k, i));
+    of(Kind::Task, TASKS)
+        .chain(of(Kind::Bot, BOTS))
+        .chain(of(Kind::Service, SERVICES))
+}
+
+/// A service as a node is told of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Told {
+    pub service: usize,
+    pub on: bool,
+    /// The number of its hold; none when no other node may ever hold it.
+    pub number: Option<i64>,
+}
+
+/// What a node says of its services.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// The last list it was told, by its place on this connection.
+    pub seq: u64,
+    pub runs: BTreeMap<usize, Process>,
+    /// Those it still lists but does not run, each under the number it had.
+    pub stopped: BTreeMap<usize, Option<i64>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Process {
+    pub process: u64,
+    pub number: Option<i64>,
+    pub stopping: bool,
+    /// It lost its hold in a way its node cannot know yet: the node slept,
+    /// or was only now told of the run.
+    pub unaware: bool,
+}
+
+/// Why a node is told to end a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Why {
+    /// The run is no longer the node's.
+    Fenced,
+    /// The owner wants it to end.
+    Asked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    // To the node.
+    Beat,
+    Offer {
+        work: Work,
+        number: i64,
+    },
+    Cancel {
+        work: Work,
+        run: Run,
+        why: Why,
+    },
+    Services {
+        seq: u64,
+        list: Vec<Told>,
+    },
+    // From the node.
+    /// It read an urgent message.
+    Read,
+    Answer {
+        work: Work,
+        number: i64,
+        yes: bool,
+    },
+    Room,
+    Runs(Vec<Listed>, Vec<Run>),
+    Report(Report),
+}
+
+/// A run a node says it has, under a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Listed {
+    pub work: Work,
+    pub run: Run,
+    pub number: i64,
+}
+
+impl Msg {
+    fn about(&self) -> Vec<Work> {
+        match self {
+            Msg::Offer { work, .. } | Msg::Cancel { work, .. } | Msg::Answer { work, .. } => {
+                vec![*work]
+            }
+            Msg::Runs(l, _) => l.iter().map(|l| l.work).collect(),
+            Msg::Services { list, .. } => {
+                let of = |t: &Told| Work(Kind::Service, t.service);
+                list.iter().map(of).collect()
+            }
+            Msg::Report(r) => {
+                let all = r.runs.keys().chain(r.stopped.keys());
+                all.map(|s| Work(Kind::Service, *s)).collect()
+            }
+            Msg::Beat | Msg::Read | Msg::Room => vec![],
+        }
+    }
+}
+
+/// What a node asks of the server in a request of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// The work it was offered.
+    Claim,
+    /// A run for the task it claimed.
+    Start,
+    /// The run's key; the process starts with it.
+    Key,
+    /// A sign of what the run does.
+    Activity,
+    /// May it cut the run, for a drain?
+    Cut,
+    Finish(End),
+    /// It has nothing to run the task it claimed with.
+    GiveBack,
+    /// Its bot should know of a service.
+    Notice,
+}
+
+impl Ask {
+    /// The server keeps `answer`, and gives it again. It keeps no refusal.
+    fn kept(self, answer: Reply) -> bool {
+        !matches!(self, Ask::Key | Ask::Activity | Ask::Notice)
+            && !matches!(answer, Reply::Stale | Reply::Refused)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reply {
+    /// The number is not the current one.
+    Stale,
+    /// Refused for another reason.
+    Refused,
+    /// The node is not heard of for too long: ask again.
+    Unknown,
+    /// Claimed; a bot's run starts with it.
+    Claimed(Option<Run>),
+    NotClaimed,
+    Started(Run),
+    Said(bool),
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub id: u64,
+    pub work: Work,
+    pub number: Option<i64>,
+    pub run: Option<Run>,
+    pub ask: Ask,
+    /// The connection the work came on.
+    conn: u64,
+    at: Secs,
+    /// The server did it; the answer was lost.
+    pub answered: Option<Reply>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Asked,
+    Claimed,
+    Starting,
+    Running,
+    /// Its process ended; the server is not told yet.
+    Over,
+    /// The node lost its process, and knows.
+    Dead,
+}
+
+/// What a node believes of a task or bot it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Proc {
+    pub number: i64,
+    pub run: Option<Run>,
+    pub stage: Stage,
+    /// It lost its hold in a way its node cannot know yet: the node slept,
+    /// or was only now told of the run.
+    pub unaware: bool,
+}
+
+/// What the server knows of one connection.
+#[derive(Debug, Clone, Default)]
+struct Side {
+    room: bool,
+    report: Option<Report>,
+    /// It said something of its services since they were last looked at.
+    news: bool,
+    sent: Option<Vec<Told>>,
+    /// How often the owner had changed a service of this node by then.
+    changes: u64,
+    seq: u64,
+    asked: BTreeMap<Work, (i64, Secs)>,
+    cancels: BTreeSet<(Work, Run)>,
+    refused: BTreeMap<Work, Secs>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Peer {
+    pub link: Link<Msg>,
+    /// Which connection this is.
+    pub conn: u64,
+    side: Side,
+    dialled: Secs,
+    pub draining: bool,
+    /// When the owner last said so, or ended it.
+    drained: Secs,
+    pub removed: bool,
+    /// Its machine sleeps, since then: it does nothing and its clock stands
+    /// still.
+    pub asleep: Option<Secs>,
+    /// It woke, and did not hear the server since.
+    woke: bool,
+    /// The server takes its requests until then, at the least and at most.
+    known: (Secs, Secs),
+    pub runs: BTreeMap<Work, Proc>,
+    pub services: BTreeMap<usize, Process>,
+    /// Services it was told of and does not run, by the number they had.
+    pub stopped: BTreeMap<usize, Option<i64>>,
+    /// Services the last list said are off.
+    off: BTreeSet<usize>,
+    /// The last list applied, and the last report made, on this connection.
+    applied: u64,
+    told: Option<Report>,
+    /// When it last heard the server.
+    heard: Secs,
+    pub calls: Vec<Call>,
+    /// Runs it was told to end and does not know yet.
+    doomed: BTreeSet<Run>,
+    /// The last thing it said on the connection before this one, still to
+    /// be heard.
+    pub old: Option<Msg>,
+}
+
+/// What happens in a second in which nothing else does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tick {
+    /// The time is one second later.
+    Second,
+    /// The server sends the node a sign of life; `answered`: and has its
+    /// answer at once.
+    Beat { node: Node, answered: bool },
+    /// The node did not answer in time: the link ends.
+    Cut { node: Node },
+    /// It did not answer an offer in time.
+    Unanswered { node: Node, work: Work, number: i64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The server looks at everything and does what is due.
+    Pass,
+    Later(Secs),
+    /// The server stops and starts again.
+    Restart,
+    /// Nothing gets through between the server and the node.
+    Silent(Node),
+    /// The node's machine goes to sleep.
+    Sleep(Node),
+    /// It can be reached (and is awake) again.
+    Back(Node),
+    Dial(Node),
+    Connect(Node),
+    /// The node reads a message; `take`: it says yes to an offer.
+    Read(Node, bool),
+    Hear(Node),
+    /// The server hears the last thing said on the connection before.
+    HearOld(Node),
+    /// A request arrives; `lost`: its answer does not.
+    Arrive(Node, u64, bool),
+    /// The node starts a run of what it claimed.
+    Start(Node, Work),
+    /// It says yes to an offer before its claim is through.
+    SayYes(Node, Work),
+    /// It claims again what it has.
+    ClaimAgain(Node, Work),
+    GiveBack(Node, Work),
+    Activity(Node, Work),
+    Cut(Node, Work),
+    /// The process ends.
+    Exit(Node, Work, End),
+    /// The node's process dies, with all it runs.
+    Crash(Node),
+    /// The node has no memory of a run it lost.
+    Forget(Node, Work),
+    /// It says again which task runs it has.
+    Relist(Node),
+    /// A service told to stop has stopped.
+    Stopped(Node, usize),
+    ServiceKey(Node, usize),
+    Notice(Node, usize),
+    /// The agent (`true`) or the owner puts the task somewhere.
+    Put(usize, TaskState, bool),
+    Protect(usize, bool),
+    Abort(usize),
+    Wake(usize),
+    StopBot(usize),
+    Move(usize, Node),
+    Turn(usize, bool),
+    Drain(Node, bool),
+    Remove(Node, bool),
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let who = |agent: bool| if agent { "its agent" } else { "the owner" };
+        match *self {
+            Step::Pass => write!(f, "the server makes a pass"),
+            Step::Later(s) => write!(f, "{s} s go by"),
+            Step::Restart => write!(f, "the server restarts"),
+            Step::Silent(n) => write!(f, "node {n} is cut off"),
+            Step::Sleep(n) => write!(f, "node {n} goes to sleep"),
+            Step::Back(n) => write!(f, "node {n} is awake and can be reached again"),
+            Step::Dial(n) => write!(f, "node {n} dials"),
+            Step::Connect(n) => write!(f, "node {n} is connected"),
+            Step::Read(n, true) => write!(f, "node {n} reads a message"),
+            Step::Read(n, false) => write!(f, "node {n} reads a message, and takes no work"),
+            Step::Hear(n) => write!(f, "the server hears a message of node {n}"),
+            Step::HearOld(n) => write!(f, "the server hears node {n} on its old connection"),
+            Step::Arrive(n, c, false) => write!(f, "request {c} of node {n} arrives"),
+            Step::Arrive(n, c, true) => {
+                write!(f, "request {c} of node {n} arrives, its answer is lost")
+            }
+            Step::Start(n, w) => write!(f, "node {n} starts {w}"),
+            Step::SayYes(n, w) => write!(f, "node {n} says yes to {w}, its claim still out"),
+            Step::ClaimAgain(n, w) => write!(f, "node {n} claims {w} again"),
+            Step::GiveBack(n, w) => write!(f, "node {n} gives {w} back"),
+            Step::Activity(n, w) => write!(f, "node {n} says what {w} does"),
+            Step::Cut(n, w) => write!(f, "node {n} asks to cut {w} for a drain"),
+            Step::Exit(n, w, e) => write!(f, "{w} ends on node {n}: {}", e.name()),
+            Step::Crash(n) => write!(f, "node {n} dies with all it runs"),
+            Step::Forget(n, w) => write!(f, "node {n} forgets {w}"),
+            Step::Relist(n) => write!(f, "node {n} lists its task runs again"),
+            Step::Stopped(n, s) => write!(f, "service {s} has stopped on node {n}"),
+            Step::ServiceKey(n, s) => write!(f, "node {n} asks for a key for service {s}"),
+            Step::Notice(n, s) => write!(f, "node {n} tells of service {s}"),
+            Step::Put(t, to, a) => write!(f, "{} puts task {t} to {}", who(a), to.name()),
+            Step::Protect(t, true) => write!(f, "task {t} starts a step that must not be cut"),
+            Step::Protect(t, false) => write!(f, "task {t} is past that step"),
+            Step::Abort(t) => write!(f, "the owner aborts task {t}"),
+            Step::Wake(b) => write!(f, "bot {b} is woken"),
+            Step::StopBot(b) => write!(f, "the owner stops bot {b}"),
+            Step::Move(s, n) => write!(f, "the owner moves service {s} to node {n}"),
+            Step::Turn(s, on) => {
+                write!(
+                    f,
+                    "the owner turns service {s} {}",
+                    if on { "on" } else { "off" }
+                )
+            }
+            Step::Drain(n, true) => write!(f, "the owner drains node {n}"),
+            Step::Drain(n, false) => write!(f, "the owner ends the drain of node {n}"),
+            Step::Remove(n, false) => write!(f, "the owner removes node {n}"),
+            Step::Remove(n, true) => write!(f, "the owner removes node {n} by force"),
+        }
+    }
+}
+
+impl Step {
+    /// Its kind, for the report.
+    pub fn kind(&self) -> String {
+        let s = format!("{self:?}");
+        s.split('(').next().unwrap_or_default().to_string()
+    }
+}
+
+/// What a pass of the server was seen to do.
+#[derive(Debug, Clone, Default)]
+pub struct Passed {
+    /// What went out to each node, in order.
+    pub sent: [Vec<Msg>; NODES],
+    /// Who holds each service now, under which number, and until when.
+    pub services: [Option<(Node, i64, Secs)>; SERVICES],
+    /// What it now takes each service to do.
+    pub known: [Option<Seen>; SERVICES],
+}
+
+#[derive(Debug, Clone)]
+pub struct System {
+    pub now: Secs,
+    started: Secs,
+    pub hold: BTreeMap<Work, Holder>,
+    pub tasks: Vec<Task>,
+    pub bots: Vec<Bot>,
+    pub services: Vec<Service>,
+    pub nodes: Vec<Peer>,
+    /// The highest number given out.
+    pub last: i64,
+    ids: u64,
+    /// Something changed that the next pass must look at, and what it may
+    /// have seen when it last looked.
+    look: bool,
+    looked: Vec<Placement>,
+    /// How often the owner changed a service of each node.
+    changes: [u64; NODES],
+    /// Answers to offers, on their connection: they count at the next pass.
+    said: Vec<(Node, u64, Work, i64, bool)>,
+    /// What was known of connections that ended, for the next pass.
+    ended: Vec<(Node, Side)>,
+    /// The node that last held each work it does not hold any more, and
+    /// whether the work was taken from it.
+    left: BTreeMap<Work, (Node, bool)>,
+    /// Runs whose hold ran out, and all runs lost to the work's own account:
+    /// what a bot's run had been woken for waits again.
+    pub fenced: Vec<Run>,
+    pub undone: Vec<Run>,
+    pub cov: Coverage,
+}
+
+type Res<T = ()> = Result<T, String>;
+/// Where each service should run, and the number of its hold.
+type Placement = Vec<(bool, Option<Node>, Option<i64>)>;
+
+macro_rules! need {
+    ($cond:expr, $($why:tt)+) => {
+        if !$cond {
+            return Err(format!($($why)+));
+        }
+    };
+}
+
+impl Default for System {
+    fn default() -> System {
+        System::new()
+    }
+}
+
+impl System {
+    pub fn new() -> System {
+        let peer = Peer {
+            link: Link::new(PATIENCE),
+            conn: 0,
+            side: Side::default(),
+            dialled: 0,
+            draining: false,
+            drained: 0,
+            removed: false,
+            asleep: None,
+            woke: false,
+            known: (0, 0),
+            runs: BTreeMap::new(),
+            services: BTreeMap::new(),
+            stopped: BTreeMap::new(),
+            off: BTreeSet::new(),
+            applied: 0,
+            told: None,
+            heard: 0,
+            calls: vec![],
+            doomed: BTreeSet::new(),
+            old: None,
+        };
+        System {
+            now: 0,
+            started: 0,
+            hold: works().map(|w| (w, Holder::new(w.0.policy()))).collect(),
+            tasks: QUEUES
+                .map(|queue| Task {
+                    queue,
+                    state: TaskState::Pending(0),
+                    pinned: None,
+                    claim: None,
+                    open: None,
+                })
+                .to_vec(),
+            // A new bot is woken.
+            bots: vec![
+                Bot {
+                    woken: true,
+                    open: None
+                };
+                BOTS
+            ],
+            services: (0..SERVICES)
+                .map(|i| Service {
+                    on: true,
+                    on_node: Some(i % NODES),
+                    seen: None,
+                    key: None,
+                })
+                .collect(),
+            nodes: vec![peer; NODES],
+            last: 0,
+            ids: 0,
+            look: true,
+            looked: vec![],
+            said: vec![],
+            ended: vec![],
+            changes: [0; NODES],
+            left: BTreeMap::new(),
+            fenced: vec![],
+            undone: vec![],
+            cov: Coverage {
+                sequences: 1,
+                ..Coverage::default()
+            },
+        }
+    }
+
+    fn id(&mut self) -> u64 {
+        self.ids += 1;
+        self.ids
+    }
+
+    pub fn open(&self, w: Work) -> Option<Open> {
+        match w.0 {
+            Kind::Task => self.tasks[w.1].open,
+            Kind::Bot => self.bots[w.1].open,
+            Kind::Service => None,
+        }
+    }
+
+    /// All of it but the time and the report: a step that leaves this as it
+    /// was changed nothing.
+    pub fn shape(&self) -> String {
+        let mut nodes = self.nodes.clone();
+        // How long the server knows a node is no change by itself.
+        nodes.iter_mut().for_each(|p| p.known = (0, 0));
+        format!(
+            "{:?}{:?}{:?}{:?}{:?}",
+            self.hold, self.tasks, self.bots, self.services, nodes
+        )
+    }
+
+    /// The nodes the services' owner may use.
+    fn several(&self) -> bool {
+        self.nodes.iter().filter(|n| !n.removed).count() > 1
+    }
+
+    // --- The joins: what one model announces, and who reacts.
+
+    /// Does `f` to the holder of `w`, and passes on what it announces.
+    fn holder<T>(&mut self, w: Work, action: &str, f: impl FnOnce(&mut Holder) -> T) -> T {
+        let h = self.hold.get_mut(&w).expect("every work has a holder");
+        let from = h.name();
+        let out = f(h);
+        let to = h.name();
+        self.cov.moved("holder", from, action, to);
+        out
+    }
+
+    /// Holder announced `e` of `w`: the primitive decides what comes next.
+    fn announced(&mut self, w: Work, e: Option<Event>) {
+        let k = w.0.name();
+        match e {
+            Some(Event::Taken { node }) => {
+                if let Some((_, taken)) = self.left.remove(&w).filter(|(n, _)| *n != node) {
+                    let how = if taken { "taken away" } else { "given up" };
+                    self.cov
+                        .join(format!("{how}, taken by the other node: {k}"));
+                }
+            }
+            Some(Event::GivenUp { node }) => {
+                self.left.insert(w, (node, false));
+                if w.0 == Kind::Service {
+                    self.services[w.1].key = None;
+                }
+            }
+            Some(Event::TakenAway { node }) => {
+                self.left.insert(w, (node, true));
+                match w.0 {
+                    Kind::Task => self.tasks[w.1].lost(),
+                    Kind::Bot => {
+                        if let Some(o) = self.bots[w.1].open {
+                            self.undone.push(o.run);
+                            self.cov.join("taken away, its wake waits again: bot");
+                            self.bots[w.1].ended(End::NodeStopped);
+                        }
+                    }
+                    Kind::Service => {
+                        if self.services[w.1].key.is_some() && self.several() {
+                            self.cov.join("taken away, its key ends: service");
+                            self.services[w.1].key = None;
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Link announced that the server is about to speak to `n`: what `n`
+    /// holds lasts longer.
+    fn spoke(&mut self, n: Node) {
+        let now = self.now;
+        for h in self.hold.values_mut() {
+            h.heard(n, now);
+        }
+    }
+
+    /// Link announced that the connection of `n` is over.
+    fn link_lost(&mut self, n: Node, lost: Vec<Msg>) {
+        for k in kinds(&lost) {
+            self.cov.fault(format!("lost: {}", k.name()));
+        }
+        let p = &mut self.nodes[n];
+        p.side = Side::default();
+        p.old = None;
+        self.look = true;
+    }
+
+    fn cut(&mut self, n: Node, action: &str) {
+        let l = &mut self.nodes[n].link;
+        let from = l.name();
+        let lost = l.cut();
+        self.cov.moved("link", from, action, "down");
+        // A last word on its services still counts.
+        if self.nodes[n].side.report.is_some() {
+            let side = self.nodes[n].side.clone();
+            self.ended.push((n, side));
+        }
+        self.link_lost(n, lost);
+    }
+
+    // --- What the server does by itself.
+
+    /// One second of quiet: what happens in it, in order.
+    pub fn second(&mut self) -> Vec<Tick> {
+        self.now += 1;
+        let now = self.now;
+        let mut out = vec![Tick::Second];
+        for node in 0..NODES {
+            if self.nodes[node].link.state == Conn::Connecting
+                && self.nodes[node].dialled + PATIENCE <= now
+            {
+                self.cut(node, "gives up");
+            }
+            if self.nodes[node].link.overdue(now) {
+                self.cut(node, "no answer");
+                out.push(Tick::Cut { node });
+            }
+            let due: Vec<(Work, i64)> = self.nodes[node]
+                .side
+                .asked
+                .iter()
+                .filter(|(_, (_, at))| at + PATIENCE <= now)
+                .map(|(w, (number, _))| (*w, *number))
+                .collect();
+            for (work, number) in due {
+                self.nodes[node].side.asked.remove(&work);
+                let conn = self.nodes[node].conn;
+                self.said.push((node, conn, work, number, false));
+                out.push(Tick::Unanswered { node, work, number });
+            }
+            if self.nodes[node].link.quiet(now) {
+                self.spoke(node);
+                let p = &mut self.nodes[node];
+                let answered = p.link.idle() && !p.link.silent;
+                match answered {
+                    true => {
+                        p.link.spoke = now;
+                        (p.heard, p.woke) = (now, false);
+                        p.known = (now + 60, now + 60);
+                    }
+                    false => p.link.tell(Msg::Beat, now, true),
+                }
+                out.push(Tick::Beat { node, answered });
+            }
+            if self.nodes[node].asleep.is_none() && self.nodes[node].heard + SELF_FENCE <= now {
+                self.self_fence(node);
+            }
+        }
+        out
+    }
+
+    /// The node heard nothing for too long: it stops what may be taken.
+    fn self_fence(&mut self, n: Node) {
+        let bots: Vec<Work> = self.nodes[n]
+            .runs
+            .iter()
+            .filter(|(w, p)| w.0 == Kind::Bot && p.stage == Stage::Running)
+            .map(|(w, _)| *w)
+            .collect();
+        for w in bots {
+            self.exit(n, w, End::NodeStopped);
+            self.cov.join("link lost, the node stops it: bot");
+        }
+        let p = &mut self.nodes[n];
+        let before = p.services.len();
+        p.services.retain(|_, s| s.number.is_none());
+        if p.services.len() < before {
+            self.cov.join("link lost, the node stops it: service");
+            p.applied = 0;
+            p.told = None;
+            self.report(n);
+        }
+    }
+
+    /// The answers to offers count, each by its number.
+    fn answers(&mut self) {
+        let now = self.now;
+        for (n, conn, w, number, yes) in std::mem::take(&mut self.said) {
+            if yes {
+                self.holder(w, "the node says yes", |h| h.accept(number, now));
+            } else {
+                let e = self.holder(w, "the node says no", |h| h.refuse(number));
+                self.announced(w, e);
+            }
+            let p = &mut self.nodes[n];
+            if p.conn == conn {
+                match yes {
+                    true => p.side.refused.remove(&w),
+                    false => p.side.refused.insert(w, now),
+                };
+            }
+        }
+    }
+
+    /// A pass of the server, and what it was `seen` to do.
+    pub fn passed(&mut self, seen: &Passed) -> Res {
+        let now = self.now;
+        let take = now - self.started >= GRACE;
+        let mut must: [Vec<Msg>; NODES] = Default::default();
+        self.answers();
+        for w in works() {
+            let due =
+                matches!(self.hold[&w].state, Hold::Held { open: true, until, .. } if until <= now);
+            if due {
+                match w.0 {
+                    Kind::Task => {
+                        let node = self.hold[&w].node();
+                        if node.is_some_and(|n| !self.nodes[n].link.connected()) {
+                            self.cov.join("link lost, its hold stays: task");
+                        }
+                    }
+                    k => self
+                        .cov
+                        .guard(format!("taken from a silent node: {}", k.name()), take),
+                }
+            }
+            let open = self.open(w);
+            let e = self.holder(w, "time runs out", |h| h.pass(now, take));
+            if let (Some(Event::TakenAway { node }), Some(o)) = (e, open) {
+                must[node].extend(self.cancel(node, w, o.run, Why::Fenced));
+                self.fenced.push(o.run);
+            }
+            self.announced(w, e);
+        }
+        self.sync(seen, &mut must)?;
+        for (n, must) in must.iter_mut().enumerate() {
+            must.extend(self.cancels(n));
+        }
+        for n in 0..NODES {
+            if self.nodes[n].woke {
+                self.slept_through(n);
+            }
+        }
+        self.offers(seen)?;
+        for (n, must) in must.iter().enumerate() {
+            let not_offer = |m: &&Msg| !matches!(m, Msg::Offer { .. });
+            let sorted = |mut l: Vec<String>| {
+                l.sort();
+                l
+            };
+            let text = |m: &Msg| format!("{m:?}");
+            let got = sorted(seen.sent[n].iter().filter(not_offer).map(text).collect());
+            let want = sorted(must.iter().map(text).collect());
+            need!(got == want, "node {n} was told {got:?}, not {want:?}");
+            for m in &seen.sent[n] {
+                // A dispatch may take the node longer to answer.
+                let urgent = !matches!(m, Msg::Offer { .. });
+                self.nodes[n].link.tell(m.clone(), now, urgent);
+                self.spoke(n);
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells `n` to end `run`, once.
+    fn cancel(&mut self, n: Node, work: Work, run: Run, why: Why) -> Option<Msg> {
+        let p = &mut self.nodes[n];
+        let new = p.link.connected() && p.side.cancels.insert((work, run));
+        new.then_some(Msg::Cancel { work, run, why })
+    }
+
+    /// The runs of `n` the owner wants ended, each told once a connection.
+    fn cancels(&mut self, n: Node) -> Vec<Msg> {
+        let wanted: BTreeSet<(Work, Run)> = works()
+            .filter_map(|w| Some((w, self.open(w)?)))
+            .filter(|(_, o)| o.node == n && o.stopping)
+            .map(|(w, o)| (w, o.run))
+            .collect();
+        self.nodes[n].side.cancels.retain(|k| wanted.contains(k));
+        wanted
+            .into_iter()
+            .filter_map(|(w, run)| self.cancel(n, w, run, Why::Asked))
+            .collect()
+    }
+
+    /// The services' part of a pass. The server looks at a node's services
+    /// at once when the node or the owner said something new, and now and
+    /// then by itself: either may be seen.
+    fn sync(&mut self, seen: &Passed, must: &mut [Vec<Msg>; NODES]) -> Res {
+        let gone = self.ended.len();
+        let cov = std::mem::take(&mut self.cov);
+        let mut wrong = String::new();
+        let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
+        let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
+        let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
+        for some in 0..(1u32 << (gone + NODES)) {
+            let mut s = self.clone();
+            let mut told: [Vec<Msg>; NODES] = Default::default();
+            for (i, (n, side)) in std::mem::take(&mut s.ended).into_iter().enumerate() {
+                if side.news || some & (1 << i) != 0 {
+                    s.sync_node(n, &side, seen);
+                }
+            }
+            let found = s.placement();
+            let any = s.nodes.iter().any(|p| p.link.connected());
+            let changed = any && s.look && !s.looked.contains(&found);
+            // It may have looked by itself: what it saw then is not new.
+            if any {
+                (s.look, s.looked) = (false, vec![found]);
+            }
+            for (n, told) in told.iter_mut().enumerate() {
+                let side = s.nodes[n].side.clone();
+                let surely = side.news || changed;
+                if side.report.is_some() && (surely || some & (1 << (gone + n)) != 0) {
+                    let list = s.sync_node(n, &side, seen);
+                    // Another node may wait for what this one gave up.
+                    s.look = true;
+                    told.extend(list.and_then(|l| s.push(n, l, seen)));
+                }
+            }
+            match s.synced(seen, &told) {
+                Ok(()) => match &mut fits {
+                    // What a look at an ended connection did can also be
+                    // the work of the look after it.
+                    Some((first, _)) => {
+                        s.looked.retain(|l| !first.looked.contains(l));
+                        first.looked.extend(s.looked);
+                    }
+                    None => fits = Some((s, told)),
+                },
+                // The least the server may do says it best.
+                Err(e) if wrong.is_empty() => wrong = e,
+                Err(_) => {}
+            }
+            if gone == 0 && fits.is_some() {
+                break;
+            }
+        }
+        let Some((s, told)) = fits else {
+            return Err(wrong);
+        };
+        *self = s;
+        self.cov.merge(&cov);
+        // A look that changed nothing is not seen, but the server knows the
+        // node by it.
+        for n in maybe {
+            self.nodes[n].known.1 = self.now + 60;
+        }
+        for (m, t) in must.iter_mut().zip(told) {
+            m.extend(t);
+        }
+        Ok(())
+    }
+
+    /// Where each service should run, and who holds it.
+    fn placement(&self) -> Placement {
+        let of = |(i, v): (usize, &Service)| {
+            let h = &self.hold[&Work(Kind::Service, i)];
+            (v.on, v.on_node, h.number())
+        };
+        self.services.iter().enumerate().map(of).collect()
+    }
+
+    /// Whether what `seen` shows of the services is what this system has.
+    fn synced(&self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
+        for (i, got) in seen.services.iter().enumerate() {
+            let h = &self.hold[&Work(Kind::Service, i)];
+            let want = match h.state {
+                Hold::Held {
+                    node,
+                    number,
+                    until,
+                    ..
+                } => Some((node, number, until)),
+                _ => None,
+            };
+            need!(
+                *got == want,
+                "service {i} is held by (node, number, until) {got:?}, not {want:?}"
+            );
+            let (got, want) = (seen.known[i], self.services[i].seen);
+            need!(
+                got == want,
+                "the server takes service {i} to do {got:?}, not {want:?}"
+            );
+        }
+        for (n, told) in told.iter().enumerate() {
+            let list = |m: &&Msg| matches!(m, Msg::Services { .. });
+            let got: Vec<&Msg> = seen.sent[n].iter().filter(list).collect();
+            need!(
+                got == told.iter().collect::<Vec<_>>(),
+                "node {n} was told of its services {got:?}, not {told:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The server takes what `n` last said of its services, gives up what
+    /// stopped, and hands `n` what is its own and free.
+    fn sync_node(&mut self, n: Node, side: &Side, seen: &Passed) -> Option<Vec<Told>> {
+        let now = self.now;
+        let report = side.report.clone()?;
+        if self.nodes[n].removed {
+            return None;
+        }
+        let settled = side.sent.is_some() && report.seq == side.seq;
+        self.nodes[n].side.news = false;
+        self.nodes[n].known.1 = now + 60;
+        let runs = report.runs.iter();
+        let runs = runs.map(|(i, p)| (*i, p.number, Some(p.process), p.stopping));
+        let rest = report.stopped.iter().map(|(i, f)| (*i, *f, None, false));
+        for (i, number, process, stopping) in runs.chain(rest) {
+            let h = &self.hold[&Work(Kind::Service, i)];
+            let counts = match h.number() {
+                Some(_) => h.node() == Some(n) && number.is_none_or(|f| h.number() == Some(f)),
+                None => self.services[i].on_node == Some(n),
+            };
+            self.cov.guard("a report counts: service", counts);
+            if counts {
+                self.services[i].seen = Some(Seen {
+                    node: n,
+                    process,
+                    stopping,
+                });
+            }
+        }
+        let mut list = Vec::new();
+        for i in 0..SERVICES {
+            let w = Work(Kind::Service, i);
+            let s = &self.services[i];
+            let here = s.on_node == Some(n);
+            let runs = s.on && here;
+            if self.hold[&w].node() == Some(n) && !runs {
+                let stopped = !report.runs.contains_key(&i);
+                // Told to run it, it may start it again at any moment.
+                let last = side.sent.iter().flatten();
+                let told = last.clone().any(|t| t.service == i && t.on);
+                if stopped {
+                    self.cov
+                        .guard("a service is given up: its last list was read", settled);
+                    self.cov
+                        .guard("a service is given up: that list is without it", !told);
+                    let settled = settled && !told;
+                    if settled && report.stopped.contains_key(&i) {
+                        self.cov.join("said to be stopped, it is given up: service");
+                    }
+                }
+                if stopped && settled && !told {
+                    let number = self.hold[&w].number().unwrap_or_default();
+                    let e = self.holder(w, "ends", |h| h.close(n, number));
+                    self.announced(w, e);
+                } else {
+                    self.hold.get_mut(&w)?.heard(n, now);
+                }
+            }
+        }
+        for i in 0..SERVICES {
+            let w = Work(Kind::Service, i);
+            let s = &self.services[i];
+            if s.on_node != Some(n) {
+                continue;
+            }
+            if !s.on {
+                list.push(Told {
+                    service: i,
+                    on: false,
+                    number: None,
+                });
+                continue;
+            }
+            match self.hold[&w].node() {
+                Some(m) if m == n => self.hold.get_mut(&w)?.heard(n, now),
+                Some(_) => {
+                    self.cov.guard("a service goes to its node", false);
+                    continue;
+                }
+                None => {
+                    // Which number is the server's to choose, above all before.
+                    let number = seen.services[i]
+                        .map(|(_, f, _)| f)
+                        .filter(|f| *f > self.last)?;
+                    self.last = number;
+                    self.cov.guard("a service goes to its node", true);
+                    let e = self.holder(w, "is taken", |h| h.take(n, number, now));
+                    self.announced(w, e);
+                }
+            }
+            list.push(Told {
+                service: i,
+                on: true,
+                number: self.hold[&w].number().filter(|_| self.several()),
+            });
+        }
+        Some(list)
+    }
+
+    /// Sends `n` its services when they are not what it was last sent.
+    fn push(&mut self, n: Node, list: Vec<Told>, seen: &Passed) -> Option<Msg> {
+        let side = &mut self.nodes[n].side;
+        let seq = side.seq + 1;
+        let same = side.sent.as_ref() == Some(&list);
+        let again = side.changes != self.changes[n];
+        let m = Msg::Services { seq, list };
+        // The owner may have said the same again: it goes out again.
+        if same && !(again && seen.sent[n].contains(&m)) {
+            return None;
+        }
+        side.seq = seq;
+        if let Msg::Services { list, .. } = &m {
+            side.sent = Some(list.clone());
+            side.changes = self.changes[n];
+        }
+        Some(m)
+    }
+
+    /// Whether `w` waits for a node.
+    fn waits(&self, w: Work) -> bool {
+        self.hold[&w].free()
+            && match w.0 {
+                Kind::Task => self.tasks[w.1].ready(self.now),
+                Kind::Bot => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+                Kind::Service => false,
+            }
+    }
+
+    /// Whether `w` may go to `n` now.
+    fn may_go(&self, w: Work, n: Node) -> bool {
+        let p = &self.nodes[n];
+        let its_own =
+            w.0 != Kind::Task || (!p.draining && self.tasks[w.1].pinned.is_none_or(|to| to == n));
+        p.link.connected() && p.side.room && !p.side.asked.contains_key(&w) && its_own
+    }
+
+    /// Whether `w` must go out: a node is there for it that did not refuse
+    /// it lately.
+    fn must_go(&self, w: Work) -> bool {
+        (0..NODES).any(|n| {
+            let refused = self.nodes[n].side.refused.get(&w);
+            self.may_go(w, n) && refused.is_none_or(|at| at + REFUSED <= self.now)
+        })
+    }
+
+    /// The offers of a pass: only what waits, only to a node that may have
+    /// it, and nothing that could go stays behind.
+    fn offers(&mut self, seen: &Passed) -> Res {
+        let mut out: Vec<(Work, Node, i64)> = Vec::new();
+        for (n, sent) in seen.sent.iter().enumerate() {
+            for m in sent {
+                if let Msg::Offer { work, number } = m {
+                    out.push((*work, n, *number));
+                }
+            }
+        }
+        out.sort_by_key(|(_, _, number)| *number);
+        // One of a queue goes out in a pass: the oldest that can.
+        for q in QUEUES.iter().collect::<BTreeSet<_>>() {
+            let queue: Vec<Work> = (0..TASKS)
+                .filter(|t| QUEUES[*t] == *q)
+                .map(|t| Work(Kind::Task, t))
+                .collect();
+            let gone: Vec<Work> = queue
+                .iter()
+                .filter(|w| out.iter().any(|(o, _, _)| o == *w))
+                .copied()
+                .collect();
+            need!(gone.len() < 2, "one queue sent out {gone:?} in one pass");
+            for w in &queue {
+                if gone.contains(w) {
+                    break;
+                }
+                need!(
+                    !(self.waits(*w) && self.must_go(*w)),
+                    "{w} waits, a node is there for it, and it was not offered"
+                );
+                if !self.hold[w].free() && self.tasks[w.1].ready(self.now) && !gone.is_empty() {
+                    self.cov
+                        .join("held though ready again, the next of its queue goes: task");
+                }
+            }
+        }
+        for b in 0..BOTS {
+            let w = Work(Kind::Bot, b);
+            need!(
+                out.iter().any(|(o, _, _)| *o == w) || !(self.waits(w) && self.must_go(w)),
+                "{w} waits, a node is there for it, and it was not offered"
+            );
+        }
+        for (w, n, number) in out {
+            need!(
+                self.waits(w),
+                "{w} was offered to node {n}, but it is {}, or not ready",
+                self.hold[&w].name()
+            );
+            need!(
+                self.may_go(w, n),
+                "{w} was offered to node {n}, which may not have it"
+            );
+            need!(
+                number > self.last,
+                "{w} was offered under number {number}, not above {}",
+                self.last
+            );
+            self.last = number;
+            let now = self.now;
+            self.holder(w, "is offered", |h| h.offer(n, number, now));
+            self.nodes[n].side.asked.insert(w, (number, now));
+        }
+        Ok(())
+    }
+
+    // --- The node's side.
+
+    fn call(&mut self, n: Node, work: Work, number: Option<i64>, run: Option<Run>, ask: Ask) {
+        let id = self.id();
+        let p = &mut self.nodes[n];
+        p.calls.push(Call {
+            id,
+            work,
+            number,
+            run,
+            ask,
+            conn: p.conn,
+            at: self.now,
+            answered: None,
+        });
+    }
+
+    /// The process of `w` on `n` is over: the server is to know.
+    fn exit(&mut self, n: Node, w: Work, end: End) {
+        let Some(p) = self.nodes[n].runs.get_mut(&w) else {
+            return;
+        };
+        p.stage = Stage::Over;
+        let (number, run) = (p.number, p.run);
+        // What it asked and nobody heard is of no use any more.
+        self.nodes[n].calls.retain(|c| c.work != w);
+        self.call(n, w, Some(number), run, Ask::Finish(end));
+    }
+
+    /// The node says what its services do, when that changed.
+    fn report(&mut self, n: Node) {
+        let now = self.now;
+        let p = &mut self.nodes[n];
+        if !p.link.connected() {
+            return;
+        }
+        let r = Report {
+            seq: p.applied,
+            runs: p.services.clone(),
+            stopped: p.stopped.clone(),
+        };
+        if p.told.as_ref() != Some(&r) {
+            p.link.say(Msg::Report(r.clone()), now, false);
+            p.told = Some(r);
+        }
+    }
+
+    fn list_runs(&mut self, n: Node, holds: bool) {
+        let p = &mut self.nodes[n];
+        let has = |s: Stage| matches!(s, Stage::Running | Stage::Over | Stage::Dead);
+        let runs = || {
+            p.runs
+                .iter()
+                .filter(|(_, p)| has(p.stage))
+                .filter_map(|(w, p)| Some((*w, p.run?, p.number)))
+        };
+        let listed = runs()
+            .filter(|_| holds)
+            .map(|(work, run, number)| Listed { work, run, number })
+            .collect();
+        // A run it just asked for is one it knows of.
+        let open = p
+            .runs
+            .iter()
+            .filter(|(w, _)| w.0 == Kind::Task)
+            .filter_map(|(_, p)| p.run)
+            .collect();
+        p.link.say(Msg::Runs(listed, open), self.now, false);
+    }
+
+    /// The node reads its oldest message.
+    fn read(&mut self, n: Node, take: bool) {
+        let now = self.now;
+        let Some(got) = self.nodes[n].link.read(now) else {
+            return;
+        };
+        self.arrived(n, &got);
+        (self.nodes[n].heard, self.nodes[n].woke) = (now, false);
+        match got.message {
+            Msg::Beat => {}
+            Msg::Offer { work, number } => {
+                let p = &mut self.nodes[n];
+                if take && !p.runs.contains_key(&work) {
+                    let p0 = Proc {
+                        number,
+                        run: None,
+                        stage: Stage::Asked,
+                        unaware: false,
+                    };
+                    p.runs.insert(work, p0);
+                    self.call(n, work, Some(number), None, Ask::Claim);
+                } else {
+                    let yes = false;
+                    p.link.say(Msg::Answer { work, number, yes }, now, false);
+                }
+                return;
+            }
+            Msg::Cancel { work, run, why } => {
+                let p = self.nodes[n].runs.get(&work).copied();
+                if p.is_some_and(|p| p.run.is_none()) && why == Why::Asked {
+                    self.nodes[n].doomed.insert(run);
+                }
+                if let Some(p) = p.filter(|p| p.run == Some(run)) {
+                    match (why, p.stage) {
+                        (Why::Fenced, _) => self.forget(n, work),
+                        (Why::Asked, Stage::Over) => {}
+                        (Why::Asked, _) => self.exit(n, work, End::Stopped),
+                    }
+                }
+            }
+            Msg::Services { seq, list } => self.apply(n, seq, &list),
+            _ => unreachable!("not a message to a node"),
+        }
+        self.nodes[n].link.say(Msg::Read, now, true);
+        self.report(n);
+    }
+
+    fn forget(&mut self, n: Node, w: Work) {
+        self.nodes[n].runs.remove(&w);
+        self.nodes[n].calls.retain(|c| c.work != w);
+    }
+
+    fn apply(&mut self, n: Node, seq: u64, list: &[Told]) {
+        self.nodes[n].applied = seq;
+        let off = list.iter().filter(|t| !t.on);
+        self.nodes[n].off = off.map(|t| t.service).collect();
+        for i in 0..SERVICES {
+            let told = list.iter().find(|t| t.service == i);
+            let want = told.filter(|t| t.on);
+            let process = self.id();
+            let runs = self.nodes[n].services.contains_key(&i);
+            let rest = &mut self.nodes[n].stopped;
+            match told {
+                Some(t) if !t.on && !runs => drop(rest.entry(i).or_insert(None)),
+                Some(t) if !t.on => {}
+                _ => drop(rest.remove(&i)),
+            }
+            let s = &mut self.nodes[n].services;
+            match (want, s.get(&i).copied()) {
+                // Under another number it is started again.
+                (Some(t), old) => {
+                    let same = |p: &Process| t.number.is_none() || p.number == t.number;
+                    let new = Process {
+                        process: old.filter(same).map_or(process, |p| p.process),
+                        number: t.number,
+                        stopping: false,
+                        unaware: false,
+                    };
+                    s.insert(i, new);
+                }
+                (None, Some(p)) => {
+                    let stopping = true;
+                    s.insert(i, Process { stopping, ..p });
+                }
+                (None, None) => {}
+            }
+        }
+    }
+
+    /// Records how a message arrived.
+    fn arrived(&mut self, n: Node, got: &Got<Msg>) {
+        let about = got.message.about();
+        let took = got.took;
+        let mut against: BTreeSet<Work> = got.against.iter().flat_map(|m| m.about()).collect();
+        if matches!(got.message, Msg::Offer { .. } | Msg::Cancel { .. }) {
+            against.extend(self.nodes[n].calls.iter().map(|c| c.work));
+        }
+        self.how(&about, took, &against);
+    }
+
+    fn how(&mut self, about: &[Work], took: Secs, against: &BTreeSet<Work>) {
+        let kinds: BTreeSet<Kind> = about.iter().map(|w| w.0).collect();
+        for k in kinds.iter().filter(|_| took >= LATE) {
+            self.cov.fault(format!("late: {}", k.name()));
+        }
+        let crossed: BTreeSet<Kind> = about
+            .iter()
+            .filter(|w| against.contains(w))
+            .map(|w| w.0)
+            .collect();
+        for k in crossed {
+            self.cov.fault(format!("crossed: {}", k.name()));
+        }
+    }
+
+    // --- What the server hears.
+
+    /// The server hears `m` of `n`; the messages it sends at once.
+    fn heard(&mut self, n: Node, m: Msg, old: bool) -> Vec<Msg> {
+        let now = self.now;
+        let mut out = vec![];
+        match m {
+            Msg::Read if !old => self.nodes[n].known = (now + 60, now + 60),
+            Msg::Answer { work, number, yes } if !old => {
+                if self.nodes[n]
+                    .side
+                    .asked
+                    .get(&work)
+                    .is_some_and(|a| a.0 == number)
+                {
+                    self.nodes[n].side.asked.remove(&work);
+                    self.nodes[n].side.room = true;
+                    self.nodes[n].known = (now + 60, now + 60);
+                    let conn = self.nodes[n].conn;
+                    self.said.push((n, conn, work, number, yes));
+                }
+            }
+            Msg::Room if !old => self.nodes[n].side.room = true,
+            Msg::Report(r) if !old => {
+                let side = &mut self.nodes[n].side;
+                if r.seq == 0 {
+                    side.sent = None;
+                }
+                if side.report.is_none() {
+                    self.look = true;
+                }
+                side.report = Some(r);
+                side.news = true;
+            }
+            Msg::Runs(listed, open) => {
+                for l in listed {
+                    let counts = self.hold[&l.work].counts(n, l.number);
+                    self.cov.guard(
+                        format!("a run goes on after a new connection: {}", l.work.0.name()),
+                        counts,
+                    );
+                    match counts {
+                        true => {
+                            self.hold.get_mut(&l.work).expect("held").heard(n, now);
+                        }
+                        false => {
+                            out.extend(self.cancel(n, l.work, l.run, Why::Fenced));
+                        }
+                    }
+                }
+                for t in 0..TASKS {
+                    let Some(o) = self.tasks[t].open.filter(|o| o.node == n) else {
+                        continue;
+                    };
+                    if open.contains(&o.run) {
+                        continue;
+                    }
+                    let gone = o.since + UNREPORTED <= now;
+                    self.cov
+                        .guard("a run its node does not know ends: task", gone);
+                    if gone {
+                        let w = Work(Kind::Task, t);
+                        let mine = self.nodes[n].runs.get_mut(&w);
+                        if let Some(p) = mine.filter(|p| p.run == Some(o.run)) {
+                            // It was told of the run after it made this list.
+                            p.unaware = true;
+                            self.cov.join("told of the run too late, it is ended: task");
+                        }
+                        self.tasks[t].lost();
+                        self.cov
+                            .join("node back without it, its hold is given up: task");
+                        self.settle(Work(Kind::Task, t), n, o.number);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for m in &out {
+            self.nodes[n].link.tell(m.clone(), now, true);
+            self.spoke(n);
+        }
+        let p = &mut self.nodes[n];
+        if !old && p.side.room && p.side.report.is_some() && p.link.state == Conn::CatchingUp {
+            p.link.spoken();
+            self.cov
+                .moved("link", "catching up", "said where it stands", "live");
+        }
+        out
+    }
+
+    /// The task or bot ended something: its hold goes with it, unless
+    /// something still stands behind it.
+    fn settle(&mut self, w: Work, n: Node, number: i64) {
+        let open = match w.0 {
+            Kind::Task => self.tasks[w.1].open(),
+            _ => self.open(w).is_some(),
+        };
+        if !open {
+            let e = self.holder(w, "ends", |h| h.close(n, number));
+            self.announced(w, e);
+        }
+    }
+
+    /// Request `id` of `n` arrives. What must be answered. `unknown`: the
+    /// server said it had not heard of the node for too long.
+    pub fn arrive(&mut self, n: Node, id: u64, lost: bool, unknown: bool) -> Res<Reply> {
+        let now = self.now;
+        let at = self.nodes[n].calls.iter().position(|c| c.id == id);
+        let at = at.ok_or("no such request")?;
+        let call = self.nodes[n].calls[at].clone();
+        let (min, max) = self.nodes[n].known;
+        if unknown {
+            need!(
+                min <= now,
+                "node {n} was heard {} s ago, and refused as unknown",
+                now + 60 - min
+            );
+            return Ok(Reply::Unknown);
+        }
+        // A notice does not say who it is from; the hold decides.
+        let checked = !matches!(call.ask, Ask::Notice) && call.work.0 != Kind::Service;
+        need!(
+            !checked || now < max,
+            "node {n} was not heard for 60 s, and its request was taken"
+        );
+        let about = [call.work];
+        let against = self.nodes[n]
+            .link
+            .down
+            .iter()
+            .flat_map(|m| m.message.about())
+            .collect();
+        self.how(&about, now - call.at, &against);
+        let k = call.work.0.name();
+        let reply = match call.answered.filter(|r| call.ask.kept(*r)) {
+            Some(r) => r,
+            None => self.answer(n, &call),
+        };
+        if call.answered.is_some() {
+            self.cov.fault(format!("repeated: {k}"));
+        }
+        if lost {
+            self.cov.fault(format!("lost: {k}"));
+            self.nodes[n].calls[at].answered = Some(reply);
+            return Ok(reply);
+        }
+        self.nodes[n].calls.remove(at);
+        self.replied(n, &call, reply);
+        Ok(reply)
+    }
+
+    /// What the server does on `call`, and answers.
+    fn answer(&mut self, n: Node, call: &Call) -> Reply {
+        let now = self.now;
+        let w = call.work;
+        let k = w.0.name();
+        if w.0 == Kind::Service {
+            return self.service_call(n, call);
+        }
+        let number = call.number.unwrap_or_default();
+        let counts = self.hold[&w].counts(n, number);
+        self.cov.guard(format!("a number counts: {k}"), counts);
+        if call.ask == Ask::Claim {
+            let may = match w.0 {
+                Kind::Task => self.tasks[w.1].ready(now) && !self.nodes[n].draining,
+                _ => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+            };
+            if !counts {
+                return Reply::NotClaimed;
+            }
+            self.cov.guard(format!("a claim is let in: {k}"), may);
+            if !may {
+                let e = self.holder(w, "a claim is turned down", |h| {
+                    h.turned_down(n, number, now)
+                });
+                self.announced(w, e);
+                return Reply::NotClaimed;
+            }
+            let e = self.holder(w, "is claimed", |h| h.open(n, number, now));
+            self.announced(w, e);
+            if w.0 == Kind::Task {
+                let t = &mut self.tasks[w.1];
+                t.put(TaskState::InProgress);
+                t.claim = Some((n, number));
+                t.pinned = Some(n);
+                return Reply::Claimed(None);
+            }
+            let run = self.begin(w, n, number);
+            self.bots[w.1].woken = false;
+            return Reply::Claimed(Some(run));
+        }
+        if !counts {
+            return Reply::Stale;
+        }
+        match call.ask {
+            Ask::Start => {
+                if self.tasks[w.1].claim != Some((n, number)) {
+                    return Reply::Refused;
+                }
+                Reply::Started(self.begin(w, n, number))
+            }
+            Ask::Key | Ask::Activity => Reply::Done,
+            Ask::Cut => {
+                let o = self.open(w);
+                let may = o.is_some_and(|o| !o.stopping && !o.protected);
+                self.cov.guard("a drain cuts a run: task", may);
+                if let Some(o) = self.tasks[w.1].open.as_mut().filter(|_| may) {
+                    o.cut = true;
+                }
+                Reply::Said(may)
+            }
+            Ask::Finish(end) => {
+                let mut again = false;
+                match w.0 {
+                    Kind::Task => {
+                        let t = &self.tasks[w.1];
+                        let has = t.open.is_some_and(|o| t.claim == Some((o.node, o.number)));
+                        let how = match self.tasks[w.1].open {
+                            Some(o) if o.stopping && end != End::Stopped => {
+                                "aborted, but it ended first"
+                            }
+                            Some(o) if o.stopping => "aborted",
+                            Some(o) if end == End::ResumeCrash && o.touched => {
+                                "crash on resume, after a change"
+                            }
+                            _ => end.name(),
+                        };
+                        again = self.tasks[w.1].ended(end, now);
+                        let to = self.tasks[w.1].state.name();
+                        // Aborted: the task waits for its owner whatever it was.
+                        match has || how.starts_with("aborted") {
+                            true => self.cov.join(format!("run ended ({how}): task {to}")),
+                            false => self
+                                .cov
+                                .join(format!("run ended, its task had moved on: task {to}")),
+                        }
+                    }
+                    _ => {
+                        if let Some(o) = self.bots[w.1].open.filter(|_| end == End::NodeStopped) {
+                            self.undone.push(o.run);
+                        }
+                        self.bots[w.1].ended(end);
+                        self.cov.join(format!(
+                            "run ended ({}), its hold is given up: bot",
+                            end.name()
+                        ));
+                    }
+                }
+                self.settle(w, n, number);
+                Reply::Said(again)
+            }
+            Ask::GiveBack => {
+                let had = self.tasks[w.1].claim == Some((n, number));
+                if had {
+                    self.tasks[w.1].put(TaskState::Pending(now + 1));
+                }
+                self.settle(w, n, number);
+                Reply::Said(had)
+            }
+            Ask::Claim | Ask::Notice => unreachable!("answered above"),
+        }
+    }
+
+    fn service_call(&mut self, n: Node, call: &Call) -> Reply {
+        let h = &self.hold[&call.work];
+        let s = &self.services[call.work.1];
+        let here = s.on_node == Some(n);
+        let holds = match (call.number, h.node()) {
+            (Some(f), _) if call.ask == Ask::Key => h.counts(n, f),
+            (Some(f), Some(_)) => h.counts(n, f),
+            (None, Some(m)) => m == n,
+            (_, None) => call.ask == Ask::Key || here,
+        };
+        let stale = match call.ask {
+            Ask::Key => here && s.on,
+            _ => h.node().is_some(),
+        };
+        let ok = match call.ask {
+            Ask::Key => holds && here && s.on && !self.nodes[n].removed,
+            _ => holds,
+        };
+        self.cov.guard("a number counts: service", holds);
+        if ok && call.ask == Ask::Key {
+            self.services[call.work.1].key = Some(n);
+        }
+        // Said again, it wakes nobody again.
+        if ok && call.ask == Ask::Notice && call.answered != Some(Reply::Done) {
+            self.bots[0].woken = true;
+            self.cov.join("a service's trouble, its bot is woken");
+        }
+        match ok {
+            true => Reply::Done,
+            false if stale => Reply::Stale,
+            false => Reply::Refused,
+        }
+    }
+
+    fn begin(&mut self, w: Work, node: Node, number: i64) -> Run {
+        let open = Open {
+            run: self.id(),
+            node,
+            number,
+            since: self.now,
+            stopping: false,
+            protected: false,
+            cut: false,
+            touched: false,
+        };
+        match w.0 {
+            Kind::Task => self.tasks[w.1].open = Some(open),
+            _ => self.bots[w.1].open = Some(open),
+        }
+        open.run
+    }
+
+    /// The node has the server's answer to `call`.
+    fn replied(&mut self, n: Node, call: &Call, reply: Reply) {
+        let (w, now) = (call.work, self.now);
+        let Some(mut p) = self.nodes[n].runs.get(&w).copied() else {
+            return;
+        };
+        if w.0 == Kind::Service || Some(p.number) != call.number {
+            return;
+        }
+        let stage = match (call.ask, reply) {
+            (Ask::Claim, r) => {
+                let yes = matches!(r, Reply::Claimed(_)) || p.stage != Stage::Asked;
+                let peer = &mut self.nodes[n];
+                if p.stage == Stage::Asked && peer.conn == call.conn && peer.link.connected() {
+                    let number = p.number;
+                    let work = w;
+                    peer.link.say(Msg::Answer { work, number, yes }, now, false);
+                }
+                match r {
+                    Reply::Claimed(run) => {
+                        p.run = run;
+                        Some(Stage::Claimed)
+                    }
+                    // Asked again for what it has.
+                    _ if yes => Some(p.stage),
+                    _ => None,
+                }
+            }
+            (Ask::Start, Reply::Started(run)) => {
+                p.run = Some(run);
+                self.call(n, w, Some(p.number), p.run, Ask::Key);
+                Some(Stage::Starting)
+            }
+            (Ask::Key, Reply::Done) => Some(Stage::Running),
+            (Ask::Activity, Reply::Done) | (Ask::Cut, Reply::Said(false)) => Some(p.stage),
+            (Ask::Cut, Reply::Said(true)) => {
+                self.exit(n, w, End::Drained);
+                return;
+            }
+            (Ask::Finish(_), Reply::Said(true)) => {
+                p.run = None;
+                Some(Stage::Claimed)
+            }
+            _ => None,
+        };
+        match stage {
+            Some(s) => {
+                p.stage = s;
+                self.nodes[n].runs.insert(w, p);
+                if p.run.is_some_and(|r| self.nodes[n].doomed.remove(&r)) {
+                    self.exit(n, w, End::Stopped);
+                }
+                // It may not have heard the server for too long already.
+                if s == Stage::Running && self.nodes[n].heard + SELF_FENCE <= now {
+                    self.self_fence(n);
+                }
+            }
+            None => self.forget(n, w),
+        }
+    }
+
+    // --- The steps.
+
+    /// Takes any step but a pass, an arrival and time going by (their own
+    /// methods); the messages the server sends at once, and to whom.
+    pub fn take(&mut self, step: &Step) -> Vec<(Node, Msg)> {
+        let now = self.now;
+        match *step {
+            Step::Pass | Step::Later(_) | Step::Arrive(..) => unreachable!("has its own method"),
+            Step::Restart => {
+                for n in 0..NODES {
+                    if self.nodes[n].link.connected()
+                        || self.nodes[n].link.state == Conn::Connecting
+                    {
+                        self.cut(n, "the server restarts");
+                    }
+                    self.nodes[n].old = None;
+                }
+                self.said.clear();
+                self.ended.clear();
+                self.started = now;
+                self.look = true;
+                self.looked = vec![];
+            }
+            Step::Silent(n) => self.nodes[n].link.silent = true,
+            Step::Sleep(n) => {
+                self.nodes[n].link.silent = true;
+                self.nodes[n].asleep = Some(now);
+            }
+            Step::Back(n) => self.back(n),
+            Step::Dial(n) => {
+                let p = &mut self.nodes[n];
+                let from = p.link.name();
+                self.cov.guard("a node may connect", !p.removed);
+                if p.removed {
+                    return vec![];
+                }
+                p.dialled = now;
+                p.known = (now + 60, now + 60);
+                if !p.link.connected() {
+                    p.link.state = Conn::Connecting;
+                    self.cov.moved("link", from, "dials", "connecting");
+                }
+                self.spoke(n);
+            }
+            Step::Connect(n) => {
+                let p = &mut self.nodes[n];
+                let from = p.link.name();
+                let old = p.link.up.front().map(|s| s.message.clone());
+                let again = p.link.connected();
+                let lost = p.link.connect(now);
+                self.cov.moved("link", from, "connects", "catching up");
+                if again {
+                    self.cov.fault("a new connection over a live one");
+                }
+                self.link_lost(n, lost);
+                let p = &mut self.nodes[n];
+                let unasked = |m: &Msg| matches!(m, Msg::Room | Msg::Runs(..) | Msg::Report(_));
+                p.old = old.filter(|m| again && unasked(m));
+                p.conn += 1;
+                (p.heard, p.woke) = (now, false);
+                (p.applied, p.told) = (0, None);
+                p.link.say(Msg::Room, now, false);
+                self.list_runs(n, true);
+                self.report(n);
+            }
+            Step::Read(n, take) => self.read(n, take),
+            Step::Hear(n) => {
+                if let Some(got) = self.nodes[n].link.hear(now) {
+                    self.arrived(n, &got);
+                    let out = self.heard(n, got.message, false);
+                    return out.into_iter().map(|m| (n, m)).collect();
+                }
+            }
+            Step::HearOld(n) => {
+                if let Some(m) = self.nodes[n].old.take() {
+                    self.cov.fault("heard on an old connection");
+                    let out = self.heard(n, m, true);
+                    return out.into_iter().map(|m| (n, m)).collect();
+                }
+            }
+            Step::Start(n, w) => {
+                let p = self.nodes[n].runs.get_mut(&w).expect("claimed");
+                p.stage = Stage::Starting;
+                let (number, run) = (p.number, p.run);
+                let ask = if w.0 == Kind::Task {
+                    Ask::Start
+                } else {
+                    Ask::Key
+                };
+                self.call(n, w, Some(number), run, ask);
+            }
+            Step::SayYes(n, work) => {
+                let p = &mut self.nodes[n];
+                let number = p.runs[&work].number;
+                let yes = true;
+                p.link.say(Msg::Answer { work, number, yes }, now, false);
+            }
+            Step::ClaimAgain(n, w) => self.ask(n, w, Ask::Claim),
+            Step::GiveBack(n, w) => self.ask(n, w, Ask::GiveBack),
+            Step::Activity(n, w) => self.ask(n, w, Ask::Activity),
+            Step::Cut(n, w) => self.ask(n, w, Ask::Cut),
+            Step::Exit(n, w, end) => self.exit(n, w, end),
+            Step::Crash(n) => {
+                if self.nodes[n].link.connected() || self.nodes[n].link.state == Conn::Connecting {
+                    self.cut(n, "the node dies");
+                }
+                let p = &mut self.nodes[n];
+                p.services.clear();
+                p.stopped.clear();
+                for r in p.runs.values_mut().filter(|r| r.stage == Stage::Running) {
+                    r.stage = Stage::Dead;
+                }
+                let dead: Vec<Work> = works()
+                    .filter(|w| p.runs.get(w).is_some_and(|r| r.stage == Stage::Dead))
+                    .collect();
+                p.calls
+                    .retain(|c| !dead.contains(&c.work) && c.work.0 != Kind::Service);
+            }
+            Step::Forget(n, w) => self.forget(n, w),
+            Step::Relist(n) => self.list_runs(n, false),
+            Step::Stopped(n, s) => {
+                let was = self.nodes[n].services.remove(&s);
+                // It goes on listing one it was told is off, not one that
+                // is no longer its own.
+                if self.nodes[n].off.contains(&s) {
+                    let number = was.and_then(|p| p.number);
+                    self.nodes[n].stopped.insert(s, number);
+                }
+                self.report(n);
+            }
+            Step::ServiceKey(n, s) | Step::Notice(n, s) => {
+                let ask = match step {
+                    Step::Notice(..) => Ask::Notice,
+                    _ => Ask::Key,
+                };
+                let number = self.nodes[n].services[&s].number;
+                self.call(n, Work(Kind::Service, s), number, None, ask);
+            }
+            Step::Put(t, to, _) => {
+                if self.tasks[t].open.is_none_or(|o| !o.stopping) {
+                    self.cov
+                        .guard("a task is put elsewhere: no abort waits", true);
+                    self.tasks[t].put(to);
+                } else {
+                    self.cov.guard(
+                        "a task is put elsewhere: no abort waits",
+                        to == TaskState::Escalated,
+                    );
+                }
+                if !self.tasks[t].open() {
+                    // Nobody gave it up: its hold runs out.
+                    self.holder(Work(Kind::Task, t), "is put elsewhere", |h| h.idle());
+                }
+            }
+            Step::Protect(t, on) => {
+                let may = self.protects(t, on);
+                self.cov
+                    .guard("a step that must not be cut starts: no end waits", may);
+                if let Some(o) = self.tasks[t].open.as_mut().filter(|_| may) {
+                    (o.protected, o.touched) = (on, true);
+                }
+            }
+            Step::Abort(t) => {
+                self.tasks[t].put(TaskState::Escalated);
+                if let Some(o) = &mut self.tasks[t].open {
+                    o.stopping = true;
+                }
+            }
+            Step::Wake(b) => self.bots[b].woken = true,
+            Step::StopBot(b) => {
+                if let Some(o) = &mut self.bots[b].open {
+                    o.stopping = true;
+                }
+            }
+            Step::Move(s, n) => {
+                let from = self.services[s].on_node.replace(n);
+                self.services[s].key = None;
+                from.into_iter()
+                    .chain([n])
+                    .for_each(|n| self.changes[n] += 1);
+                self.look = true;
+            }
+            Step::Turn(s, on) => {
+                self.services[s].on = on;
+                self.services[s].key = self.services[s].key.filter(|_| on);
+                if let Some(n) = self.services[s].on_node {
+                    self.changes[n] += 1;
+                }
+                self.look = true;
+            }
+            Step::Drain(n, on) => {
+                self.nodes[n].draining = on;
+                self.nodes[n].drained = now;
+                // The bots are told.
+                self.bots.iter_mut().for_each(|b| b.woken |= on);
+            }
+            Step::Remove(n, force) => self.remove(n, force),
+        }
+        vec![]
+    }
+
+    fn back(&mut self, n: Node) {
+        let p = &mut self.nodes[n];
+        p.link.silent = false;
+        let Some(since) = p.asleep.take() else {
+            return;
+        };
+        p.heard += self.now - since;
+        p.woke = true;
+        self.slept_through(n);
+    }
+
+    /// What the sleeping node `n` lost, it does not know when it wakes.
+    fn slept_through(&mut self, n: Node) {
+        let p = &mut self.nodes[n];
+        for (w, r) in &mut p.runs {
+            if r.stage == Stage::Running && !r.unaware && !self.hold[w].counts(n, r.number) {
+                r.unaware = true;
+                self.cov
+                    .join(format!("slept through the end of its hold: {}", w.0.name()));
+            }
+        }
+        for (s, r) in &mut p.services {
+            let h = &self.hold[&Work(Kind::Service, *s)];
+            if !r.unaware && r.number.is_some_and(|f| !h.counts(n, f)) {
+                r.unaware = true;
+                self.cov.join("slept through the end of its hold: service");
+            }
+        }
+    }
+
+    fn ask(&mut self, n: Node, w: Work, ask: Ask) {
+        let p = self.nodes[n].runs[&w];
+        self.call(n, w, Some(p.number), p.run, ask);
+    }
+
+    /// Whether `n` has something open on the server.
+    pub fn unresolved(&self, n: Node) -> bool {
+        self.tasks.iter().any(|t| t.claim.is_some_and(|c| c.0 == n))
+            || works().any(|w| self.open(w).is_some_and(|o| o.node == n))
+    }
+
+    /// Whether task `t` may start (or end) a step that must not be cut.
+    pub fn protects(&self, t: usize, on: bool) -> bool {
+        self.tasks[t]
+            .open
+            .is_some_and(|o| !on || !(o.stopping || o.cut))
+    }
+
+    /// Whether the owner may remove `n`.
+    pub fn removes(&self, n: Node, force: bool) -> bool {
+        force || !self.unresolved(n)
+    }
+
+    fn remove(&mut self, n: Node, force: bool) {
+        let may = self.removes(n, force);
+        self.cov.guard("a node is removed", may);
+        if !may {
+            return;
+        }
+        // Only what is open is settled at once; an offer runs out.
+        let all = self.unresolved(n);
+        for w in works().filter(|w| all || w.0 == Kind::Service) {
+            let e = self.holder(w, "its node is removed", |h| h.removed(n));
+            if e.is_some() {
+                self.cov
+                    .join(format!("node removed, taken away: {}", w.0.name()));
+            }
+            self.announced(w, e);
+        }
+        // The key goes whether or not another node may hold the service.
+        for s in &mut self.services {
+            if s.on_node == Some(n) {
+                (s.on_node, s.key) = (None, None);
+                // The bot is told its service has no node.
+                self.bots[0].woken = true;
+            }
+        }
+        for t in &mut self.tasks {
+            if t.claim.is_some_and(|c| c.0 == n) {
+                t.lost();
+            }
+        }
+        self.ended.retain(|(m, _)| *m != n);
+        let l = &mut self.nodes[n].link;
+        let from = l.name();
+        let lost = l.refuse();
+        self.cov
+            .moved("link", from, "the node is removed", "refused");
+        self.link_lost(n, lost);
+        let p = &mut self.nodes[n];
+        p.removed = true;
+        p.runs.clear();
+        p.services.clear();
+        p.calls.clear();
+        self.look = true;
+    }
+
+    /// Whether `step` can be taken now.
+    pub fn can(&self, step: &Step) -> bool {
+        let peer = |n: Node| &self.nodes[n];
+        let reach = |n: Node| !peer(n).link.silent && !peer(n).removed;
+        let awake = |n: Node| peer(n).asleep.is_none();
+        // What a sleeping node runs does nothing.
+        let stage = |n: Node, w: &Work| {
+            let p = peer(n).runs.get(w).filter(|_| awake(n));
+            p.map(|p| p.stage)
+        };
+        let quiet = |n: Node, w: Work| !peer(n).calls.iter().any(|c| c.work == w);
+        let running = |n: Node, w: Work| stage(n, &w) == Some(Stage::Running) && quiet(n, w);
+        match *step {
+            Step::Pass => true,
+            Step::Later(s) => self.now + s <= LAST,
+            Step::Restart => true,
+            Step::Silent(n) | Step::Sleep(n) => reach(n),
+            Step::Back(n) => peer(n).link.silent && !peer(n).removed,
+            Step::Dial(n) => match peer(n).link.state {
+                Conn::Down => reach(n),
+                Conn::Connecting => false,
+                Conn::Refused => true,
+                _ => reach(n) && peer(n).dialled < self.now,
+            },
+            Step::Connect(n) => {
+                let l = &peer(n).link;
+                reach(n)
+                    && (l.state == Conn::Connecting
+                        || (l.connected() && peer(n).dialled == self.now && l.spoke < self.now))
+            }
+            Step::Read(n, take) => {
+                let offer = matches!(
+                    peer(n).link.down.front().map(|s| &s.message),
+                    Some(Msg::Offer { .. })
+                );
+                reach(n) && !peer(n).link.down.is_empty() && (take || offer)
+            }
+            Step::Hear(n) => reach(n) && !peer(n).link.up.is_empty(),
+            Step::HearOld(n) => reach(n) && peer(n).old.is_some(),
+            Step::Arrive(n, id, _) => reach(n) && peer(n).calls.iter().any(|c| c.id == id),
+            Step::Start(n, w) => stage(n, &w) == Some(Stage::Claimed) && quiet(n, w),
+            Step::SayYes(n, w) => {
+                let said = |m: &Msg| matches!(m, Msg::Answer { work, .. } if *work == w);
+                stage(n, &w) == Some(Stage::Asked)
+                    && peer(n).link.connected()
+                    && !peer(n).link.up.iter().any(|m| said(&m.message))
+            }
+            Step::ClaimAgain(n, w) => stage(n, &w) == Some(Stage::Claimed) && quiet(n, w),
+            Step::GiveBack(n, w) => {
+                w.0 == Kind::Task && stage(n, &w) == Some(Stage::Claimed) && quiet(n, w)
+            }
+            Step::Activity(n, w) => running(n, w),
+            Step::Cut(n, w) => w.0 == Kind::Task && running(n, w) && peer(n).draining,
+            Step::Exit(n, w, end) => match end {
+                End::NodeStopped if stage(n, &w) == Some(Stage::Dead) => true,
+                End::Drained | End::Stopped => false,
+                End::Clean | End::NodeStopped => running(n, w),
+                _ => w.0 == Kind::Task && running(n, w),
+            },
+            Step::Crash(n) => !peer(n).removed && awake(n),
+            Step::Forget(n, w) => w.0 == Kind::Task && stage(n, &w) == Some(Stage::Dead),
+            Step::Relist(n) => reach(n) && peer(n).link.state == Conn::Live,
+            Step::Stopped(n, s) => awake(n) && peer(n).services.get(&s).is_some_and(|p| p.stopping),
+            Step::ServiceKey(n, s) | Step::Notice(n, s) => {
+                awake(n) && peer(n).services.contains_key(&s) && quiet(n, Work(Kind::Service, s))
+            }
+            Step::Put(t, to, agent) => {
+                let v = &self.tasks[t];
+                let w = Work(Kind::Task, t);
+                let runs = (0..NODES).any(|n| running(n, w) && v.open.is_some_and(|o| o.node == n));
+                let same = match (v.state, to) {
+                    (TaskState::Pending(_), TaskState::Pending(_)) => true,
+                    (a, b) => a == b,
+                };
+                !same && (!agent || (runs && v.claim.is_some()))
+            }
+            Step::Protect(t, on) => self.tasks[t].open.is_some_and(|o| o.protected != on),
+            Step::Abort(t) => self.tasks[t].open.is_some_and(|o| !o.stopping),
+            Step::Wake(b) => !self.bots[b].woken,
+            Step::StopBot(b) => self.bots[b].open.is_some_and(|o| !o.stopping),
+            Step::Move(s, n) => self.services[s].on_node != Some(n) && !peer(n).removed,
+            Step::Turn(s, on) => self.services[s].on != on,
+            Step::Drain(n, on) => {
+                let p = peer(n);
+                p.draining != on && !p.removed && p.drained < self.now
+            }
+            Step::Remove(n, _) => !peer(n).removed && self.several(),
+        }
+    }
+
+    /// Every step that can be taken now, with its weight.
+    pub fn steps(&self) -> Vec<(u64, Step)> {
+        // With something unread, a long time ends the link.
+        let unread = |p: &Peer| !p.link.idle() && !p.link.silent;
+        let long = if self.nodes.iter().any(unread) { 1 } else { 6 };
+        // A run its node lost and forgot: the server is to find out.
+        let forgotten = |n: Node| {
+            (0..TASKS).any(|t| {
+                let run = self.tasks[t].open.filter(|o| o.node == n);
+                run.is_some() && !self.nodes[n].runs.contains_key(&Work(Kind::Task, t))
+            })
+        };
+        let forgot = (0..NODES).any(forgotten);
+        let runs = |n: Node| {
+            let mut on = self.nodes[n].runs.iter();
+            on.any(|(w, p)| w.0 == Kind::Task && p.stage == Stage::Running)
+        };
+        let mut all: Vec<(u64, Step)> = vec![
+            (30, Step::Pass),
+            (8, Step::Later(1)),
+            (6, Step::Later(6)),
+            (long, Step::Later(15)),
+            (long, Step::Later(47)),
+            (if forgot { 12 } else { long / 3 }, Step::Later(125)),
+            (1, Step::Restart),
+        ];
+        for n in 0..NODES {
+            let dial = match self.nodes[n].link.state {
+                Conn::Down => 40,
+                _ => 2,
+            };
+            all.extend([
+                (2, Step::Silent(n)),
+                (2, Step::Sleep(n)),
+                (5, Step::Back(n)),
+                (dial, Step::Dial(n)),
+                (60, Step::Connect(n)),
+                (40, Step::Read(n, true)),
+                (3, Step::Read(n, false)),
+                (40, Step::Hear(n)),
+                (60, Step::HearOld(n)),
+                (if runs(n) { 4 } else { 1 }, Step::Crash(n)),
+                (if forgotten(n) { 20 } else { 1 }, Step::Relist(n)),
+                (if runs(n) { 20 } else { 1 }, Step::Drain(n, true)),
+                (2, Step::Drain(n, false)),
+            ]);
+            for c in &self.nodes[n].calls {
+                all.push((24, Step::Arrive(n, c.id, false)));
+                all.push((4, Step::Arrive(n, c.id, true)));
+            }
+            let again = self.now + 90;
+            for w in works().filter(|w| w.0 != Kind::Service) {
+                all.extend([
+                    (24, Step::Start(n, w)),
+                    (3, Step::SayYes(n, w)),
+                    (3, Step::ClaimAgain(n, w)),
+                    (2, Step::GiveBack(n, w)),
+                    (4, Step::Activity(n, w)),
+                    (150, Step::Cut(n, w)),
+                    (9, Step::Exit(n, w, End::Clean)),
+                    (9, Step::Exit(n, w, End::Crash)),
+                    (16, Step::Exit(n, w, End::ResumeCrash)),
+                    (9, Step::Exit(n, w, End::Outage { again })),
+                    (9, Step::Exit(n, w, End::Settled)),
+                    (9, Step::Exit(n, w, End::NodeStopped)),
+                    (12, Step::Forget(n, w)),
+                ]);
+            }
+            for s in 0..SERVICES {
+                all.extend([
+                    (12, Step::Stopped(n, s)),
+                    (6, Step::ServiceKey(n, s)),
+                    (5, Step::Notice(n, s)),
+                    (1, Step::Move(s, n)),
+                ]);
+            }
+        }
+        for t in 0..TASKS {
+            let resume = match self.tasks[t].state {
+                TaskState::InProgress => 1,
+                _ => 12,
+            };
+            all.extend([
+                (10, Step::Put(t, TaskState::Pending(self.now + 30), true)),
+                (8, Step::Put(t, TaskState::Done, true)),
+                (1, Step::Put(t, TaskState::Escalated, false)),
+                (resume, Step::Put(t, TaskState::Pending(self.now), false)),
+                (7, Step::Protect(t, true)),
+                (1, Step::Protect(t, false)),
+                (7, Step::Abort(t)),
+            ]);
+        }
+        for b in 0..BOTS {
+            all.extend([(4, Step::Wake(b)), (2, Step::StopBot(b))]);
+        }
+        for s in 0..SERVICES {
+            all.extend([(1, Step::Turn(s, false)), (3, Step::Turn(s, true))]);
+        }
+        if self.now > 100 {
+            for n in 0..NODES {
+                all.extend([(1, Step::Remove(n, false)), (1, Step::Remove(n, true))]);
+            }
+        }
+        all.retain(|(_, s)| self.can(s));
+        all
+    }
+
+    /// The next step on the way to calm: every node back, everything said
+    /// and read. `None`: nothing is left to say.
+    pub fn calm(&self) -> Option<Step> {
+        let mut list = Vec::new();
+        for (n, p) in self.nodes.iter().enumerate() {
+            list.push(Step::Back(n));
+            if p.link.state == Conn::Down {
+                list.push(Step::Dial(n));
+            }
+            if !p.link.connected() {
+                list.push(Step::Connect(n));
+            }
+            list.extend([Step::HearOld(n), Step::Hear(n), Step::Read(n, true)]);
+            list.extend(p.calls.iter().map(|c| Step::Arrive(n, c.id, false)));
+            list.extend((0..SERVICES).map(|s| Step::Stopped(n, s)));
+            let dead = p.runs.iter().filter(|(_, r)| r.stage == Stage::Dead);
+            list.extend(dead.map(|(w, _)| Step::Exit(n, *w, End::NodeStopped)));
+            list.extend(works().map(|w| Step::Start(n, w)));
+        }
+        list.into_iter().find(|s| self.can(s))
+    }
+
+    /// Everything calmed down: a change made while a link was down was not
+    /// lost.
+    pub fn calmed(&self) -> Res {
+        for n in (0..NODES).filter(|n| !self.nodes[*n].removed) {
+            need!(
+                self.nodes[n].link.state == Conn::Live,
+                "node {n} is not back"
+            );
+            for i in 0..SERVICES {
+                let s = &self.services[i];
+                let want = s.on && s.on_node == Some(n);
+                let runs = self.nodes[n].services.contains_key(&i);
+                need!(
+                    runs == want,
+                    "service {i} on node {n}: runs {runs}, wanted {want}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The rules, after every step.
+    pub fn check(&self) -> Res {
+        for w in works().filter(|w| w.0 != Kind::Service) {
+            let on: Vec<Node> = (0..NODES)
+                .filter(|n| {
+                    self.nodes[*n].asleep.is_none()
+                        && self.nodes[*n]
+                            .runs
+                            .get(&w)
+                            .is_some_and(|p| p.stage == Stage::Running && !p.unaware)
+                })
+                .collect();
+            need!(on.len() < 2, "{w} runs on both nodes");
+            for n in on {
+                let number = self.nodes[n].runs[&w].number;
+                need!(
+                    self.hold[&w].counts(n, number),
+                    "node {n} runs {w} under number {number}; it is {:?}",
+                    self.hold[&w].state
+                );
+            }
+        }
+        for i in 0..SERVICES {
+            let h = &self.hold[&Work(Kind::Service, i)];
+            let on: Vec<Node> = (0..NODES)
+                .filter(|n| {
+                    self.nodes[*n].asleep.is_none()
+                        && self.nodes[*n].services.get(&i).is_some_and(|p| !p.unaware)
+                })
+                .collect();
+            need!(on.len() < 2, "service {i} runs on both nodes");
+            for n in on {
+                if let Some(number) = self.nodes[n].services[&i].number {
+                    need!(
+                        h.counts(n, number),
+                        "node {n} runs service {i} under number {number}; it is {:?}",
+                        h.state
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn kinds(list: &[Msg]) -> BTreeSet<Kind> {
+    list.iter().flat_map(|m| m.about()).map(|w| w.0).collect()
+}
+
+/// What the pinned seed must reach: all that these steps can bring about but
+/// one join, too rare to ask of every run ("told of the run too late, it is
+/// ended"). The report names what was reached and is not here.
+pub fn declared() -> Declared {
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let each = |l: &[&str]| -> Vec<String> {
+        l.iter()
+            .flat_map(|f| Kind::ALL.map(|k| format!("{f}: {}", k.name())))
+            .collect()
+    };
+    Declared {
+        states: own(&[
+            "holder: free",
+            "holder: offered",
+            "holder: held",
+            "holder: open",
+            "link: down",
+            "link: connecting",
+            "link: catching up",
+            "link: live",
+            "link: refused",
+        ]),
+        transitions: own(&[
+            "holder: free --is offered--> offered",
+            "holder: free --is taken--> open",
+            "holder: held --a claim is turned down--> free",
+            "holder: held --ends--> free",
+            "holder: held --is claimed--> open",
+            "holder: held --its node is removed--> free",
+            "holder: held --time runs out--> free",
+            "holder: offered --a claim is turned down--> free",
+            "holder: offered --is claimed--> open",
+            "holder: offered --its node is removed--> free",
+            "holder: offered --the node says no--> free",
+            "holder: offered --the node says yes--> held",
+            "holder: offered --time runs out--> free",
+            "holder: open --ends--> free",
+            "holder: open --is put elsewhere--> held",
+            "holder: open --its node is removed--> free",
+            "holder: open --time runs out--> free",
+            "link: catching up --no answer--> down",
+            "link: catching up --said where it stands--> live",
+            "link: catching up --the node dies--> down",
+            "link: catching up --the node is removed--> refused",
+            "link: catching up --the server restarts--> down",
+            "link: connecting --connects--> catching up",
+            "link: connecting --gives up--> down",
+            "link: connecting --the node dies--> down",
+            "link: connecting --the node is removed--> refused",
+            "link: connecting --the server restarts--> down",
+            "link: down --dials--> connecting",
+            "link: down --the node is removed--> refused",
+            "link: live --connects--> catching up",
+            "link: live --no answer--> down",
+            "link: live --the node dies--> down",
+            "link: live --the node is removed--> refused",
+            "link: live --the server restarts--> down",
+        ]),
+        guards: own(&[
+            "a claim is let in: bot",
+            "a claim is let in: task",
+            "a drain cuts a run: task",
+            "a node is removed",
+            "a node may connect",
+            "a number counts: bot",
+            "a number counts: service",
+            "a number counts: task",
+            "a report counts: service",
+            "a run goes on after a new connection: bot",
+            "a run goes on after a new connection: task",
+            "a run its node does not know ends: task",
+            "a service goes to its node",
+            "a service is given up: its last list was read",
+            "a service is given up: that list is without it",
+            "a step that must not be cut starts: no end waits",
+            "a task is put elsewhere: no abort waits",
+            "taken from a silent node: bot",
+            "taken from a silent node: service",
+        ]),
+        faults: [
+            each(&["lost", "late", "crossed", "repeated"]),
+            own(&[
+                "a new connection over a live one",
+                "heard on an old connection",
+            ]),
+        ]
+        .concat(),
+        joins: own(&[
+            "a service's trouble, its bot is woken",
+            "held though ready again, the next of its queue goes: task",
+            "link lost, its hold stays: task",
+            "link lost, the node stops it: bot",
+            "link lost, the node stops it: service",
+            "node back without it, its hold is given up: task",
+            "node removed, taken away: bot",
+            "node removed, taken away: service",
+            "node removed, taken away: task",
+            "run ended (aborted): task escalated",
+            "run ended (aborted, but it ended first): task escalated",
+            "run ended (clean exit), its hold is given up: bot",
+            "run ended (clean exit): task escalated",
+            "run ended (crash on resume): task in_progress",
+            "run ended (crash on resume, after a change): task escalated",
+            "run ended (crash): task escalated",
+            "run ended (drained): task pending",
+            "run ended (node stopped), its hold is given up: bot",
+            "run ended (node stopped): task escalated",
+            "run ended (outage): task pending",
+            "run ended (settled): task escalated",
+            "run ended (stopped), its hold is given up: bot",
+            "run ended, its task had moved on: task done",
+            "run ended, its task had moved on: task escalated",
+            "run ended, its task had moved on: task pending",
+            "said to be stopped, it is given up: service",
+            "given up, taken by the other node: bot",
+            "given up, taken by the other node: service",
+            "given up, taken by the other node: task",
+            "slept through the end of its hold: bot",
+            "slept through the end of its hold: service",
+            "taken away, its key ends: service",
+            "taken away, its wake waits again: bot",
+            "taken away, taken by the other node: bot",
+            "taken away, taken by the other node: service",
+        ]),
+    }
+}

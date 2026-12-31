@@ -90,7 +90,7 @@ class Rig extends RcApp {
     await this.launch("Can you look at the build box?", { AXE_SERVER: this.proxy.url, AXE_DESKTOP_BUNDLED_AXE: axeBinary(), SHELL: "/bin/sh" });
     mkdirSync(this.home);
     writeFileSync(join(this.home, ".profile"), "PS1='build $ '; unset HISTFILE\n");
-    const env = { HOME: this.home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh", AXE_SERVER: this.rig.url };
+    const env = { HOME: this.home, PATH: "/usr/bin:/bin", SHELL: "/bin/sh", AXE_SERVER: this.rig.url, DO_NOT_TRACK: "1" };
     const { code } = JSON.parse(await this.owner("node", "code", "--name", NODE, "--json")) as { code: string };
     execFileSync(axeBinary(), ["node", "join", this.rig.url, code, "--name", NODE], { env });
     this.node = spawn(axeBinary(), ["node"], { env, stdio: "ignore" });

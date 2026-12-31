@@ -4,6 +4,9 @@ export const PREFIX: "sealed.v1.";
 export const VERSION: 1;
 export const MESSAGE_VERSION: 1;
 
+/** The WebCrypto a sealing runs on; the engine's own (`globalThis.crypto`) when none is passed. */
+export type SealCrypto = Pick<Crypto, "subtle" | "getRandomValues">;
+
 export type FieldKind = "secret" | "text" | "code" | "choice" | "file";
 
 /** A field's format check (`check` in the spec); lengths in characters. */
@@ -58,9 +61,9 @@ export function b64urlEncode(bytes: Uint8Array): string;
 export function b64Encode(bytes: Uint8Array): string;
 /** The `f=` token from a URL's fragment or, as a fallback, its query. */
 export function tokenFrom(hash: string | null | undefined, search?: string | null): string | null;
-export function fingerprint(rawKey: Uint8Array): Promise<string>;
+export function fingerprint(rawKey: Uint8Array, crypto?: SealCrypto): Promise<string>;
 /** Verifies the token's signature, expiry and fields; throws on any mismatch. */
-export function openSpec(token: string, now?: number): Promise<OpenedSpec>;
+export function openSpec(token: string, now?: number, crypto?: SealCrypto): Promise<OpenedSpec>;
 /**
  * The spec's shape (form id, expiry, fields) without checking its signature:
  * for laying out a form something else seals (no WebCrypto needed). Throws on
@@ -68,7 +71,7 @@ export function openSpec(token: string, now?: number): Promise<OpenedSpec>;
  */
 export function peekSpec(token: string, now?: number): { spec: Spec; expires: number };
 /** Encrypts `values` to the spec's key; returns `sealed.v1.<form>.<…>`. */
-export function seal(spec: Spec, rawKey: Uint8Array, values: Record<string, unknown>): Promise<string>;
+export function seal(spec: Spec, rawKey: Uint8Array, values: Record<string, unknown>, crypto?: SealCrypto): Promise<string>;
 /** The first problem with `v` under a format check (follows the field's label), or null. */
 export function formatProblem(check: Check | null | undefined, v: string): string | null;
 /** One field's problem with its raw value, or null. */

@@ -5,9 +5,8 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { NodeSummary } from "@axe-os/api-types";
-import { runtimeGroups, runtimeNodes, type NodeRuntimes } from "@axe-os/client-core";
+import { type CanvasBoxHost, type NodeRuntimes, runtimeGroups, runtimeNodes } from "@axe-os/client-core";
 import type { NodesListSnapshot, RuntimesListSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
 
 /**
  * A group per node, in the order of `list` (the nodes of `nodes`). With no

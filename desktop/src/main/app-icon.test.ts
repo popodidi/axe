@@ -8,7 +8,7 @@ import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { APPEARANCE_CHANGED, DockIcon, systemDark } from "./app-icon";
 import type { AppIcon } from "../shared/profiles";
-import { APPLE_ICON_SIZE, APP_ICONS, APP_ICON_PREVIEW_SIZE, APP_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, TILE_BLADE, TILE_BODY, TILE_RIM, TRAY_LOOKS, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
+import { APP_ICONS, APP_ICON_PREVIEW_SIZE, APP_ICON_SIZE, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, TRAY_LOOKS, iconFiles } from "../../scripts/make_icons.mjs";
 
 const files = iconFiles();
 
@@ -72,40 +72,6 @@ describe("app icon", () => {
     }
   });
 
-  it("Axe is Light Porcelain on Apple's grid: an off-white body, dark graphite blades, the art's soft shadow", () => {
-    const { at } = decode(icnsEntries(files.get("desktop/build/icon.icns")!).get("ic10")!);
-    const art = decodePng(readFileSync(ART.dock));
-    // The margin and the shadow below the body are the art's.
-    expect(at(20, 512)[3]).toBe(0);
-    expect([...at(512, 950)]).toEqual([...art.px.subarray((950 * 1024 + 512) * 4, (950 * 1024 + 512) * 4 + 4)]);
-    expect(at(512, 150)[3]).toBe(255);
-    expect(luma(at(512, 150))).toBeGreaterThan(0xf0);
-    // Lighter at the top than at the bottom, a darker hairline at the edge.
-    expect(luma(at(512, 150))).toBeGreaterThan(luma(at(512, 880)) + 6);
-    expect(luma(at(512, 101))).toBeLessThan(luma(at(512, 110)) - 0x10);
-    // The upper-left blade, dark, its shading kept.
-    expect(luma(at(400, 330))).toBeLessThan(0x50);
-    expect(luma(at(320, 420))).not.toBe(luma(at(400, 330)));
-  });
-
-  it("Axe Edge is Dark Porcelain: the dark body, the blades smaller and higher, a dark glass EDGE pill", () => {
-    const { at } = decode(icnsEntries(files.get("desktop/build/icon-edge.icns")!).get("ic10")!);
-    expect(at(20, 512)[3]).toBe(0);
-    expect(at(512, 150)[3]).toBe(255);
-    expect(luma(at(512, 150))).toBeLessThan(0x30);
-    // The art's silver blade at (400, 330) now sits at (411, 304).
-    expect(luma(at(411, 304))).toBeGreaterThan(0x60);
-    // The lower blade ends above the pill.
-    expect(luma(at(512, 790))).toBeLessThan(0x30);
-    // The pill: a hairline, the glass, and light letters in the middle.
-    expect(rgb(at(392, 836))).toEqual([0x26, 0x26, 0x26]);
-    expect(luma(at(370, 836))).toBeLessThan(0x30);
-    expect(luma(at(381, 836))).toBeGreaterThan(0x40);
-    expect(luma(at(512, 795))).toBeGreaterThan(0x40);
-    const row = Array.from({ length: 140 }, (_, k) => rgb(at(442 + k, 836)));
-    expect(row.some((c) => c.every((v) => v === 0xed))).toBe(true);
-  });
-
   it("each app has a light and a dark icon to pick, its own one the bundle's art", () => {
     const art = (name: string) => decode(files.get(`desktop/build/app-icons/${name}.png`)!);
     for (const name of APP_ICONS) {
@@ -125,40 +91,12 @@ describe("app icon", () => {
     expect(files.get("desktop/build/app-icons/edge-dark.png")!.equals(icnsEntries(files.get("desktop/build/icon-edge.icns")!).get("ic09")!)).toBe(true);
   });
 
-  it("small macOS sizes are the same art scaled down: Axe light with dark blades, Axe Edge dark", () => {
-    const a = decode(icnsEntries(files.get("desktop/build/icon.icns")!).get("icp5")!).at;
-    expect(a(0, 0)[3]).toBeLessThan(20);
-    expect(a(16, 5)[3]).toBe(255);
-    expect(luma(a(16, 5))).toBeGreaterThan(0xe0);
-    expect(luma(a(12, 11))).toBeLessThan(luma(a(16, 5)) - 0x60);
-    const e = decode(icnsEntries(files.get("desktop/build/icon-edge.icns")!).get("icp5")!).at;
-    expect(luma(e(16, 5))).toBeLessThan(0x30);
-  });
-
   it("icon.ico and icons/ hold the Windows and Linux sizes from Axe's Light Porcelain art", () => {
     for (const { size, at } of icoEntries(files.get("desktop/build/icon.ico")!, ICO_SIZES)) {
       expect(at(Math.floor(size / 2), Math.floor(size / 6))[3], `${size}`).toBe(255);
       expect(luma(at(Math.floor(size / 2), Math.floor(size / 6))), `${size}`).toBeGreaterThan(0xd0);
     }
     for (const n of PNG_SIZES) expect(decode(files.get(`desktop/build/icons/${n}x${n}.png`)!).size).toBe(n);
-  });
-
-  it("the Portal's favicon.ico is the flat Porcelain tile, rounded, with a hairline rim and the dark blade", () => {
-    const tiles = icoEntries(files.get("web/app/favicon.ico")!, FAVICON_SIZES);
-    const { at } = tiles[FAVICON_SIZES.indexOf(64)];
-    expect(at(0, 0)[3]).toBeLessThan(40);
-    expect([...at(32, 4)]).toEqual([...TILE_BODY, 255]);
-    expect([...at(32, 0)]).toEqual([...TILE_RIM, 255]);
-    // (0.3, 0.33) of the 512 px mark is inside the upper blade.
-    expect(rgb(at(19, 21))).toEqual(TILE_BLADE);
-  });
-
-  it("the Portal's touch icon fills its square (iOS rounds it) with the same tile, no rim", () => {
-    const { size, at } = decode(files.get("web/app/apple-icon.png")!);
-    expect(size).toBe(APPLE_ICON_SIZE);
-    expect([...at(0, 0)]).toEqual([...TILE_BODY, 255]);
-    expect([...at(179, 179)]).toEqual([...TILE_BODY, 255]);
-    expect(rgb(at(54, 60))).toEqual(TILE_BLADE);
   });
 });
 

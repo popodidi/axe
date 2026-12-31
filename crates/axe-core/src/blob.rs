@@ -528,9 +528,14 @@ pub fn guess_content_type(name: &str) -> &'static str {
         "md" => "text/markdown; charset=utf-8",
         "csv" => "text/csv; charset=utf-8",
         "json" => "application/json",
-        "mp4" => "video/mp4",
+        "mp4" | "m4v" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime",
         "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        "weba" => "audio/webm",
         "zip" => "application/zip",
         "gz" | "tgz" => "application/gzip",
         _ => OCTET_STREAM,
@@ -1208,6 +1213,29 @@ mod tests {
         );
         assert_eq!(clean_content_type("text/html\r\nX: y"), OCTET_STREAM);
         assert_eq!(clean_content_type(""), OCTET_STREAM);
+    }
+
+    #[test]
+    fn audio_and_video_types_are_guessed_from_the_name() {
+        for (name, ct) in [
+            ("clip.mp4", "video/mp4"),
+            ("clip.m4v", "video/mp4"),
+            ("clip.webm", "video/webm"),
+            ("clip.mov", "video/quicktime"),
+            ("song.mp3", "audio/mpeg"),
+            ("song.m4a", "audio/mp4"),
+            ("song.wav", "audio/wav"),
+            ("song.ogg", "audio/ogg"),
+            ("song.oga", "audio/ogg"),
+            ("song.opus", "audio/ogg"),
+            ("song.weba", "audio/webm"),
+            ("some.dir/My Song.WAV", "audio/wav"),
+            ("CLIP.MOV", "video/quicktime"),
+            ("song.xyz", OCTET_STREAM),
+            ("wav", OCTET_STREAM),
+        ] {
+            assert_eq!(guess_content_type(name), ct, "{name}");
+        }
     }
 
     /// (request line, Authorization) of each request a mock received.

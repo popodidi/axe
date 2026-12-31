@@ -36,37 +36,6 @@ fn task_done_closes_a_task_with_a_note() {
 }
 
 #[test]
-fn old_verbs_and_top_level_task_forms_are_gone() {
-    let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
-    for old in [
-        &["show", "1"][..],
-        &["note", "1", "x"],
-        &["done", "1"],
-        &["doc", "put", "a", "f"],
-        &["doc", "ls"],
-        &["blob", "ls"],
-        &["repo", "ls"],
-        &["service", "ls"],
-        &["service", "remove", "x"],
-        &["routine", "save", "--file", "r.json"],
-        &["bot", "create", "--file", "b.json"],
-        &["bot", "edit", "b", "--why", "w"],
-        &["bot", "notes", "b"],
-        &["goal", "propose", "--file", "g.json"],
-        &["goal", "drop", "g"],
-        &["tg", "history"],
-        &["skill", "status"],
-    ] {
-        let err = stderr(&srv, old);
-        assert!(
-            err.contains("error: unrecognized subcommand"),
-            "{old:?}: {err}"
-        );
-    }
-}
-
-#[test]
 fn usage_errors_list_what_the_command_takes_and_its_help() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());

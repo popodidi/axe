@@ -3,12 +3,11 @@
  * link verifies and its reply opens on the node; a link for another form, a
  * forged or expired spec, or a malformed value is refused before anything
  * is sealed. A chat form also seals files (`{name, data}` in base64, as the
- * form page sends them) and multi-line text, and trusts the node key on
- * first use.
+ * form page sends them) and multi-line text.
  */
 import { describe, expect, it } from "vitest";
 import { MockNode } from "../test/mock-node";
-import { complete, keyTrust, openFormLink, openLoginForm, sealForm, trustKey, typedProblem } from "./sealing";
+import { complete, openFormLink, openLoginForm, sealForm, typedProblem } from "./sealing";
 
 const FORM = "a".repeat(32);
 const fields = [{ name: "secret", label: "API key", type: "secret" as const, required: true, check: { prefix: "sk-ant-", min: 40, max: 256, chars: "nospace" as const } }];
@@ -75,16 +74,5 @@ describe("sealing a chat form", () => {
   it("names a form the server did not post", async () => {
     const node = await MockNode.create();
     await expect(openFormLink(await node.link(FORM, chatFields, { expiresAt: Date.now() + 60_000 }), "b".repeat(32))).rejects.toThrow(/not the one the server posted/);
-  });
-
-  it("trusts a node key on first use and reports a changed one", () => {
-    const m = new Map<string, string>();
-    const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
-    expect(keyTrust("node:mac", "SHA256:aaaa", store)).toBe("new");
-    expect(keyTrust("node:mac", "SHA256:aaaa", store)).toBe("same");
-    expect(keyTrust("node:mac", "SHA256:bbbb", store)).toBe("SHA256:aaaa");
-    expect(keyTrust("node:pc", "SHA256:bbbb", store)).toBe("new");
-    trustKey("node:mac", "SHA256:bbbb", store);
-    expect(keyTrust("node:mac", "SHA256:bbbb", store)).toBe("same");
   });
 });

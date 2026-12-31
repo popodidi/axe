@@ -12,9 +12,9 @@ import { useEffect, useId, useState } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite, readError } from "../../lib/portal-write";
+import { botNodes, nodeList } from "../../lib/nodes";
 import {
   alertTitle,
-  botNodes,
   buildVersion,
   drifted,
   enrolled,
@@ -23,7 +23,6 @@ import {
   keyText,
   lastSeen,
   liveRuns,
-  nodeList,
   nodeStatus,
   nodeTitle,
   platform,
@@ -33,9 +32,13 @@ import {
   minProtocol,
   type NodeView,
   type ServerLevels,
-} from "../../lib/nodes";
-import {
+  drainAsk,
+  reconcileAsk,
+  removeNodeAsk,
+  rotateKeyNote,
   age,
+} from "@axe-os/client-core/fleet-nodes";
+import {
   cores,
   currentCores,
   diskUsedBytes,
@@ -69,7 +72,8 @@ import { useCopy } from "./copy-actions";
 import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import { Runtimes } from "./runtimes";
 import { NodeStt } from "./node-stt";
-import { onNode, type RuntimesView } from "../../lib/runtimes";
+import { onNode } from "../../lib/runtimes";
+import type { RuntimesView } from "@axe-os/client-core/runtimes";
 import stats from "./stats.module.css";
 import styles from "./nodes.module.css";
 
@@ -763,11 +767,7 @@ function RotateKey({ base, node, open, onOpenChange }: { base: string; node: Nod
       open={open}
       onOpenChange={onOpenChange}
       title={`Rotate key of ${node.name}`}
-      description={
-        node.pubkey
-          ? "This node signs with its own Ed25519 key, which stays pinned. A new key here is only for a legacy start with a key file."
-          : "Mints a new key for the node, shown once. Its old keys keep working for the grace period so it can restart on the new one."
-      }
+      description={rotateKeyNote(node)}
       busy={busy}
       onClosed={() => {
         setDone(null);
@@ -879,6 +879,9 @@ export function NodePane({
   const offline = !node.connected && !removed;
   const runs = liveRuns(node);
   const bots = node.bots ?? [];
+  const drain = drainAsk(node.name);
+  const reconcile = reconcileAsk(node.name, runs);
+  const remove = removeNodeAsk(node.name, bots.length, runs, force);
   const archived = node.archived_bots ?? [];
   const title = nodeTitle(node);
   const services = (node.services ?? []).length;
@@ -1046,9 +1049,9 @@ export function NodePane({
         open={act === "drain"}
         onOpenChange={(o) => !o && setAct(null)}
         danger={false}
-        title={`Drain ${node.name}?`}
-        description="A soft drain: no new task or wake starts here and scheduled service runs pause; live runs finish, its bots are told and keep answering, and long-running services and tunnels stay up until maintenance."
-        confirmLabel="Start drain"
+        title={drain.title}
+        description={drain.description}
+        confirmLabel={drain.confirm}
         errorText={errorText}
         onConfirm={async () => {
           await portalWrite(base, "POST", `${path}/drain`, { stop_services: stopServices });
@@ -1068,9 +1071,9 @@ export function NodePane({
         open={act === "reconcile"}
         onOpenChange={(o) => !o && setAct(null)}
         danger={false}
-        title={`Reconcile ${node.name}?`}
-        description={`Resolves what the dead node left open: its claimed tasks are escalated and its ${runs || ""} open run${runs === 1 ? "" : "s"} end, so its bots can move. Refused while it is live.`}
-        confirmLabel="Reconcile"
+        title={reconcile.title}
+        description={reconcile.description}
+        confirmLabel={reconcile.confirm}
         confirmDisabled={!note.trim()}
         errorText={errorText}
         onConfirm={async () => {
@@ -1087,13 +1090,9 @@ export function NodePane({
       <AlertDialog
         open={act === "remove"}
         onOpenChange={(o) => !o && setAct(null)}
-        title={`Remove ${node.name}?`}
-        description={
-          bots.length || runs
-            ? `Revokes its keys, ends its link and closes its tunnels. Refused while ${bots.length ? `${bots.length} bot${bots.length === 1 ? " lives" : "s live"} on it` : ""}${bots.length && runs ? " and " : ""}${runs ? `it holds ${runs} open run${runs === 1 ? "" : "s"}` : ""}: move them first, or force.`
-            : "Revokes its keys, ends its link and closes its tunnels. Its history stays."
-        }
-        confirmLabel={force ? `Force remove ${node.name}` : `Remove ${node.name}`}
+        title={remove.title}
+        description={remove.description}
+        confirmLabel={remove.confirm}
         errorText={errorText}
         onConfirm={async () => {
           await portalWrite(base, "DELETE", path, { force, ...(note.trim() ? { note: note.trim() } : {}) });

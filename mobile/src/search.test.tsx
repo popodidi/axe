@@ -74,10 +74,13 @@ test("a prefix becomes the filter; Backspace in the empty box, or a tap, removes
 
 test("offers no filter whose results this version cannot open", async () => {
   await open();
-  expect(screen.getAllByTestId(/^filter-/).map((f) => f.props.testID)).toEqual(["filter-bot", "filter-thread", "filter-task", "filter-doc", "filter-blob"]);
-  await type("widget:calendar");
-  expect(screen.queryByTestId("filter")).toBeNull();
-  expect(input().props.value).toBe("widget:calendar");
+  expect(screen.getAllByTestId(/^filter-/).map((f) => f.props.testID)).toEqual(["filter-bot", "filter-thread", "filter-task", "filter-doc", "filter-blob", "filter-widget"]);
+  // The widgets it can show, and none a bot made.
+  await type("widget:");
+  expect(screen.getByRole("button", { name: "Remove Widgets filter" })).toBeTruthy();
+  expect(rows()).toEqual(["open-tasks-view", "open-runs-view", "open-services-view", "open-fleet-view", "open-pulse-view"]);
+  await type("map");
+  expect(await screen.findByText("No widgets matching “map”")).toBeTruthy();
 });
 
 test("each kind opens its place, and Back returns to the search with its words", async () => {

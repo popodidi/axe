@@ -19,8 +19,8 @@ pub enum Topic {
     /// Bot row `id`'s messages, board items and views, wakes, events, runs
     /// and settings.
     Bot(i64),
-    /// Bot list lifecycle: create, rename, edit, archive, unarchive, pause,
-    /// resume, remove.
+    /// What the bot list shows: create, rename, edit, archive, unarchive,
+    /// pause, resume, remove, and a run's start and end.
     Bots,
     /// Tasks: state, escalation, approval, labels, notes, runs.
     Tasks,
@@ -48,6 +48,8 @@ pub enum Topic {
     Tunnels,
     /// Chat messages, threads and read cursors (also pushed on the chat WS).
     Chats,
+    /// The owner's pins.
+    Pins,
 }
 
 impl std::fmt::Display for Topic {
@@ -67,6 +69,7 @@ impl std::fmt::Display for Topic {
             Topic::Services => f.write_str("services"),
             Topic::Tunnels => f.write_str("tunnels"),
             Topic::Chats => f.write_str("chats"),
+            Topic::Pins => f.write_str("pins"),
         }
     }
 }

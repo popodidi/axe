@@ -9,17 +9,28 @@
  * overviews (`useTaskPane`). No actions: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
+import {
+  buildFlow,
+  type CanvasBoxHost,
+  groupTasks,
+  type LinkModifiers,
+  nameStrands,
+  ownerKey,
+  type PaneInstance,
+  plural,
+  runCount,
+} from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";
-import { buildFlow, nameStrands, ownerKey, plural, runCount, workState } from "./pulse-model";
 import { Empty } from "./pulse-parts";
-import { NodeCard, RoutinesCard, RuntimesCard, ServerLine, ServicesCard, StatsSection, TasksCard, type TaskGroups } from "./pulse-sections";
+import { NodeCard, RoutinesCard, RuntimesCard, ServerLine, ServicesCard, StatsSection, TasksCard } from "./pulse-sections";
 import type { Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 
 export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const bot = typeof pane.config.bot === "string" ? pane.config.bot : "";
   const lens: Lens = pane.config.lens === "runs" ? "runs" : "you";
@@ -44,7 +55,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
     () => nameStrands(flow, { nodes: nodeList, bots: botList, tasks: taskList, services: services?.services ?? [] }),
     [flow, nodeList, botList, taskList, services],
   );
-  const everyone = useMemo(() => groupTasks(taskList, ""), [taskList]);
+  const everyone = useMemo(() => groupTasks(taskList), [taskList]);
   const mine = useMemo(() => (bot ? groupTasks(taskList, bot) : everyone), [everyone, taskList, bot]);
   const myDone = useMemo(() => (bot ? done.filter((d) => ownerKey(d.task.owner) === bot) : done), [done, bot]);
 
@@ -179,16 +190,6 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
     </div>
   );
 }
-
-function groupTasks(tasks: PulseTasks, bot: string): TaskGroups {
-  const out: TaskGroups = { running: [], queued: [], blocked: [], escalated: [] };
-  for (const t of tasks) {
-    const state = workState(t);
-    if (state !== "done" && (!bot || ownerKey(t.owner) === bot)) out[state].push(t);
-  }
-  return out;
-}
-type PulseTasks = Parameters<typeof buildFlow>[0]["tasks"];
 
 function BotPicker({ bot, names, onPick }: { bot: string; names: string[]; onPick: (bot: string) => void }) {
   // A picked bot that is gone stays listed until another is picked.

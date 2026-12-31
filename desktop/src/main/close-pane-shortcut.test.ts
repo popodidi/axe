@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub } from "@axe-os/data-hub";
-import { CANVAS_WIDGET_SCHEMA_VERSION } from "../shared/canvas/contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION } from "@axe-os/client-core";
 import { BrowserViewManager, type BrowserViewLike, type BrowserWebContentsLike } from "./browser-views";
 import { WidgetViewManager, type WidgetViewLike, type WidgetWebContentsLike, type MessagePortLike } from "./widget-views";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";

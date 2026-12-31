@@ -61,7 +61,10 @@ export function menuEntries(p: Pointed): MenuEntry[] {
 /** The words and the order of what a message, a code block, a chat or thread in the list, a canvas tab and a pane can do. */
 const ACTIONS: { id: ItemAction; label: string }[][] = [
   [{ id: "code", label: "Copy code" }],
-  [{ id: "open", label: "Open" }],
+  [
+    { id: "open", label: "Open" },
+    { id: "botSettings", label: "Settings" },
+  ],
   [
     { id: "splitRight", label: "Split right" },
     { id: "splitDown", label: "Split down" },
@@ -70,14 +73,25 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
   ],
   [{ id: "window", label: "Open in new window" }],
   [
+    { id: "pinPhone", label: "Pin to phone" },
+    { id: "unpinPhone", label: "Unpin from phone" },
+  ],
+  [
     { id: "reply", label: ACTION_WORDS.reply },
     { id: "thread", label: ACTION_WORDS.thread },
   ],
   [{ id: "text", label: ACTION_WORDS.text }],
+  // Each asks first, but Resume.
+  [
+    { id: "pauseBot", label: "Pause…" },
+    { id: "resumeBot", label: "Resume" },
+    { id: "stopBot", label: "Stop run…" },
+  ],
   [
     { id: "rename", label: "Rename" },
     // It asks for the name in a dialog.
     { id: "renameBot", label: "Rename…" },
+    { id: "archiveBot", label: "Archive…" },
     { id: "archive", label: ACTION_WORDS.archive },
   ],
   [

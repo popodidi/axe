@@ -368,7 +368,7 @@ describe("canvas Markdown canonical blob rendering", () => {
       const missing = docRoot.querySelector(`[data-blob-image="missing"][data-sha256="${SHA_B}"]`);
       expect(missing).toBeTruthy();
       expect(missing?.getAttribute("aria-label")).toBe("API blob");
-      expect(missing?.textContent).toContain("Image unavailable");
+      expect(missing?.textContent).toContain("File not found");
     });
 
     // Clicking a canonical blob image previews it; ⌘-click opens an `axe.blob` pane.
@@ -479,6 +479,58 @@ describe("canvas Markdown canonical blob rendering", () => {
       expect(imgAfter).toBeTruthy();
       expect(imgAfter?.getAttribute("src")).toBe(`axe-blob://blob/${SHA_A}`);
       expect(container.querySelector('[data-blob-image="missing"]')).toBeNull();
+    });
+  });
+
+  describe("draws an embed by the type its blob is stored with", () => {
+    /** An embed whose picture did not load, as for every blob that is none. */
+    async function embed(type: string | null, name = "Launch clip") {
+      const api = new MockApi();
+      if (type !== null) api.blobMetas.set(SHA_A, { sha256: SHA_A, content_type: type, size: 2048 });
+      const { container } = render(
+        <AxeContext.Provider value={api}>
+          <HudContext.Provider value={createHud({ form: "side", chatId: 1 })}>
+            <CanvasMarkdownImage src={`blob:${SHA_A}`} alt={name} />
+          </HudContext.Provider>
+        </AxeContext.Provider>,
+      );
+      // A picture is asked for at once, with no read of its type first.
+      expect(api.resourceReads.get(`blob.meta:${SHA_A}`)).toBeUndefined();
+      fireEvent.error(container.querySelector("img")!);
+      await waitFor(() => expect(container.querySelector("[data-blob-image]:not([data-blob-image='loading'])")).toBeTruthy());
+      return container;
+    }
+
+    it.each([
+      ["video/mp4", "video"],
+      ["audio/mpeg; x=1", "audio"],
+    ])("%s plays with the native controls and never by itself", async (type, tag) => {
+      const box = await embed(type);
+      const media = box.querySelector<HTMLMediaElement>(tag)!;
+      expect(media.getAttribute("src")).toBe(`axe-blob://blob/${SHA_A}`);
+      expect(media.controls).toBe(true);
+      expect(media.autoplay).toBe(false);
+      expect(media.getAttribute("aria-label")).toBe("Launch clip");
+      expect(box.querySelector("img")).toBeNull();
+      expect(box.textContent).not.toMatch(/unavailable/i);
+      fireEvent.error(media);
+      expect(box.querySelector(tag)).toBeNull();
+      expect(box.textContent).toBe(`Launch clip${tag === "video" ? "Video" : "Audio"} cannot be played`);
+    });
+
+    it("any other file is a row with its type and size", async () => {
+      const box = await embed("application/pdf", "Report");
+      const row = box.querySelector("button")!;
+      expect(row.textContent).toBe("Reportapplication/pdf · 2.0 KiB");
+      expect(row.getAttribute("data-link")).toBe(`blob:${SHA_A}`);
+    });
+
+    it("says what is wrong", async () => {
+      const box = await embed("image/png");
+      // Asked for once more: the server may have been away.
+      fireEvent.error(box.querySelector("img")!);
+      expect(box.textContent).toBe("Launch clipImage cannot be shown");
+      expect((await embed(null)).textContent).toBe("Launch clipFile not found");
     });
   });
 

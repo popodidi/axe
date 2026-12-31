@@ -279,8 +279,8 @@ fn clock(at: &str) -> String {
 pub struct Bot {
     pub id: i64,
     pub name: String,
-    /// Derived: its first choice, the target of the first entry of the rule
-    /// naming it ([`crate::rule::first_targets`]), else the default agent.
+    /// Derived: its first choice, the target of the first entry of its own
+    /// rule ([`crate::rule::bot_rule`]), else the default agent.
     /// On a claimed run, the runtime it runs on.
     pub agent: String,
     pub identity: String,
@@ -334,7 +334,7 @@ pub struct Bot {
     /// The bot's session rotation settings ([`Rotation`]).
     #[serde(default)]
     pub rotation: Rotation,
-    /// Derived: the next different target in the rule naming it after
+    /// Derived: the next different target in its own rule after
     /// [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -376,8 +376,7 @@ pub struct Bot {
     #[cfg_attr(feature = "ts", ts(optional))]
     pub node: Option<String>,
     /// Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
-    /// first being [`Bot::node`] (store doc
-    /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+    /// first being [`Bot::node`].
     /// Empty from servers before v60: [`Bot::node`] alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
@@ -406,7 +405,7 @@ const BOT_COLS: &str = "b.*,
  (SELECT json_group_array(n.node) FROM (SELECT node FROM bot_nodes WHERE bot_id=b.id
   ORDER BY position, node) n) AS allowed_json,
  (SELECT r.uses FROM rules r WHERE json_extract(r.matcher,'$.bot')=b.name
-  ORDER BY (SELECT COUNT(*) FROM json_each(r.matcher)) DESC, r.priority DESC, r.id DESC
+  AND (SELECT COUNT(*) FROM json_each(r.matcher))=1 ORDER BY r.priority DESC, r.id DESC
   LIMIT 1) AS rule_uses";
 
 impl Bot {
@@ -959,8 +958,32 @@ pub fn rename(
     Ok((get(conn, new)?, moved))
 }
 
+/// Why and until when a bot's wakes wait ([`crate::runtime::wake_hold`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WakeHold {
+    /// `None`: no end (out of credit, it waits for a check).
+    pub until: Option<String>,
+    /// `runtime limited` or `runtime out of credit`.
+    pub why: String,
+}
+
+/// One bot as `GET /api/bots/{name}` returns it.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BotDetail"))]
+pub struct Detail {
+    #[serde(flatten)]
+    pub bot: Bot,
+    pub wake_hold: Option<WakeHold>,
+}
+
 /// Fields `axe bot set` may change; `None` keeps the value.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "BotEdit", optional_fields)
+)]
 pub struct Edit {
     pub identity: Option<String>,
     pub conduct: Option<String>,
@@ -970,13 +993,16 @@ pub struct Edit {
     pub repos: Option<Vec<String>>,
     /// Labels to add (after the ones it has) and to remove ([`Bot::labels`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub add_labels: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub remove_labels: Vec<String>,
     /// Changes the retro card settings; unset fields keep their value. The
     /// retro is the owner's attention budget: a bot changes its own on the
     /// owner's word.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub retro: Option<RetroEdit>,
     /// The owner decision the change rests on (`msg #N`); recorded on its
     /// event ([`crate::db::owner_ref`]).
@@ -984,6 +1010,7 @@ pub struct Edit {
     pub owner_ref: Option<String>,
     /// Changes the session rotation settings; unset fields keep their value.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(skip))]
     pub rotation: Option<RotationEdit>,
     /// Switches the bot's runtime (an agent or runtime name the server has
     /// checked can run bots). The session ends so the next run starts fresh
@@ -1009,14 +1036,17 @@ pub struct Edit {
     /// With [`Edit::node`]: stop its live runs to move it (else a move is
     /// refused while it runs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub stop: bool,
     /// Nodes to add to its allowed nodes, in order, after the ones it has
     /// (after [`Edit::node`] when both are given: `--node A --allow-node B`
     /// is `[A, B]`). The owner's alone (OD-1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub allow_nodes: Vec<String>,
     /// Nodes to remove from its allowed nodes; one must stay.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub disallow_nodes: Vec<String>,
 }
 
@@ -1192,7 +1222,8 @@ pub fn edit(
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid agent {new:?}");
         }
-        if new != b.agent {
+        // Without a rule of its own, even the default is written down.
+        if new != b.agent || crate::rule::bot_rule(&tx, name)?.is_none() {
             if let Some(run) = b.live_run {
                 bail!("bot {name} has a live run ({run}); stop it or wait before switching its runtime");
             }
@@ -1545,6 +1576,16 @@ pub fn edit(
                 &format!("why: {why}\n{}", list_change(&labels, &new)),
             )?;
             changed = true;
+        }
+    }
+    // With the repos this edit leaves it.
+    if e.agent.is_some() || e.backup.is_some() {
+        if let Some(r) = crate::rule::over_bot_rule(&tx, name)? {
+            bail!(
+                "bot {name} runs on rule {} ({}), which goes before its own runtime and backup: change or remove that rule first",
+                r.id,
+                r.matcher
+            );
         }
     }
     // A bot axe paused only because it had no runtime resumes once it is

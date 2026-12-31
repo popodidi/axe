@@ -12,6 +12,9 @@ use std::path::Path;
 /// Every workspace crate, lowest layer first, with the workspace crates it
 /// may depend on.
 const LAYERS: &[(&str, &[&str])] = &[
+    // Models of how the parts talk, for tests only
+    // (no_shipped_crate_depends_on_the_test_models).
+    ("axe-model", &[]),
     // The telemetry library: other programs read batches with it, so it
     // needs nothing of axe.
     ("axe-telemetry", &[]),
@@ -23,7 +26,13 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("axe-node", &["axe-core"]),
     (
         "axe-server",
-        &["axe-core", "axe-service", "axe-telegram", "axe-telemetry"],
+        &[
+            "axe-core",
+            "axe-service",
+            "axe-telegram",
+            "axe-telemetry",
+            "axe-model",
+        ],
     ),
     (
         "axe-os",
@@ -135,6 +144,54 @@ fn each_crate_depends_only_on_the_layers_below_it() {
         }
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// The models are test code: a crate names them under `[dev-dependencies]` or
+/// not at all, and they need no other crate, so no server code, clock, thread
+/// library or database can be behind what they expect.
+#[test]
+fn no_shipped_crate_depends_on_the_test_models() {
+    /// Every table `name` below `t`, `[target.*]` ones too.
+    fn tables<'a>(t: &'a toml::Table, name: &str, out: &mut Vec<&'a toml::Table>) {
+        for (k, v) in t {
+            if let Some(v) = v.as_table() {
+                match k == name {
+                    true => out.push(v),
+                    false => tables(v, name, out),
+                }
+            }
+        }
+    }
+    let root = toml_at(&workspace().join("Cargo.toml"));
+    let mut errors = Vec::new();
+    let mut tested = 0;
+    for m in root["workspace"]["members"].as_array().unwrap() {
+        let manifest = toml_at(&workspace().join(m.as_str().unwrap()).join("Cargo.toml"));
+        let name = manifest["package"]["name"].as_str().unwrap();
+        for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            let mut found = Vec::new();
+            tables(&manifest, table, &mut found);
+            for (dep, spec) in found.into_iter().flatten() {
+                let pkg = spec.get("package").and_then(|p| p.as_str()).unwrap_or(dep);
+                if name == "axe-model" {
+                    errors.push(format!("axe-model depends on {pkg}: it needs no crate"));
+                } else if pkg == "axe-model" && table == "dev-dependencies" {
+                    tested += 1;
+                } else if pkg == "axe-model" {
+                    errors.push(format!("{name} [{table}] names axe-model, a test crate"));
+                }
+            }
+        }
+        if name == "axe-model" {
+            assert_eq!(
+                manifest["package"].get("publish").and_then(|p| p.as_bool()),
+                Some(false),
+                "axe-model is never published"
+            );
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    assert!(tested > 0, "no test uses axe-model");
 }
 
 /// The async runtime and HTTP stack stay in `axe-server` (store doc

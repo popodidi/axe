@@ -7,22 +7,25 @@
  * failing method. Drafts go to a `disk` map that outlives the API, so a
  * test can "restart" the app on the same disk.
  */
+import type { NodeDetail, Rule } from "@axe-os/api-types";
+import { nodeDetail } from "./nodes";
 import type { Field } from "@axe/sealed-form";
-import { AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
-import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import { type ManageAction, AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
+import type { BotChannel, BotDetail } from "@axe-os/api-types";
+import type { Attachment, BotSummary, BotView, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { FindInView, FoundInView, AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { CAP, type BridgeEvent } from "@axe-os/client-core";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
-import type { Transcribed, VoiceAudio } from "../shared/voice";
-import type { LocalStt, SttModel, SttView } from "../shared/stt";
+import type { LiveText, Transcribed, VoiceAudio } from "../shared/voice";
+import { DEFAULT_STT_MODEL, localStt, PARAKEET, type LocalStt, type SttModel, type SttView } from "../shared/stt";
 import type { Microphone, Recorder, Recording } from "../renderer/recorder";
 import { titleOf } from "../shared/issue";
 import type { PrivacyApi, PrivacyState, ReportChoice, ReportParts, ReportView } from "../shared/privacy";
@@ -60,12 +63,18 @@ export const botOf = (name: string, extra: Partial<BotSummary> = {}): BotSummary
 /** The cross-platform speech models (`transcribe::MODELS`), `installed` ones installed. */
 export function sttModels(...installed: string[]): SttModel[] {
   const all: [string, string, string, number][] = [
-    ["sensevoice-small", "SenseVoice Small", "Fast, strong on Chinese; the default", 180_506_701],
-    ["whisper-small", "Whisper Small", "Better on English terms; slower", 191_847_892],
-    ["whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Most accurate; needs more memory", 575_804_000],
+    ["sensevoice-small", "SenseVoice Small", "Fast on any CPU; good Chinese, fair English terms", 180_506_701],
+    ["whisper-small", "Whisper Small", "Balanced; 99 languages, fast with Metal", 191_847_892],
+    ["whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Most accurate English terms; slow on CPU, needs ~2 GB RAM", 575_804_000],
   ];
   return all.map(([id, label, blurb, sizeBytes]) => ({ id, label, blurb, sizeBytes, status: installed.includes(id) ? "installed" : "not_installed" }));
 }
+
+/** As `rule::list` orders them: the most conditions, then the highest priority, then the newest. */
+const inOrder = (rules: readonly Rule[]) => {
+  const keys = (r: Rule) => Object.values(r.match).filter(Boolean).length;
+  return [...rules].sort((a, b) => keys(b) - keys(a) || b.priority - a.priority || b.id - a.id);
+};
 
 export class MockApi implements AxeApi {
   chats: Chat[] = [];
@@ -99,9 +108,15 @@ export class MockApi implements AxeApi {
   nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
   /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `plan` and `tuples` are the placement); none: no placement. */
   placements = new Map<string, unknown>();
+  /** The rules (`GET /api/rules`), in any order: the mock lists them as the server does. */
+  rules: Rule[] = [];
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude-code", "claude-1", true)];
   /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
+  /** More of the report and its server than the first run reads (`managed`, `key`, a CLI's version…), laid over the view. */
+  runtimesExtra: Partial<RuntimesView> = {};
+  /** Routes this server does not have: every action on them gets its router's 404. */
+  missingRoutes = new Set<string>();
   nodeRuntimes = new Map<string, RuntimeReport[] | null>();
   /** The node each runtime change named, in order (`undefined`: none). */
   readonly named: (string | undefined)[] = [];
@@ -144,8 +159,17 @@ export class MockApi implements AxeApi {
   transcript = "Hello from voice input";
   /** This Mac's speech models (`axe stt list --local --json`): SenseVoice installed. */
   localModels: SttModel[] = sttModels("sensevoice-small");
-  /** The node this Mac's voice input follows (Settings left on the default). */
-  followsNode: { node: string; model: string } | null = null;
+  /** Voice input's default (`voice_default`): Parakeet on a Mac that runs it (`parakeetMac`). */
+  sttDefault = DEFAULT_STT_MODEL;
+  /** This Mac runs Parakeet; `installed` models are on it. */
+  parakeetMac(...installed: string[]) {
+    this.sttDefault = PARAKEET;
+    const status = installed.includes(PARAKEET) ? "installed" : "not_installed";
+    this.localModels = [
+      ...sttModels(...installed),
+      { id: PARAKEET, label: "Parakeet v2", blurb: "Accurate and fast for English; English only", sizeBytes: 464_413_247, languages: ["en"], status },
+    ];
+  }
   /** Each node's speech models (`GET /api/nodes/<name>` `stt`). */
   nodeStt = new Map<string, SttView>([["mac", { configured: null, active: "sensevoice-small", default: "sensevoice-small", models: sttModels("sensevoice-small") }]]);
   private sttCbs = new Set<() => void>();
@@ -248,6 +272,11 @@ export class MockApi implements AxeApi {
   /** `GET /api/services/<name>/logs` text by service name (absent: the node has none). */
   serviceLogs = new Map<string, string>();
   /** `GET /api/node/metrics` series by node name (`""`: the primary node). */
+  /** What `GET /api/nodes/<name>` says; a node listed without one has no page yet. */
+  nodeDetails = new Map<string, NodeDetail>();
+  /** The address the server knows for itself. */
+  publicAddress: string | null = "https://axe.example.com";
+  nodeLogs = new Map<string, string[]>();
   nodeMetrics = new Map<string, import("@axe-os/api-types").NodeSeries>();
   /** `GET /api/goals` rows. */
   goals: import("@axe-os/api-types").Goal[] = [];
@@ -266,6 +295,10 @@ export class MockApi implements AxeApi {
   /** By `task:<id>` or `bot:<id>`. */
   runMetas = new Map<string, import("@axe-os/api-types").RunMeta>();
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
+  /** The pins for the phone; null: a server without the list. */
+  pins: import("@axe-os/api-types").Pin[] | null = null;
+  /** What the server answers to every change of the pins. */
+  pinRefusal: { ok: false; status: number; error: string } | null = null;
   workspaces = new Map<string, unknown>();
   /** Per-profile companion/view state (Main's `ui-state.json`). */
   uiStates = new Map<string, unknown>();
@@ -283,7 +316,7 @@ export class MockApi implements AxeApi {
       status: "connected",
       host: "127.0.0.1:8790",
       principal: "owner",
-      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm],
+      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm, CAP.chatFind],
       serverVersion: "0.12.0",
       serverProtocol: 2,
       minProtocol: 0,
@@ -292,7 +325,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", appIcon: "light", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
+      app: { webLinks: "axe", theme: "system", appIcon: "light", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       edge: false,
       keyStore: "keychain",
     };
@@ -301,6 +334,7 @@ export class MockApi implements AxeApi {
         listChats: () => this.listChats(),
         pageChats: (q) => this.pageChats(q),
         listMessages: (chatId, q) => this.listMessages(chatId, q),
+        findMessages: (chatId, q) => this.findMessages(chatId, q),
         resolveRefs: (refs) => this.resolveRefs(refs),
         searchResources: (q) => this.searchResources(q),
         sendMessage: (m) => this.sendMessage(m),
@@ -314,6 +348,7 @@ export class MockApi implements AxeApi {
         markRead: (chatId, seq) => this.markRead(chatId, seq),
         listBots: () => this.listBots(),
         createBot: (b) => this.createBot(b),
+        getBot: (name) => this.getBot(name),
         renameBot: (bot, to) => this.renameBot(bot, to),
         listNodes: () => this.listNodes(),
         getRuntimes: async (q) => {
@@ -325,8 +360,23 @@ export class MockApi implements AxeApi {
         addRuntime: async (h, node) => this.unnamed(node) ?? this.addRuntime(h),
         installRuntime: async (h, node) => this.unnamed(node) ?? this.installRuntime(h),
         loginRuntime: async (n, how, node) => this.unnamed(node) ?? this.loginRuntime(n, how),
+        manage: async (a) => ("node" in a || /Runtime$/.test(a.type) ? this.unnamed((a as { node?: string }).node) : null) ?? this.manage(a),
+        listRules: async () => {
+          const f = this.failing.get("rules.list");
+          return f ? { ok: false, status: f.status, error: f.error } : { ok: true, value: structuredClone(inOrder(this.rules)) };
+        },
         getForm: (id) => this.getForm(id),
         submitForm: (id, sealed) => this.submitForm(id, sealed),
+        getNode: async (name) => {
+          const f = this.failing.get("node.detail");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          const n = this.nodes.find((x) => x.name === name);
+          return n ? { ok: true, value: structuredClone({ ...(this.nodeDetails.get(name) ?? nodeDetail(name)), state: n.state, connected: n.connected }) } : { ok: false, status: 404, error: `no node ${name}` };
+        },
+        getNodeLogs: async (name) => {
+          const lines = this.nodeLogs.get(name);
+          return lines ? { ok: true, value: { node: name, lines } } : { ok: false, status: 503, error: `node ${name} is not connected (start it with \`axe node\`)` };
+        },
         getNodeStt: (node) => this.getNodeStt(node),
         setNodeStt: (node, model) => this.setNodeStt(node, model),
         installNodeStt: (node, model) => this.installNodeStt(node, model),
@@ -395,9 +445,11 @@ export class MockApi implements AxeApi {
           this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);
           return { ok: true, value: structuredClone(this.asks.filter((a) => !q?.unrated || !a.rating)) };
         },
-        listServices: async () => {
+        listServices: async (q) => {
           this.resourceReads.set("services.list", (this.resourceReads.get("services.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.services) };
+          const f = this.failing.get("services.list");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          return { ok: true, value: structuredClone(this.services.filter((s) => !q?.owner || q.owner === (s.owner ?? `bot:${s.bot}`))) };
         },
         getServiceLog: async (name) => {
           this.resourceReads.set(`service.logs:${name}`, (this.resourceReads.get(`service.logs:${name}`) ?? 0) + 1);
@@ -410,13 +462,13 @@ export class MockApi implements AxeApi {
           const v = this.nodeMetrics.get(q?.node ?? "");
           return v ? { ok: true, value: structuredClone(v) } : { ok: false, status: 404, error: "no samples" };
         },
-        listGoals: async () => {
+        listGoals: async (q) => {
           this.resourceReads.set("goals.list", (this.resourceReads.get("goals.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.goals) };
+          return { ok: true, value: structuredClone(this.goals.filter((g) => !q?.bot || g.owner === `bot:${q.bot}`)) };
         },
-        listRoutines: async () => {
+        listRoutines: async (q) => {
           this.resourceReads.set("routines.list", (this.resourceReads.get("routines.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.routines) };
+          return { ok: true, value: structuredClone(this.routines.filter((r) => !q?.owner || r.owner === q.owner)) };
         },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;
@@ -448,6 +500,17 @@ export class MockApi implements AxeApi {
           if (f) return { ok: false, status: f.status, error: f.error };
           const m = this.runMetas.get(`${source}:${runId}`);
           return m ? { ok: true, value: structuredClone(m) } : { ok: false, status: 404, error: `run ${runId} not found` };
+        },
+        listPins: async () => (this.pins ? { ok: true, value: { pins: [...this.pins] } } : { ok: false, status: 404, error: "not found" }),
+        addPin: async ({ item, size = "small" }) => {
+          if (this.pinRefusal) return this.pinRefusal;
+          this.pins = [...(this.pins ?? []), { item, size }];
+          return { ok: true, value: { pins: this.pins } };
+        },
+        removePin: async (item) => {
+          if (this.pinRefusal) return this.pinRefusal;
+          this.pins = (this.pins ?? []).filter((p) => p.item !== item);
+          return { ok: true, value: { pins: this.pins } };
         },
         listTunnels: async () => {
           const key = "tunnels.list";
@@ -790,6 +853,15 @@ export class MockApi implements AxeApi {
     this.emitBrowserEvent({ type: "state", state: cur });
     return { ok: true, value: cur };
   }
+  foundCbs = new Set<(event: FoundInView) => void>();
+  async findInView(paneId: string, req: FindInView | null, focus?: boolean): Promise<Result<null>> {
+    this.calls.push({ method: "findInView", args: [paneId, req, focus] });
+    return { ok: true, value: null };
+  }
+  onFoundInView(cb: (event: FoundInView) => void): () => void {
+    this.foundCbs.add(cb);
+    return () => void this.foundCbs.delete(cb);
+  }
   browserSetBounds(paneId: string, bounds: BrowserBounds, visible: boolean): void {
     this.calls.push({ method: "browserSetBounds", args: [paneId, bounds, visible] });
     const cur = this.browserViews.get(paneId);
@@ -1004,8 +1076,184 @@ export class MockApi implements AxeApi {
       for (const [h, error] of this.installErrors) clis[h] = { state: "missing", error };
       return {
         ok: true as const,
-        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis, failed_logins: this.oldNode ? {} : Object.fromEntries(this.failedLogins) },
+        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis, failed_logins: this.oldNode ? {} : Object.fromEntries(this.failedLogins), ...structuredClone(this.runtimesExtra), ...(this.runtimesExtra.clis ? { clis: { ...this.runtimesExtra.clis, ...clis } } : {}) },
       };
+    });
+  }
+  /** What of a bot only its own page reads: its texts, labels, repos and Telegram. */
+  botDetails = new Map<string, Partial<BotDetail> & { telegram?: Partial<BotChannel> | null }>();
+  detailOf(name: string) {
+    const had = this.botDetails.get(name);
+    if (had) return had;
+    const d = {};
+    this.botDetails.set(name, d);
+    return d as NonNullable<typeof had>;
+  }
+  getBot(name: string) {
+    return this.reply("getBot", [name], (): Result<BotView> => {
+      const b = this.bots.find((x) => x.name === name);
+      if (!b) return { ok: false, status: 404, error: `no bot ${name}` };
+      const { telegram, ...own } = this.detailOf(name);
+      const channel = telegram && { id: 1, bot: name, kind: "telegram", username: "axe_demo_bot", state: "active", ops: false, options: { thinking_activity: true }, chats: [], owner_paired: true, has_token: true, last_error: null, ...telegram };
+      return { ok: true, value: structuredClone({ bot: { identity: "", conduct: "", nudge_after_seconds: 600, labels: [], repos: null, ...b, ...own } as unknown as BotDetail, channels: channel ? [channel as unknown as BotChannel] : [] }) };
+    });
+  }
+  /** The writes of Settings → Bots and the side panel's menu; null: not one of them. */
+  private manageBot(a: ManageAction): Result<unknown> | null {
+    if (a.type === "resetTelegramOwner") return { ok: true, value: { removed: true } };
+    if (!("bot" in a)) return null;
+    const b = this.bots.find((x) => x.name === a.bot);
+    if (!b) return { ok: false, status: 404, error: `no bot ${a.bot}` };
+    const d = this.detailOf(a.bot);
+    const ok = (value: unknown = null): Result<unknown> => ({ ok: true, value });
+    const link = () => ({ pair_url: "https://t.me/axe_demo_bot?start=example", expires_at: new Date(Date.now() + 600_000).toISOString() });
+    switch (a.type) {
+      case "pauseBot":
+        Object.assign(b, { state: "paused", live_run: null });
+        return ok();
+      case "resumeBot":
+        b.state = "active";
+        return ok();
+      case "stopBot":
+        if (b.live_run === null) return { ok: false, status: 400, error: `bot ${a.bot} has no live run` };
+        b.live_run = null;
+        return ok();
+      case "resetBot":
+        if (b.live_run !== null) return { ok: false, status: 400, error: `bot ${a.bot} has a live run` };
+        return ok();
+      case "archiveBot": {
+        const owns = [...this.tasks.values()].filter((t) => t.owner === `bot:${a.bot}` && t.state !== "done");
+        if (owns.length > 0 && !a.transferTo) return { ok: false, status: 400, error: `cannot archive bot:${a.bot}: owns task #${owns[0]!.id}; pass --transfer-to bot:<other>` };
+        for (const t of owns) t.owner = `bot:${a.transferTo}`;
+        Object.assign(b, { archived: true, archived_at: new Date().toISOString(), state: "paused", live_run: null });
+        return ok({ bot: a.bot, state: "paused", wakes: 0, schedules: [], services: [] });
+      }
+      case "unarchiveBot":
+        Object.assign(b, { archived: false, state: "active" });
+        delete b.archived_at;
+        return ok({ bot: a.bot, state: "active", wakes: 0, schedules: [], services: [] });
+      case "connectTelegram":
+        d.telegram = { state: "pairing", owner_paired: false };
+        return ok(link());
+      case "pairTelegram":
+        return ok(link());
+      case "editTelegram": {
+        const { enabled, ops, options, new_bot } = a.edit;
+        d.telegram = { ...d.telegram, ...(enabled === undefined ? {} : { state: enabled ? "active" : "disabled" }), ...(ops === undefined ? {} : { ops }), ...(options ? { options } : {}), ...(new_bot ? { state: "pairing" } : {}) };
+        return ok(new_bot ? link() : {});
+      }
+      case "disconnectTelegram":
+        d.telegram = null;
+        return ok();
+      case "editBot": {
+        const e = a.edit;
+        const text = { ...(e.identity === undefined ? {} : { identity: e.identity }), ...(e.conduct === undefined ? {} : { conduct: e.conduct }), ...(e.repos ? { repos: e.repos } : {}) };
+        Object.assign(d, text);
+        if (e.add_labels || e.remove_labels) d.labels = [...(d.labels ?? []), ...(e.add_labels ?? [])].filter((l) => !e.remove_labels?.includes(l));
+        if (e.backup !== undefined) d.backup = e.backup === "none" ? undefined : e.backup;
+        if (e.nudge_after) d.nudge_after_seconds = parseInt(e.nudge_after);
+        if (e.node || e.allow_nodes || e.disallow_nodes) b.allowed_nodes = [...(e.node ? [`node:${e.node}`] : (b.allowed_nodes ?? [])), ...(e.allow_nodes ?? []).map((n) => `node:${n}`)].filter((n) => !e.disallow_nodes?.includes(n.slice(5)));
+        return e.agent === undefined ? ok(b) : null;
+      }
+      default:
+        return null;
+    }
+  }
+  /** A write of the Routing page, on this mock's rules. */
+  private manageRules(a: ManageAction): Result<unknown> | null {
+    if (a.type === "addRule") {
+      const rule: Rule = { ...a.rule, priority: a.rule.priority ?? 0, id: Math.max(0, ...this.rules.map((r) => r.id)) + 1, created_at: new Date().toISOString() };
+      this.rules = [...this.rules, rule];
+      return { ok: true, value: rule };
+    }
+    if (a.type !== "removeRule") return null;
+    if (!this.rules.some((r) => r.id === a.id)) return { ok: false, status: 404, error: `rule ${a.id} not found` };
+    this.rules = this.rules.filter((r) => r.id !== a.id);
+    return { ok: true, value: null };
+  }
+  /** A write of the Nodes page, on this mock's nodes. */
+  private manageNode(a: ManageAction): Result<unknown> | null {
+    if (a.type === "createJoinCode") return { ok: true, value: { code: "JOIN-7Q2X-M4KD", expires_at: Math.floor(Date.now() / 1000) + 600, name: a.name ?? null, server: this.publicAddress, command: `axe node join ${this.publicAddress ?? "<server>"} JOIN-7Q2X-M4KD` } };
+    if (!("node" in a) || !/Node(Key)?$/.test(a.type)) return null;
+    const n = this.nodes.find((x) => x.name === a.node);
+    if (!n) return { ok: false, status: 404, error: `no node ${a.node}` };
+    const d = this.nodeDetails.get(n.name) ?? nodeDetail(n.name);
+    this.nodeDetails.set(n.name, d);
+    const ok = (value: unknown = structuredClone({ ...d, state: n.state, connected: n.connected })) => ({ ok: true as const, value });
+    switch (a.type) {
+      case "drainNode":
+        n.state = "draining";
+        d.stop_services = a.stopServices === true;
+        return ok();
+      case "undrainNode":
+        n.state = "active";
+        d.stop_services = false;
+        return ok();
+      case "labelNode":
+        d.labels = [...d.labels.filter((l) => !a.remove.includes(l) && !a.add.some((x) => x.split("=")[0] === l.split("=")[0])), ...a.add];
+        return ok();
+      case "rotateNodeKey":
+        return ok({ node: n.name, token: 9, secret: "axe-node-EXAMPLE-SECRET", old_tokens: [4], grace_seconds: a.graceSeconds ?? 3600, server: "https://axe.example.com" });
+      case "reconcileNode":
+        if (n.connected) return { ok: false, status: 409, error: `node ${n.name} is live` };
+        Object.assign(d, { live_runs: 0, live_bot_runs: 0 });
+        return ok();
+      case "removeNode": {
+        const only = this.bots.filter((b) => (b.allowed_nodes ?? []).length > 0 && b.allowed_nodes!.every((x) => x === `node:${n.name}`)).map((b) => b.name);
+        if (only.length > 0 && !a.force) return { ok: false, status: 409, error: `node ${n.name} is the only node of ${only.join(", ")}` };
+        this.nodes = this.nodes.filter((x) => x !== n);
+        this.removedNodes.push(n.name);
+        return ok({ closed_forms: [], name: n.name, revoked_keys: [4], closed_tunnels: 0, paused_bots: only, unbound_bots: only, reconciled: false });
+      }
+      case "migrateNode": {
+        const moving = this.bots.filter((b) => !b.archived && b.allowed_nodes?.[0] === `node:${n.name}`);
+        const bots = moving.map((b) => ({ bot: b.name, ok: b.live_run === null || a.stop === true, live_run: b.live_run, problems: b.live_run !== null && !a.stop ? [`live run ${b.live_run}`] : [] }));
+        if (!a.dryRun) {
+          if (bots.some((b) => !b.ok)) return { ok: false, status: 409, error: "no bot was moved" };
+          for (const b of moving) b.allowed_nodes = [`node:${a.to}`];
+        }
+        return ok({ from: n.name, to: a.to, dry_run: a.dryRun === true, bots, moved: a.dryRun ? [] : bots.map((b) => b.bot) });
+      }
+      default:
+        return null;
+    }
+  }
+  /** A write of the management screens, on this mock's bots and runtimes. */
+  manage(a: ManageAction) {
+    return this.reply(a.type, [a], (): Result<unknown> => {
+      if (this.missingRoutes.has(a.type)) return { ok: false, status: 404, error: `no route for POST /api/${a.type}` };
+      const done = this.manageBot(a) ?? this.manageRules(a) ?? this.manageNode(a);
+      if (done) return done;
+      if (a.type === "editBot") {
+        const b = this.bots.find((x) => x.name === a.bot);
+        if (!b) return { ok: false, status: 404, error: `no bot ${a.bot}` };
+        if (b.live_run !== null) return { ok: false, status: 409, error: `bot ${a.bot} has a live run (${b.live_run}); stop it or wait before switching its runtime` };
+        b.agent = a.edit.agent ?? b.agent;
+        for (const r of this.runtimes) {
+          const on = this.bots.filter((x) => x.agent === r.name).map((x) => x.name);
+          r.uses = [...(on.length > 0 ? [`primary of ${on.join(", ")}`] : []), ...(r.uses ?? []).filter((u) => !u.startsWith("primary of "))];
+        }
+        return { ok: true, value: b };
+      }
+      if (!("name" in a) || !/Runtime$/.test(a.type)) return { ok: false, status: 501, error: `${a.type}: not in this mock` };
+      const r = this.runtimes.find((x) => x.name === a.name);
+      if (!r) return { ok: false, status: 400, error: `no runtime ${a.name} on this node` };
+      switch (a.type) {
+        case "retryRuntime":
+          Object.assign(r, { state: "ok", healthy: true, until: null, quota: null });
+          return { ok: true, value: { note: "cleared", woken: [] } };
+        case "nameRuntime":
+          if (a.displayName) r.display_name = a.displayName;
+          else delete r.display_name;
+          return { ok: true, value: null };
+        case "removeRuntime":
+        case "cancelAddRuntime":
+          if (r.in_use > 0) return { ok: false, status: 409, error: `runtime ${a.name} has ${r.in_use} live runs` };
+          this.runtimes = this.runtimes.filter((x) => x !== r);
+          return { ok: true, value: { note: "removed" } };
+        default:
+          return { ok: true, value: null };
+      }
     });
   }
   /** With several nodes connected, the refusal of a change that names none, in the server's words. */
@@ -1098,7 +1346,7 @@ export class MockApi implements AxeApi {
   getPlacement(of: PlacementOf) {
     return this.reply("getPlacement", [of], (): Result<unknown> => ({
       ok: true,
-      value: this.placements.get("task" in of ? `task:${of.task}` : `bot:${of.bot}`) ?? { layers: [] },
+      value: this.placements.get("task" in of ? `task:${of.task}` : `bot:${of.bot}${of.channel ? `:${of.channel}` : ""}`) ?? { layers: {} },
     }));
   }
   getForm(form: string) {
@@ -1130,6 +1378,19 @@ export class MockApi implements AxeApi {
       const got = list.filter((m) => (q.after === undefined || m.id > q.after) && (q.before === undefined || m.id < q.before));
       const cut = q.limit === undefined ? got : q.after === undefined ? got.slice(-q.limit) : got.slice(0, q.limit);
       return { ok: true as const, value: structuredClone(cut) };
+    });
+  }
+  /** Messages one `findMessages` page reads (the server: 20,000). */
+  findScan = 20_000;
+  /** As the server's `find`, for messages without Markdown. */
+  findMessages(chatId: number, { q, before }: { q: string; before?: number }) {
+    return this.reply("findMessages", [chatId, { q, before }], () => {
+      const list = this.messages.get(chatId);
+      if (!list) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
+      const rest = list.filter((m) => before === undefined || m.id < before).reverse();
+      const read = rest.slice(0, this.findScan);
+      const matches = read.map((m) => ({ id: m.id, count: m.text.toLowerCase().split(q.toLowerCase()).length - 1 })).filter((m) => m.count > 0);
+      return { ok: true as const, value: { matches, next: rest.length > read.length ? read[read.length - 1].id : null } };
     });
   }
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
@@ -1347,18 +1608,56 @@ export class MockApi implements AxeApi {
     return `${this.profiles.activation.activeId ?? "none"}\u0000${this.state.principal}\u0000${chat}`;
   }
   transcribe(a: VoiceAudio) {
-    return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
+    return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language, a.model], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
   }
   cancelTranscribe() {
+    this.live = null;
     return this.reply("cancelTranscribe", [], () => ({ ok: true as const, value: null }));
+  }
+  /** The live recording in progress: its id and how much audio came. */
+  live: { id: string; bytes: number } | null = null;
+  private liveCbs = new Set<(t: LiveText) => void>();
+  private closeCbs = new Set<() => void>();
+  startLive(id: string) {
+    return this.reply("startLive", [], () => {
+      this.live = { id, bytes: 0 };
+      return { ok: true as const, value: null };
+    });
+  }
+  liveAudio(id: string, pcm: Uint8Array) {
+    if (this.live?.id === id) this.live.bytes += pcm.byteLength;
+  }
+  endLive(id: string) {
+    return this.reply<Transcribed>("endLive", [this.live?.bytes], () => {
+      if (this.live?.id !== id) return { ok: false as const, status: 409, error: "Transcription failed: this recording is over" };
+      this.live = null;
+      return { ok: true as const, value: { text: this.transcript, lang: "en" } };
+    });
+  }
+  onLiveText(cb: (t: LiveText) => void) {
+    this.liveCbs.add(cb);
+    return () => void this.liveCbs.delete(cb);
+  }
+  /** The helper heard more of the recording in progress. */
+  hears(fixed: string, text = "", id = this.live?.id) {
+    if (id) this.liveCbs.forEach((f) => f({ id, fixed, text }));
+  }
+  /** The helper died. */
+  liveCrash() {
+    const id = this.live?.id;
+    this.live = null;
+    if (id) this.liveCbs.forEach((f) => f({ id, fixed: "", text: "", error: "Voice input stopped unexpectedly: nothing was added. Try again" }));
+  }
+  onWindowClosed(cb: () => void) {
+    this.closeCbs.add(cb);
+    return () => void this.closeCbs.delete(cb);
+  }
+  closeWindow() {
+    this.closeCbs.forEach((f) => f());
   }
   /** Voice input's model, as Main picks it (`LocalStt.view`). */
   localStt(): LocalStt {
-    const supported = (id: string | null | undefined) => !!id && this.localModels.some((m) => m.id === id);
-    const setting = this.profiles.app.sttModel;
-    const f = !supported(setting) && this.followsNode && supported(this.followsNode.model) ? this.followsNode : null;
-    const voiceModel = supported(setting) ? setting! : (f?.model ?? "sensevoice-small");
-    return { configured: setting, active: voiceModel, default: "sensevoice-small", models: structuredClone(this.localModels), setting, voiceModel, follows: f?.node ?? null };
+    return localStt({ configured: null, active: this.sttDefault, default: this.sttDefault, models: structuredClone(this.localModels) }, this.profiles.app.sttModel);
   }
   getLocalStt() {
     return this.reply("getLocalStt", [], () => ({ ok: true as const, value: this.localStt() }));
@@ -1663,6 +1962,7 @@ export class MockApi implements AxeApi {
           },
         },
       });
+      if (patch.sttModel !== undefined) this.sttChanged();
       return { ok: true as const, value: this.profiles.app };
     });
   }
@@ -1734,7 +2034,7 @@ export class MockApi implements AxeApi {
     return this.reply("checkUpdates", [], () => {
       const r = this.nextRelease;
       const phase = !r ? ("up_to_date" as const) : this.updates.mode === "signed" ? ("ready" as const) : ("available" as const);
-      this.setUpdates({ phase, release: r, held: null, error: null, checkedAt: "2026-12-15T12:00:00.000Z" });
+      this.setUpdates({ phase, release: r, held: null, failure: null, error: null, checkedAt: "2026-12-15T12:00:00.000Z" });
       return { ok: true as const, value: structuredClone(this.updates) };
     });
   }
@@ -2038,16 +2338,22 @@ export class FakeMic implements Recorder {
   /** Starts fail with this (e.g. a NotAllowedError). */
   fail: Error | null = null;
   private cbs = new Set<() => void>();
-  async start({ deviceId }: { deviceId?: string }): Promise<Recording> {
+  /** Raw audio is not available (an old machine). */
+  noPcm = false;
+  async start({ deviceId, onPcm }: Parameters<Recorder["start"]>[0]): Promise<Recording> {
     this.starts.push(deviceId);
     if (this.fail) throw this.fail;
     const fellBack = !!deviceId && !this.mics.some((m) => m.id === deviceId);
     let done = false;
+    onPcm?.(this.noPcm ? null : new Uint8Array(3200));
     return {
       fellBack,
       level: () => this.level,
       stop: async () => {
-        if (!done) this.ended.push("stopped");
+        if (!done) {
+          this.ended.push("stopped");
+          if (!this.noPcm) onPcm?.(new Uint8Array(2));
+        }
         done = true;
         return { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]), mime: "audio/webm;codecs=opus" };
       },
@@ -2063,6 +2369,9 @@ export class FakeMic implements Recorder {
   onDevicesChange(cb: () => void) {
     this.cbs.add(cb);
     return () => this.cbs.delete(cb);
+  }
+  async pcm(bytes: Uint8Array) {
+    return new Uint8Array(bytes.byteLength * 2);
   }
   /** Plugs in or removes inputs. */
   setMics(m: Microphone[]) {

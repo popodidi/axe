@@ -312,6 +312,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "notification-sinks", ..] => "/api/notification-sinks",
         ["api", "notifications", ..] => "/api/notifications",
         ["api", "owner", ..] => "/api/owner",
+        ["api", "pins", ..] => "/api/pins",
         ["api", "rc", ..] => "/api/rc",
         ["api", "refs"] => "/api/refs",
         ["api", "repos", ..] => "/api/repos",

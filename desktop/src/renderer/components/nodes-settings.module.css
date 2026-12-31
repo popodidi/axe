@@ -1,0 +1,189 @@
+@value settingsStack from "../styles/breakpoints.module.css";
+
+/* Settings → Nodes. The list, the dots and the way back are
+   runtimes-settings.module.css's, the lines that open a page bots-settings.module.css's. */
+.named {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.named > :last-child:not(:first-child) {
+  flex: none;
+}
+.load {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-4px);
+  width: calc(var(--space-8) + var(--space-3));
+}
+.static {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+  padding: var(--space-4px) 0;
+}
+.effect {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+
+/* What of it is in use, on top of its page. */
+.glance {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2) 0;
+  margin: 0;
+  padding: var(--space-2) 0;
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+.cell + .cell {
+  border-left: var(--border-subtle);
+}
+.cell dt {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.cell dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell .cellBar {
+  display: flex;
+  line-height: 0;
+}
+
+/* A line that opens nothing. */
+.fact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: calc(var(--control-height-default) + 2 * var(--space-4px));
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.dots {
+  display: flex;
+  overflow: hidden;
+  gap: var(--space-12px);
+  min-width: 0;
+}
+.dotted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+}
+.log {
+  flex: 1;
+  overflow: auto;
+  min-height: calc(var(--space-8) * 2);
+  margin: 0;
+  padding: var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  user-select: text;
+  white-space: pre;
+}
+.log:focus {
+  outline: none;
+}
+
+/* Shown once: a join command, a key. */
+.once {
+  display: flex;
+  flex-direction: column;
+}
+.command {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12px);
+  padding: var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+}
+.command[data-over] code {
+  color: var(--text-disabled);
+  text-decoration: line-through;
+}
+.command :is(code, pre) {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.command button {
+  flex: none;
+  min-height: var(--control-height-compact);
+  padding-inline: var(--space-12px);
+  border-radius: var(--settings-control-radius);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.reason input {
+  width: 100%;
+}
+/* Room for the switch only this Mac has, so the loads line up. */
+.noSwitch {
+  flex: none;
+  width: var(--space-4);
+}
+.inline {
+  font-size: inherit;
+  line-height: inherit;
+}
+.rest {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+/* A narrow window: the load takes less, the name keeps the rest. */
+@media settingsStack {
+  .load {
+    width: var(--space-8);
+  }
+}

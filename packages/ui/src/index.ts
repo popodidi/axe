@@ -14,6 +14,7 @@ export { cx } from "./components/cx";
 export { Dialog, AlertDialog, DialogClose, layerOpen } from "./components/dialog";
 export { Popover, AnchoredPopover, PopoverRow, Tooltip, TooltipProvider } from "./components/popover";
 export { ActionMenu, type ActionItem } from "./components/action-menu";
+export { QrCode } from "./components/qr-code";
 export {
   ToastProvider,
   useToast,
@@ -60,11 +61,13 @@ export {
 export { DOCK_REACH, DOCK_GAIN, dockFalloff, dockPosition, dockFocus, dockLayout, type DockRow } from "./lib/toc-dock";
 export { tocPinKey, readTocPinned, writeTocPinned, useTocPinned } from "./lib/toc-pin";
 export {
+  embedKind,
   previewKind,
   formatBytes,
   fullDate,
   splitFrontmatter,
   TEXT_PREVIEW_BYTES,
+  type EmbedKind,
   type PreviewKind,
 } from "@axe-os/client-core";
 export { formatTaskStateLabel } from "@axe-os/client-core";
@@ -142,5 +145,6 @@ export { CALLOUTS, type CalloutType } from "@axe-os/client-core";
 export { MathFormula } from "./markdown/math-formula";
 export { remarkMathSafe } from "./markdown/math";
 export { MermaidDiagram } from "./markdown/mermaid-diagram";
+export type { HtmlFind } from "./lib/frame-find";
 export { HtmlDoc, HtmlFrame, type HtmlFrameHost, type HtmlToc } from "./components/html-doc";
 export { DocComments, type CommentClient } from "./components/doc-comments";

@@ -1554,23 +1554,6 @@ mod tests {
     }
 
     #[test]
-    fn nouns_come_from_the_rows() {
-        // The empty state and A3 name tools from the harness rows; runtime
-        // is the noun, never "account".
-        assert_eq!(tools(), "Claude, Codex, Antigravity, OpenCode or Pi");
-        assert_eq!(add_text(&[]), "Add a runtime\nWhich one?");
-        // Claude takes the Anthropic-shaped provider rows: one step for them.
-        assert_eq!(other_provider("claude-code"), Some("Other provider…"));
-        // Codex takes no row; a table harness picks its providers directly.
-        assert_eq!(other_provider("codex"), None);
-        assert_eq!(other_provider("keys-test"), None);
-        assert_eq!(other_provider("opencode"), None);
-        assert_eq!(other_provider("pi"), None);
-        assert_eq!(other_provider("antigravity"), None);
-        assert_eq!(other_provider("nope"), None);
-    }
-
-    #[test]
     fn bot_recovery_views_cover_busy_paused_stale_unavailable_and_rules() {
         let c = Clock::new("UTC", 0);
         let mut b: crate::bot::Bot = serde_json::from_value(json!({

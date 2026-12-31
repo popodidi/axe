@@ -259,6 +259,15 @@ describe("NodeEnroller", () => {
     expect(existsSync(identityFile(p.node.dir!))).toBe(true);
   });
 
+  it("forgets a node the server refuses to remove because it is gone already", async () => {
+    const t = setup({ deleteStatus: 409 });
+    const p = await t.enroller.prepare(t.remote());
+    t.removed.add("macbook-pro");
+    await t.enroller.remove(t.store.get(p.id)!);
+    expect(t.store.get(p.id)!.node.enrollment).toBeUndefined();
+    expect(existsSync(identityFile(p.node.dir!))).toBe(false);
+  });
+
   it("reads keys and host names the way axe does", () => {
     const k = ringKey();
     expect(publicKeyOf(k.pkcs8)).toBe(k.pub);

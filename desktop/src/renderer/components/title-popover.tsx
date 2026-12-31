@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { botsOf, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
+import type { BotItem } from "./bot-actions";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./title-popover.module.css";
@@ -41,6 +42,37 @@ function useOutsideDismiss(
   }, [open, containerRef, anchorRef, onClose]);
 }
 
+/** What can be done to the bot the menu is under: the side panel's menu, as rows (a menu of its own would close this one). */
+function BotRows({ name, items }: { name: string; items: readonly BotItem[] }) {
+  if (items.length === 0) return null;
+  const inside = (i: BotItem) => (
+    <>
+      <svg viewBox="0 0 16 16" className={styles.actionIcon} aria-hidden="true">
+        <IconShapes icon={i.icon} />
+      </svg>
+      <span className={styles.rowLabel}>{i.label}</span>
+      {i.note && <span className={styles.meta}>{i.note}</span>}
+    </>
+  );
+  // Not the list's keys: Enter presses the row that has the focus.
+  const own = (e: KeyboardEvent) => e.key === "Enter" && e.stopPropagation();
+  return (
+    <div className={styles.actions} role="group" aria-label={`Actions for ${name}`} data-testid="bot-rows">
+      {items.map((i) =>
+        i.id === "settings" ? (
+          <button key={i.id} data-command="bot.view" data-control="bot-action" data-action={i.id} type="button" className={styles.action} onKeyDown={own} onClick={i.act}>
+            {inside(i)}
+          </button>
+        ) : (
+          <button key={i.id} data-command="bot.manage" data-control="bot-action" data-action={i.id} type="button" className={styles.action} data-danger={i.danger} disabled={i.disabled} onKeyDown={own} onClick={i.act}>
+            {inside(i)}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
 type LocalRow =
   | { kind: "chat"; id: string; chatId: number; label: string; renames: string | null; readOnly: boolean; working: boolean; unread: number; at: string | null }
   | { kind: "bot"; id: string; bot: string; label: string; working: boolean }
@@ -57,7 +89,9 @@ export function LocalChatSwitcher({
   onSelectBot,
   onSelectThread,
   onOpenCmdk,
-  onRenameBot,
+  botItems = [],
+  native,
+  archived,
   onClose,
 }: {
   chats: Chat[];
@@ -70,8 +104,12 @@ export function LocalChatSwitcher({
   onSelectBot: (botName: string) => void;
   onSelectThread: (thread: Chat) => void;
   onOpenCmdk: () => void;
-  /** Asks for a new name for a chat's bot. */
-  onRenameBot: (bot: string) => void;
+  /** What can be done to the active chat's bot. */
+  botItems?: readonly BotItem[];
+  /** The same for the right-click menu of any row. */
+  native?: (bot: string) => ItemActions;
+  /** Bots left out once their chat is read. */
+  archived?: ReadonlySet<string>;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -94,6 +132,7 @@ export function LocalChatSwitcher({
       if (c.archived_at || isThread(c)) continue;
       const label = chatTitle(c, me);
       if (term && !label.toLowerCase().includes(term)) continue;
+      if (archived?.has(renameableBot(c, me) ?? "") && c.unread + (c.thread_summary?.unread ?? 0) === 0) continue;
       if (isReadOnly(c, me)) {
         if (botsOf(c).length < 2) continue;
         roRows.push({
@@ -164,7 +203,7 @@ export function LocalChatSwitcher({
       readOnlyRows: roRows,
       allRows: [...pRows, ...tRows, ...roRows],
     };
-  }, [chats, fresh, me, q, activeChatId, scopedThreads.chats]);
+  }, [chats, fresh, me, q, activeChatId, scopedThreads.chats, archived]);
 
   const activeIndex = allRows.length > 0 ? Math.min(sel, allRows.length - 1) : -1;
 
@@ -200,7 +239,6 @@ export function LocalChatSwitcher({
 
   const activeChat = useMemo(() => chats.find((x) => x.id === activeChatId), [chats, activeChatId]);
   const activeChatName = activeChat ? chatTitle(activeChat, me) : "";
-  const renames = activeChat ? renameableBot(activeChat, me) : null;
 
   const renderRow = (row: LocalRow, idx: number) => {
     const highlighted = idx === activeIndex;
@@ -208,9 +246,8 @@ export function LocalChatSwitcher({
       (row.kind === "chat" && row.chatId === activeChatId && !activeThread) ||
       (row.kind === "thread" && activeThread?.id === row.thread.id);
     const time = row.kind === "bot" ? "" : ago(row.at);
-    const actions: ItemActions = { open: () => activate(row) };
-    const bot = row.kind === "chat" ? row.renames : null;
-    if (bot !== null) actions.renameBot = () => onRenameBot(bot);
+    const bot = row.kind === "chat" ? row.renames : row.kind === "bot" ? row.bot : null;
+    const actions: ItemActions = { ...(bot !== null ? native?.(bot) : {}), open: () => activate(row) };
     return (
       <li key={row.id} ref={itemMenu(actions)} role="option" aria-selected={highlighted} className={styles.rowWrap}>
         <button data-command="chat.open"
@@ -291,7 +328,7 @@ export function LocalChatSwitcher({
           <>
             {primaryRows.length > 0 && (
               <>
-                <div className={styles.section}>Chats</div>
+                <div className={styles.section}>Bots</div>
                 <ul className={styles.list}>{primaryRows.map((r) => renderRow(r, cursor++))}</ul>
               </>
             )}
@@ -310,6 +347,7 @@ export function LocalChatSwitcher({
           </>
         )}
       </div>
+      <BotRows name={activeChatName} items={botItems} />
       <div className={styles.footer}>
         <button data-command="search.toggle"
           type="button"
@@ -320,11 +358,6 @@ export function LocalChatSwitcher({
           <span>Global search…</span>
           <kbd className={styles.kbd}>⌘K</kbd>
         </button>
-        {renames !== null && (
-          <button data-command="chat.rename" type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={() => onRenameBot(renames)}>
-            Rename…
-          </button>
-        )}
       </div>
     </div>
   );
@@ -339,7 +372,7 @@ export function ScopedThreadPopover({
   anchorRef,
   align = "header",
   onSelectThread,
-  onRename,
+  botItems = [],
   onClose,
 }: {
   parentChatId: number;
@@ -350,7 +383,8 @@ export function ScopedThreadPopover({
   anchorRef?: React.RefObject<HTMLElement | null>;
   align?: "header" | "sidebar";
   onSelectThread: (thread: Chat) => void;
-  onRename?: () => void;
+  /** What can be done to the chat's bot. */
+  botItems?: readonly BotItem[];
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -553,6 +587,7 @@ export function ScopedThreadPopover({
           </>
         )}
       </div>
+      <BotRows name={parentTitle} items={botItems} />
       <div className={styles.footer}>
         <label className={styles.archiveToggle}>
           <input data-command="sidebar.threads"
@@ -566,13 +601,7 @@ export function ScopedThreadPopover({
           />
           <span>Include archived</span>
         </label>
-        {onRename ? (
-          <button data-command="chat.rename" type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
-            Rename…
-          </button>
-        ) : (
-          <span className={styles.footerHint}>Esc to close</span>
-        )}
+        <span className={styles.footerHint}>Esc to close</span>
       </div>
     </div>
   );

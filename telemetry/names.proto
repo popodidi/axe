@@ -278,6 +278,11 @@ enum Operation {
   OPERATION_RC_RUN = 258 [(name) = "rc.run"];
   OPERATION_RC_ASK = 259 [(name) = "rc.ask"];
   OPERATION_RUNTIMES_NAME = 260 [(name) = "runtimes.name"];
+  OPERATION_PIN_LIST = 261 [(name) = "pin.list"];
+  OPERATION_PIN_ADD = 262 [(name) = "pin.add"];
+  OPERATION_PIN_SET = 263 [(name) = "pin.set"];
+  OPERATION_PIN_RM = 264 [(name) = "pin.rm"];
+  OPERATION_CHAT_FIND = 265 [(name) = "chat.find"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -380,6 +385,7 @@ enum Route {
   ROUTE_API_TASKS_STATES = 95 [(name) = "/api/tasks/states"];
   ROUTE_API_BOTS_NAME_SERVICES = 96 [(name) = "/api/bots/:name/services"];
   ROUTE_API_CLAIM = 97 [(name) = "/api/claim"];
+  ROUTE_API_PINS = 98 [(name) = "/api/pins"];
 }
 
 // What a node told or asked its server.
@@ -596,7 +602,12 @@ enum SourceFile {
   SOURCE_FILE_AXE_TUNNEL_TCP_RS = 182 [(name) = "axe/tunnel_tcp.rs"];
   SOURCE_FILE_AXE_NODE_PTY_RS = 183 [(name) = "axe-node/pty.rs"];
   SOURCE_FILE_AXE_TUNNEL_SHELL_RS = 184 [(name) = "axe/tunnel_shell.rs"];
-  SOURCE_FILE_AXE_CORE_LIVE_RS = 185 [(name) = "axe-core/live.rs"];
+  SOURCE_FILE_AXE_CORE_PIN_RS = 185 [(name) = "axe-core/pin.rs"];
+  SOURCE_FILE_AXE_SERVICE_PIN_OPS_RS = 186 [(name) = "axe-service/pin_ops.rs"];
+  SOURCE_FILE_AXE_CORE_SHOWN_TEXT_RS = 187 [(name) = "axe-core/shown_text.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_HOLDER_LINK_MBT_RS = 188 [(name) = "axe-server/server/node_link/holder_link_mbt.rs"];
+  SOURCE_FILE_AXE_GLANCE_RS = 189 [(name) = "axe/glance.rs"];
+  SOURCE_FILE_AXE_CORE_LIVE_RS = 190 [(name) = "axe-core/live.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -761,6 +772,13 @@ enum Channel {
   CHANNEL_LINK_MENU = 157 [(name) = "link-menu"];
   CHANNEL_TERMINAL = 158;
   CHANNEL_TERMINAL_EVENT = 159 [(name) = "terminal-event"];
+  CHANNEL_FIND_IN_VIEW = 160 [(name) = "find-in-view"];
+  CHANNEL_FOUND_IN_VIEW = 161 [(name) = "found-in-view"];
+  CHANNEL_START_LIVE = 162 [(name) = "start-live"];
+  CHANNEL_LIVE_AUDIO = 163 [(name) = "live-audio"];
+  CHANNEL_END_LIVE = 164 [(name) = "end-live"];
+  CHANNEL_LIVE_TEXT = 165 [(name) = "live-text"];
+  CHANNEL_WINDOW_CLOSED = 166 [(name) = "window-closed"];
 }
 
 // What you did to the data the window shows.
@@ -793,6 +811,39 @@ enum Action {
   ACTION_REMOVE_NODE_STT = 25 [(name) = "removeNodeStt"];
   ACTION_RENAMEBOT = 26 [(name) = "renameBot"];
   ACTION_STOPRUN = 27 [(name) = "stopRun"];
+  ACTION_ADDPIN = 28 [(name) = "addPin"];
+  ACTION_SETPIN = 29 [(name) = "setPin"];
+  ACTION_REMOVEPIN = 30 [(name) = "removePin"];
+  ACTION_EDITBOT = 31 [(name) = "editBot"];
+  ACTION_PAUSEBOT = 32 [(name) = "pauseBot"];
+  ACTION_RESUMEBOT = 33 [(name) = "resumeBot"];
+  ACTION_STOPBOT = 34 [(name) = "stopBot"];
+  ACTION_RESETBOT = 35 [(name) = "resetBot"];
+  ACTION_ARCHIVEBOT = 36 [(name) = "archiveBot"];
+  ACTION_UNARCHIVEBOT = 37 [(name) = "unarchiveBot"];
+  ACTION_CONNECTTELEGRAM = 38 [(name) = "connectTelegram"];
+  ACTION_EDITTELEGRAM = 39 [(name) = "editTelegram"];
+  ACTION_PAIRTELEGRAM = 40 [(name) = "pairTelegram"];
+  ACTION_DISCONNECTTELEGRAM = 41 [(name) = "disconnectTelegram"];
+  ACTION_RESETTELEGRAMOWNER = 42 [(name) = "resetTelegramOwner"];
+  ACTION_CREATEJOINCODE = 43 [(name) = "createJoinCode"];
+  ACTION_CREATEPAIRINGCODE = 44 [(name) = "createPairingCode"];
+  ACTION_DRAINNODE = 45 [(name) = "drainNode"];
+  ACTION_UNDRAINNODE = 46 [(name) = "undrainNode"];
+  ACTION_MIGRATENODE = 47 [(name) = "migrateNode"];
+  ACTION_LABELNODE = 48 [(name) = "labelNode"];
+  ACTION_ROTATENODEKEY = 49 [(name) = "rotateNodeKey"];
+  ACTION_RECONCILENODE = 50 [(name) = "reconcileNode"];
+  ACTION_REMOVENODE = 51 [(name) = "removeNode"];
+  ACTION_CANCELADDRUNTIME = 52 [(name) = "cancelAddRuntime"];
+  ACTION_CHECKRUNTIME = 53 [(name) = "checkRuntime"];
+  ACTION_RETRYRUNTIME = 54 [(name) = "retryRuntime"];
+  ACTION_UPGRADERUNTIME = 55 [(name) = "upgradeRuntime"];
+  ACTION_NAMERUNTIME = 56 [(name) = "nameRuntime"];
+  ACTION_REMOVERUNTIME = 57 [(name) = "removeRuntime"];
+  ACTION_ADDRULE = 58 [(name) = "addRule"];
+  ACTION_REMOVERULE = 59 [(name) = "removeRule"];
+  ACTION_FINDMESSAGES = 60 [(name) = "findMessages"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
@@ -1212,6 +1263,134 @@ enum Control {
   CONTROL_TERMINAL_OWNER = 412 [(name) = "terminal-owner"];
   CONTROL_TERMINAL_SOURCE = 413 [(name) = "terminal-source"];
   CONTROL_TERMINAL_SWITCH = 414 [(name) = "terminal-switch"];
+  CONTROL_STT_OFFER = 415 [(name) = "stt-offer"];
+  CONTROL_VOICE_SEND = 416 [(name) = "voice-send"];
+  CONTROL_LOGIN_ACCEPT_KEY = 417 [(name) = "login-accept-key"];
+  CONTROL_LOGIN_COPY = 418 [(name) = "login-copy"];
+  CONTROL_LOGIN_DONE = 419 [(name) = "login-done"];
+  CONTROL_LOGIN_KEY_CHANGED = 420 [(name) = "login-key-changed"];
+  CONTROL_LOGIN_LOG = 421 [(name) = "login-log"];
+  CONTROL_LOGIN_OPEN = 422 [(name) = "login-open"];
+  CONTROL_LOGIN_PROBLEM = 423 [(name) = "login-problem"];
+  CONTROL_LOGIN_RENEW = 424 [(name) = "login-renew"];
+  CONTROL_LOGIN_RETRY = 425 [(name) = "login-retry"];
+  CONTROL_LOGIN_SEND = 426 [(name) = "login-send"];
+  CONTROL_PULSE_RUNTIME = 427 [(name) = "pulse-runtime"];
+  CONTROL_RUNTIME_ADD = 428 [(name) = "runtime-add"];
+  CONTROL_RUNTIME_ADD_GO = 429 [(name) = "runtime-add-go"];
+  CONTROL_RUNTIME_BACK = 430 [(name) = "runtime-back"];
+  CONTROL_RUNTIME_CANCEL = 431 [(name) = "runtime-cancel"];
+  CONTROL_RUNTIME_CHECK = 432 [(name) = "runtime-check"];
+  CONTROL_RUNTIME_FIX = 433 [(name) = "runtime-fix"];
+  CONTROL_RUNTIME_LOGIN = 434 [(name) = "runtime-login"];
+  CONTROL_RUNTIME_LOGIN_WAY = 435 [(name) = "runtime-login-way"];
+  CONTROL_RUNTIME_OPEN = 436 [(name) = "runtime-open"];
+  CONTROL_RUNTIME_REMOVE = 437 [(name) = "runtime-remove"];
+  CONTROL_RUNTIME_RENAME = 438 [(name) = "runtime-rename"];
+  CONTROL_RUNTIME_SWITCH = 439 [(name) = "runtime-switch"];
+  CONTROL_RUNTIME_SWITCH_GO = 440 [(name) = "runtime-switch-go"];
+  CONTROL_RUNTIME_UPGRADE = 441 [(name) = "runtime-upgrade"];
+  CONTROL_RUNTIMES = 442;
+  CONTROL_RUNTIMES_DENIED = 443 [(name) = "runtimes-denied"];
+  CONTROL_RUNTIMES_NONE = 444 [(name) = "runtimes-none"];
+  CONTROL_RUNTIMES_OFFLINE = 445 [(name) = "runtimes-offline"];
+  CONTROL_BOT_ACTION = 446 [(name) = "bot-action"];
+  CONTROL_BOT_NAME_ADD = 447 [(name) = "bot-name-add"];
+  CONTROL_BOT_NAME_REMOVE = 448 [(name) = "bot-name-remove"];
+  CONTROL_BOT_NODES_SAVE = 449 [(name) = "bot-nodes-save"];
+  CONTROL_BOT_OPEN = 450 [(name) = "bot-open"];
+  CONTROL_BOT_PART = 451 [(name) = "bot-part"];
+  CONTROL_BOT_PAUSE = 452 [(name) = "bot-pause"];
+  CONTROL_BOT_RESUME = 453 [(name) = "bot-resume"];
+  CONTROL_BOT_ROWS = 454 [(name) = "bot-rows"];
+  CONTROL_BOT_RUNTIME_SAVE = 455 [(name) = "bot-runtime-save"];
+  CONTROL_BOT_STOP = 456 [(name) = "bot-stop"];
+  CONTROL_BOT_TEXT_CHANGED = 457 [(name) = "bot-text-changed"];
+  CONTROL_BOT_TEXT_DISCARD = 458 [(name) = "bot-text-discard"];
+  CONTROL_BOT_TEXT_MINE = 459 [(name) = "bot-text-mine"];
+  CONTROL_BOT_TEXT_SAVE = 460 [(name) = "bot-text-save"];
+  CONTROL_BOT_TEXT_THEIRS = 461 [(name) = "bot-text-theirs"];
+  CONTROL_BOT_UNARCHIVE = 462 [(name) = "bot-unarchive"];
+  CONTROL_BOT_WORK = 463 [(name) = "bot-work"];
+  CONTROL_BOTS = 464;
+  CONTROL_BOTS_ARCHIVED = 465 [(name) = "bots-archived"];
+  CONTROL_BOTS_BACK = 466 [(name) = "bots-back"];
+  CONTROL_BOTS_DENIED = 467 [(name) = "bots-denied"];
+  CONTROL_BOTS_NEW = 468 [(name) = "bots-new"];
+  CONTROL_BOTS_OFFLINE = 469 [(name) = "bots-offline"];
+  CONTROL_FIRST_RUN_CREATE = 470 [(name) = "first-run-create"];
+  CONTROL_NEW_BOT_CANCEL = 471 [(name) = "new-bot-cancel"];
+  CONTROL_NEW_BOT_CREATE = 472 [(name) = "new-bot-create"];
+  CONTROL_NEW_BOT_LOGIN = 473 [(name) = "new-bot-login"];
+  CONTROL_SIDEBAR_BOT_MENU = 474 [(name) = "sidebar-bot-menu"];
+  CONTROL_SIDEBAR_NEW_BOT = 475 [(name) = "sidebar-new-bot"];
+  CONTROL_TELEGRAM_CANCEL = 476 [(name) = "telegram-cancel"];
+  CONTROL_TELEGRAM_COPY = 477 [(name) = "telegram-copy"];
+  CONTROL_TELEGRAM_DISABLE = 478 [(name) = "telegram-disable"];
+  CONTROL_TELEGRAM_DISCONNECT = 479 [(name) = "telegram-disconnect"];
+  CONTROL_TELEGRAM_ENABLE = 480 [(name) = "telegram-enable"];
+  CONTROL_TELEGRAM_OPEN = 481 [(name) = "telegram-open"];
+  CONTROL_TELEGRAM_PAIR = 482 [(name) = "telegram-pair"];
+  CONTROL_TELEGRAM_REPLACE = 483 [(name) = "telegram-replace"];
+  CONTROL_TELEGRAM_RESET_OWNER = 484 [(name) = "telegram-reset-owner"];
+  CONTROL_TELEGRAM_RETRY = 485 [(name) = "telegram-retry"];
+  CONTROL_TELEGRAM_SWITCH = 486 [(name) = "telegram-switch"];
+  CONTROL_TELEGRAM_TOKEN = 487 [(name) = "telegram-token"];
+  CONTROL_TELEGRAM_DONE = 488 [(name) = "telegram-done"];
+  CONTROL_JOIN_COMMAND = 489 [(name) = "join-command"];
+  CONTROL_NODE_ADD = 490 [(name) = "node-add"];
+  CONTROL_NODE_BOT = 491 [(name) = "node-bot"];
+  CONTROL_NODE_CODE = 492 [(name) = "node-code"];
+  CONTROL_NODE_CODE_COPY = 493 [(name) = "node-code-copy"];
+  CONTROL_NODE_DRAIN = 494 [(name) = "node-drain"];
+  CONTROL_NODE_JOINED = 495 [(name) = "node-joined"];
+  CONTROL_NODE_KEY = 496 [(name) = "node-key"];
+  CONTROL_NODE_KEY_COPY = 497 [(name) = "node-key-copy"];
+  CONTROL_NODE_KEY_DONE = 498 [(name) = "node-key-done"];
+  CONTROL_NODE_KEY_GO = 499 [(name) = "node-key-go"];
+  CONTROL_NODE_KEY_SAVE = 500 [(name) = "node-key-save"];
+  CONTROL_NODE_KEY_USE = 501 [(name) = "node-key-use"];
+  CONTROL_NODE_LABEL_ADD = 502 [(name) = "node-label-add"];
+  CONTROL_NODE_LABEL_REMOVE = 503 [(name) = "node-label-remove"];
+  CONTROL_NODE_LOAD = 504 [(name) = "node-load"];
+  CONTROL_NODE_LOG = 505 [(name) = "node-log"];
+  CONTROL_NODE_LOGS_REFRESH = 506 [(name) = "node-logs-refresh"];
+  CONTROL_NODE_MOVE_GO = 507 [(name) = "node-move-go"];
+  CONTROL_NODE_OPEN = 508 [(name) = "node-open"];
+  CONTROL_NODE_PART = 509 [(name) = "node-part"];
+  CONTROL_NODE_REMOVE = 510 [(name) = "node-remove"];
+  CONTROL_NODE_RUNTIME = 511 [(name) = "node-runtime"];
+  CONTROL_NODE_START_COPY = 512 [(name) = "node-start-copy"];
+  CONTROL_NODE_SWITCH = 513 [(name) = "node-switch"];
+  CONTROL_NODE_UNDRAIN = 514 [(name) = "node-undrain"];
+  CONTROL_NODE_VOICE = 515 [(name) = "node-voice"];
+  CONTROL_NODE_WAITING = 516 [(name) = "node-waiting"];
+  CONTROL_NODES = 517;
+  CONTROL_NODES_BACK = 518 [(name) = "nodes-back"];
+  CONTROL_NODES_DENIED = 519 [(name) = "nodes-denied"];
+  CONTROL_NODES_OFFLINE = 520 [(name) = "nodes-offline"];
+  CONTROL_NODE_SPEECH_DEFAULT = 521 [(name) = "node-speech-default"];
+  CONTROL_NODE_WAIT_ON = 522 [(name) = "node-wait-on"];
+  CONTROL_ROUTING = 523;
+  CONTROL_ROUTING_ALL = 524 [(name) = "routing-all"];
+  CONTROL_ROUTING_BACK = 525 [(name) = "routing-back"];
+  CONTROL_ROUTING_BOT = 526 [(name) = "routing-bot"];
+  CONTROL_ROUTING_BOTS = 527 [(name) = "routing-bots"];
+  CONTROL_ROUTING_CHANNEL = 528 [(name) = "routing-channel"];
+  CONTROL_ROUTING_CHECK = 529 [(name) = "routing-check"];
+  CONTROL_ROUTING_DENIED = 530 [(name) = "routing-denied"];
+  CONTROL_ROUTING_EXPLAIN = 531 [(name) = "routing-explain"];
+  CONTROL_ROUTING_OFFLINE = 532 [(name) = "routing-offline"];
+  CONTROL_ROUTING_SPECIAL = 533 [(name) = "routing-special"];
+  CONTROL_ROUTING_TASK = 534 [(name) = "routing-task"];
+  CONTROL_ROUTING_TASKS = 535 [(name) = "routing-tasks"];
+  CONTROL_RULE_ADD = 536 [(name) = "rule-add"];
+  CONTROL_RULE_ORDER = 537 [(name) = "rule-order"];
+  CONTROL_RULE_SAVE = 538 [(name) = "rule-save"];
+  CONTROL_RULE_USES = 539 [(name) = "rule-uses"];
+  CONTROL_UPDATE_FAILURE = 540 [(name) = "update-failure"];
+  CONTROL_UPDATE_MANUAL = 541 [(name) = "update-manual"];
+  CONTROL_UPDATE_RETRY = 542 [(name) = "update-retry"];
 }
 
 // A key chord the app acts on. No other key is looked at.
@@ -1235,6 +1414,7 @@ enum Shortcut {
   SHORTCUT_FOCUS_PANE = 16;
   SHORTCUT_RESIZE_PANE = 17;
   SHORTCUT_FOCUS_ADDRESS = 18;
+  SHORTCUT_FIND = 19;
 }
 
 // A type of pane. A widget you installed is only ever `custom`.

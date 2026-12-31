@@ -17,6 +17,7 @@ import { FIELD, MAC, SystemMenu, WORDS, middle } from "./system-menu";
 
 const OTHERS = ["Reply", "Reply in thread", "-", "Copy text"];
 const OWN = [...OTHERS, "-", "Edit", "Delete…"];
+const BOT = ["Open", "Settings", "-", "Pause…", "-", "Rename…", "Archive…"];
 const THREAD = ["Open", "-", "Rename", "Archive"];
 
 const axe = new LocalAxe();
@@ -106,14 +107,14 @@ test("the chat switcher and the list have their rows' menus, by pointer and by k
   const switcher = page.getByTestId("local-chat-switcher");
   const row = switcher.getByTitle("cos", { exact: true });
   await sys.screenshot("menu-chat-switcher", right(row), await middle(row));
-  await sys.menu(right(row), ["Open", "-", "Rename…"], "Rename…");
+  await sys.menu(right(row), BOT, "Rename…");
   await expect(page.getByTestId("rename-bot")).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.getByTestId("chrome-chat-layout").click();
   const rail = page.getByTestId("chat-rail");
   const chat = rail.getByTitle("cos", { exact: true });
-  await sys.menu(right(chat), ["Open", "-", "Rename…"]);
+  await sys.menu(right(chat), BOT);
   const thread = rail.getByTitle("Rollout steps", { exact: true });
   await sys.menu(right(thread), THREAD, "Open");
   await expect(page.locator('[data-pane="thread"]')).toContainText("The first node is drained.");

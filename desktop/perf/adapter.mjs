@@ -164,7 +164,7 @@ async function startScratchAxe({ seedMessages = 100 } = {}) {
   const dir = mkdtempSync(join(os.tmpdir(), "axe-desktop-perf-"));
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
-  const env = { HOME: home, PATH: process.env.PATH || "/usr/bin:/bin", AXE_SERVER: url };
+  const env = { HOME: home, PATH: process.env.PATH || "/usr/bin:/bin", AXE_SERVER: url, DO_NOT_TRACK: "1" };
   const log = openSync(join(dir, "mono.log"), "a");
   const proc = spawn(bin, ["mono", "--listen", `127.0.0.1:${port}`], { env, stdio: ["ignore", log, log] });
 

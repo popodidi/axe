@@ -14,12 +14,14 @@ CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`,
 `desktop` and `electron-e2e` jobs when `scripts/ci_scope.py` says the dashboard
 or Axe Desktop is affected (`electron-e2e`, Desktop against a real `axe`, also
 runs when the crates change), and the `mobile` and `mobile-engine` jobs for the
-phone app; the release gate first builds the dashboard (`web/out`),
+phone app (its builds for both phones run after the merge, in `mobile.yml`);
+the release gate first builds the dashboard (`web/out`),
 so the same checks run on the embedded dashboard. A pull request runs only the
 Rust tests it can affect, in up to three parallel jobs (`scripts/ci_rust.py`):
 those of the changed crates and every crate that depends on them, or of the
 tests that read a changed file outside `crates/`. The random model tests
-(`*_mbt`) run a tenth of their sequences there. The release gate runs every
+(`*_mbt`, and the models of `crates/axe-model` in `axe-server`'s unit tests) run
+a tenth of their sequences there. The release gate runs every
 test and every sequence. A test that starts to read another repository file
 needs an entry in that script's `READERS`; `scripts/test_ci_rust.py` fails
 until it has one. The `rust` job is the result of all of them. Dashboard checks:
@@ -146,6 +148,14 @@ Node global. The client passes in what its platform provides. The lint rule
 `packages/ui/lint/platform-free.mjs` fails on anything else
 (`npx eslint -c packages/eslint.config.mjs packages`).
 
+What people read about bots, nodes, runtimes, rules and speech models (states,
+quota bars, what a confirmation says) is in `packages/client-core/src`
+(`bots.ts`, `fleet-nodes.ts`, `runtimes.ts`, `rules.ts`, `stt.ts`), and sealing
+a secret to a node is in `sealing.ts` there. The writes behind those screens
+are one table, `packages/data-hub/src/manage.ts`: each one's request, the views
+it changes, and which servers take it. A control for something newer than the
+oldest server asks `serverHas` and is hidden without it.
+
 `packages/tokens` follows the same rule. `src/source.ts` is the one place the
 shared colors (dark and light), type, spacing, radii and motion are written,
 and `src/icons.ts` the shared icon shapes. After an edit to `source.ts` run
@@ -202,7 +212,8 @@ wait for it.
   it again with the new SHA.
 - **Behavioral checks**: `.github/workflows/ci.yml` with `full: true` and a
   reproducible fresh seed for the model-based tests: `PROPTEST_RNG_SEED` for
-  every Rust `*_mbt` program, `AXE_MBT_SEED` for `@axe-os/ui`,
+  every Rust `*_mbt` program and the models of `crates/axe-model`,
+  `AXE_MBT_SEED` for `@axe-os/ui`,
   `@axe-os/data-hub`, `web` and `desktop` (each TypeScript suite also
   reruns its pinned seed into the same coverage, so full coverage is asserted
   without depending on the fresh seed reaching every rare branch). The job

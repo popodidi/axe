@@ -9,6 +9,7 @@
 // script but the frame's own, pinned by a nonce. The doc's own scripts and
 // handlers are removed before it renders.
 import { frameCsp } from "@axe-os/client-core";
+import { FRAME_FIND } from "./frame-find";
 import { markHtmlHeadings, tocEntries, type TocEntry } from "./doc-toc";
 
 // The frame's scroll spy: posts the heading in view (the last past a line
@@ -175,7 +176,7 @@ export function prepareHtml(
   d.head.prepend(meta, target);
   const script = d.createElement("script");
   script.setAttribute("nonce", nonce);
-  script.textContent = [FRAME_SIZE, ...(entries.length ? [FRAME_SPY] : []), ...(opens ? [FRAME_HOST] : [])].join("\n");
+  script.textContent = [FRAME_SIZE, ...(entries.length ? [FRAME_SPY] : []), ...(opens ? [FRAME_HOST, FRAME_FIND] : [])].join("\n");
   d.body.append(script);
   return { doc: "<!doctype html>" + d.documentElement.outerHTML, entries };
 }

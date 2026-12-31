@@ -41,14 +41,83 @@ is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 On the server, `axe token create --label phone` prints a key. An Android
 emulator reaches the computer it runs on at `10.0.2.2`.
 
+## Test builds and pictures from CI
+
+`.github/workflows/mobile.yml` builds Axe Edge for both phones when `main`
+changes it, and for any branch by hand:
+
+```sh
+gh workflow run mobile.yml --ref <branch>
+gh run download <run id>
+```
+
+Each run keeps an APK that installs on a phone, an app for the iPhone simulator
+(`xcrun simctl install booted "Axe Edge.app"`), and pictures of the main
+screens, light and dark. `screens/screens.sh` takes the same pictures here: it
+installs the app and follows `screens/flow.yaml` on the made-up server of the
+tests. A new screen gets its steps there.
+
+The version is the next minor's, as for Axe Edge on the Mac, and the build
+number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
+has a public test key: neither is for a store.
+
 ## Search
 
 Search on the chat list and in a chat's header is Desktop's ⌘K as a page
 (`src/app/search.tsx`, `src/search.ts`): the same questions to the server,
 filters, prefixes, order and words, from `packages/client-core`
 (`cmdk-filters.ts`, `cmdk-items.ts`). Both apps test them on one sample
-(`cmdk-sample.ts`). It lists only what the app can open, so there is no filter
-for widgets.
+(`cmdk-sample.ts`). It lists only what the app can open: under Widgets the
+built-in ones it draws, then those bots made, with who made each.
+
+## Overviews
+
+Tasks, Fleet, Runs, Services and Pulse open from search in the same sheet as a
+link, and full screen from a pin above the chats (`src/tiles/`, `src/pins.ts`;
+the list is the server's: [Pins](../docs/user/reference/api.md#pins)). All but
+Pulse, which has its own view, are described once in `packages/client-core`
+(`widgets.ts`): what to read, the filters and the blocks to draw.
+`src/item/widget.tsx` reads that live while the sheet is in sight, and
+`src/item/blocks.tsx` has one native component for each type of block. A block
+type without one does not compile, nor does a widget with its own view on
+Desktop that `src/links.ts` neither shows nor calls "desktop-only". Both apps
+test the blocks on one sample (`widget-sample.ts`): the same words and the same
+things to press.
+
+## Widgets bots make
+
+A widget from the store runs as it does on Desktop: the same bundle, manifest
+rules, page, messages and limits, from `packages/client-core`
+(`widget-contract.ts`, `widget-sandbox.ts`, `widget-page.ts`, `widget-guard.ts`,
+`widget-session.ts`). `src/item/store-widget.tsx` loads it, gives it data from
+`data-hub` while it is in sight, and opens an item for a tap.
+
+Its tile never runs that code. It draws the doc the manifest names in `glance`
+([What a widget shows in its tile](../docs/user/guides/desktop.md#what-a-widget-shows-in-its-tile)),
+read as untrusted by `packages/client-core/src/glance.ts` and drawn by
+`src/tiles/glance.tsx` with the parts the built-in tiles have.
+
+The page is in sight only once it is drawn: the phone looks at the pixels of the
+web view (`onDrawn`), since WebKit reports a page's text before it paints it.
+The sheet grows with the page's height, which the phone measures too.
+
+It is somebody else's code, so its page is closed by the phone itself, in
+`modules/closed-web-view/`: a WKWebView or Android WebView with no network, no
+way to another page or window, no functions of the phone, storage that ends with
+it, and one text channel to the app with a limit. A tap is seen by the phone,
+not told by the page. Where a web view cannot hold all of that (before iOS 17, or
+an Android WebView without scripts at document start) the widget is not run.
+`src/item/widget-page.ts` adds what the phone's page needs on top of Desktop's.
+
+`packages/client-core/breakout/` is a widget that tries to get out in about a
+hundred ways. It runs in Desktop's tests and in every run of `mobile.yml` on
+both phones (`screens/breakout.yaml`). The run fails when one attempt works,
+when the listener outside hears anything, or when the phone looks up a name;
+`breakout.txt` beside the pictures lists each attempt. A new way out gets an
+attempt there first.
+
+`EXPO_PUBLIC_STORE_WIDGETS=off` at build time makes an app without them: each is
+offered on Desktop instead.
 
 ## What a link opens
 

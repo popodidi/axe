@@ -73,8 +73,8 @@ window asks you to **Connect your AI account**
 
 ## 3. First run
 
-Two decisions come before the first message: which AI account your bots use,
-and signing in to it. Meanwhile Axe starts on this Mac: a local
+Three steps come before the first message: which AI account your bots use,
+signing in to it, and your first bot. Meanwhile Axe starts on this Mac: a local
 `axe server` (on the app's local server port, see
 [Install](#1-download-and-install-the-dmg)) and a local `axe node` under
 `launchd`, saved as the profile **This Mac**
@@ -85,31 +85,37 @@ app's data folder, `profiles/<id>/`.
    for **Google** and **Another provider** (OpenRouter and others, with an API
    key). What the account needs is downloaded the first time, with its
    progress.
-2. **Sign in:** **Sign in with your browser** opens the provider's page. It
+2. **Sign in:** **Open sign-in page** opens the provider's page. It
    either gives a code to paste into Axe or asks for the code Axe shows. For
    Claude and ChatGPT, **Use an API key instead** takes a key. An account that
-   is signed in already skips this step.
+   is signed in already skips this step. [Settings → Runtimes](#runtimes) uses
+   the same login later.
+3. **Make your first bot:** a name (**scout** is suggested) and, if you like,
+   what it is for. [Settings → Bots](#bots) has the same form for the next one.
 
 Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
 a repository says so on a Mac without them.
 
-Axe then creates your first bot, **scout**, and opens its chat in
-**Full** with a greeting and three ways to start:
+**Create bot** then opens its chat in **Full** with **Start with one thing on
+your list**: give the bot something you were going to do today, and say how
+you'd like to see the result. Four buttons help:
 
+- **Product** and **Launch** put an example in the message box: fixing a bug and
+  opening the preview, or drafting a launch post. Change the words in brackets,
+  then send it yourself.
 - **Show me around** starts [the tour](#the-tour): a few minutes to one real
   result about your own work.
 - **Work on a folder** lets you pick a folder on this Mac and puts its path in
-  the message box.
-- **Just chat** puts the cursor there.
+  the message box, in place of an example's **[project folder]**.
 
-The greeting stays until your first message. The chat list opens by itself
+This hint stays until your first message. The list of bots opens by itself
 once you have a second chat, and **Turn on notifications** is offered after the
-first answer ([Notifications](#5d-notifications)). To rename the bot, click its
-name at the top of the chat, then **Rename…**; its chats, tasks and routines
-keep it. Your bots work while this Mac is awake; on
-[Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
-sleeps.
+first answer ([Notifications](#5d-notifications)). To change the bot, click its
+name at the top of the chat, then **Settings**; **Rename…** there keeps its
+chats, tasks and routines. Work runs while this Mac is awake and
+Axe is running; on [Axe Cloud](https://cloud.axe-os.io) or your own server it
+goes on while the Mac sleeps.
 
 Quitting midway resumes where you were. A profile you had before stays as it
 is and never shows these screens.
@@ -199,7 +205,7 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 - For **This Mac**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
-  and **Local Node** → **Status**: **Connected** with its count of active runs.
+  and **Nodes** → this Mac → **Status**: **Connected** with its count of active runs.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
@@ -353,30 +359,36 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 
 #### Open an item: the click rule
 
-One rule holds everywhere an item opens: chat, canvas panes, overviews, **⌘K**,
+The same shortcuts work in chat, canvas panes, overviews, **⌘K**,
 store widgets, links a web page sends to a new window, and notifications
 (`desktop/src/renderer/link-router.ts`).
 
 | Input | Opens |
 |---|---|
-| Click or **Enter** | the **Preview Modal**, centered over the window; the canvas and the chat stay as they are |
+| Click or **Enter** | the **Preview Modal** by default, or your browser for external web links if you choose it below |
 | **⌘-click** or **⌘↵** (**Ctrl** on Linux/Windows) | a canvas pane |
 | **⌘⇧-click** or **⌘⇧↵** (**Ctrl+Shift**) | a new canvas tab |
-| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | your default browser |
+| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | the other destination for external links, or your default browser for server URLs and tunnels |
 
+- In **Settings → General → Open web links in**, choose **Axe** (the default)
+  or **Default browser**. The choice takes effect immediately across profiles.
+  With **Default browser**, clicking an external HTTPS link or pressing **Enter**
+  leaves the canvas, chat and any open preview alone. **⌥** previews it in Axe.
+  External HTTP links still preview in Axe. Links to the connected server,
+  blobs and Axe refs keep their usual behavior.
 - **Items** are docs, tasks, blobs, tunnels, widgets, `http:`/`https:` links,
   attachments, and `routine:`, `goal:` and `service:` refs (their Control Plane
   page, signed in). A `chat:` or `bot:` ref opens in the main chat instead of
   the modal, shown again if it was hidden.
 - **In the modal**, **Open in pane** and **New tab** move the item to the
-  canvas as you left it (a task keeps its tab and selected run). A link inside
-  it replaces the preview. **Esc**, **×** or a click outside closes only the
+  canvas as you left it (a task keeps its tab and selected run). A link that opens in Axe
+  replaces the preview. **Esc**, **×** or a click outside closes only the
   modal and gives the keyboard back to where you were.
 - **Panes** fill an empty canvas, else split beside the pane you came from in a
   BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
   **bottom** from a horizontal one). Opening a pane or tab from **Full** chat
   switches to **Side** and keeps your conversation, draft and scroll position.
-- **⌥** wins over **⌘** and **⇧** and leaves the canvas and the preview alone;
+- **⌥** wins over **⌘** and **⇧**.
   `doc:`, `task:`, `run:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
   hands over any `https:` URL, but `http:` only for the connected server (a
   toast says so when it refuses).
@@ -400,7 +412,9 @@ store widgets, links a web page sends to a new window, and notifications
   **Delete…**, which asks first. A code block adds **Copy code** at the top. A
   read-only chat has only the copies.
 - **Right-click a chat or thread** in the sidebar or under the chat's name for
-  **Open**. A chat with one bot has **Rename…**, which renames the bot; a thread
+  **Open**. A chat with one bot also has what its **···** menu has:
+  **Settings**, **Pause…** or **Resume**, **Stop run…**, **Rename…** and
+  **Archive…** ([Bots](#bots)). A thread
   in the sidebar has **Rename**, in place, and **Archive**, where its row has
   those buttons.
   The title of the open chat and the header of an open thread have the same.
@@ -408,6 +422,12 @@ store widgets, links a web page sends to a new window, and notifications
   header** for **Split right**, **Split down**, **Zoom** (**Restore split
   layout** once zoomed), **Open in new window**, where the pane can, and
   **Close**. A saved canvas layout has **Open** and **Delete…**.
+- **Pin to phone**, in the same menu of a pane's header, puts a built-in
+  overview such as **Pulse** or **Tasks**, a store widget or a doc on the home
+  screen of the phone app; **Unpin from phone** takes it off. The server keeps
+  one list for all your phones and tablets, and `axe pin` changes it too. The
+  items are missing on a server without pins, and in a pane that
+  shows one task, run, chat, file or web page.
 - **Right-click a row in ⌘K** for the menu of what it opens.
 - **Right-click text:** selected text has **Copy** and, on a Mac, **Look up**,
   the system's dictionary. Text fields have **Cut**, **Copy**, **Paste** and
@@ -479,12 +499,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
-  binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.run`, `axe.chat`, `axe.browser`, `axe.terminal`,
-  and the overviews
-  `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
-  `axe.fleet`, `axe.goals` and `axe.pulse`) backed by the shared Main-hosted data hub
-  (`@axe-os/data-hub`):
+  binary split-tree of the built-in widgets (`WIDGETS` in
+  `packages/client-core/src/widgets.ts`) and those from the store, backed by the
+  shared Main-hosted data hub (`@axe-os/data-hub`):
   - **Out of sight, no traffic:** a pane in a background tab (or behind a
     zoomed one), and every view of a hidden or minimized window, loads nothing
     while hidden and keeps its last data, drafts, scroll and selection. When
@@ -522,9 +539,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     (including its `b.<host>` / `b-<host>` blob host) `/api/blobs/<sha256>` and
     `/b/<sha256>` URLs—through Main's authenticated
     profile-scoped `axe-blob://` protocol without expiring links, route clicks
-    to `axe.blob`, reject browser object URLs and unsafe schemes, and show an
-    accessible alt-text fallback when a blob is unavailable),
-    `axe.blob` (image fit/actual, text previews and rendered HTML), and
+    to `axe.blob`, reject browser object URLs and unsafe schemes, draw each by
+    its stored type (an image inline, video and audio with native controls and
+    seeking, any other file as a row that opens its preview), and say what is
+    wrong, beside the alt text, when a blob is missing or cannot be shown),
+    `axe.blob` (image fit/actual, video and audio players, text previews and
+    rendered HTML), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
     runs with status, duration, and runtime/model and opens one in the run
     view of `axe.run`) keep the source content read-only. `axe.run` shows one
@@ -559,7 +579,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     Control Plane included) or a generated widget has focus: **⌘K**,
     **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**, **⌘,**,
     **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
-    app and never reach the page. Every other key is the page's, including
+    app and never reach the page, and **⌘F** opens Axe's
+    [find](#find-in-a-pane-or-a-preview) (while it is open, **⌘G**, **⌘⇧G** and
+    **Esc** are find's too). Every other key is the page's, including
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
   - **Terminal** (`axe.terminal`, **Terminal** in **⌘K**): your own shell on
@@ -591,7 +613,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - An agent cannot type into a terminal or read its text. It sees one only
       in a screenshot, which [asks you as for any pane](#5e-remote-control).
       What a terminal shows is in no log.
-  - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
+  - **Read-only overviews**, opened
     from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
     **Services**, **Fleet**, **Goals**, **Pulse**) or
     with `workspace.pane.open`,
@@ -611,7 +633,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       it owns), top rows plus *Other*. Runs with no recorded usage are
       counted, not guessed.
     - `axe.runs` merges task runs (`GET /api/runs`) and bot runs
-      (`GET /api/bot-runs`), the latest 100 of each, newest start first:
+      (`GET /api/bot-runs`), the latest 100 of both together, newest start
+      first:
       counts of running runs (in tasks, in bots) and recent failures, a
       filter row (**All**, **Running**, **Failed**; task and bot runs, task
       runs or bot runs) and a list with each run's task (`#id` and title) or
@@ -645,7 +668,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       there are several, with their login and health (ready, rate limited,
       needs login, failing) and the last failure. A node that is offline or
       does not answer says so in its own group. Counts of nodes online, runs,
-      ready runtimes and those needing a look sit on top.
+      ready runtimes and those needing a look sit on top. It only shows: a
+      click on a node or a runtime opens it in [Settings](#nodes).
     - `axe.goals` has two tabs. **Goals** (`GET /api/goals`): open goals
       (or **All**), active ones first, with their state, intent, bots and
       this week's spend against the budget; an active goal with no next
@@ -749,8 +773,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   layout stays.
 
 - In **Full** mode,
-  the left chat sidebar displays two-line chat rows with two-letter monogram
-  tiles, honest status/thread subtitles, and a bounded inline thread sublayer
+  the left sidebar, **Bots**, displays two-line chat rows with two-letter monogram
+  tiles (a paused bot says **Paused**; **+** makes a [new bot](#bots), and
+  **···** on a row, shown while you point at it, has the bot's menu), honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
   last active time (a new message, not a rename) without promoting an
   already-read selected thread; unread
@@ -773,9 +798,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   edge (or focus the separator and use arrow, Home, or End keys; double-click
   to reset) to adjust the sidebar width from 200 to 420 px (clamped to the
   window); the width is saved per profile and shared by both sidebar pages.
-  Clicking the chat title opens an anchored local switcher (**Side**: chats,
-  recent threads, and a **Global search… ⌘K** footer; **Full**: a scoped thread
-  switcher for the active chat). The sidebar slides open and closed smoothly
+  Clicking the chat title opens an anchored local switcher (**Side**: bots,
+  recent threads, the open bot's menu and a **Global search… ⌘K** footer;
+  **Full**: a scoped thread switcher for the active chat, with the same menu). The sidebar slides open and closed smoothly
   (docked on wide windows, overlay drawer on narrow windows; instant under
   reduced motion), preserving scroll position and returning focus to the toggle
   button on close. Docked, drag the side's inner edge (or focus it and use the
@@ -850,10 +875,57 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - Type what you want to do, such as `undo`, `theme`, `sidebar`, `layouts` or
     `updates`, to run that command, or the name of a saved
     [layout](#canvas-layouts-and-undo) to open it.
+- **⌘F** (**Ctrl+F**) finds text [in the pane or preview you are in](#find-in-a-pane-or-a-preview).
 - **⌘,** (**Ctrl+,**) opens [Settings](#settings).
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
+
+### Find in a pane or a preview
+
+**⌘F** (**Ctrl+F** on Linux/Windows) searches the focused doc, task, run,
+chat, thread, overview, text file, HTML page, web page, terminal or store
+widget, or the preview when one is open.
+Its header turns into the find field, with your last search there selected.
+
+- Every match is marked, the current one more strongly, and the field says
+  where you are, such as *3 of 14*. Upper and lower case count as the same.
+- **Enter** or **⌘G** goes to the next match and **⇧Enter** or **⌘⇧G** to the
+  previous one; past the last match it starts again at the first.
+- **Esc** or **Done** closes find, takes every mark away and leaves you at the
+  match.
+- A match inside a closed step of a run, a goal or a **+N more** list opens it.
+- In a doc, find searches the doc's own text, not its contents list, details or
+  comments. In a run it searches the steps that are loaded.
+- Each pane keeps its own search, so find can be open in two panes at once.
+- In web pages and store widgets the marks have the browser's own colors.
+
+In a chat or a thread, find covers the whole history, also the messages that are
+not loaded:
+
+- It starts at the newest match. **Enter**, **⌘G** and **↑** go to the older
+  one, **⇧Enter**, **⌘⇧G** and **↓** to the newer one. An older message is loaded
+  when you reach it, and a long message opens at its match.
+- It searches what messages show: their text, voice transcripts and the buttons
+  you pressed, not file names, formulas, diagrams or replied-to quotes.
+- A chat's find leaves out its threads. Each thread has its own.
+- While a match is current, new messages do not move the chat.
+- *recent only* beside the count means that older messages could not be
+  searched, for example because the server is older than the app.
+
+In a terminal, find covers the screen and the scrollback:
+
+- It starts on the screen; with no match there, at the closest one above.
+- New output is counted as it arrives. The match you are at stays in view.
+- The shell gets nothing of what you type in the field. On a Mac **Ctrl+F** still
+  goes to the shell; on Linux/Windows, where **Ctrl+F** is the shell's too, press
+  **Ctrl+Shift+F** in the terminal.
+
+An HTML page kept in the store is searched as you see it, or as code under
+**Source**. In a stored folder, find does not search the HTML pages in it: open
+the page itself.
+
+To find an item by its name anywhere, use **⌘K**.
 
 ### Canvas layouts and undo
 
@@ -876,7 +948,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**); **Bots** (applied at once; see [Bots](#bots)); **Nodes** (this Mac's own node first; applied at once; see [Nodes](#nodes)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Routing** (applied at once; see [Routing](#routing)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection with **Discard** / **Save** or **Save & Reconnect**; the others at once |
 | **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
@@ -885,6 +957,141 @@ settings: it stays **Idle** until you click **Switch to this profile** (or
 switch from the profile menu or the menu bar), and **Open Portal ↗** works for the
 active profile only. Picking another profile or closing Settings with unsaved
 edits asks **Discard unsaved changes?** first.
+
+#### Bots
+
+**Settings → Bots** shows the profile's [bots](../primitives/bot.md) in the order
+of the sidebar, with what each does now and the runtime it uses
+(`desktop/src/renderer/components/bots-settings.tsx`). A click on one opens its
+page: its goals, services, next routine and cost this week on top, then what it
+runs on and what it is. Every change applies at once, on the server.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **New bot** | A name, what it is for, a runtime and a node. Its chat opens when it is made. When no runtime is ready, the page offers to log one in | No |
+| **Pause…** | Ends its run. It answers nothing until **Resume**; what comes in waits. Its services and running tasks go on | Yes |
+| **Stop run…** | Ends what it is doing now. A new message starts it again | Yes |
+| **Runtime**, **Backup** | What it thinks with, and what stands in when that cannot work. A new runtime starts a fresh session. Not while it works | On its page |
+| **Nodes** | Where it lives, and where else it may work. Taking a node away or moving names the runs, services and files that end or stay behind | When something stops |
+| **Identity**, **Conduct** | Who it is, and the rules it keeps to. What you write stays until you save or discard it | No |
+| **Labels**, **Repos**, **Long runs** | What it is about, the code its runs get, and when a long run is reminded to hand the work to a task | No |
+| **Telegram** | Connects a Telegram bot with its token, pairs your phone with a link or a code to scan, replaces the token, turns it off or disconnects it ([Telegram](telegram.md)) | To turn off or disconnect |
+| **Rename…** | Its chats, tasks and routines stay with it. Not while it works | In its dialog |
+| **Reset session…** | It forgets what it has in mind; notes, chats and history stay. This cannot be undone | Yes |
+| **Archive…** | Stops it, drops what waits for it and hides it from the lists. If it owns open work, you pick the bot that takes it over and keeps it | Yes |
+
+**Archived**, the last line, lists the archived bots; **Bring back** turns one on
+again.
+
+If a bot changed its own identity or conduct while you were writing, Axe shows
+the text as it is now and does not save over it: **Use that one** or **Keep
+mine**. A Telegram token goes to your server only, which seals it. Axe does not
+show or keep it.
+
+**⌘K** finds each bot's page by its name with a word such as `settings`,
+`runtime` or `telegram`, and `new bot`. Without a connection the last data stays,
+with its age, and every action is off; nothing is saved up for later. What your
+key may not do is off, with the reason, and what the server does not have is not
+shown. A bot can open these pages with `axe rc`, but only you can press the
+actions.
+
+#### Nodes
+
+**Settings → Nodes** shows the computers the profile's bots work on
+(`desktop/src/renderer/components/nodes-settings.tsx`): this Mac first, with the
+switch that turns its [node](../concepts/architecture.md) on and off, then the others with
+their state and load. A click on one opens its page: its load on top, then its
+bots, runtimes, services, speech-to-text model, labels, log, version and key.
+This Mac's page also has its key, its folder and why it is not connected. A
+click on a node in the **Fleet** widget opens the same page, and a click on a
+runtime there opens it under [Runtimes](#runtimes).
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add node** | Shows one command to run on the other computer, with a code that works once and for 10 minutes, and waits until that computer is there. Without a name, the first new node counts as that computer; **Not this one** keeps waiting. The code is gone when you leave the page | No |
+| The switch of this Mac | On: this Mac works for the profile's server. Off: what runs finishes, its services stop, and it stays enrolled unless you check **Also remove** | To turn it off |
+| **Drain** | No new task and no scheduled service run starts there. What runs finishes, and its bots go on answering. **Also stop its services** stops those too, until you undrain it | Yes |
+| **Undrain** | It takes new work again, and starts the services that Drain stopped | No |
+| **Speech-to-text** | The model it reads voice messages with. One it lacks is downloaded there, with its progress; **Cancel** stops that, and **Remove** deletes one that is not in use. A node that is offline takes your choice for when it is back | No |
+| **Labels** | Words for your own overview, such as `gpu` or `room=lab` | No |
+| **Move bots…** | Moves every bot that lives there to another node. It checks first and moves none unless all can go. Their sessions start over and their tunnels there close. The services of a bot with one node move along; a bot that may work on more nodes keeps only the new one, and its services stop until they are set up again. Axe names each before you confirm | Yes |
+| **Change key…** | A new key, shown once. You choose how long the old ones still work. A node that joined with a code made its own key, which stays | Yes |
+| **Fix stuck runs…** | For a node that broke: ends the runs it left open, and their tasks come to you. It needs a reason, and the server refuses it while the node is there | Yes |
+| **Remove…** | Takes away its access. While bots live only there or runs are open, only **Remove it anyway** with a reason does it, and Axe names the bots that stop. This Mac is removed by the app itself, which also forgets its key here, and only once no bot lives only there | Yes |
+
+Dictation in this app does not use a node's model: it has its own, under
+**Voice** ([Step 5c](#5c-voice-input)).
+
+**⌘K** finds each node by its name, each thing on its page (`logs workshop`),
+`add node`, and `local node` or `speech to text` for this Mac. Without a
+connection the last data stays, with its age, and every action is off; nothing
+is saved up for later. What your key may not do is off, with the reason, and
+what the server does not have is not shown. A bot can open these pages with
+`axe rc`, but only you can press the actions.
+
+#### Runtimes
+
+**Settings → Runtimes** shows every [runtime](../concepts/runtimes.md) of the
+profile's server, on all its nodes, and manages them without the Control Plane
+(`desktop/src/renderer/components/runtimes-settings.tsx`). A runtime that needs
+a login stops every bot on it, so what is broken comes first, under **To fix**,
+with the one button that fixes it: **Log in**, **Switch 2 bots…**, **Retry**,
+**Check** or **Install**. The **···** menu has the rest.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add runtime** | Adds a tool on a node, installs its program if it is missing, and logs it in. It can be cancelled until the login is done | No |
+| **Log in**, **Log in again…** | Opens the provider's page with a code, or takes an API key or token | No |
+| **Check** | Tests the login now. A failed check puts the runtime under **To fix** with the reason | No |
+| **Retry now** | Uses a runtime again before its limit is over | No |
+| **Switch bots…** | Moves bots to another working runtime on the same node. They start over with a fresh session, which the page says before you press the button. A bot that is working now is left out | On its page |
+| **Upgrade** | Upgrades the program for every runtime of that tool on the node. Running work goes on | No |
+| **Rename…** | Changes only how it is shown | No |
+| **Remove…** | Deletes its login. The question names the bots that stop. Refused while work runs on it | Yes |
+
+A key or token is encrypted on this Mac so that only the node can open it; the
+page shows the key it is locked to, and asks you first if that key changed
+since the last time. Nothing you type is stored, and it is gone when you leave
+the page.
+
+A click on a runtime shows its limits, who uses it, its version and its last
+error. **⌘K** finds each runtime by name, and with `log in`, `switch bots` or
+`add runtime` the page for it. **Pulse**, the notice above the chat and runtime
+notifications lead here too.
+
+Without a connection the last list stays, with its age, and every action is
+off; nothing is saved up for later. With a key that may not change runtimes the
+actions are off and the page says so. An action the server does not have is not
+shown. A bot can open these pages with `axe rc`, but only you can press the
+actions.
+
+#### Routing
+
+**Settings → Routing** shows which runtime does which work and which one takes
+over (`desktop/src/renderer/components/routing-settings.tsx`): the
+[rules](../concepts/runtimes.md) for tasks, in the order the server applies them,
+then each bot with its runtime and backup. The first line that fits a task
+decides, so **Everything else** is last. Without a rule for it, a task starts on
+any Claude and then on what its bot runs on. A line says so when nothing in it is
+ready, no node has it, or another rule always comes first.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add rule** | For tasks with a label, on a repo, of a bot or of a goal, for a kind of work, or for everything else: the runtime that does it, and the fallbacks in order. Only runtimes your nodes have are offered. The page warns when a bot's tasks would be left without a runtime that is ready, and names the rules the new one goes before | No |
+| **Change…** | Puts a rule with other runtimes in the place of this one. Work is never without a rule in between | No |
+| **Remove…** | The question says what takes over. What runs now goes on, and a started task keeps the runtime it began on | Yes |
+| A bot's line | Its **Runtime** and **Backup**, the same page as under [Bots](#bots), and what the server tries for it, in order, with the reason. When runs on one channel have a rule of their own, you can look at each channel | On its page |
+| **Check a task** | Finds a task by number or title and shows what the server tries for it, in order, and which rule decides: the same as `axe rule explain` | No |
+
+A rule with several conditions, a model, an effort or a node, one for a channel,
+and one that a bot made are shown whole. Axe only removes those; to change one
+use [`axe rule`](../concepts/runtimes.md).
+
+**⌘K** finds `add rule`, `check a task`, and a bot's page by its name with
+`routing`. Without a connection the last rules stay, with their age, and every
+action is off; nothing is saved up for later. What your key may not do is off,
+with the reason, and what the server does not have is not shown. A bot can open
+these pages with `axe rc`, but only you can press the actions.
 
 #### App icon
 
@@ -1018,13 +1225,12 @@ rm`, **Nodes** in the portal), Desktop joins this Mac again as a new node
 (names are never reused, so it gets the next suffix). The node itself
 authenticates by its own key only: it needs no API key or `AXE_TOKEN`.
 
-Turning the node off (**Settings** → **Local Node**, then **Save & Reconnect**,
-or **Save** on an idle profile) asks
+Turning the node off (the switch of this Mac in **Settings** → **Nodes**) asks
 **Stop local node `<name>`?**: **Drain & stop** lets its runs finish, stops it
 and keeps it enrolled, so its bots wait for it and turning it on again uses
 the same node. Check **Also remove `<name>` from the server and revoke its
-key** to remove it on the server instead (a node with bots on it is refused:
-move them first). Deleting the profile offers the same choice. Only one
+key** to remove it on the server instead (not while a bot lives only there:
+move it first). Deleting the profile offers the same choice. Only one
 profile is active at a time: switching to another profile stops this node.
 
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
@@ -1036,7 +1242,7 @@ trades the pairing code for this Mac's own API key (`POST
 stores it like a typed key, creates a remote profile for that server and,
 with **Let agents run on this Mac** checked, enrolls this Mac as a node with
 that key (the same choice as **Also run a local node on this Mac** in
-**Settings** → **Local Node**). No key is typed. The code works once and only for 10 minutes;
+**Settings** → **Nodes** → this Mac). No key is typed. The code works once and only for 10 minutes;
 when it is used, expired or the server is older, the dialog says so and
 asks for an API key instead (`axe token create`). The key appears in
 `axe token list` as `Axe (<host name>)`; revoke it there to unpair.
@@ -1050,8 +1256,8 @@ instance** only for an instance's own address (`https://<id>.axe-os.app`);
 any other, including an instance's tunnel and blob hosts and plain `http://`,
 is noted as **Not the address of an Axe Cloud instance**.
 
-**What you should see:** **Settings** → **Local Node** shows **Node name**
-(with **auto-suffixed** when it got a suffix), **Identity**
+**What you should see:** **Settings** → **Nodes** → this Mac shows **Node name**
+(with **auto-suffixed** when it got a suffix), **Key**
 `ed25519:xxxx…xxxx (Keychain)` and **Status** `Connected · N active runs`;
 the node is listed by `axe node list` on the server.
 
@@ -1132,54 +1338,95 @@ An app started on another data folder (`AXE_DESKTOP_USER_DATA`) uses
 ## 5c. Voice input
 
 The microphone button in the chat composer (or holding **⌥Space** in the
-field) dictates a message. Nothing is sent by voice input itself: you review
-the text and send it like typed text
-(`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
+field) dictates a message. With Parakeet the words appear in the message box
+while you speak (`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
 
 1. Click the microphone. The first time, macOS asks to allow the
    microphone for Axe. With no speech model on this Mac yet,
    **Choose a speech model** opens instead: pick one and click
    **Download & use** (progress and **Cancel**); nothing downloads before
    that.
-2. While it records, the field is replaced by a strip: a red dot and red
-   edge, a live level meter, the elapsed time, **✕** (cancel) and **✓**
-   (stop and transcribe). **Esc** cancels too; releasing **⌥Space** stops.
-3. **✓** transcribes the recording on this Mac and puts the text in the
-   field after anything you already typed. Edit it, then press **Enter** to
-   send.
+2. While it records, the message box has a red edge, and a level meter,
+   **✕**, **Stop** and **Send** take the microphone's place. What you typed
+   stays, and you can go on typing. The words you say follow it in gray
+   italics: they may still change, and are not saved or sent yet.
+3. End it with a button or a key:
+
+| | Button | Key |
+|---|---|---|
+| Stop: the words become normal text to edit | **Stop** | **⌥Space** again, or release it if you held it |
+| Send: finish the text and send the message | **Send** | **Enter** |
+| Cancel: drop the words | **✕** | **Esc** |
 
 **What you should see:**
-- **Cancel** or **Esc** drops the recording: no text, no message. During
-  **Transcribing…** it stops the transcription too.
+- After **Stop** or **Send**, a short wait for the final text: the recording is
+  transcribed once more as a whole, which corrects words. If that takes too
+  long, as with a long recording on a busy Mac, the text already on screen is
+  finished instead. **Send** pressed during this wait still sends.
+- **Send** posts what you typed and what you said as one text message, never
+  audio. If nothing was heard or the transcription failed, nothing is sent and
+  your typed text stays; words already on screen are then kept as text.
+- **✕** or **Esc** leaves only what you typed, also during this wait.
+- Opening another chat or closing the window stops the microphone and drops
+  the words.
+- Another model than Parakeet shows no words while you speak: they come after
+  **Stop** or **Send**.
 - A recording under one second shows **Too short to transcribe** and one
   with no sound shows **No sound from the microphone**; neither is
   transcribed. A recording with no speech adds nothing.
+- A recording stops by itself, as with **Stop**, just before five minutes;
+  Axe says so 30 seconds ahead.
 - The chevron beside the microphone opens **Voice input options**: the
   **Model** (the ones on this Mac; **Manage models…** opens Settings →
   **Voice**), the **Microphone** (System default or a connected input) and
-  the **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어).
+  the **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어;
+  with Parakeet, English in place of automatic).
   The choice is remembered. An unplugged microphone falls back to the
   system default, with a note.
 
 Transcription runs the bundled `axe transcribe --model ID` on this Mac
-(`desktop/src/main/voice/transcriber.ts`). The audio never leaves the
-Mac, and only the text you send is posted.
+(`desktop/src/main/voice/transcriber.ts`), or for Parakeet a helper inside the
+app (`tools/parakeet`, `desktop/src/main/voice/parakeet.ts`) that gets the
+audio while you speak, in memory only, keeps the model loaded and ends after
+five minutes without a recording. The audio never leaves the Mac, and only the
+text you send is posted.
+
+**Parakeet v2** is the default on Apple silicon with macOS 14 or later; on
+macOS 13 it is SenseVoice-Small.
+
+- It downloads (464 MB) only when you agree. If you dictate with another model
+  and never picked one, Axe asks once, at your next recording: **Download**
+  fetches it while your model works on, **Not now** is remembered. A model you
+  picked stays.
+- It understands English only. For 中文, 粵語, 日本語 or 한국어, choose the
+  language: SenseVoice-Small then transcribes, and Axe offers its download if
+  it is missing. Choosing **English** goes back to Parakeet. No other language
+  is sent to Parakeet, but it cannot tell when you speak one: it writes wrong
+  English.
+- Credit: [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+  by NVIDIA, converted to Core ML by
+  [Fluid Inference](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml),
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Axe runs it
+  unchanged with [FluidAudio](https://github.com/FluidInference/FluidAudio)
+  (Apache 2.0). [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
+  finds the pauses between sentences.
 
 **Speech models.** Settings → **Voice** lists only the models this Mac
-supports (`axe stt list --local`; Apple's on-device speech on macOS 26 and
-later), each with its tradeoff and download size: **Download** fetches it
+supports (`axe stt list --local`; Parakeet on macOS 14 and later, Apple's
+on-device speech on macOS 26 and later), each with its tradeoff and download size: **Download** fetches it
 with a progress bar and **Cancel**, the radio picks the one voice input
 uses, and **Remove** deletes one not in use
 (`VoiceModels` in `desktop/src/renderer/components/speech-models.tsx`). Left on
-**Automatic**, voice input uses this Mac's node's model when that node
-runs it, else SenseVoice-Small. Models live in `~/.cache/axe/stt`, shared
+**Automatic**, voice input uses the default once it is on this Mac, until
+then a model that already is. It does not follow a node's model. Models live in `~/.cache/axe/stt`, shared
 with a node on this Mac, so nothing downloads twice.
 
-Settings → Profile → **Speech-to-Text** sets the model a node transcribes
+**Settings** → **Nodes** → a node → **Speech-to-text** sets the model a node transcribes
 its bots' voice messages with, on the active profile's server: it lists
 only what that node reported, picking one it lacks downloads it there
-(progress, **Cancel**), and **Use default** goes back to SenseVoice-Small
-(`NodeModels` in `speech-models.tsx`; the API is
+(progress, **Cancel**), and picking SenseVoice-Small, the default, clears the setting. **Follow the default** does the same where the
+default was set by name
+(`nodes-settings.tsx`; the API is
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
 
 ## 5d. Notifications
@@ -1204,8 +1451,8 @@ which notifications reach Desktop. Desktop presents them (`desktop/src/main/noti
    None shows for the chat the focused window is showing, or while muted.
 3. Clicking a banner shows the window. A chat banner opens that chat (a
    thread over its parent). A task, service or routine opens in the Preview
-   Modal. Runtime and node status notices open **Runtimes** and **Nodes**
-   respectively. If the window is closed, still loading or reconnecting,
+   Modal. A runtime status notice opens **Settings → Runtimes**, a
+   node one **Nodes**. If the window is closed, still loading or reconnecting,
    the item opens once it can. Clicking marks the notification read on the
    server and cancels any pending Telegram fallback.
 
@@ -1230,7 +1477,7 @@ Two Settings sections change them
   sends and how long a notification waits unread first). **Server notices**
   go immediately to **Axe Desktop**, **Telegram** (the default) or **Both**.
   Choose **Axe Desktop** to receive them without a Telegram bot. Open a
-  runtime warning to log in or retry in **Runtimes**.
+  runtime warning to log in or retry in **Settings → Runtimes**.
 - **Axe → Notifications**, this Mac only: **Open System Settings ↗**
   (allow, banner style, Focus), **Sound** (Silent or Subtle), **Quiet when
   viewing the chat**, **Show message preview**, **Dock and menu bar unread
@@ -1274,7 +1521,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
 | `settings.appIcon` | `light`, `dark`, `auto` | the Dock icon on this Mac (`settings`) |
-| `settings.open` (action) | `section`: `connection`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
+| `settings.open` (action) | `section`: `connection`, `bots`, `nodes`, `runtimes`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates`; `node` and `speech` still open this Mac's page in `nodes` and its speech-to-text model | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
 | `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
@@ -1316,8 +1563,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
-| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `uiState`, `manifest`, `version` | live-updates config/bindings, sets what the pane shows (`uiState`, such as its filters), or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
-| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness; store (Tier-2) panes add sandbox diagnostics: `status` (`loading`, `ready`, `error`, `crashed`, or `unmounted` when no sandbox runs for the pane), `error` (load or runtime error text), `entryRef` (the running `blob:<sha256>` bundle) and `blockedEvents` (the newest 10 blocked network, navigation, popup or capability attempts) (`view`) |
+| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `uiState`, `manifest`, `version` | live-updates config/bindings, sets what the pane shows (`uiState`, such as its filters), or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane. `version` alone re-reads a store pane's own manifest and mounts it with its bundle; `rc_invalid`, with nothing changed, when the store has another version (the message names it), and for any other version of a bundled widget. Every pane of the widget moves to the new version together; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
+| `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness; store (Tier-2) panes add sandbox diagnostics: `status` (`loading`, `ready`, `error`, `crashed`, or `unmounted` when no sandbox runs for the pane), `error` (load or runtime error text), `entryRef` (the running `blob:<sha256>` bundle) `blockedEvents` (the newest 10 blocked network, navigation, popup or capability attempts) and `dataPaused`: why the widget gets no data for now, or `null`. It is `window_hidden` (Axe's window is hidden or minimized), `pane_hidden` (its tab is not shown, or another pane is zoomed) or `covered` (a dialog or menu is over it). A widget that waits for its first data stays `loading` until it is seen (`view`) |
 | `workspace.pane.window` (action) | `paneId` | opens the pane's widget in a window of its own (`view`) |
 | `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
 | `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
@@ -1433,7 +1680,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
   - **Views a widget may read** (`TIER2_ALLOWED_VIEW_KINDS` in
-    `desktop/src/shared/widget-sandbox.ts`): stats, tasks, docs, blob
+    `packages/client-core/src/widget-sandbox.ts`): stats, tasks, docs, blob
     metadata, tunnels, bots, nodes, runtimes and, from the operations
     views, `services.list` (a summary without env, command or paths),
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
@@ -1499,10 +1746,12 @@ paths and actions above. These it cannot:
 | Settings → Privacy, reporting a problem | privacy choices |
 | Delete a message, a speech model or a layout, or replace a layout | deleting |
 | Download or install an update, install the `axe` command | installing software |
+| Make a bot or change one: pause, stop, reset, move, rename or archive it, its runtime, texts, labels, repos and Telegram | it changes who works for you; a bot has its own `axe` commands for that, with its own rights |
+| Add, install, log in, check, retry, upgrade, rename or remove a runtime, move its bots | a runtime carries your logins, and every bot on it depends on it |
 | Switch, add or delete a profile; server address, keys, the local node, first run | who and what this Mac connects to |
 | Record with the microphone, copy to the clipboard, let macOS show notifications | they reach past the window |
 | Open something in another app, or the Portal signed in as you | they leave Axe |
-| Rename or archive a chat or a bot, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
+| Rename or archive a chat, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
 | Close the window | it is where you see what a bot does |
 
 ### Many steps in one command
@@ -1667,6 +1916,140 @@ axe widget rm ops-pulse
   version, bundle and title, flagging an invalid one; `axe widget rm ID`
   is `axe doc rm widgets/<id>`.
 
+#### What a widget's page cannot do
+
+The page has no network of any kind, WebRTC included, and cannot make a
+browser look up a name or connect early. So some elements do not exist in it:
+`link`, `meta`, `base`, `object`, `embed` and every kind of frame. An
+`innerHTML` or `createElement` that asks for one gets an inert element
+(`<x-link>`); `document.write` and `XSLTProcessor` are gone, and so is parsing
+XML with a `DOCTYPE`. Styles go in a `<style>` element, and pictures in
+`data:` URLs. The rules are in `packages/client-core/src/widget-guard.ts`.
+
+#### A widget on the phone
+
+The phone app opens the same widgets, from the same published bundle and with
+the same limits: from a chat or search in a sheet, from a pin over the whole
+screen. A widget made for Desktop works there; to make it a good one:
+
+- **Narrow screens.** A phone is 360 to 430 px wide, less than most panes. Lay
+  the widget out with flexible widths, and set `sizing.minWidth` in the
+  manifest to the width it really needs. On a narrower screen the page keeps
+  that width and moves sideways under the finger, so 320 fits every phone.
+- **Turning.** `host.onResize` reports the new size when the phone turns, as it
+  does when a pane is dragged. Draw a chart again there.
+- **No hover and no right click.** What shows only while a pointer rests on
+  something cannot be reached. Put values beside the bars, or show them on a
+  tap, and make what is tapped at least 44 px high.
+- **Scrolling.** The page scrolls as a whole. A part with its own scrollbar
+  fights with the sheet for the finger.
+- **Text size.** The `--text-*` and `--lh-*` tokens grow with the text size set
+  on the phone, up to twice; sizes in `px` do not. Give rows room to grow.
+- **Theme.** The colour tokens follow the phone's light or dark setting.
+- **Opening things.** `host.openResource` opens one item for one tap, as a click
+  does on Desktop, and nothing without one. A web page must be `https`, and the
+  phone shows its address and asks before it opens. A link (`<a href>`) goes
+  nowhere by itself: call `openResource` when it is tapped.
+- **Out of sight.** A widget behind another pin or an opened item gets no new
+  data, and `host.onVisibilityChange` says so. Closing it ends its page.
+- **Not there:** the clipboard, files, camera, location, full screen, and what
+  a pane has of its own: its bindings and settings. A widget whose
+  `bindingsSchema` has `required` fields opens on Desktop only.
+
+On the phone a widget that sends more than 600 messages at once, or keeps
+sending more than 100 a second, is stopped, with a way to start it again.
+
+#### What a widget shows in its tile
+
+Pinned to the phone's home screen, a widget has a tile: its icon and name, or
+live content when its manifest names a **glance**, a small JSON doc in the
+store that the bot keeps up to date. The phone never runs the widget for its
+tile; it reads the glance doc while the home screen is in sight, and draws it
+again a moment after each change. An older app or Desktop ignores the field.
+
+```sh
+axe widget init sales
+```
+
+Add one line to `sales/manifest.json`, the path of the doc:
+
+```json
+"glance": "widgets/sales/glance.json"
+```
+
+Write the doc itself, `glance.json`:
+
+```json
+{
+  "updated_at": "2026-12-28T09:00:00Z",
+  "stale_after": "2h",
+  "blocks": [
+    {
+      "type": "stats",
+      "items": [
+        { "label": "+12% this week", "value": "$4,820", "trend": [310, 420, 380, 520, 460, 640] },
+        { "label": "schools paid", "value": 31 },
+        { "label": "average", "value": "$156" }
+      ]
+    },
+    {
+      "type": "list",
+      "rows": [
+        { "title": "Northfield School", "state": "paid", "tone": "ok" },
+        { "title": "Oak Lane Primary", "state": "3 days late", "tone": "warn" }
+      ]
+    }
+  ]
+}
+```
+
+Store it, publish the widget, and on the phone open the widget and choose
+**Pin to home** in its menu, or **Pin** on the home screen:
+
+```sh
+axe doc set widgets/sales/glance.json glance.json
+axe widget publish sales
+```
+
+From then on each `axe doc set` of the glance doc changes the tile. `axe widget
+publish` and `axe widget list` say what a tile cannot show of the doc as it is
+now, such as `blocks[1] is left out: rows[0]: title must be words`.
+
+| Field | What it is |
+|---|---|
+| `updated_at` | When the numbers were true, as RFC 3339 with a time zone |
+| `stale_after` | Optional: `"90m"`, `"2h"`, `"7d"`. After that long the tile shows its age in amber, such as **2h old** |
+| `blocks` | What to show, the most important first |
+
+| Block `type` | Fields |
+|---|---|
+| `stats` | `items`, up to 4: `value` (a number or words), `label`, optional `tone`, and optional `trend`, two numbers or more, drawn as a line (the last 60) |
+| `bars` | `items`, up to 6: `label`, `percent` from 0 to 100, optional `text` in place of the percent, optional `high: true` for a warning colour |
+| `list` | `rows`, up to 10: `title`, optional `state` and `tone` |
+| `text` | `text`, up to 4 lines of it |
+| `notice` | `text`, with a mark in its `tone` (`warn` when it has none) |
+| `log` | `text`; the last lines that fit |
+| `picture` | `light` and `dark`, each with an `image` (`blob:<sha256>`) and an `alt` that says in words what it shows |
+
+- `tone` is `ok`, `warn`, `failed` or `idle`.
+- **Sizes.** The person chooses **Small**, **Wide** or **Large** by holding the
+  tile. Large is offered only when it shows more than Wide. A tile draws as many whole blocks as
+  fit, from the first on, and larger text on the phone leaves room for fewer.
+  Small has room for about one: its first number, one bar, or a few words.
+- **Pictures** are for Wide and Large; Small shows the next block. Draw one for
+  the light and one for the dark look, about 1100 by 480 pixels for Large,
+  store each with `axe blob add heat-dark.png`, and use the `sha256` it prints. PNG or
+  JPEG, at most 1 MiB and 2000 pixels on a side, and not animated.
+- **Limits.** A doc has at most 16 KiB and 8 blocks. Long words are cut. It holds
+  plain text only: HTML and Markdown show as they are written, and a web address
+  is never loaded.
+- A block with a mistake in it, or of a type the app does not know, is left out
+  and the next one is shown. When the doc is missing, not JSON, too large or has
+  no valid `updated_at`, the tile shows the widget's icon and name.
+- Write the doc only when something changed. Each write that changes it is a new version.
+
+The rules are in `packages/client-core/src/glance.ts`.
+
 ## 6. Updates and Check for Updates
 
 The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
@@ -1685,7 +2068,8 @@ release server publishes `desktop_compat` (`min`, `max`: Axe versions
 `>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
 older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
-from the release list already fetched. Axe Edge ignores ranges.
+from the release list already fetched, and from the one a check it
+interrupted still brings. Axe Edge ignores ranges.
 
 Axe asks our server (`telemetry.axe-os.io`) for the newest version first, also
 with telemetry off, and GitHub for the release itself:
@@ -1719,6 +2103,12 @@ GitHub alone.
     the update in the background, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
+  - **Download failed** on a signed build whose background download did not
+    finish, with the reason, such as "The connection was interrupted." **Retry**
+    in Settings, the title bar and the menu bar tries again at once, and Axe
+    tries again by itself after 30 minutes. It downloads the newest version
+    Axe may offer by then. When it fails twice or more in a row, Settings also
+    has **Download manually ↗**, which opens the `.dmg` in your browser.
   - **Up to date**, naming the server's host and the newer version, when that
     release is past the active server's range: Axe waits for the server.
   - A schema-hold message when the newest release has an older database

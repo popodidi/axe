@@ -1,8 +1,9 @@
 /**
- * An Axe server for the tests, behind the app's own `fetch` and `WebSocket`:
- * the made-up chats of a small company that runs a booking service.
+ * An Axe server for the tests: the made-up chats of a small company that runs
+ * a booking service. Here it sits behind the app's own `fetch` and `WebSocket`;
+ * screens/server.mjs serves it to the app on a real phone.
  */
-import type { BotRun, Chat, ChatMessage, SearchItem } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, Pin, PinSize, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -113,18 +114,29 @@ export class FakeServer {
     run(8, "harbor", "axe_chat:2", 20),
     run(7, "harbor", "background", 90, { ok: false, exit_code: 1 } as never),
   ];
+  nodes: NodeSummary[] = [];
+  /** Each node's load now. */
+  loads: Record<string, NodeSample> = {};
+  runtimes: RuntimeReport[] = [];
+  services: Service[] = [];
+  /** The paths this key may not read. */
+  refused: string[] = [];
   /** Each run's log lines, by `bot/90`. */
   logs: Record<string, string[]> = {
     "task/77": [said(19, "I time the calendar on a copy.")],
     "bot/90": [said(5, "I build the index on staging."), step(4, "t1", "psql -f index.sql", "Start the index build"), result(4, "t1", "CREATE INDEX")],
   };
-  docs: Record<string, { content?: string; content_type?: string; kind?: string; files?: { path: string; content: string }[] }> = {
+  /** The home screen's pins; null: an older server, which has no such list. */
+  pins: Pin[] | null = null;
+  /** Why the next changes of the pins are refused, in their order. */
+  pinRefusals: { status: number; error: string }[] = [];
+  docs: Record<string, { content?: string; content_type?: string; kind?: string; /** Who wrote it first. */ author?: string; files?: { path: string; content: string }[] }> = {
     "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
     "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
     "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
     "ops/totals.csv": { content: "Day,Seconds\nSat,6.8\nSun,0.4", content_type: "text/csv" },
   };
-  blobs: Record<string, string> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
+  blobs: Record<string, string | Uint8Array> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
   /** Desktops connected for remote control; null: this key may not ask. */
   desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
   /** What a search finds beside chats, and the kinds this key may not read. */
@@ -151,11 +163,7 @@ export class FakeServer {
           if (!server.up || options.headers.authorization !== `Bearer ${server.key}`) return this.close(1006);
           this.readyState = 1;
           this.onopen?.();
-          const last = Math.max(0, ...server.messages.map((m) => m.id));
-          server.send(me, { type: "hello", protocol: 2, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"], server_version: server.version, principal: "owner", last });
-          const after = /[?&]after=(\d+)/.exec(url)?.[1];
-          if (after) for (const m of server.messages) if (m.id > Number(after)) server.send(me, { type: "message", chat_id: m.chat_id, message: m });
-          server.send(me, { type: "ready", last });
+          for (const frame of server.greeting(url)) server.send(me, frame);
         });
       }
       ping() {}
@@ -173,6 +181,17 @@ export class FakeServer {
     return this.sockets.filter((s) => s.ws.readyState === 1);
   }
 
+  /** What a new socket gets: hello, the messages since the last one it saw, ready. */
+  greeting(url: string): unknown[] {
+    const last = Math.max(0, ...this.messages.map((m) => m.id));
+    const after = /[?&]after=(\d+)/.exec(url)?.[1];
+    return [
+      { type: "hello", protocol: 2, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"], server_version: this.version, principal: "owner", last },
+      ...(after ? this.messages.filter((m) => m.id > Number(after)).map((m) => ({ type: "message", chat_id: m.chat_id, message: m })) : []),
+      { type: "ready", last },
+    ];
+  }
+
   private send(to: (typeof this.sockets)[number], frame: unknown) {
     if (!this.mute) to.ws.onmessage?.({ data: JSON.stringify(frame) });
   }
@@ -181,6 +200,18 @@ export class FakeServer {
   post(m: ChatMessage) {
     this.messages.push(m);
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
+  }
+
+  /** Something these topics name changed. */
+  touch(...topics: string[]) {
+    for (const s of this.open) this.send(s, { type: "topics_changed", seq: ++this.seq, topics });
+  }
+  private seq = 0;
+
+  /** The pins changed, by this phone or another. */
+  setPins(pins: Pin[]) {
+    this.pins = pins;
+    this.touch("pins");
   }
 
   /** Message `id` changed, by anyone. */
@@ -209,7 +240,7 @@ export class FakeServer {
     for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(code);
   }
 
-  private async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
+  async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
     this.requests.push({ ...init, url });
     if (!this.up || !url.startsWith(`${this.origin}/`)) throw new TypeError("Network request failed");
     await this.wait?.(url);
@@ -217,7 +248,8 @@ export class FakeServer {
     const reply = (status: number, body: unknown) => ({ ok: status < 400, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
     if (path === "/healthz") return reply(200, "ok");
     if (init.headers.authorization !== `Bearer ${this.key}`) return reply(401, { error: "unauthorized" });
-    if (path === "/api/version") return reply(200, { version: this.version, protocol: 6, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"] });
+    if (path === "/api/version") return reply(200, { version: this.version, protocol: 6, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads", "chat_ws_topics"] });
+    if (this.refused.includes(path)) return reply(403, { error: "forbidden" });
     if (path === "/api/bots") return reply(200, this.bots.map((name) => ({ name, agent: "claude", state: "active", archived: false, live_run: null })));
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
@@ -293,6 +325,22 @@ export class FakeServer {
           return { ref, kind: ref.slice(0, at), id: ref.slice(at + 1), found: !!known, ...known };
         }),
       });
+    if (path === "/api/pins" || path.startsWith("/api/pins/")) {
+      if (!this.pins) return none();
+      if (init.method === "GET") return reply(200, { pins: this.pins });
+      const no = this.pinRefusals.shift();
+      if (no) return reply(no.status, { error: no.error });
+      const body = JSON.parse(init.body || "{}") as { item?: string; size?: PinSize; before?: string | null };
+      const item = body.item ?? decodeURIComponent(path.slice("/api/pins/".length));
+      const at = this.pins.findIndex((p) => p.item === item);
+      if (init.method === "POST" ? at >= 0 : at < 0) return reply(at < 0 ? 404 : 409, { error: at < 0 ? `pin ${item} not found` : `${item} is already pinned` });
+      const pin = { item, size: body.size ?? this.pins[at]?.size ?? "small" };
+      const rest = this.pins.filter((p) => p.item !== item);
+      const to = init.method === "PATCH" && body.before === undefined ? at : body.before ? rest.findIndex((p) => p.item === body.before) : rest.length;
+      if (to < 0) return reply(409, { error: `${body.before} is not pinned` });
+      this.setPins(init.method === "DELETE" ? rest : [...rest.slice(0, to), pin, ...rest.slice(to)]);
+      return reply(init.method === "POST" ? 201 : 200, { pins: this.pins });
+    }
     if (path === "/api/chats/pair") {
       const { with: bot } = JSON.parse(init.body!) as { with: string };
       const c = chat(60, [bot], 0);
@@ -306,14 +354,22 @@ export class FakeServer {
       const facets = Object.fromEntries(kinds.map((k) => [k, { status: this.denied.includes(k) ? "denied" : "ok", has_more: false, next_cursor: null, hint: null }]));
       return reply(200, { q: q.get("q"), items: found, facets, next_cursor: null });
     }
-    if (path === "/api/nodes") return reply(200, []);
+    if (path === "/api/nodes") return reply(200, this.nodes);
+    if (path === "/api/node/metrics") return reply(200, { current: this.loads[q.get("node")!] ?? null, points: [] });
+    if (path === "/api/runtimes") return reply(200, { runtimes: this.nodes.length && q.get("node") !== this.nodes[0].name ? [] : this.runtimes, harnesses: [] });
+    if (path === "/api/services") return reply(200, this.services);
+    if (path === "/api/tasks") {
+      const state = q.get("state");
+      const tasks = this.tasks.filter((t) => (state ? t.state === state : q.get("all") || t.state !== "done") && (!q.get("owner") || t.owner === q.get("owner")));
+      return reply(200, { cursor: 1, full: true, tasks });
+    }
     const task = /^\/api\/tasks\/(\d+)(\/events)?$/.exec(path);
     if (task) {
       if (task[2]) return reply(200, this.events.filter((e) => e.task_id === Number(task[1])));
       const t = this.tasks.find((x) => x.id === Number(task[1]));
       return t ? reply(200, t) : none();
     }
-    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => r.task_id === Number(q.get("task"))));
+    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => !q.get("task") || r.task_id === Number(q.get("task"))));
     const run = /^\/api\/(bot-runs|runs)\/(\d+)\/(log|meta)$/.exec(path);
     if (run) {
       const bot = run[1] === "bot-runs";
@@ -321,7 +377,7 @@ export class FakeServer {
       if (!r) return none();
       if (run[3] === "meta") return reply(200, { run: r, start: { harness: "claude-code" }, ...(bot ? {} : { task: { id: 418, title: "Speed up the booking calendar", state: "in_progress" } }) });
       let pos = 0;
-      const lines = this.logs[`${bot ? "bot" : "task"}/${r.id}`].map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
+      const lines = (this.logs[`${bot ? "bot" : "task"}/${r.id}`] ?? []).map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
       const after = Number(q.get("after") ?? 0);
       return reply(200, { run: r, log_complete: !!r.ended_at, page: { generation: "g", start: after, end: pos, size: pos, lines: lines.filter((l) => l.start >= after) } });
     }
@@ -337,10 +393,17 @@ export class FakeServer {
       const doc = this.docs[q.get("path")!];
       return doc ? reply(200, { path: q.get("path"), kind: "file", version: q.get("version") ?? "v2", updated_at: at(11), ...doc }) : reply(404, { error: "no such doc" });
     }
+    if (path === "/api/docs") {
+      const under = q.get("prefix") ?? "";
+      return reply(200, Object.keys(this.docs).filter((d) => !under || d === under || d.startsWith(`${under}/`)).map((d) => ({ path: d, size: 100, version: "v2", updated_at: at(11) })));
+    }
+    const { author } = this.docs[q.get("path")!] ?? {};
+    if (path === "/api/docs/log" && author) return reply(200, [{ version: "v2", at: at(11), author: "owner" }, { version: "v1", at: at(400), author }]);
     if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
     const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
     if (blob) {
-      const bytes = new TextEncoder().encode(this.blobs[blob[1]] ?? "");
+      const kept = this.blobs[blob[1]] ?? "";
+      const bytes = typeof kept === "string" ? new TextEncoder().encode(kept) : kept;
       if (!bytes.length) return none();
       if (init.method === "HEAD") return { ok: true, status: 200, headers: new Headers({ "content-length": String(bytes.length) }), text: async () => "" };
       let sent = false;

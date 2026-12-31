@@ -10,7 +10,7 @@ the same call as its CLI command ([Nodes](../reference/api.md#nodes)).
 ## The Nodes view
 
 **Nodes** (`/nodes`, `g m`; `components/dashboard/nodes.tsx`,
-`lib/nodes.ts`) lists every enrolled node (`GET /api/nodes`) by its name,
+`packages/client-core/src/fleet-nodes.ts`) lists every enrolled node (`GET /api/nodes`) by its name,
 or by its host name when its name is a generated id (a node enrolled
 before it had a name; the node sends its host name when it registers): its state as
 text (*Active*, *Draining*, *Offline* when it is not connected), its
@@ -82,7 +82,7 @@ Its actions, each confirmed in a dialog (a refusal stays in the dialog):
 ### Speech-to-text
 
 The Overview's **Speech-to-text** section (`components/dashboard/node-stt.tsx`,
-`lib/stt.ts`) picks the model the node transcribes voice messages with
+`packages/client-core/src/stt.ts`) picks the model the node transcribes voice messages with
 ([Speech-to-text models](../reference/api.md#speech-to-text-models)). It is
 the portal's only write for speech, scoped to this one per-node setting. It
 shows the model in use (*SenseVoice-Small (default)* while none is set) and

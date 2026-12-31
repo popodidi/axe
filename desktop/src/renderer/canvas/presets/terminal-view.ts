@@ -9,7 +9,8 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { AxeApi } from "../../../shared/ipc";
 import { isMacPlatform } from "../../../shared/shortcuts";
-import { isAppKeyInTerminal, type TerminalCall, type TerminalEnd, type TerminalEvent, type TerminalSize, type TerminalSource } from "../../../shared/terminal";
+import { terminalFind, type TerminalFind, type TerminalFindColors } from "../../find/terminal-find";
+import { isAppKeyInTerminal, sameSource, type TerminalCall, type TerminalEnd, type TerminalEvent, type TerminalScreen, type TerminalSize, type TerminalSource } from "../../../shared/terminal";
 
 const SCROLLBACK = 10_000;
 /** What a pane too small to measure starts with. */
@@ -35,12 +36,28 @@ function theme(el: Element): ITheme {
   return out;
 }
 
+/** Find's marks (styles/desktop-tokens.css) as a cell can have them: laid over the pane's own color. */
+function findColors(el: Element): TerminalFindColors {
+  const css = getComputedStyle(el);
+  const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+  const over = (...names: string[]) => {
+    for (const name of names) {
+      g.fillStyle = css.getPropertyValue(name).trim();
+      g.fillRect(0, 0, 1, 1);
+    }
+    return `#${[...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  };
+  return { match: over("--canvas-pane-bg-focused", "--find-match-bg"), current: over("--find-current-bg"), ink: over("--find-current-ink") };
+}
+
 /** What the pane shows: no session yet, one that runs, or one that is over. */
 export type TerminalSession = { id: string; source: TerminalSource; owner: boolean; end: TerminalEnd | null };
 export type TerminalState = "none" | TerminalSession;
 
 export class TerminalView {
   private readonly term: Terminal;
+  /** ⌘F in the shell's screen and scrollback. */
+  readonly find: TerminalFind;
   private readonly fitter = new FitAddon();
   private readonly encoder = new TextEncoder();
   private readonly mac = isMacPlatform();
@@ -49,6 +66,10 @@ export class TerminalView {
   private session: TerminalSession | null = null;
   /** The session whose output is drawn now, and which gets what is typed. */
   private drawing: string | null = null;
+  /** The shell the user asked for and that is not there yet, what they typed for it, and what the last one still draws. */
+  private starting: { source: TerminalSource; owner: boolean; typed: Uint8Array[]; last: { undrawn: number } } | null = null;
+  /** Of the session shown: its output the emulator has not drawn yet. */
+  private output = { undrawn: 0 };
   /** Output from before this view came: its questions were answered then. */
   private replaying = 0;
 
@@ -74,6 +95,7 @@ export class TerminalView {
       theme: theme(box),
     });
     this.term = term;
+    this.find = terminalFind(term, () => findColors(box));
     term.loadAddon(this.fitter);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
@@ -94,10 +116,12 @@ export class TerminalView {
         if (this.session) on.state((this.session = { ...this.session, end: e.end }));
       } else {
         // After what the last session still has to draw.
-        const next = e.screen?.sessionId ?? null;
+        const { screen } = e;
+        this.output = { undrawn: 0 };
         term.write("", () => {
           term.reset();
-          this.drawing = next;
+          this.drawing = screen?.sessionId ?? null;
+          if (screen) this.started(screen);
         });
         term.options.disableStdin = false;
         this.session = null;
@@ -118,6 +142,8 @@ export class TerminalView {
 
   /** A new shell in place of the one shown. */
   start(source: TerminalSource, owner: boolean): void {
+    this.starting = { source, owner, typed: [], last: this.output };
+    this.term.options.disableStdin = false;
     this.call({ op: "start", source, owner, after: this.session?.id ?? null, size: this.size ?? DEFAULT_SIZE });
     this.term.focus();
   }
@@ -136,6 +162,7 @@ export class TerminalView {
 
   retheme(): void {
     this.term.options.theme = theme(this.box);
+    this.find.retheme();
   }
 
   dispose(): void {
@@ -151,7 +178,10 @@ export class TerminalView {
   }
 
   private show(data: Uint8Array, then?: () => void): void {
+    const { output } = this;
+    output.undrawn++;
     this.term.write(data, () => {
+      output.undrawn--;
       if (data.byteLength) this.call({ op: "drawn", bytes: data.byteLength });
       then?.();
     });
@@ -162,7 +192,19 @@ export class TerminalView {
     this.term.write("\x1b[?25l");
   }
 
+  /** Hands over what was typed for this shell, if it is the one asked for. */
+  private started({ sessionId: to, source, owner }: TerminalScreen): void {
+    const asked = this.starting;
+    this.starting = null;
+    if (asked && asked.owner === owner && sameSource(asked.source, source)) for (const data of asked.typed) this.call({ op: "write", to, data });
+  }
+
   private write(data: Uint8Array): void {
+    if (this.starting) {
+      // While the last shell's output is drawn, this may be the emulator's answer to it.
+      if (!this.starting.last.undrawn) this.starting.typed.push(data);
+      return;
+    }
     if (this.drawing && !this.replaying) this.call({ op: "write", to: this.drawing, data });
   }
 

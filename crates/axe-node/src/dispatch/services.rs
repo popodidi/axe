@@ -421,7 +421,7 @@ impl Supervisor {
     }
 
     /// The fence each service runs under (store doc ST-2 B), keyed by name:
-    /// those whose declaration carried one.
+    /// those with one; a service that is turned off keeps its own.
     pub fn fences(&self) -> BTreeMap<String, i64> {
         self.procs
             .iter()
@@ -529,7 +529,9 @@ impl Supervisor {
             if !p.alive() && p.pending.is_none() {
                 p.svc = d.clone();
             }
-            if !refenced {
+            // One that is turned off runs under its lease until it is gone: the
+            // self-fence still ends it.
+            if !refenced && d.enabled {
                 p.svc.fence = d.fence;
             }
             p.svc.enabled = d.enabled;
@@ -544,6 +546,21 @@ impl Supervisor {
         }
         // Removed and stopped: forgotten.
         self.procs.retain(|k, p| seen.contains(k) || p.alive());
+    }
+
+    /// Stops, for good, what `decls` do not have the node run, and starts
+    /// nothing: a node that takes no new declarations still says it has read
+    /// them, and another node may then run what it lost.
+    pub fn apply_stops(&mut self, decls: &[Service], now: Instant) {
+        for (key, p) in self.procs.iter_mut().filter(|(_, p)| p.want) {
+            if !decls.iter().any(|d| d.enabled && d.key() == *key) {
+                p.want = false;
+                p.pending = None;
+                p.svc.enabled = false;
+                p.clear_loop();
+                p.terminate(now);
+            }
+        }
     }
 
     /// One supervision step at `now`: reaps exits and schedules restarts,
@@ -1457,6 +1474,23 @@ mod tests {
         assert_eq!(r.state("s").last_exit.as_deref(), Some("signal 9"));
         r.sup.tick(r.at(100.0));
         assert_eq!(r.sup.alive(), 0);
+    }
+
+    #[test]
+    fn a_service_turned_off_stays_under_its_lease_until_it_is_gone() {
+        let mut r = Rig::new(cfg());
+        let mut s = svc("s", "trap '' TERM; echo up; sleep 60", "always");
+        s.fence = Some(3);
+        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        let pid = r.state("s").pid.unwrap();
+        // The server leases it to nobody any more; it still runs.
+        (s.enabled, s.fence) = (false, None);
+        r.sup.apply(std::slice::from_ref(&s), r.at(1.0));
+        assert_eq!(r.sup.fenced_pids().get("s"), Some(&pid));
+        assert_eq!(r.sup.fence(), ["s"]);
+        assert!(r.sup.fenced_pids().is_empty());
+        r.sup.kill_all();
     }
 
     #[test]

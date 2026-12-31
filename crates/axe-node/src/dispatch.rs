@@ -1972,6 +1972,13 @@ impl Dispatcher {
         Ok(false)
     }
 
+    /// Ends the process tree of task run `i` ([`kill_tree`]).
+    fn kill_run(&mut self, i: usize) -> Result<()> {
+        let run = &mut self.runs[i];
+        let folder = crate::run_workspace::task_dir(&self.cfg, run.task_id);
+        kill_tree(&mut run.child, Some(&folder))
+    }
+
     /// Aborts every task run the server does not hold as protected; the server
     /// returns each task to pending, in its session, with its budget intact.
     fn abort_unprotected(&mut self) -> Result<()> {
@@ -1987,7 +1994,7 @@ impl Dispatcher {
                 continue;
             }
             self.runs[i].drain_aborting = true;
-            if let Err(e) = kill_tree(&mut self.runs[i].child) {
+            if let Err(e) = self.kill_run(i) {
                 axe_core::warn!("axe node: run {run_id} drain abort unconfirmed: {e:#}");
                 i += 1;
                 continue;
@@ -2452,7 +2459,7 @@ impl Dispatcher {
                 continue;
             }
             if aborts.contains(&self.runs[i].run_id) {
-                if let Err(e) = kill_tree(&mut self.runs[i].child) {
+                if let Err(e) = self.kill_run(i) {
                     axe_core::warn!(
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
@@ -2466,7 +2473,7 @@ impl Dispatcher {
             }
             if self.settled(i) {
                 let run_id = self.runs[i].run_id;
-                if let Err(e) = kill_tree(&mut self.runs[i].child) {
+                if let Err(e) = self.kill_run(i) {
                     axe_core::warn!("axe node: run {run_id} stop after hand-back: {e:#}");
                     i += 1;
                     continue;
@@ -3046,13 +3053,14 @@ impl Dispatcher {
 
     /// Follows the last declarations. A node draining to exit, or drained
     /// with its services stopped, starts no new service and restarts none
-    /// for a changed definition.
+    /// for a changed definition; one it lost it still stops.
     fn apply_services(&mut self, now: Instant) {
-        if self.services_held() {
-            return;
-        }
+        let held = self.services_held();
         if let Some(d) = &self.declared {
-            self.services.apply(d, now);
+            match held {
+                true => self.services.apply_stops(d, now),
+                false => self.services.apply(d, now),
+            }
         }
     }
 
@@ -3223,6 +3231,7 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
+        self.store.push.service_pids.lock().unwrap().clear();
         self.on_service_link();
         self.report_services();
         self.send_service_notices();
@@ -3332,6 +3341,7 @@ mod tests {
             ("settings_file", "/b/settings.json".to_string()),
             ("system_prompt_toml", "\"SYS\"".to_string()),
             ("hooks_toml", "{HOOKS}".to_string()),
+            ("bot_agent", "BOT".to_string()),
         ]);
         let r = |t: &[String]| t.iter().map(|x| render(x, &vars)).collect::<Vec<_>>();
         let bot = runtime_config::bot_args(a.harness(), a).expect("bot args");
@@ -3382,9 +3392,41 @@ mod tests {
                 words(&format!("{resume} {xbot} PROMPT")),
             ]
         );
+        // `agy` takes the prompt as `--print`'s value, so other arguments go
+        // ahead of it. A tool it soft-denies still exits 0: it must never ask.
+        let agy = "agy --output-format stream-json --dangerously-skip-permissions";
+        assert_eq!(
+            golden_argv(&cfg, "antigravity"),
+            [
+                words(&format!("{agy} --print=PROMPT")),
+                words(&format!("{agy} --conversation SID --print=PROMPT")),
+                words(&format!("{agy} --agent BOT --print=PROMPT")),
+                words(&format!(
+                    "{agy} --conversation SID --agent BOT --print=PROMPT"
+                )),
+            ]
+        );
+        // These two name their session the same way on a launch and a resume.
+        for (agent, line) in [
+            (
+                "opencode",
+                "opencode run --standalone --format json --auto --title axe -s ses_SID PROMPT",
+            ),
+            (
+                "pi",
+                "pi --mode json -p --no-approve --offline --session-id SID PROMPT",
+            ),
+        ] {
+            let [launch, resume, ..] = golden_argv(&cfg, agent);
+            assert_eq!(launch, words(line), "{agent}");
+            assert_eq!(resume, words(line), "{agent}");
+        }
         for (agent, session) in [
             ("claude", SessionMode::Preset),
             ("codex", SessionMode::Jsonl("thread_id".into())),
+            ("antigravity", SessionMode::Jsonl("conversation_id".into())),
+            ("opencode", SessionMode::Preset),
+            ("pi", SessionMode::Preset),
         ] {
             let a = &cfg.agents[agent];
             assert!(a.builtin, "{agent}");

@@ -1,15 +1,17 @@
 /** What every opened item shares: the header, its menu, the rows under it, and the states before there is anything to show. */
-import { controlHeight, headerIcons, radius, type Icon } from "@axe-os/tokens";
+import { isPinned } from "@axe-os/client-core";
+import { actionIcons, controlHeight, headerIcons, radius, type Icon } from "@axe-os/tokens";
 import type { TouchScope, ViewStatus } from "@axe-os/data-hub";
 import * as Clipboard from "expo-clipboard";
 import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode, type Ref } from "react";
-import { FlatList, Platform, Pressable, StyleSheet, View, type FlatListProps } from "react-native";
+import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View, type FlatListProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useSession } from "../hooks";
+import { usePins, useSession } from "../hooks";
 import { copyOf, type Item } from "../links";
+import { NEW_SIZE, pinOf } from "../pins";
 import { session } from "../session";
 import { GUTTER, useTheme, type Theme } from "../theme";
-import { chevronIcon, Dot, Glyph } from "../ui/glyphs";
+import { chevronIcon, Dot, Glyph, pinIcon } from "../ui/glyphs";
 import { ConnNote, Soft } from "../ui/parts";
 import { MONO, T } from "../ui/text";
 
@@ -19,61 +21,87 @@ export type Sheet = {
   /** To the item before; absent for the first. */
   back?: () => void;
   close: () => void;
+  /** Over the whole screen, not in a sheet. */
+  full?: boolean;
 };
 export const SheetContext = createContext<Sheet>({ shown: true, close: () => {} });
+/** Makes the sheet higher by this much, as far as it goes, and says how high it is then. Absent where nothing can grow. */
+export const Grow = createContext<((by: number) => number) | undefined>(undefined);
 export const useSheet = () => useContext(SheetContext);
 
-function IconButton({ icon, label, onPress, expanded }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean }) {
+function IconButton({ icon, label, onPress, expanded, testID }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean; testID?: string }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={onPress} style={({ pressed }) => [s.icon, pressed && s.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={onPress} style={({ pressed }) => [s.icon, pressed && s.pressed]}>
       <Glyph icon={icon} size={19} color="textSecondary" />
     </Pressable>
   );
 }
 
-export type MenuItem = { label: string; onPress: () => void };
+export type MenuItem = { label: string; icon: Icon; onPress: () => void };
 
-export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: Item; icon: ReactNode; title: string; subtitle?: string; state?: { label: string; color: keyof Theme }; menu?: MenuItem[] }) {
+/** Pins what is open to the home screen, or takes it off; without a list on the server there is nothing to say. */
+function usePinItem(item: Item | undefined, say: (words: string, failed: boolean) => void): MenuItem[] {
+  const ref = item ? pinOf(item) : null;
+  const { pins } = usePins(ref !== null);
+  if (!ref || !pins) return [];
+  const on = isPinned(pins, ref);
+  const press = () => void session.pins.change(on ? { do: "remove", item: ref } : { do: "add", item: ref, size: NEW_SIZE }).then((why) => say(why || (on ? "Unpinned" : "Pinned to home"), !!why));
+  return [{ label: on ? "Unpin" : "Pin to home", icon: on ? headerIcons.close : pinIcon, onPress: press }];
+}
+
+export function Top({ item, icon, title, subtitle, failed = false, state, menu = [], low = false }: { item?: Item; icon?: ReactNode; title: string; subtitle?: string; /** `subtitle` says what went wrong. */ failed?: boolean; state?: { label: string; color: keyof Theme }; menu?: MenuItem[]; /** One line, for a phone that is turned: only Close is left. */ low?: boolean }) {
   const theme = useTheme();
-  const { back, close } = useSheet();
+  const { back, close, full } = useSheet();
   const { conn } = useSession();
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copy = copyOf(item);
+  /** What a menu item did, for a moment; what it could not do stays until the next. */
+  const [said, setSaid] = useState<{ words: string; failed: boolean } | null>(null);
+  // Android's Back closes the menu first.
   useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 1500);
+    if (!open) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [open]);
+  const copy = item && copyOf(item);
+  const pin = usePinItem(item, (words, failed) => setSaid({ words, failed }));
+  useEffect(() => {
+    if (!said || said.failed) return;
+    const t = setTimeout(() => setSaid(null), 1500);
     return () => clearTimeout(t);
-  }, [copied]);
-  const items: MenuItem[] = [...menu, { label: copy.label, onPress: () => void Clipboard.setStringAsync(copy.text).then(() => setCopied(true)) }];
+  }, [said]);
+  const items: MenuItem[] = [...pin, ...menu, ...(copy ? [{ label: copy.label, icon: actionIcons.copy, onPress: () => void Clipboard.setStringAsync(copy.text).then(() => setSaid({ words: "Copied", failed: false })) }] : [])];
+  const line = said ?? (subtitle ? { words: subtitle, failed } : null);
   return (
     <View style={s.over}>
-      <View style={s.top}>
+      <View style={[s.top, full && s.topFull, low && s.topLow]}>
         {back && (
           <View style={s.back}>
-            <IconButton icon={headerIcons.back} label="Back" onPress={back} />
+            <IconButton icon={headerIcons.back} label="Back" testID="sheet-back" onPress={back} />
           </View>
         )}
-        <View style={s.lead}>{icon}</View>
-        <View style={s.titles}>
+        {icon && !full && <View style={s.lead}>{icon}</View>}
+        <View style={[s.titles, low && s.titlesLow]}>
           <View style={s.titleLine}>
-            <T weight={state ? "400" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={2} accessibilityRole="header" style={s.shrink}>
+            <T weight={state ? "400" : full ? "700" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={low ? 1 : 2} maxFontSizeMultiplier={full ? 1.4 : 2} accessibilityRole="header" style={[s.shrink, full && !state && !low && s.large]}>
               {title}
             </T>
             {state && (
               <View style={s.state}>
                 <Dot color={state.color} size={8} />
-                <T color={state.color}>{state.label}</T>
+                <T color={state.color} maxFontSizeMultiplier={2}>{state.label}</T>
               </View>
             )}
           </View>
-          {!!(copied || subtitle) && (
-            <T size="small" color="textTertiary" numberOfLines={2} accessibilityLiveRegion={copied ? "polite" : "none"}>
-              {copied ? "Copied" : subtitle}
+          {line && (
+            <T size={full ? "sub" : "small"} color={line.failed ? "statusDanger" : "textTertiary"} numberOfLines={line.failed ? 4 : 2} maxFontSizeMultiplier={2} accessibilityRole={line.failed ? "alert" : undefined} accessibilityLiveRegion={said ? "polite" : "none"}>
+              {line.words}
             </T>
           )}
         </View>
-        <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />
+        {items.length > 0 && !low && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
         <IconButton icon={headerIcons.close} label="Close" onPress={close} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
@@ -91,6 +119,7 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
                 }}
                 style={({ pressed }) => [s.menuItem, pressed && s.pressed]}
               >
+                <Glyph icon={m.icon} size={19} color="textSecondary" />
                 <T>{m.label}</T>
               </Pressable>
             ))}
@@ -130,7 +159,7 @@ export function Foot({ children }: { children: ReactNode }) {
 /** An answer usually takes less than this: no word that flashes up and goes. */
 const SLOW_MS = 300;
 
-export function Loading({ label }: { label: string }) {
+export function Loading({ label, bare = false }: { label: string; /** Among rows, which have the margin. */ bare?: boolean }) {
   const { conn } = useSession();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -140,21 +169,21 @@ export function Loading({ label }: { label: string }) {
   // Offline nothing is on its way; the line in the header says so.
   if (!slow || conn.status === "offline") return null;
   return (
-    <T color="textTertiary" accessibilityLiveRegion="polite" style={s.word}>
+    <T color="textTertiary" accessibilityLiveRegion="polite" style={bare ? s.bare : s.word}>
       {label}
     </T>
   );
 }
 
-export function Problem({ text, onRetry }: { text: string; onRetry?: () => void }) {
+export function Problem({ text, label = "Retry", onRetry, bare = false }: { text: string; label?: string; onRetry?: () => void; bare?: boolean }) {
   const { conn } = useSession();
   return (
-    <View style={s.problem}>
+    <View style={bare ? [s.problem, s.bare] : s.problem}>
       <T color="textSecondary" accessibilityRole="alert">
         {text}
       </T>
       {/* Offline the header's line has it, for the connection and all that waits for it. */}
-      {onRetry && conn.status !== "offline" && <Soft label="Retry" onPress={onRetry} />}
+      {onRetry && conn.status !== "offline" && <Soft label={label} onPress={onRetry} />}
     </View>
   );
 }
@@ -238,6 +267,10 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.6 },
   over: { zIndex: 1 },
   top: { flexDirection: "row", alignItems: "center", paddingLeft: GUTTER, paddingRight: 8, paddingTop: 20, paddingBottom: 8, gap: 4 },
+  topFull: { paddingTop: 10 },
+  topLow: { paddingTop: 0, paddingBottom: 0 },
+  titlesLow: { flexDirection: "row", alignItems: "baseline", gap: 10 },
+  large: { fontSize: 22, lineHeight: 28 },
   icon: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   // The chevron, not its touch area, stands on the edge of the text.
   back: { marginLeft: -13 },
@@ -247,11 +280,12 @@ const s = StyleSheet.create({
   state: { flexDirection: "row", alignItems: "center", gap: 7 },
   away: { position: "absolute", top: 0, left: 0, right: 0, height: 4000 },
   menu: { position: "absolute", top: 66, right: 16, minWidth: 200, borderRadius: radius.lg, borderWidth: StyleSheet.hairlineWidth, paddingVertical: 6, boxShadow: "0 8px 30px rgba(0, 0, 0, 0.25)" },
-  menuItem: { minHeight: controlHeight.touch, justifyContent: "center", paddingHorizontal: 18 },
+  menuItem: { minHeight: controlHeight.touch, flexDirection: "row", alignItems: "center", gap: 14, paddingLeft: 18, paddingRight: 24 },
   rows: { paddingHorizontal: GUTTER, paddingTop: 8, gap: 10 },
   foot: { paddingHorizontal: 16, paddingTop: 10, gap: 10 },
   word: { paddingHorizontal: GUTTER, paddingVertical: 12 },
   problem: { paddingHorizontal: GUTTER, paddingVertical: 12, gap: 16 },
+  bare: { paddingHorizontal: 0, paddingVertical: 12 },
   fact: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 20 },
   value: { flexShrink: 1, textAlign: "right", marginLeft: "auto" },
   output: { borderRadius: radius.md, padding: 14, gap: 10 },

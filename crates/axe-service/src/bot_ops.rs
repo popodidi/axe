@@ -1454,7 +1454,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
         .iter()
         .map(|b| {
             let mut v = bot::summary(b);
-            v["wake_hold"] = c.host.bot_wake_hold(b);
+            v["wake_hold"] = json!(c.host.bot_wake_hold(b));
             v["telegram"] = chs
                 .iter()
                 .find(|ch| ch.bot == b.name && ch.kind == channels::TELEGRAM)
@@ -1515,10 +1515,9 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
 
 fn show(c: &Call) -> Result<Reply, ServiceError> {
     let name = c.req.param("name");
-    let b = bot::get(&c.host.conn(true), name)?;
-    let mut v = serde_json::to_value(&b).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
-    v["wake_hold"] = c.host.bot_wake_hold(&b);
-    Reply::ok(v)
+    let bot = bot::get(&c.host.conn(true), name)?;
+    let wake_hold = c.host.bot_wake_hold(&bot);
+    Reply::ok(bot::Detail { bot, wake_hold })
 }
 
 fn set(c: &Call) -> Result<Reply, ServiceError> {
@@ -2180,15 +2179,14 @@ fn board_view_set(c: &Call) -> Result<Reply, ServiceError> {
     )
 }
 
-fn channel_view(c: &Call, ch: &channels::Channel) -> Value {
-    let mut v = serde_json::to_value(ch).unwrap_or(Value::Null);
-    v["running"] = json!(c.host.bot_channel_running(ch.id));
-    v
+fn channel_view(c: &Call, ch: channels::Channel) -> channels::View {
+    let running = c.host.bot_channel_running(ch.id);
+    channels::View::new(ch, running)
 }
 
 fn channels_list_all(c: &Call) -> Result<Reply, ServiceError> {
     let list = channels::list(&c.host.conn(true))?;
-    let out: Vec<Value> = list.iter().map(|ch| channel_view(c, ch)).collect();
+    let out: Vec<_> = list.into_iter().map(|ch| channel_view(c, ch)).collect();
     Reply::ok(json!({"channels": out}))
 }
 
@@ -2199,8 +2197,8 @@ fn channel_list(c: &Call) -> Result<Reply, ServiceError> {
         bot::get(&conn, name).map_err(|e| ServiceError::not_found(format!("{e:#}")))?;
         channels::list(&conn)?
     };
-    let out: Vec<Value> = list
-        .iter()
+    let out: Vec<_> = list
+        .into_iter()
         .filter(|ch| ch.bot == name)
         .map(|ch| channel_view(c, ch))
         .collect();

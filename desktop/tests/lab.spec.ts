@@ -131,20 +131,8 @@ test.describe("reduced motion", () => {
   });
 });
 
-test("with motion, the companion glides for 275 ms, its faces fade in 160 ms, and the canvas animates", async ({ page }) => {
+test("the canvas moves unless reduced motion is asked for", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("hud-card").waitFor();
-  const style = (sel: string) =>
-    page.evaluate((s) => {
-      const cs = getComputedStyle(document.querySelector(s)!);
-      return { d: cs.transitionDuration, ease: cs.transitionTimingFunction, radius: cs.borderTopLeftRadius };
-    }, sel);
-  const frame = await style('[data-testid="companion"]');
-  const frameDurations = new Set(frame.d.split(",").map((x) => parseFloat(x)));
-  expect(frameDurations.has(0.275)).toBe(true);
-  expect(frame.ease).toContain("cubic-bezier(0.2, 0.8, 0.2, 1)");
-  expect(frame.radius).toBe("16px");
-  expect((await style('[data-testid="hud-card"]')).d.split(",").map((x) => parseFloat(x))).toContain(0.16);
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");
 });
 
@@ -204,7 +192,7 @@ for (const scheme of ["dark", "light"] as const)
     [1440, 900],
     [560, 480],
   ] as const)
-    test(`first run: two decisions, then the first chat (${scheme}, ${w}x${h})`, async ({ page }, info) => {
+    test(`first run: the account, its sign-in, a bot, then the first chat (${scheme}, ${w}x${h})`, async ({ page }, info) => {
       await page.setViewportSize({ width: w, height: h });
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.goto("/?state=first");
@@ -251,12 +239,12 @@ for (const scheme of ["dark", "light"] as const)
       await expect(run.locator('[data-wait="installing"]')).toBeVisible();
       await change(page, (api) => api.finishInstall("codex"));
 
-      const signIn = run.getByRole("button", { name: "Sign in with your browser" });
+      const signIn = run.getByRole("button", { name: "Open sign-in page ↗" });
       await expect(signIn).toHaveAttribute("data-ready", "true");
-      await shot("3-signin", "Sign in with your browser");
+      await shot("3-signin", "Open sign-in page ↗");
       await signIn.click();
       await expect(run.getByTestId("device-code")).toHaveText("WDXJ-9K4P");
-      await shot("4-device-code", "Copy code");
+      await shot("4-device-code", "Copy the code");
       await run.getByRole("button", { name: "← Back" }).click();
 
       await run.getByRole("button", { name: /^Claude/ }).click();
@@ -273,15 +261,21 @@ for (const scheme of ["dark", "light"] as const)
       await shot("6-api-key", "Connect");
       await change(page, (api) => void (api.notifyLater = true));
       await run.getByRole("button", { name: "Connect" }).click();
+      await expect(run.getByRole("textbox", { name: "Name" })).toHaveValue("scout");
+      await shot("7-first-bot", "Create bot");
+      await run.getByRole("button", { name: "Create bot" }).click();
 
       // Full chat, the list folded, the cursor in the composer.
       const greeting = page.getByTestId("first-chat");
-      await expect(greeting.getByRole("heading", { name: "Hi, I'm scout." })).toBeVisible();
+      await expect(greeting.getByRole("heading", { name: "Start with one thing on your list." })).toBeVisible();
       await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
       await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
-      await expect(greeting.locator("[data-starter]")).toHaveCount(3);
+      await expect(greeting.locator("[data-starter]")).toHaveCount(4);
+      // A window too small for all of it shows the top, not the end.
+      await expect(greeting.getByRole("heading")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('[data-control="chat-to-end"]')).toHaveCount(0);
       expect(await greeting.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath("7-first-chat.png") });
+      await page.screenshot({ path: info.outputPath("8-first-chat.png") });
 
       // After the first answer the notifications offer lies in the chat, over no message and no control.
       await change(page, (api) => {
@@ -292,7 +286,7 @@ for (const scheme of ["dark", "light"] as const)
       });
       const offer = page.getByTestId("notify-offer");
       await expect(offer).toBeVisible();
-      await page.screenshot({ path: info.outputPath("8-first-answer.png") });
+      await page.screenshot({ path: info.outputPath("9-first-answer.png") });
       const o = (await offer.boundingBox())!;
       const title = (await page.getByTestId("chat-title-trigger").boundingBox())!;
       const first = (await page.getByText("hello", { exact: true }).boundingBox())!;
@@ -347,10 +341,12 @@ for (const scheme of ["dark", "light"] as const)
     await expect(run.getByRole("button", { name: /^Claude/ })).toBeEnabled({ timeout: 8000 });
     await shot("2-connect");
     await run.getByRole("button", { name: /^Claude/ }).click();
-    await run.getByRole("button", { name: "Sign in with your browser" }).click();
+    await run.getByRole("button", { name: "Open sign-in page ↗" }).click();
     await run.getByLabel("Code from Claude").fill("authcode-123#state");
     await shot("3-code");
     await run.getByRole("button", { name: "Finish signing in" }).click();
+    await shot("4-first-bot");
+    await run.getByRole("button", { name: "Create bot" }).click();
     await expect(run).toHaveCount(0);
     await expect(card.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
     await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("scout");
@@ -617,21 +613,20 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Local Node" }).click();
+    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Nodes" }).click();
+    await settings.locator("[data-control=node-open]").first().click();
     const node = settings.getByTestId("local-node");
     await expect(node.getByRole("note")).toContainText("macbook-pro already existed on this server");
     await shot("3-enrolled-node");
 
     // 4. Turning it off asks first.
     await node.getByRole("switch", { name: "Also run a local node on this Mac" }).click();
-    await settings.getByRole("button", { name: "Save & Reconnect" }).click();
     const ask = page.getByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await expect(ask.getByRole("button", { name: "Drain & stop" })).toBeVisible();
     await shot("4-toggle-off");
     await ask.getByRole("button", { name: "Cancel" }).click();
-    // The switch is still edited: closing asks to discard it.
+    // Nothing changed, so nothing is left to discard.
     await page.keyboard.press("Escape");
-    await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard" }).click();
     await expect(settings).toHaveCount(0);
 
     // 5. A pairing link from Axe Cloud.
@@ -998,8 +993,11 @@ for (const scheme of ["dark", "light"] as const) {
         expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
         expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-        // The pane's title and footer never scroll away.
-        for (const part of [settings.getByRole("heading", { level: 2, name }), settings.locator("footer").last()]) {
+        // The pane's title and footer never scroll away. A small window drops a footer that has nothing to press.
+        const footer = settings.locator("footer").last();
+        const none = size === "narrow" && (await footer.getAttribute("data-quiet")) !== null;
+        await expect(footer).toBeVisible({ visible: !none });
+        for (const part of [settings.getByRole("heading", { level: 2, name }), ...(none ? [] : [footer])]) {
           const b = (await part.boundingBox())!;
           expect(b.y).toBeGreaterThanOrEqual(box.y);
           expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 1);
@@ -1007,7 +1005,7 @@ for (const scheme of ["dark", "light"] as const) {
         await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
         await page.screenshot({ path: info.outputPath(`${scheme}-${size}-settings-${file.toLowerCase().replace(/ /g, "-")}.png`) });
       };
-      for (const name of ["Connection", "Local Node", "General", "CLI", "Updates"]) {
+      for (const name of ["Connection", "General", "CLI", "Updates"]) {
         await rail.getByRole("button", { name }).click();
         await expect(rail.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
         await shot(name);
@@ -1131,12 +1129,14 @@ for (const scheme of ["dark", "light"] as const) {
 
 /**
  * Voice input in Dark and Light (task 3671): idle (microphone and its
- * options), the options menu, recording (red dot, the field's red edge, a
- * moving meter, the time, Cancel and Done), transcribing, and the
- * transcript in the field, unsent until Enter. The screenshots are the
- * visual check (`test-results/`).
+ * options), the options menu, recording (the field's red edge, a moving
+ * meter, Cancel, Stop and Send beside the field), transcribing, and the
+ * transcript in the field, unsent until Enter; then the same with Parakeet,
+ * whose words show while the user speaks. The screenshots are the visual
+ * check (`test-results/`).
  */
-type VoiceLab = { lab: { api: { calls: { method: string }[]; transcript: string; holding: Set<string>; release(): void } } };
+type VoiceApi = { calls: { method: string }[]; transcript: string; holding: Set<string>; disk: Map<string, string>; release(): void; parakeetMac(): void; sttFinish(m: string): void; hears(fixed: string, text?: string): void };
+type VoiceLab = { lab: { api: VoiceApi } };
 for (const scheme of ["dark", "light"] as const) {
   test(`voice input: recording state, review before send (${scheme})`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -1167,8 +1167,8 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: "Start voice input" }).click();
     const strip = page.getByTestId("voice-strip");
     await expect(strip).toHaveAttribute("data-voice", "recording");
-    await expect(composer).toBeHidden();
-    // Unmistakable: the red dot and the field's red edge, a meter that moves.
+    // The typed text stays. Unmistakable: the field's red edge, a meter that moves.
+    await expect(composer).toHaveText("Quick note:");
     const danger = await page.evaluate(() => {
       const probe = document.createElement("span");
       probe.style.color = "var(--status-danger)";
@@ -1177,15 +1177,15 @@ for (const scheme of ["dark", "light"] as const) {
       probe.remove();
       return c;
     });
-    expect(await strip.locator("[data-live]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(danger);
     await expect.poll(() => strip.evaluate((e) => getComputedStyle(e.parentElement!).borderTopColor)).toBe(danger);
     const bars = () => page.getByTestId("voice-meter").evaluate((e) => [...e.children].map((b) => getComputedStyle(b).transform).join("|"));
     const first = await bars();
     await expect.poll(bars).not.toBe(first);
-    await expect(strip.getByRole("status")).toHaveAttribute("aria-label", /^Recording 0:0[1-9]$/, { timeout: 4000 });
+    await expect(strip.getByRole("status")).toHaveText("Listening…");
+    await page.waitForTimeout(1000);
     await shot("3-recording");
 
-    await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+    await strip.getByRole("button", { name: "Stop and edit" }).click();
     await expect(strip).toHaveAttribute("data-voice", "transcribing");
     await shot("4-transcribing");
     await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
@@ -1195,6 +1195,94 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("5-transcribed");
     await page.keyboard.press("Enter");
     await expect.poll(() => calls("sendMessage")).toBe(1);
+  });
+
+  test(`live text: words while speaking, nothing jumps, Send (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const card = page.locator('[data-testid="hud-card"]');
+    const shot = (name: string) => card.screenshot({ path: info.outputPath(`${scheme}-live-${name}.png`) });
+    const composer = page.getByLabel("Message", { exact: true });
+    const row = page.locator('[data-composer-row]').first();
+    const strip = page.getByTestId("voice-strip");
+    const start = page.getByRole("button", { name: "Start voice input" });
+    const hears = (fixed: string, text = "") => page.evaluate(([f, t]) => (window as unknown as VoiceLab).lab.api.hears(f, t), [fixed, text]);
+    await expect(start).toBeVisible();
+    await page.evaluate(() => {
+      const { api } = (window as unknown as VoiceLab).lab;
+      api.parakeetMac();
+      api.sttFinish("parakeet-tdt-0.6b-v2");
+      api.transcript = "Could you ask the team to move the release to Thursday, because the last test run found two problems, and send me a short summary this evening?";
+      api.holding.add("endLive");
+    });
+
+    const idle = (await row.boundingBox())!;
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    await expect(composer).toBeFocused();
+    await shot("1-listening");
+    // Starting moves nothing: the box is as high as it was.
+    expect((await row.boundingBox())!.height).toBe(idle.height);
+    await strip.getByRole("button", { name: "Cancel voice input" }).click();
+    await expect(strip).toHaveCount(0);
+
+    await composer.fill("For Monday:");
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    const send = strip.getByRole("button", { name: "Send" });
+    const words = "Could you ask the team to move the release to Thursday because the last test run found two problems and".split(" ");
+    const live = composer.locator("[data-live-text]");
+    let [height, right] = [0, (await send.boundingBox())!.x];
+    for (let n = 1; n <= words.length; n++) {
+      await hears("", words.slice(0, n).join(" "));
+      await expect(live).toContainText(words[n - 1]);
+      const box = (await row.boundingBox())!;
+      // It only grows, upward and by whole lines, and the buttons stay under the pointer.
+      expect(box.height).toBeGreaterThanOrEqual(height);
+      expect(Math.abs(box.y + box.height - (idle.y + idle.height))).toBeLessThan(1);
+      expect((await send.boundingBox())!.x).toBe(right);
+      [height, right] = [box.height, (await send.boundingBox())!.x];
+      if (n === 4) await shot("2-words");
+    }
+    // Shorter again: the box keeps its height.
+    await hears("", words.slice(0, 5).join(" "));
+    expect((await row.boundingBox())!.height).toBe(height);
+    await hears("Could you ask the team to move the release to Thursday, because the last test run found two problems,", "and send me a short");
+    const style = await live.evaluate((e) => [getComputedStyle(e).fontStyle, getComputedStyle(e).color, getComputedStyle(e.parentElement!).color]);
+    expect(style[0]).toBe("italic");
+    expect(style[1]).not.toBe(style[2]);
+    await shot("3-long");
+    expect(await page.evaluate(() => [...(window as unknown as VoiceLab).lab.api.disk.values()].join())).not.toContain("release to Thursday");
+
+    await page.waitForTimeout(600);
+    await strip.getByRole("button", { name: "Stop and edit" }).click();
+    await expect(strip).toHaveAttribute("data-voice", "transcribing");
+    await expect(live).toContainText("send me a short");
+    await shot("4-finishing");
+    await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
+    await expect(composer).toHaveText(/^For Monday: Could you .* this evening\?$/);
+    await expect(live).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await shot("5-text");
+    const sent = () => page.evaluate(() => (window as unknown as VoiceLab).lab.api.calls.filter((c) => c.method === "sendMessage").length);
+    expect(await sent()).toBe(0);
+
+    // The same with Send, by its key.
+    await composer.fill("");
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    await hears("", "Thanks a lot");
+    await page.evaluate(() => {
+      const { api } = (window as unknown as VoiceLab).lab;
+      api.transcript = "Thanks a lot!";
+      api.holding.clear();
+    });
+    await page.waitForTimeout(1100);
+    await page.keyboard.press("Enter");
+    await expect.poll(sent).toBe(1);
+    await expect(composer).toHaveText("");
+    await expect(strip).toHaveCount(0);
+    await shot("6-sent");
   });
 }
 

@@ -5,11 +5,12 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "@axe-os/client-core";
-import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
+import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type FoundInView, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
 import type { WidgetEvent } from "../shared/widget-sandbox";
+import type { LiveText } from "../shared/voice";
 import type { RcDriveView, RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -49,6 +50,8 @@ const api: AxeApi = {
   browserSetZoom: (paneId, zoomFactor) => ipcRenderer.invoke(CH.browserSetZoom, paneId, zoomFactor),
   browserDestroy: (paneId) => ipcRenderer.send(CH.browserDestroy, paneId),
   browserSetOccluded: (occluded) => ipcRenderer.send(CH.browserSetOccluded, occluded),
+  findInView: (paneId, req, focus) => ipcRenderer.invoke(CH.findInView, paneId, req, focus),
+  onFoundInView: (cb) => listen<FoundInView>(CH.foundInView, cb),
   onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
   widgetLoadManifest: (manifestRef) => ipcRenderer.invoke(CH.widgetLoadManifest, manifestRef),
   widgetMount: (paneId, opts) => ipcRenderer.invoke(CH.widgetMount, paneId, opts),
@@ -86,6 +89,11 @@ const api: AxeApi = {
   resolveRefs: (refs) => ipcRenderer.invoke(CH.resolveRefs, refs),
   transcribe: (a) => ipcRenderer.invoke(CH.transcribe, a),
   cancelTranscribe: () => ipcRenderer.invoke(CH.cancelTranscribe),
+  startLive: (id) => ipcRenderer.invoke(CH.startLive, id),
+  liveAudio: (id, pcm) => ipcRenderer.send(CH.liveAudio, id, pcm),
+  endLive: (id) => ipcRenderer.invoke(CH.endLive, id),
+  onLiveText: (cb) => listen<LiveText>(CH.liveText, cb),
+  onWindowClosed: (cb) => listen<null>(CH.windowClosed, () => cb()),
   getLocalStt: () => ipcRenderer.invoke(CH.getLocalStt),
   onLocalStt: (cb) => listen<null>(CH.localStt, () => cb()),
   installLocalStt: (m) => ipcRenderer.invoke(CH.installLocalStt, m),

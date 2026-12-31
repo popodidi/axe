@@ -1,8 +1,8 @@
-/** Renames a bot from its chat's title menu: its chats, tasks and routines keep it. */
+/** Renames a bot from any of its menus: its chats, tasks and routines keep it. */
 import { Button, Dialog, Input } from "@axe-os/ui";
 import { useRef, useState } from "react";
 import { botNameProblem } from "../../shared/api-types";
-import { unwrap, useAxe } from "../api";
+import { Refusal, type BotWrites } from "../bot-writes";
 import styles from "./rename-bot.module.css";
 
 /** Why the server refused, without its command hints. */
@@ -12,8 +12,7 @@ export function renameProblem(error: string, bot: string, to: string): string {
   return `Could not rename ${bot}: ${error}`;
 }
 
-export function RenameBot({ bot, onClose }: { bot: string; onClose: () => void }) {
-  const api = useAxe();
+export function RenameBot({ bot, send, onRenamed, onClose }: { bot: string; send: BotWrites["send"]; onRenamed?: (to: string) => void; onClose: () => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(bot);
   const [busy, setBusy] = useState(false);
@@ -24,10 +23,11 @@ export function RenameBot({ bot, onClose }: { bot: string; onClose: () => void }
     if (busy || !typed || typed === bot || botNameProblem(typed)) return;
     setBusy(true);
     try {
-      await unwrap(api.hubAction({ type: "renameBot", bot, to: typed }));
+      await send({ type: "renameBot", bot, to: typed });
+      onRenamed?.(typed);
       onClose();
     } catch (e) {
-      setRefused({ name: typed, text: renameProblem(e instanceof Error ? e.message : String(e), bot, typed) });
+      setRefused({ name: typed, text: e instanceof Refusal && (e.status === 0 || e.status === 403) ? e.message : renameProblem(e instanceof Refusal ? e.said || e.message : String(e), bot, typed) });
       setBusy(false);
     }
   };

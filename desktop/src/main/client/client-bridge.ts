@@ -12,30 +12,20 @@
  */
 import type { IncomingMessage } from "node:http";
 import {
-  botsFrom,
   nodesFrom,
-  runtimesFrom,
-  webLoginFrom,
   type Attachment,
-  type BotSummary,
   type Chat,
-  type FormState,
-  type FormSubmitted,
-  type NewBot,
   type NodeSummary,
-  type RuntimesView,
   type ServerVersion,
-  type WebLogin,
   type AxeNotification,
   type NotificationSink,
   type Subscription,
 } from "../../shared/api-types";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type PlacementOf, type Result } from "../../shared/ipc";
-import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, runsQuery, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
-import { sttFrom, type SttView } from "../../shared/stt";
 import { withLocalNetworkHint } from "../local-network";
 import { NO_KEY, networkReason } from "./probe";
 
@@ -82,9 +72,6 @@ export const CLAIM_MS = 5_000;
 
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
-/** The query that names the node a runtime route is about. */
-const onNode = (node: string | undefined) => (node ? `?${new URLSearchParams({ node }).toString()}` : "");
-
 /** The most a batch of telemetry may take, its answer with it, and the most of an answer that is read. */
 const RELAY_MS = 20_000;
 const RELAY_REPLY = 4096;
@@ -93,6 +80,7 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
   private readonly fetch: typeof fetch;
   private readonly openWs: BridgeDeps["openWs"];
   private readonly app: AppGate | null;
+  protected override readonly product = "Axe Desktop";
   private readonly machineId: Promise<string | null>;
   /** Remote control: set, the socket opens with `?rc=1` on a server with
    * capability `rc` and answers its `rc_req` frames. */
@@ -315,23 +303,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
 
   // ---- the chat API ------------------------------------------------------
 
-  /** Creates a bot on `bot.node`, else where the server places it. */
-  async createBot(bot: NewBot): Promise<Result<BotSummary>> {
-    const body = { bot: { name: bot.name, agent: bot.agent, ...(bot.identity.trim() ? { identity: bot.identity.trim() } : {}) }, ...(bot.node ? { node: bot.node } : {}) };
-    const r = await this.request<unknown>("POST", "/api/bots", body);
-    if (!r.ok) return r;
-    const [made] = botsFrom([r.value]);
-    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
-  }
-
-  /** Renames a bot; its chats, tasks and notes stay. */
-  async renameBot(bot: string, to: string): Promise<Result<BotSummary>> {
-    const r = await this.request<{ bot?: unknown }>("POST", `/api/bots/${encodeURIComponent(bot)}/rename`, { to, why: "renamed in Axe Desktop" });
-    if (!r.ok) return r;
-    const [made] = botsFrom([r.value?.bot]);
-    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
-  }
-
   // ---- onboarding: nodes, runtimes, their logins -------------------------
 
   override async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
@@ -345,82 +316,10 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return this.openWs(`${this.serverUrl.replace(/^http/, "ws")}/api/tunnels/dial?${p}`, this.headers(false));
   }
 
-  // ---- a node's speech-to-text model (the server's `/api/nodes/<n>/stt*`) --
-
-  /** Node `name`'s models (only what it supports) and the one it uses. */
-  async nodeStt(name: string, signal?: AbortSignal): Promise<Result<SttView>> {
-    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`, undefined, signal);
-    if (!r.ok) return r;
-    const v = sttFrom(r.value?.stt);
-    return v ? { ok: true, value: v } : fail(502, "the server sent no speech models for that node (an older server)");
-  }
-
-  /** Sets node `name`'s model (`null`: the default); the node downloads it if missing. */
-  async setNodeStt(name: string, model: string | null): Promise<Result<SttView>> {
-    const r = await this.request<{ stt?: unknown }>("PATCH", `/api/nodes/${encodeURIComponent(name)}/stt`, { model });
-    if (!r.ok) return r;
-    const v = sttFrom(r.value?.stt);
-    return v ? { ok: true, value: v } : fail(502, "the server sent a malformed reply");
-  }
-
-  /** Starts (`install`) or stops (`cancel`) a download on node `name`. */
-  async nodeSttAction(name: string, action: "install" | "cancel", model: string): Promise<Result<null>> {
-    const r = await this.request<unknown>("POST", `/api/nodes/${encodeURIComponent(name)}/stt/${action}`, { model });
-    return r.ok ? { ok: true, value: null } : r;
-  }
-
-  /** Removes a model node `name` has cached (not its active one). */
-  async removeNodeStt(name: string, model: string): Promise<Result<null>> {
-    const r = await this.request<unknown>("DELETE", `/api/nodes/${encodeURIComponent(name)}/stt/${encodeURIComponent(model)}`);
-    return r.ok ? { ok: true, value: null } : r;
-  }
-
-  /** `GET /api/runtimes`: the runtimes of `node`, else of the server's default node. */
-  async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
-    const r = await this.request<unknown>("GET", `/api/runtimes${onNode(q.node)}`, undefined, signal);
-    return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
-  }
-
-  /** Adds a runtime of `harness` on `node` (else the only one); answers its name. */
-  async addRuntime(harness: string, node?: string): Promise<Result<{ runtime: string }>> {
-    const r = await this.request<{ runtime?: unknown }>("POST", `/api/runtimes${onNode(node)}`, { harness });
-    if (!r.ok) return r;
-    return typeof r.value?.runtime === "string" ? { ok: true, value: { runtime: r.value.runtime } } : fail(502, "the server named no runtime");
-  }
-
-  /** Has the node install a harness's (or a runtime's) CLI, in the background. */
-  async installRuntime(target: string, node?: string): Promise<Result<null>> {
-    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(target)}/install${onNode(node)}`, {});
-    return r.ok ? { ok: true, value: null } : r;
-  }
-
-  /** Starts a web login: a device sign-in and/or the node-signed sealed form. */
-  async loginRuntime(name: string, how: { method: string; provider?: string }, node?: string): Promise<Result<WebLogin>> {
-    const body = { method: how.method, ...(how.provider ? { provider: how.provider } : {}), via: "web" };
-    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(name)}/login${onNode(node)}`, body);
-    if (!r.ok) return r;
-    const l = webLoginFrom(r.value);
-    return l ? { ok: true, value: l } : fail(502, "the server sent a malformed login");
-  }
-
-  /** Sends a sealed reply (sealed in the renderer; the server relays it to the node). */
-  async submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>> {
-    const r = await this.request<{ state?: unknown; error?: unknown }>("POST", `/api/forms/${form}/submit`, { sealed });
-    if (!r.ok) return r;
-    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
-  }
-
   /** A bot's or task's runtime config with its placement (`plan`, `tuples`); read-only. */
   async placement(of: PlacementOf, signal?: AbortSignal): Promise<Result<unknown>> {
-    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}`;
+    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}${of.channel ? `&channel=${of.channel}` : ""}`;
     return this.request<unknown>("GET", `/api/runtime-config?${q}`, undefined, signal);
-  }
-
-  /** A form's state; `null` once the server no longer holds it (finished over an hour ago). */
-  async getForm(form: string, signal?: AbortSignal): Promise<Result<FormState>> {
-    const r = await this.request<{ state?: unknown; error?: unknown }>("GET", `/api/forms/${form}`, undefined, signal);
-    if (!r.ok) return r.status === 404 ? { ok: true, value: null } : r;
-    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
   startThread(m: {
@@ -490,19 +389,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     }
   }
 
-  /** Docs under `prefix` (`GET /api/docs?prefix=`): path, size, version, updated_at. */
-  async listDocs(prefix: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocEntry[]>> {
-    const p = new URLSearchParams({ prefix });
-    const r = await this.request<unknown>("GET", `/api/docs?${p}`, undefined, signal);
-    if (!r.ok) return r;
-    const raw = Array.isArray(r.value) ? r.value : [];
-    const docs = raw.filter(
-      (d): d is import("@axe-os/api-types").DocEntry =>
-        !!d && typeof d === "object" && typeof (d as { path?: unknown }).path === "string" && typeof (d as { version?: unknown }).version === "string",
-    );
-    return { ok: true, value: docs };
-  }
-
   docComment(write: DocCommentWrite): Promise<Result<DocCommentResult>> {
     const url = "/api/docs/comments";
     switch (write.op) {
@@ -535,30 +421,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
   }
 
-  /**
-   * `GET /api/tasks?fields=list`, filtered by the server: `state: "active"`
-   * is the server's default (every task but done), any other state or none
-   * adds `all=1`; `owner`, `label`, `node` and `repo` pass through. The data
-   * hub filters the rows again, so a server that ignores one stays correct.
-   */
-  async listTasks(
-    opts?: import("@axe-os/data-hub").TasksListQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
-    const p = new URLSearchParams({ fields: "list" });
-    if (opts?.state !== "active") p.set("all", "1");
-    if (opts?.state && opts.state !== "active") p.set("state", opts.state);
-    if (opts?.owner) p.set("owner", opts.owner);
-    if (opts?.label) p.set("label", opts.label);
-    if (opts?.node) p.set("node", opts.node);
-    if (opts?.repo) p.set("repo", opts.repo);
-    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", `/api/tasks?${p.toString()}`, undefined, signal);
-    if (!r.ok) return r;
-    const raw = Array.isArray(r.value) ? r.value : Array.isArray(r.value?.tasks) ? r.value.tasks : [];
-    const list = raw as import("@axe-os/api-types").TaskSummary[];
-    return { ok: true, value: opts?.state && opts.state !== "active" ? list.filter((t) => t.state === opts.state) : list };
-  }
-
   /** `GET /api/asks`: escalations and cards in a window (the server's default: 7 days). */
   async listAsks(
     q?: import("@axe-os/data-hub").AsksQuery,
@@ -573,47 +435,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     const r = await this.request<unknown>("GET", `/api/asks${qs ? `?${qs}` : ""}`, undefined, signal);
     if (!r.ok) return r;
     return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
-  }
-
-  /** `GET /api/services`: every service with its status (`?owner=`, `?label=`). */
-  async listServices(
-    q?: import("@axe-os/data-hub").ServicesQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").Service[]>> {
-    const p = new URLSearchParams();
-    if (q?.owner) p.set("owner", q.owner);
-    if (q?.label) p.set("label", q.label);
-    const qs = p.toString();
-    const r = await this.request<unknown>("GET", `/api/services${qs ? `?${qs}` : ""}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Service[]) : [] };
-  }
-
-  /** `GET /api/services/<name>/logs`: the last `lines` lines of its log, read on its node. */
-  async getServiceLog(name: string, lines?: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").ServiceLog>> {
-    const qs = lines !== undefined ? `?lines=${lines}` : "";
-    const r = await this.request<unknown>("GET", `/api/services/${encodeURIComponent(name)}/logs${qs}`, undefined, signal);
-    if (!r.ok) return r;
-    const v = (typeof r.value === "object" && r.value !== null ? r.value : {}) as Record<string, unknown>;
-    // The reply also embeds the service declaration (with its env): only the text is kept.
-    return {
-      ok: true,
-      value: {
-        text: typeof v.text === "string" ? v.text : null,
-        unavailable: typeof v.text === "string" ? null : typeof v.unavailable === "string" ? v.unavailable : typeof v.error === "string" ? v.error : null,
-      },
-    };
-  }
-
-  /** `GET /api/node/metrics`: a node's samples over a range (`?node=`, `?range=`). */
-  async getNodeMetrics(
-    q?: import("@axe-os/data-hub").NodeMetricsQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").NodeSeries>> {
-    const p = new URLSearchParams();
-    p.set("range", q?.range ?? "1h");
-    if (q?.node) p.set("node", q.node);
-    return this.request<import("@axe-os/api-types").NodeSeries>("GET", `/api/node/metrics?${p.toString()}`, undefined, signal);
   }
 
   /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */

@@ -116,6 +116,8 @@ jobs:
         with:
           name: axe-macos-aarch64
           path: target/release
+      # Voice input's Parakeet helper, packaged and signed with the app.
+      - uses: ./.github/actions/build-parakeet
       - name: What to build
         run: |
           set -euo pipefail
@@ -213,6 +215,19 @@ jobs:
           precondition(shown == want, "Finder must show \(want)")
           SWIFT
           test "$("$app/Contents/Resources/bin/axe" --version)" = "$(target/release/axe --version)"
+          # Voice input's helper: with it beside axe, Parakeet is Desktop's
+          # default; the binary loads (no folder is a usage error, 2).
+          "$app/Contents/Resources/bin/axe" stt list --local --json | grep -q '"voice_default": "parakeet-tdt-0.6b-v2"'
+          rc=0; "$app/Contents/Resources/bin/axe-parakeet" || rc=$?
+          test "$rc" = 2
+          test -s "$app/Contents/Resources/bin/LICENSE-axe-parakeet.txt"
+          # The voice detector behind its live text.
+          test -d "$app/Contents/Resources/bin/silero-vad.mlmodelc"
+          codesign -dv --verbose=4 "$app/Contents/Resources/bin/axe-parakeet" 2>&1 | tee helper-signature.txt
+          if [ "$SIGNED" = true ]; then
+            grep -q 'Authority=Developer ID Application' helper-signature.txt
+            grep -q 'flags=.*runtime' helper-signature.txt
+          fi
           # macOS asks for Local Network access with this text (a LAN server).
           /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$app/Contents/Info.plist"
           # Voice input: macOS asks with this text, and the Hardened Runtime

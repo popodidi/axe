@@ -7,17 +7,17 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
-import { CANVAS_WIDGET_SCHEMA_VERSION, type WidgetManifest } from "../shared/canvas/contract";
-import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import { WIDGET_SANDBOX_CSP, type WidgetEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/widget-sandbox";
 import {
+  CANVAS_WIDGET_SCHEMA_VERSION,
+  type HostToSandboxMessage,
   LINK_PRESS_MS,
-  WidgetViewManager,
-  sandboxAsset,
-  type WidgetContentHostLike,
-  type WidgetViewLike,
-  type MessagePortLike,
-} from "./widget-views";
+  type SandboxToHostMessage,
+  WIDGET_SANDBOX_CSP,
+  type WidgetManifest,
+} from "@axe-os/client-core";
+import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
+import type { WidgetEvent } from "../shared/widget-sandbox";
+import { type MessagePortLike, sandboxAsset, type WidgetContentHostLike, type WidgetViewLike, WidgetViewManager } from "./widget-views";
 
 function sha256Hex(text: string): string {
   return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
@@ -285,7 +285,7 @@ describe("WidgetViewManager", () => {
     expect(events.filter((e) => e.type === "open_resource")).toEqual([
       { type: "open_resource", paneId: "pane_1", ref },
       { type: "open_resource", paneId: "pane_1", ref, modifiers: { metaKey: true } },
-      { type: "open_resource", paneId: "pane_1", ref },
+      { type: "open_resource", paneId: "pane_1", ref, modifiers: {} },
     ]);
     hub.dispose();
   });
@@ -658,11 +658,78 @@ describe("WidgetViewManager", () => {
   });
 });
 
+describe("a widget mounted out of sight", () => {
+  it("stays loading without its first data, says why, and gets ready when shown, without a reload", async () => {
+    const hub = makeHub();
+    const code = "export default function mount() {}";
+    const port = new FakePort();
+    const views: FakeView[] = [];
+    const mgr = new WidgetViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async () => ({ ok: true, value: Buffer.from(code, "utf8") }),
+      preloadPath: "/fake/widget-sandbox.cjs",
+      emit: () => {},
+      createView: () => {
+        const v = new FakeView();
+        views.push(v);
+        return v;
+      },
+      configurePartition: () => {},
+      createChannel: () => ({ port1: port, port2: {} }),
+    });
+    mgr.attachWindow({ addChildView: () => {}, removeChildView: () => {} });
+    mgr.setWindowHidden(true);
+    const bounds = { x: 0, y: 0, width: 400, height: 300 };
+    await mgr.mount("pane_1", {
+      manifest: makeManifest(code),
+      configRev: 1,
+      config: { since: "7d" },
+      bindings: {},
+      theme: "dark",
+      reducedMotion: false,
+      focused: true,
+      visible: true,
+      bounds,
+    });
+    // The widget reports ready on its first data, as many do.
+    const post = port.postMessage.bind(port);
+    port.postMessage = (m) => {
+      post(m);
+      const msg = m as HostToSandboxMessage;
+      if (msg.type === "hub_snapshot" && msg.snapshot.status === "ready") port.emitFromSandbox({ type: "set_readiness", state: "ready" });
+    };
+    port.emitFromSandbox({ type: "ready_port" });
+    port.emitFromSandbox({ type: "hub_subscribe", subId: "s_1", spec: { kind: "stats.cost", since: "7d" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(port.sent.some((m) => m.type === "hub_snapshot")).toBe(false);
+    expect(mgr.paneDiagnostics("pane_1")).toMatchObject({ status: "loading", dataPaused: "window_hidden" });
+
+    mgr.setBounds("pane_1", bounds, false);
+    mgr.setWindowHidden(false);
+    expect(mgr.paneDiagnostics("pane_1")).toMatchObject({ status: "loading", dataPaused: "pane_hidden" });
+
+    mgr.setOccluded(true);
+    mgr.setBounds("pane_1", bounds, true);
+    expect(mgr.paneDiagnostics("pane_1")).toMatchObject({ status: "loading", dataPaused: "covered" });
+
+    mgr.setOccluded(false);
+    expect(mgr.paneDiagnostics("pane_1")).toMatchObject({ status: "ready", dataPaused: null });
+    expect(views).toHaveLength(1);
+    expect(views[0].loadedUrls).toHaveLength(1);
+
+    // A dead widget waits for nothing.
+    views[0].emitEvent("render-process-gone", {}, { reason: "crashed" });
+    expect(mgr.paneDiagnostics("pane_1")).toMatchObject({ status: "crashed", dataPaused: null });
+    hub.dispose();
+  });
+});
+
 describe("axe-widget://sandbox/ assets", () => {
   it("serves the page, the Quiet tokens and the bootstrap, and nothing else", () => {
     const page = sandboxAsset("axe-widget://sandbox/index.html");
     expect(page?.contentType).toMatch(/^text\/html/);
-    expect(page?.body).toContain('<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">');
+    expect(page?.body).toContain('@import "tokens.css"');
 
     const tokens = sandboxAsset("axe-widget://sandbox/tokens.css");
     expect(tokens?.contentType).toMatch(/^text\/css/);

@@ -1,22 +1,28 @@
 /**
  * What a search finds and in which order: Desktop's ⌘K and the phone's search
  * ask the server the same (`cmdkAsks`) and list the same rows (`cmdkResults`).
- * What only Desktop opens (overviews, widgets, settings, commands) is added there.
+ * Overviews are found by the same words in both; each client lists those it can
+ * open. What only Desktop opens (settings, commands) is added there.
  */
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatSearchKind, type SearchFacet, type SearchItem, type SearchKind } from "@axe-os/api-types";
 import { botState, chatTitle, cleanDisplayTitle, type BotState } from "./chat-list";
+import { formatTaskStateLabel } from "./text";
+import { WIDGETS, type NamedWidgetId } from "./widgets";
+import { matchesStoreWidget, type StoreWidgetSummary } from "./store-widgets";
 import { CMDK_FILTER_MAP, parseResourceSearchQuery, type CmdkFilter, type CmdkResourceKind } from "./cmdk-filters";
 
 /** What a found row is. */
-export type CmdkResultKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser";
+export type CmdkResultKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "overview" | "widget";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`) or a web address (`browser`). */
+ * a global resource (`task`, `doc`, `blob`), a web address (`browser`), a
+ * built-in widget opened by name (`overview`) or a bot-made one (`widget`, its
+ * manifest doc as `resource`). */
 export type CmdkResult = {
   id: string;
   kind: CmdkResultKind;
   label: string;
-  /** Accessible / tooltip metadata (e.g. `Bot`, `Thread · cos`, `Task · #412 · in_progress`). */
+  /** Accessible / tooltip metadata (e.g. `Bot`, `Thread · cos`, `Task · #412 · In progress`). */
   hint: string;
   /** Compact inline metadata shown in the row (parent bot for threads, kind/id/path/mime for resources). */
   meta: string;
@@ -32,6 +38,8 @@ export type CmdkResult = {
   };
   /** Optional validated `http:`/`https:` URL for `browser` items. */
   url?: string;
+  /** The built-in widget an `overview` item opens. */
+  overview?: NamedWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
@@ -57,6 +65,12 @@ export const CMDK_WORDS = {
   resourcesFailed: (error: string) => `Could not search resources: ${error}`,
 };
 
+/** The server writes a task as `#412 · in_progress`; its state reads as everywhere else. */
+function taskDetail(subtitle: string): string {
+  const [id, state, ...more] = subtitle.split(" · ");
+  return [id, state && formatTaskStateLabel(state), ...more].filter(Boolean).join(" · ");
+}
+
 /** Converts deduplicated `search.resources` items (`task`, `doc`, `blob`) into ⌘K rows. */
 export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: CmdkResourceKind | null = null): CmdkResult[] {
   const out: CmdkResult[] = [];
@@ -74,7 +88,7 @@ export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: 
         exactPrefix === item.kind);
     if (item.kind === "task") {
       const label = cleanDisplayTitle(item.title) || `Task #${item.id}`;
-      const detail = item.subtitle || `#${item.id}`;
+      const detail = taskDetail(item.subtitle) || `#${item.id}`;
       const meta = `Task · ${detail}`;
       out.push({
         id: `r-${encodeURIComponent(item.ref)}`,
@@ -282,6 +296,67 @@ export const cmdkWebItem = (target: { url: string; display: string }): CmdkResul
   unread: 0,
   at: null,
 });
+
+/** The built-in widgets that open by name: the overviews and Terminal. */
+export const CMDK_OVERVIEWS: readonly { overview: NamedWidgetId; label: string; hint: string; words: string }[] = WIDGETS.flatMap((w) =>
+  "search" in w ? [{ overview: w.id, label: w.title, ...w.search }] : [],
+);
+
+/** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
+ * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
+export function matchesOverviewQuery(raw: string, words: string): boolean {
+  const tokens = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const list = words.split(" ");
+  return tokens.every((tok) => list.some((w) => w === tok || (tok.length >= 4 && w.startsWith(tok))));
+}
+
+const overviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkResult => ({
+  id: `open-${v.overview.slice("axe.".length)}-view`,
+  kind: "overview",
+  label: v.label,
+  hint: v.hint,
+  meta: v.hint,
+  chat: 0,
+  thread: null,
+  bot: null,
+  overview: v.overview,
+  rank: 0,
+  state: "idle",
+  unread: 0,
+  at: null,
+});
+
+/** The overviews `query` names, before the other results. */
+export const cmdkOverviewItems = (query: string): CmdkResult[] => CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(query, v.words)).map(overviewItem);
+
+/** The overviews under the Widgets filter: all of them for an empty `query`,
+ * else matched as store widgets are; "Built-in" sets the rows apart. */
+export const cmdkBundledWidgetItems = (query = ""): CmdkResult[] =>
+  CMDK_OVERVIEWS.filter((v) => matchesStoreWidget({ id: v.overview, title: `${v.label} ${v.words}` }, query)).map((v) => ({ ...overviewItem(v), meta: `Built-in · ${v.hint}` }));
+
+/** Bot-made widgets matching `query` as rows; picking one opens its
+ * `widget:<id>` ref, which mounts the widget . */
+export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkResult[] {
+  const qNorm = query.trim().toLowerCase();
+  return widgets
+    .filter((c) => matchesStoreWidget(c, query))
+    .map((c) => ({
+      id: `widget-${c.id}`,
+      kind: "widget" as const,
+      label: c.title || c.id,
+      hint: `Widget · ${c.id} · v${c.version}`,
+      meta: `Widget · ${c.id}`,
+      chat: 0,
+      thread: null,
+      bot: null,
+      resource: { ref: `widget:${c.id}`, kind: "doc" as const, id: c.path },
+      rank: qNorm && (c.id === qNorm || c.title.toLowerCase() === qNorm) ? 0 : 1,
+      state: "idle" as const,
+      unread: 0,
+      at: c.updatedAt || null,
+    }));
+}
 
 /** What an empty list says; `q`: the words that were asked. */
 export function cmdkEmptyMessage(filter: CmdkFilter | null, q: string, asks: CmdkAsks, resources: CmdkResources): string {

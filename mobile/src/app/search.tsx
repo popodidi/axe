@@ -3,20 +3,23 @@
  * returns to it with its words. The box is in reach of the thumb on iPhone and
  * on top on Android, as each system has it.
  */
-import { ago, CMDK_FILTER_MAP, CMDK_WORDS, type CmdkFilter, type CmdkResult } from "@axe-os/client-core";
+import { ago, CMDK_FILTER_MAP, CMDK_FILTERS, CMDK_WORDS, isPinned, widgetOf, type CmdkFilter, type CmdkResult } from "@axe-os/client-core";
 import { controlHeight, headerIcons, actionIcons, kindIcons } from "@axe-os/tokens";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../back";
-import { act, useKeyboardShown, useNow, useSession } from "../hooks";
+import type { Pin } from "@axe-os/api-types";
+import { act, useKeyboardShown, useNow, usePins, useSession } from "../hooks";
 import { blobTarget, docTarget, follow } from "../links";
-import { FILTERS, marked, readTyped, useSearch } from "../search";
+import { NEW_SIZE } from "../pins";
+import { marked, readTyped, useSearch } from "../search";
 import { session } from "../session";
 import { GUTTER, useTheme } from "../theme";
 import { openChat, Tile, Unread } from "../threads";
-import { arrowIcon, Glyph, Mark, useScale } from "../ui/glyphs";
+import { arrowIcon, chevronIcon, Glyph, Mark, pinIcon, useScale } from "../ui/glyphs";
+import { Menu, MenuItem } from "../ui/menu";
 import { ConnNote, Fade, Round, Soft } from "../ui/parts";
 import { T } from "../ui/text";
 
@@ -29,9 +32,10 @@ const PLACEHOLDER = "Search chats, tasks, docs…";
 /** Opens what a row names; what went wrong, or nothing. */
 async function open(i: CmdkResult): Promise<string> {
   if (i.url) await follow(i.url);
+  else if (i.overview) await follow(i.overview);
   else if (i.resource) {
-    const { kind, id, name } = i.resource;
-    await follow(kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
+    const { kind, id, name, ref } = i.resource;
+    await follow(i.kind === "widget" ? ref : kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
   } else if (i.bot !== null) {
     const r = await act({ type: "pairChat", bot: i.bot });
     if (!r.ok) return r.error;
@@ -40,9 +44,16 @@ async function open(i: CmdkResult): Promise<string> {
   return "";
 }
 
-function Result({ i, q, now }: { i: CmdkResult; q: string; now: number }) {
+/** The pin a found row can become. */
+const pinOfResult = (i: CmdkResult) => (i.overview ? `widget:${i.overview}` : i.kind === "widget" ? i.resource!.ref : i.resource?.kind === "doc" ? `doc:${i.resource.id}` : null);
+
+function Result({ i, q, now, pins }: { i: CmdkResult; q: string; now: number; pins: readonly Pin[] | null }) {
   const scale = useScale();
   const [problem, setProblem] = useState("");
+  const [said, setSaid] = useState("");
+  const [menu, setMenu] = useState<number | null>(null);
+  const pin = pins && pinOfResult(i);
+  const on = !!pin && isPinned(pins, pin);
   const working = i.state === "working";
   const time = ago(i.at, now);
   const press = () => {
@@ -50,37 +61,57 @@ function Result({ i, q, now }: { i: CmdkResult; q: string; now: number }) {
     setProblem("");
     void open(i).then(setProblem);
   };
+  const change = () => {
+    setProblem("");
+    void session.pins.change(on ? { do: "remove", item: pin! } : { do: "add", item: pin!, size: NEW_SIZE }).then((why) => (why ? setProblem(why) : setSaid(on ? "Unpinned" : "Pinned to home")));
+  };
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(""), 1500);
+    return () => clearTimeout(t);
+  }, [said]);
   return (
-    <Pressable
-      testID={`result-${i.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={[i.label, i.hint, working && "Working", i.unread > 0 && `${i.unread} unread`, time].filter(Boolean).join(", ")}
-      onPress={press}
-      style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}
-    >
-      <View style={[s.lead, { width: LEAD * scale }]}>
-        {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={kindIcons[i.kind]} size={20} color="textSecondary" />}
-      </View>
-      <View style={s.fill}>
-        <T size="row" numberOfLines={scale > 1.3 ? 2 : 1}>
-          {marked(i.label, q).map((p, n) => (
-            <T key={n} size="row" weight={p.hit ? "700" : "400"}>
-              {p.text}
-            </T>
-          ))}
-        </T>
-        <T size="small" numberOfLines={scale > 1.3 ? 2 : 1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
-          {problem || i.meta}
-        </T>
-      </View>
-      {working && <Mark working />}
-      {i.unread > 0 && <Unread n={i.unread} />}
-      {!!time && (
-        <T size="sub" color="textTertiary">
-          {time}
-        </T>
+    <>
+      <Pressable
+        testID={`result-${i.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={[i.label, i.hint, working && "Working", i.unread > 0 && `${i.unread} unread`, time].filter(Boolean).join(", ")}
+        onPress={press}
+        onLongPress={pin ? (e) => (Keyboard.dismiss(), setMenu(e.nativeEvent.pageY + 12)) : undefined}
+        accessibilityActions={pin ? [{ name: "pin", label: on ? "Unpin" : "Pin to home" }] : undefined}
+        onAccessibilityAction={(e) => e.nativeEvent.actionName === "pin" && change()}
+        style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}
+      >
+        <View style={[s.lead, { width: LEAD * scale }]}>
+          {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={i.kind === "overview" ? widgetOf(i.overview!)!.icon : kindIcons[i.kind]} size={20} color="textSecondary" />}
+        </View>
+        <View style={s.fill}>
+          <T size="row" numberOfLines={scale > 1.3 ? 2 : 1}>
+            {marked(i.label, q).map((p, n) => (
+              <T key={n} size="row" weight={p.hit ? "700" : "400"}>
+                {p.text}
+              </T>
+            ))}
+          </T>
+          <T size="small" numberOfLines={scale > 1.3 ? 2 : 1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
+            {problem || said || i.meta}
+          </T>
+        </View>
+        {working && <Mark working />}
+        {i.unread > 0 && <Unread n={i.unread} />}
+        {!!time && (
+          <T size="sub" color="textTertiary">
+            {time}
+          </T>
+        )}
+      </Pressable>
+      {menu !== null && (
+        <Menu label={i.label} at={menu} side="left" onClose={() => setMenu(null)}>
+          <MenuItem icon={chevronIcon} label="Open" onPress={press} />
+          <MenuItem icon={on ? headerIcons.close : pinIcon} label={on ? "Unpin" : "Pin to home"} onPress={change} />
+        </Menu>
       )}
-    </Pressable>
+    </>
   );
 }
 
@@ -88,7 +119,7 @@ function Filters({ onPick }: { onPick: (f: CmdkFilter) => void }) {
   const theme = useTheme();
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={s.filters} contentContainerStyle={s.filterRow} accessibilityLabel="Search filters">
-      {FILTERS.map((f) => (
+      {CMDK_FILTERS.map((f) => (
         <Pressable
           key={f.id}
           testID={`filter-${f.id}`}
@@ -114,6 +145,7 @@ export default function SearchScreen() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<CmdkFilter | null>(null);
   const { results, says, clear, loading, more } = useSearch(q, filter, useIsFocused());
+  const { pins } = usePins(useIsFocused());
   const now = useNow();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
@@ -212,7 +244,7 @@ export default function SearchScreen() {
           testID="results"
           data={results}
           keyExtractor={(i) => i.id}
-          renderItem={({ item }) => <Result i={item} q={q} now={now} />}
+          renderItem={({ item }) => <Result i={item} q={q} now={now} pins={pins} />}
           accessibilityState={{ busy: loading }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

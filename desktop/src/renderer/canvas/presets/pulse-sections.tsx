@@ -1,14 +1,33 @@
 /** The `axe.pulse` overview's sections under the live graph: nodes and runtimes, stats, tasks, services and routines. */
-import { GROUP_NOTE, nodeLoad, nodeTitle, runtimeStatus, type NodeRuntimes } from "@axe-os/client-core";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import {
+  age,
+  cronWords,
+  type Finished,
+  GROUP_NOTE,
+  type LinkModifiers,
+  nodeLoad,
+  nodeName,
+  type NodeRuntimes,
+  nodeTitle,
+  openDeps,
+  ownerKey,
+  placeOf,
+  plural,
+  runtimeStatus,
+  serviceNode,
+  serviceOwner,
+  since,
+  type TaskGroups,
+} from "@axe-os/client-core";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
-import type { LinkModifiers } from "../../../shared/canvas/contract";
+import { useFindFold } from "../../find/folds";
 import { loadOf, type PulseData } from "./pulse-data";
-import { age, cronWords, nodeName, openDeps, ownerKey, placeOf, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
+import { requestRuntimes } from "../../settings-request";
 import styles from "./pulse-preset.module.css";
 
 type OpenTask = (taskId: number, e: LinkModifiers) => void;
@@ -203,7 +222,9 @@ function RuntimeRows({ group, list, on, now }: { group: NodeRuntimes; list: read
           <div key={r.name} className={styles.runtime} title={failure ? (on ? `${r.display_name ?? r.name} on ${on}: ${failure}` : failure) : undefined}>
             <div className={styles.runtimeHead}>
               <span className={styles.dot} data-tone={status.tone} aria-hidden="true" />
-              <span className={styles.runtimeName}>{r.display_name ?? r.name}</span>
+              <button type="button" data-command="runtime.view" data-control="pulse-runtime" className={styles.runtimeName} onClick={() => requestRuntimes({ k: "detail", name: r.name, node: group.key })}>
+                {r.display_name ?? r.name}
+              </button>
               <span className={styles.runtimeHarness}>{group.harnesses[r.harness] || r.harness}</span>
               <span className={styles.runtimeState} data-tone={status.tone}>
                 {status.word}
@@ -383,8 +404,6 @@ function HeatCard({ data, bot, lens, onLens }: { data: PulseData; bot: string; l
 
 // ---- Tasks -----------------------------------------------------------------
 
-export type TaskGroups = { running: TaskSummary[]; queued: TaskSummary[]; blocked: TaskSummary[]; escalated: TaskSummary[] };
-
 export function TasksCard({ groups, done, now, shown, onOpen }: { groups: TaskGroups; done: readonly Finished[]; now: number; shown: number | null; onOpen: OpenTask }) {
   const waiting = useMemo(
     () => [...groups.blocked].sort((a, b) => Number(!openDeps(a.deps?.blocked_by).length) - Number(!openDeps(b.deps?.blocked_by).length)),
@@ -405,7 +424,7 @@ export function TasksCard({ groups, done, now, shown, onOpen }: { groups: TaskGr
         {s.label}
         <span>{s.rows.length}</span>
       </h4>
-      <MoreList items={s.rows} cap={s.cap}>
+      <MoreList items={s.rows} cap={s.cap} words={({ task }) => task.title}>
         {({ task, at }) => <TaskRow key={task.id} task={task} age={since(at, now)} shown={shown === task.id} onOpen={onOpen} />}
       </MoreList>
     </section>
@@ -583,7 +602,7 @@ function AutoCard({ title, load, summary, rows, cap }: { title: string; load: "l
       ) : rows.length === 0 ? (
         <Empty>None</Empty>
       ) : (
-        <MoreList items={rows} cap={cap}>
+        <MoreList items={rows} cap={cap} words={(r) => r.name}>
           {(r) => <AutoLine key={r.key} row={r} />}
         </MoreList>
       )}
@@ -594,9 +613,11 @@ function AutoCard({ title, load, summary, rows, cap }: { title: string; load: "l
 /** One service or routine; a click opens its details below it. */
 function AutoLine({ row }: { row: AutoRow }) {
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useFindFold(button, open ? null : () => row.details.flatMap(([k, v]) => (v ? [k, v] : [])).join("\n"), () => setOpen(true));
   return (
     <>
-      <button data-command="pane.press" type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button data-command="pane.press" ref={button} type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={styles.dot} data-tone={row.tone} aria-hidden="true" />
         <span className={styles.autoName} data-off={row.tone === "off" || undefined} title={row.name}>
           {row.name}

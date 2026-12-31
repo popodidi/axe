@@ -8,6 +8,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
+use axe::harness_cli::write_script;
+
 pub const BIN: &str = env!("CARGO_BIN_EXE_axe");
 /// The owner's API key in every test server's database ([`seed_keys`]):
 /// the server has no instance token (store doc
@@ -599,14 +601,12 @@ impl Server {
     /// 2734), so tests behave the same on hosts with and without the real
     /// CLIs; a test's own fakes, earlier on the PATH, still win.
     fn harness_path(&self, env: &[(&str, &str)]) -> String {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = self.config.with_file_name("harness-stubs");
         std::fs::create_dir_all(&dir).unwrap();
         for h in axe::harness::HARNESSES {
             let stub = dir.join(h.bin);
             if !stub.exists() {
-                std::fs::write(&stub, "#!/bin/sh\nexit 1\n").unwrap();
-                std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+                write_script(&stub, "#!/bin/sh\nexit 1\n");
             }
         }
         let path = env

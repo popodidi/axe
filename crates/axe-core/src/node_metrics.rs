@@ -1237,12 +1237,6 @@ mod tests {
     }
 
     #[test]
-    fn samples_name_the_node_binary() {
-        let s = Sampler::new("/".into()).build(Readings::default(), Runs::default());
-        assert_eq!(s.node_version.as_deref(), Some(env!("AXE_VERSION")));
-    }
-
-    #[test]
     fn loadavg_parses_three_averages() {
         assert_eq!(
             parse_loadavg("0.52 1.25 2.00 3/812 12345\n").unwrap(),

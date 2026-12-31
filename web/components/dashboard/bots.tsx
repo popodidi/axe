@@ -41,13 +41,11 @@ import {
   asRun,
   botLabels,
   botHold,
-  botStatus,
-  heldWake,
-  visibleBots,
   poolSummary,
   botTabs,
   profileHistory,
 } from "../../lib/bots";
+import { botStatus, heldWake, visibleBots } from "@axe-os/client-core/bots";
 import type { Board, BoardGoal, BoardLine } from "../../lib/api";
 import { budgetMeter, usd } from "../../lib/goals";
 import { BudgetBar } from "./budget-bar";
@@ -55,8 +53,7 @@ import { Tunnels } from "./tunnels";
 import { Chips, Facts, ItemPane, ListEmpty, PaneSection, StateBadge } from "./side-pane";
 import { BotSettings } from "./bot-settings";
 import { NodeChip, NodePills } from "./nodes";
-import { nodePills } from "../../lib/nodes";
-import { botNodeId } from "../../lib/runtimes";
+import { nodePills, botNodeId } from "../../lib/nodes";
 import { NewBot } from "./new-bot";
 import { badgeText, stateLabel, type ChannelBadge } from "../../lib/channels";
 import { SetupPrompt } from "./start-panel";

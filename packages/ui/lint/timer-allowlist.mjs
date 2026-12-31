@@ -75,11 +75,6 @@ export const timerAllowlist = [
     why: "draws the microphone's level; it asks no server",
   },
   {
-    file: "desktop/src/renderer/components/voice.tsx",
-    in: "VoiceStrip",
-    why: "redraws the recording's clock; it asks no server",
-  },
-  {
     file: "desktop/src/renderer/components/privacy-notice.tsx",
     in: "useQuiet",
     why: "waits for a quiet moment in the window to ask one question; it reads only the window, and stops at the first",

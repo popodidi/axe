@@ -16,19 +16,23 @@ import { kindIcons, refIcons } from "@axe-os/tokens";
 import { IconShapes, StateBadge, type Tone } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type {
-  CanvasBoxHost,
-  LinkModifiers,
-  PaneBadge,
-  PaneConfigSnapshot,
-  PaneInstance,
-  ResourceOpenRef,
-} from "../../shared/canvas/contract";
-import { storeWidgetIdFromPath, storeWidgetRef } from "@axe-os/client-core";
+import {
+  type CanvasBoxHost,
+  type LinkModifiers,
+  type PaneBadge,
+  type PaneConfigSnapshot,
+  type PaneInstance,
+  type ResourceOpenRef,
+  resourceRefToLink,
+  storeWidgetIdFromPath,
+  storeWidgetRef,
+} from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";
 import { CloseIcon, SplitRightIcon } from "../canvas/pane-icons";
+import { FindContext, PREVIEW, useFind, type FindScope } from "../find/find";
+import { FindBar, useFindBar } from "../find/find-bar";
 import { BlobPreset } from "../canvas/presets/blob-preset";
 import { BrowserPreset } from "../canvas/presets/browser-preset";
 import { DocPreset } from "../canvas/presets/doc-preset";
@@ -39,7 +43,7 @@ import { TaskPreset } from "../canvas/presets/task-preset";
 import { hubClientFor } from "../hub-client";
 import { focusActiveChatComposer, useHudStore, type PaneView, type PreviewModalItem } from "../hud-store";
 import { holdKeySurface, lastKeySurface } from "../key-scope";
-import { linkOptions, resourceRefToLink, windowOpenOptions, type AppLinkOptions } from "../link-router";
+import { linkOptions, windowOpenOptions, type AppLinkOptions } from "../link-router";
 import { useWorkspaceStore } from "../workspace-store";
 import styles from "./preview-modal.module.css";
 
@@ -531,6 +535,19 @@ export function PreviewModal({
     return nextPreviewPaneId(item.kind);
   }, [itemKey, item.kind]);
 
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [sheetWidth, setSheetWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = sheetRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setSheetWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const find = useFind(PREVIEW, `${PREVIEW} ${itemKey}`);
+  const findBar = useFindBar(find, sheetWidth);
+  const findScope = useMemo<FindScope>(() => ({ id: PREVIEW, find, box: sheetRef }), [find]);
+
   const [headerMeta, setHeaderMeta] = useState<{ key: string; title: string; badge?: PaneBadge }>(() => ({
     key: itemKey,
     title: initialTitleFor(item),
@@ -656,14 +673,17 @@ export function PreviewModal({
       onClick={onClose}
     >
       <div data-command="preview.close"
+        ref={sheetRef}
         className={styles.sheet}
         data-kind={item.kind}
         data-testid="preview-modal"
         onClick={(e) => e.stopPropagation()}
       >
         <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
-          <header className={styles.header}>
-            <div className={styles.headerLeft}>
+        <FindContext.Provider value={findScope}>
+          <header className={styles.header} data-find-full={findBar.full ? "" : undefined}>
+            {findBar.open && <FindBar find={find} name={title} />}
+            <div className={styles.headerLeft} hidden={findBar.open}>
               <div ref={setPrimaryEl} className={styles.primarySlot} hidden={!hasCustomPrimary} />
               {!hasCustomPrimary && (
                 <>
@@ -680,7 +700,7 @@ export function PreviewModal({
               )}
             </div>
 
-            <div className={styles.actions}>
+            <div className={styles.actions} hidden={findBar.full}>
               <div ref={setExtraActionsEl} className={styles.extraSlot} hidden={!hasExtraActions} />
               {item.kind === "local_image" && (
                 <>
@@ -761,6 +781,7 @@ export function PreviewModal({
               viewRef={viewRef}
             />
           )}
+        </FindContext.Provider>
         </PaneHeaderSlotContext.Provider>
       </div>
     </div>

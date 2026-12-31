@@ -6,7 +6,7 @@ import { useState } from "react";
 import { getJson } from "./store";
 import { useLive } from "./live-load";
 import { portalWrite } from "./portal-write";
-import { display } from "./runtimes";
+import { display } from "@axe-os/client-core/runtimes";
 
 // `owners`: after an upgrade, open work no bot owns (server-listed commands).
 export type StepId = "node" | "runtime" | "bot" | "channel" | "owners";

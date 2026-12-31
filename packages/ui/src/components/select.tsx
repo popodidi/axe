@@ -28,6 +28,7 @@ export function Select({
   onChange,
   className,
   multiple,
+  disabled = false,
 }: {
   label?: string;
   ariaLabel?: string;
@@ -36,6 +37,7 @@ export function Select({
   onChange: (value: string) => void;
   className?: string;
   multiple?: boolean;
+  disabled?: boolean;
 }) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -119,6 +121,7 @@ export function Select({
         type="button"
         role="combobox"
         className={styles.trigger}
+        disabled={disabled}
         aria-label={ariaLabel}
         aria-labelledby={ariaLabel ? undefined : `${id}-label`}
         aria-expanded={open}
@@ -170,7 +173,7 @@ export function Select({
           <path d="M4 6l4 4 4-4" />
         </svg>
       </button>
-      {open && (
+      {open && !disabled && (
         <div
           ref={menu}
           id={`${id}-list`}

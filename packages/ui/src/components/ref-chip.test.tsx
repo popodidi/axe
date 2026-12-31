@@ -4,9 +4,9 @@
  * kind's `/api/refs` entry words the same title, id, note and tone; loading
  * and missing refs stay honest; a click opens the ref, a missing one never.
  */
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { mount, settle } from "../test/dom";
+import { mount, pass, fakeClock } from "../test/dom";
 import { RefCard, RefChip, RefDock } from "./ref-chip";
 import { RESOLVED, SHA } from "../test/refs";
 import { refView, relTime, schedule, type ResolvedRef } from "@axe-os/client-core";
@@ -112,38 +112,53 @@ describe("RefChip", () => {
     expect(parts).toEqual(["doc:team/research/", "20261216-desktop-chat-polish-gallery.md"]);
   });
 
-  it("opens a preview on hover after 400ms, closes on leave and Esc", async () => {
-    const { user } = mount(<RefChip view={view("task:3674")} onOpen={() => {}} openHint={() => "Open in Portal ↗"} />);
-    const chip = screen.getByRole("button", { name: /^task:3674/ });
-    await user.hover(chip);
-    await act(() => new Promise((r) => setTimeout(r, 100)));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await act(() => new Promise((r) => setTimeout(r, 400)));
-    const p = screen.getByRole("dialog", { name: "Preview of task:3674" });
-    expect(within(p).getByText("Remove focus ring everywhere")).toBeTruthy();
-    expect(within(p).getByText("in progress")).toBeTruthy();
-    expect(within(p).getByText("task:3674 · bot:cos")).toBeTruthy();
-    expect(within(p).getByText("desktop")).toBeTruthy();
-    expect(within(p).getByText("Open in Portal ↗")).toBeTruthy();
-    await user.keyboard("{Escape}");
-    await settle();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await user.unhover(chip);
-    await user.hover(chip);
-    await act(() => new Promise((r) => setTimeout(r, 450)));
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    await user.unhover(chip);
-    await act(() => new Promise((r) => setTimeout(r, 300)));
-    await settle();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  describe("preview", () => {
+    fakeClock();
+    const preview = () => screen.queryByRole("dialog");
 
-  it("has no preview for a missing or loading ref", async () => {
-    const { user } = mount(<RefChip view={view("task:9999")} />);
-    fireEvent.focus(screen.getByRole("button"));
-    await user.hover(screen.getByRole("button"));
-    await act(() => new Promise((r) => setTimeout(r, 450)));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    it("opens on hover after 400ms, closes on leave and Esc", async () => {
+      const { user } = mount(<RefChip view={view("task:3674")} onOpen={() => {}} openHint={() => "Open in Portal ↗"} />);
+      const chip = screen.getByRole("button", { name: /^task:3674/ });
+      await user.hover(chip);
+      await pass(350);
+      expect(preview()).toBeNull();
+      await pass(100);
+      const p = screen.getByRole("dialog", { name: "Preview of task:3674" });
+      expect(within(p).getByText("Remove focus ring everywhere")).toBeTruthy();
+      expect(within(p).getByText("in progress")).toBeTruthy();
+      expect(within(p).getByText("task:3674 · bot:cos")).toBeTruthy();
+      expect(within(p).getByText("desktop")).toBeTruthy();
+      expect(within(p).getByText("Open in Portal ↗")).toBeTruthy();
+      await user.keyboard("{Escape}");
+      await pass(50);
+      expect(preview()).toBeNull();
+      await user.unhover(chip);
+      await user.hover(chip);
+      await pass(450);
+      expect(preview()).toBeTruthy();
+      await user.unhover(chip);
+      await pass(300);
+      expect(preview()).toBeNull();
+    });
+
+    it("never opens when the pointer only passes by", async () => {
+      const { user } = mount(<RefChip view={view("task:3674")} />);
+      await user.hover(screen.getByRole("button"));
+      await pass(200);
+      await user.unhover(screen.getByRole("button"));
+      await pass(1000);
+      expect(preview()).toBeNull();
+    });
+
+    it("has none for a missing or loading ref", async () => {
+      for (const v of [view("task:9999"), refView("doc:a.md", undefined)]) {
+        const { user } = mount(<RefChip view={v} />);
+        fireEvent.focus(screen.getByRole("button"));
+        await user.hover(screen.getByRole("button"));
+        await pass(450);
+        expect(preview()).toBeNull();
+      }
+    });
   });
 });
 
@@ -195,8 +210,19 @@ describe("RefDock", () => {
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await user.click(more);
     expect(chips()).toHaveLength(7);
-    await user.click(within(dock).getByRole("button", { name: "Show less" }));
+    const less = within(dock).getByRole("button", { name: "Show less" });
+    expect(less.getAttribute("aria-expanded")).toBe("true");
+    await user.click(less);
     expect(chips()).toHaveLength(4);
+  });
+
+  it("a chip opens its own ref, also one behind +N more", async () => {
+    const onOpen = vi.fn();
+    const { user } = mount(<RefDock views={all.slice(0, 7)} onOpen={onOpen} />);
+    await user.click(screen.getByRole("button", { name: /^routine:14/ }));
+    await user.click(screen.getByRole("button", { name: "+3 more" }));
+    await user.click(screen.getByRole("button", { name: /^bot:cos/ }));
+    expect(onOpen.mock.calls).toEqual([["routine:14"], ["bot:cos"]]);
   });
 
   it("shows five chips rather than +1 more", () => {

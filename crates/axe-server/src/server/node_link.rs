@@ -738,3 +738,7 @@ where
 fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     tokio::task::block_in_place(f)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "node_link/holder_link_mbt.rs"]
+mod holder_link_mbt;

@@ -16,7 +16,8 @@ import { galleryArgs } from "./gallery";
 import { FIELD, MAC, SystemMenu, middle } from "./system-menu";
 
 const WINDOW = ["Open in new window", "-"];
-const pane = (zoom: string, window: string[] = []) => ["Split right", "Split down", zoom, "-", ...window, "Close"];
+const PIN = ["Pin to phone", "-"];
+const pane = (zoom: string, more: string[] = []) => ["Split right", "Split down", zoom, "-", ...more, "Close"];
 
 const axe = new LocalAxe();
 let app: ElectronApplication;
@@ -75,23 +76,32 @@ const onHeader = (widget: string) => () => header(widget).click({ button: "right
 test("a pane's header has its buttons' actions", async () => {
   await sys.menu(right(link("the guide")), ["Open", "Open in canvas", "Open in browser", "-", "Copy link"], "Open in canvas");
   await expect(box("axe.doc")).toHaveCount(1);
-  await sys.menu(onHeader("axe.doc"), pane("Zoom"), "Zoom");
+  // The list of pins comes from the server, a moment after the pane.
+  await expect.poll(() => sys.labelsAfter(onHeader("axe.doc"))).toContain("Pin to phone");
+  await sys.menu(onHeader("axe.doc"), pane("Zoom", PIN), "Zoom");
   await expect(box("axe.doc")).toHaveAttribute("data-zoomed", "");
-  await sys.menu(onHeader("axe.doc"), pane("Restore split layout"), "Restore split layout");
+  await sys.menu(onHeader("axe.doc"), pane("Restore split layout", PIN), "Restore split layout");
   await expect(box("axe.doc")).not.toHaveAttribute("data-zoomed", "");
   await sys.screenshot("menu-pane-doc", onHeader("axe.doc"), await middle(header("axe.doc")));
 
-  await sys.menu(onHeader("axe.doc"), pane("Zoom"), "Split right");
+  await sys.menu(onHeader("axe.doc"), pane("Zoom", PIN), "Split right");
   const search = page.getByTestId("cmdk");
   await expect(search).toBeVisible();
   await page.keyboard.type("services");
   await search.getByRole("option", { name: /^Services/ }).first().click();
   await expect(box("axe.services")).toHaveCount(1);
   await sys.screenshot("menu-pane-window", onHeader("axe.services"), await middle(header("axe.services")));
-  await sys.menu(onHeader("axe.services"), pane("Zoom", WINDOW), "Open in new window");
+  await sys.menu(onHeader("axe.services"), pane("Zoom", [...WINDOW, ...PIN]), "Open in new window");
   await expect.poll(() => app.windows().length).toBe(2);
   await app.windows()[1]!.close();
-  await sys.menu(onHeader("axe.services"), pane("Zoom", WINDOW), "Close");
+  const pins = async () => (await axe.api<{ pins: { item: string }[] }>("GET", "/api/pins")).pins.map((p) => p.item);
+  await sys.menu(onHeader("axe.services"), pane("Zoom", [...WINDOW, ...PIN]), "Pin to phone");
+  await expect.poll(pins).toEqual(["widget:axe.pulse", "widget:axe.services"]);
+  await expect.poll(() => sys.labelsAfter(onHeader("axe.services"))).toContain("Unpin from phone");
+  await sys.menu(onHeader("axe.services"), pane("Zoom", [...WINDOW, "Unpin from phone", "-"]), "Unpin from phone");
+  await expect.poll(pins).toEqual(["widget:axe.pulse"]);
+  await expect.poll(() => sys.labelsAfter(onHeader("axe.services"))).toContain("Pin to phone");
+  await sys.menu(onHeader("axe.services"), pane("Zoom", [...WINDOW, ...PIN]), "Close");
   await expect(box("axe.services")).toHaveCount(0);
 });
 

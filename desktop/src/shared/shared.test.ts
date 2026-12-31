@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { NODE_PROTOCOL, portalPath } from "@axe-os/client-core";
-import type { HubAction } from "@axe-os/data-hub";
+import {
+  authorizeTier2Capabilities,
+  forWidget,
+  isTouchScopeAuthorized,
+  NODE_PROTOCOL,
+  portalPath,
+  TIER2_ALLOWED_VIEW_KINDS,
+  validateTier2ViewSpec,
+} from "@axe-os/client-core";
+import { MANAGE_SCOPES, type HubAction, type ManageType } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
-import { authorizeTier2Capabilities, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./widget-sandbox";
 import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
@@ -123,6 +130,8 @@ describe("notification rules", () => {
     expect(validate.rule({ chat: "*", wake: ["message", "mention"] })).toEqual([{ chat: "*", wake: ["message", "mention"] }]);
     expect(validate.rule({ all: true, wake: [] })).toEqual([{ all: true, wake: [] }]);
     expect(validate.removeRule({ bot: "cos" })).toEqual([{ bot: "cos" }]);
+    for (const ok of [{ task: 7 }, { bot: "cos" }, { bot: "cos", channel: "telegram" }] as const) expect(validate.placement(ok)).toEqual([ok]);
+    for (const bad of [{}, { task: 7, channel: "telegram" }, { channel: "telegram" }, { bot: "cos", task: 7 }, { bot: "cos", channel: "telegram&bot=x" }, { bot: "cos", more: 1 }]) expect(() => validate.placement(bad)).toThrow(InvalidPayload);
     for (const bad of [{ chat: "x", wake: [] }, { all: true, chat: "*", wake: [] }, { service: "db", wake: ["failed"] }, { all: true, wake: ["explode"] }, { label: "p", wake: [] }])
       expect(() => validate.rule(bad)).toThrow(InvalidPayload);
     expect(validate.sink({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } })).toEqual([{ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }]);
@@ -259,6 +268,7 @@ describe("hubAction validation", () => {
       pairChat: { type: "pairChat", bot: "cos" },
       markRead: { type: "markRead", chatId: 1, seq: 5 },
       loadOlderMessages: { type: "loadOlderMessages", chatId: 1, limit: 50 },
+      findMessages: { type: "findMessages", chatId: 1, q: "100% ", before: 10 },
       loadMessagesUntil: { type: "loadMessagesUntil", chatId: 1, targetId: 10, limit: 50 },
       loadOlderRunLog: { type: "loadOlderRunLog", source: "bot", runId: 7 },
       resetRunLog: { type: "resetRunLog", source: "task", runId: 7 },
@@ -275,6 +285,38 @@ describe("hubAction validation", () => {
       installNodeStt: { type: "installNodeStt", node: "local", model: "whisper-tiny" },
       cancelNodeStt: { type: "cancelNodeStt", node: "local", model: "whisper-tiny" },
       removeNodeStt: { type: "removeNodeStt", node: "local", model: "whisper-tiny" },
+      addPin: { type: "addPin", item: "widget:axe.tasks", size: "wide", before: null },
+      setPin: { type: "setPin", item: "doc:notes/plan.md", before: "widget:axe.pulse" },
+      removePin: { type: "removePin", item: "widget:axe.tasks" },
+      editBot: { type: "editBot", bot: "helper", edit: { identity: "", agent: "claude-1", repos: [], allow_nodes: ["n2"], max_concurrent_runs: 2 }, expect: { identity: "", repos: ["shop"] } },
+      pauseBot: { type: "pauseBot", bot: "helper" },
+      resumeBot: { type: "resumeBot", bot: "helper" },
+      stopBot: { type: "stopBot", bot: "helper" },
+      resetBot: { type: "resetBot", bot: "helper" },
+      archiveBot: { type: "archiveBot", bot: "helper", transferTo: "aide" },
+      unarchiveBot: { type: "unarchiveBot", bot: "helper" },
+      connectTelegram: { type: "connectTelegram", bot: "helper", token: "1:a", takeOver: true },
+      editTelegram: { type: "editTelegram", bot: "helper", edit: { ops: true, options: { thinking_activity: false }, token: "1:a", new_bot: true } },
+      pairTelegram: { type: "pairTelegram", bot: "helper" },
+      disconnectTelegram: { type: "disconnectTelegram", bot: "helper" },
+      resetTelegramOwner: { type: "resetTelegramOwner" },
+      createJoinCode: { type: "createJoinCode", name: "studio" },
+      createPairingCode: { type: "createPairingCode" },
+      drainNode: { type: "drainNode", node: "studio", stopServices: true },
+      undrainNode: { type: "undrainNode", node: "studio" },
+      migrateNode: { type: "migrateNode", node: "studio", to: "cloud", why: "moving", dryRun: true, stop: false },
+      labelNode: { type: "labelNode", node: "studio", add: ["gpu"], remove: [] },
+      rotateNodeKey: { type: "rotateNodeKey", node: "studio", graceSeconds: 0 },
+      reconcileNode: { type: "reconcileNode", node: "studio", note: "disk died" },
+      removeNode: { type: "removeNode", node: "studio", force: true, note: "sold" },
+      cancelAddRuntime: { type: "cancelAddRuntime", name: "codex-2", node: "studio" },
+      checkRuntime: { type: "checkRuntime", name: "codex-2", node: "studio" },
+      retryRuntime: { type: "retryRuntime", name: "codex-2" },
+      upgradeRuntime: { type: "upgradeRuntime", name: "codex-2" },
+      nameRuntime: { type: "nameRuntime", name: "codex-2", displayName: "" },
+      removeRuntime: { type: "removeRuntime", name: "codex-2" },
+      addRule: { type: "addRule", rule: { match: { bot: "helper", channel: "telegram" }, use: [{ node: "studio", harness: "codex-2", effort: "high" }], priority: -1 } },
+      removeRule: { type: "removeRule", id: 4 },
     };
 
     expect([...HUB_ACTION_TYPES].sort()).toEqual(Object.keys(samples).sort());
@@ -282,6 +324,54 @@ describe("hubAction validation", () => {
       const [validated] = validate.hubAction(action);
       expect(validated.type).toBe(action.type);
     }
+    expect(validate.hubAction(samples.addPin)).toEqual([samples.addPin]);
+    const managed = Object.keys(MANAGE_SCOPES) as ManageType[];
+    for (const t of managed) expect(validate.hubAction({ ...samples[t], extra: 1 })).toEqual([samples[t]]);
+    for (const bad of [
+      { type: "editBot", bot: "helper", edit: {} },
+      { type: "editBot", bot: "../x", edit: { agent: "claude-1" } },
+      { type: "editBot", bot: "helper", edit: { repos: "all" } },
+      { type: "editBot", bot: "helper", edit: { identity: "a" }, expect: "a" },
+      { type: "editBot", bot: "helper", edit: { identity: "a" }, expect: { identity: 1 } },
+      { type: "migrateNode", node: "studio", to: "cloud", why: " " },
+      { type: "removeNode", node: "a/b" },
+      { type: "rotateNodeKey", node: "studio", graceSeconds: -1 },
+      { type: "removeRuntime", name: "../x" },
+      { type: "addRule", rule: { match: {}, use: [] } },
+      { type: "removeRule", id: "4" },
+    ])
+      expect(() => validate.hubAction(bad), JSON.stringify(bad)).toThrow(InvalidPayload);
+    const secret = "123:" + "s".repeat(300);
+    expect(() => validate.hubAction({ type: "connectTelegram", bot: "helper", token: secret })).toThrow(/^token: a string of at most 256 characters$/);
+    expect(validate.hubAction(samples.setPin)).toEqual([samples.setPin]);
+    for (const bad of [{ item: "task:12" }, { item: "widget:axe.doc" }, { item: "widget:axe.tasks", size: "huge" }, { item: "widget:axe.tasks", before: 4 }])
+      expect(() => validate.hubAction({ type: "setPin", ...bad })).toThrow(/item|size/);
+  });
+});
+
+describe("the management views", () => {
+  it("name one bot or node, and refuse bad names", () => {
+    expect(validate.hubSubscribe({ kind: "bot.detail", bot: "cos", extra: 1 })).toEqual([{ kind: "bot.detail", bot: "cos" }]);
+    expect(validate.hubSubscribe({ kind: "node.detail", node: "studio" })).toEqual([{ kind: "node.detail", node: "studio" }]);
+    expect(validate.hubSubscribe({ kind: "node.logs", node: "studio", lines: 500 })).toEqual([{ kind: "node.logs", node: "studio", lines: 500 }]);
+    expect(validate.hubSubscribe({ kind: "rules.list" })).toEqual([{ kind: "rules.list" }]);
+    expect(validate.hubTouch({ kind: "node.logs", node: "studio" }, { force: true })).toEqual([{ kind: "node.logs", node: "studio" }, { force: true }]);
+    expect(validate.hubTouch("rules", undefined)).toEqual(["rules", undefined]);
+    for (const bad of [{ kind: "bot.detail", bot: "../x" }, { kind: "node.detail" }, { kind: "node.logs", node: "studio", lines: 5000 }])
+      expect(() => validate.hubSubscribe(bad)).toThrow(InvalidPayload);
+  });
+
+  it("give a widget no more of a runtime than before", () => {
+    const runtime = {
+      name: "claude-1", harness: "claude-code", state: "ok", pending: false, healthy: true, never_logged_in: false,
+      last_failure: null, logins: [], login_providers: [], quota: null, in_use: 0, until: null,
+    };
+    const view = { runtimes: [runtime], harnesses: [], not_installed: [], clis: {}, failed_logins: {} };
+    const full = { ...view, managed: true, stale: false, key: { fingerprint: "ab" }, runtimes: [{ ...runtime, spend_7d: 3, meter: "spend", providers: [{ id: "x", state: "ok" }] }] };
+    const snap = { kind: "runtimes.list" as const, status: "ready" as const, error: null };
+    expect(forWidget({ ...snap, view: full })).toEqual({ ...snap, view });
+    const other = { kind: "bots.list" as const, status: "ready" as const, bots: [], error: null };
+    expect(forWidget(other)).toBe(other);
   });
 });
 
@@ -332,6 +422,7 @@ describe("Tier-2 operations views", () => {
     const granted = authorizeTier2Capabilities(manifest(["services.list", "service.logs", "node.metrics", "goals.list", "routines.list", "chat.messages"]));
     expect(granted.map((c) => c.view)).toEqual(["services.list", "node.metrics", "goals.list", "routines.list"]);
     expect(TIER2_ALLOWED_VIEW_KINDS.has("service.logs")).toBe(false);
+    for (const kind of ["bot.detail", "node.detail", "node.logs", "rules.list"] as const) expect(TIER2_ALLOWED_VIEW_KINDS.has(kind)).toBe(false);
   });
 
   it("lets a widget ask stats.attention for its series, zone and heatmap", () => {

@@ -9,6 +9,7 @@ import { useAxe } from "../api";
 import { useHudStore } from "../hud-store";
 import {
   dispatchAppLink,
+  prefersBrowser,
   openControlPlane as dispatchControlPlane,
   openOverview as dispatchOverview,
   type AppLinkOptions,
@@ -19,10 +20,12 @@ import {
   type OverviewWidgetId,
 } from "../link-router";
 import { useItemMenus, useOpenLinkMenu, type OpenLinkMenu } from "../link-menu";
+import { ProfilesContext } from "../profiles";
 import { useConnection } from "../use-connection";
 import { useWorkspaceStore } from "../workspace-store";
 
 export type LinkDispatcher = {
+  prefersBrowser?(target: string): boolean;
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
   /** Focuses or opens a bundled overview pane, or opens a Terminal. */
@@ -62,6 +65,7 @@ export function LinkDispatchProvider({
   const hud = useHudStore();
   const workspace = useWorkspaceStore();
   const conn = useConnection();
+  const webLinks = useContext(ProfilesContext)?.app.webLinks;
   const toast = useToast();
 
   const sayRefused = useCallback<SayRefused>(
@@ -73,7 +77,7 @@ export function LinkDispatchProvider({
     async (target: string, opts: AppLinkOptions = {}) => {
       const res = await dispatchAppLink(
         target,
-        { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
+        { api, workspace, hud, webLinks, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
         { originPaneId, ...opts },
       );
       if (!res.ok && res.reason === "external_refused") sayRefused("Could not open in your browser", res.message, target);
@@ -81,7 +85,7 @@ export function LinkDispatchProvider({
         sayRefused("Axe cannot open this link", res.reason === "unsafe_protocol" ? "Axe opens web links, email addresses and its own items." : "It is not a complete address.", target);
       return res;
     },
-    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, sayRefused],
+    [api, workspace, hud, webLinks, conn.host, conn.serverUrl, browserResolver, originPaneId, sayRefused],
   );
 
   const openControlPlane = useCallback(
@@ -102,8 +106,11 @@ export function LinkDispatchProvider({
   const linkMenu = useOpenLinkMenu(openLink, conn.serverUrl, sayRefused);
 
   const value = useMemo<LinkDispatcher>(
-    () => ({ openLink, openControlPlane, openOverview, linkMenu, originPaneId }),
-    [openLink, openControlPlane, openOverview, linkMenu, originPaneId],
+    () => ({
+      openLink, openControlPlane, openOverview, linkMenu, originPaneId,
+      prefersBrowser: (target) => prefersBrowser(target, { webLinks, serverUrl: conn.serverUrl, serverHost: conn.host }),
+    }),
+    [openLink, openControlPlane, openOverview, linkMenu, originPaneId, webLinks, conn.serverUrl, conn.host],
   );
   // The window's own provider answers the right-clicks in it.
   useItemMenus(originPaneId === null ? linkMenu : null);

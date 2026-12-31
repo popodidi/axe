@@ -11,14 +11,19 @@ import { ToastProvider } from "@axe-os/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocBody } from "../shared/api-types";
-import type { CanvasBoxHost, WidgetManifest, PaneInstance } from "../shared/canvas/contract";
-import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import {
+  cmdkWidgetItems,
+  storeWidgetFromDoc,
+  type CanvasBoxHost,
+  CMDK_OVERVIEWS,
   matchesStoreWidget,
+  type PaneInstance,
   storeWidgetIdFromPath,
   storeWidgetManifestPath,
   storeWidgetRef,
+  type WidgetManifest,
 } from "@axe-os/client-core";
+import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import type { WidgetPaneState } from "../shared/widget-sandbox";
 import type { AxeApi } from "../shared/ipc";
 import { chatOf, FakeMic, MockApi } from "../test/mock-api";
@@ -26,8 +31,7 @@ import { eventually } from "../test/render";
 import { AxeContext } from "./api";
 import { App } from "./app";
 import { GeneratedWidgetPane } from "./canvas/presets/generated-widget-pane";
-import { storeWidgetFromDoc } from "./canvas/store-widgets";
-import { CMDK_OVERVIEWS, cmdkWidgetItems, Cmdk, type CmdkItem } from "./components/cmdk";
+import { Cmdk, type CmdkItem } from "./components/cmdk";
 import { PreviewModal } from "./components/preview-modal";
 import { createHud, HudContext } from "./hud-store";
 import { dispatchAppLink } from "./link-router";
@@ -477,5 +481,53 @@ describe("removed store widget", () => {
     // The split collapsed onto the surviving doc pane.
     expect(s.root?.type).toBe("leaf");
     expect(s.removedWidgets).toEqual({});
+  });
+});
+
+describe("a workspace saved with one manifest's version and another's bundle", () => {
+  const ref = "doc:widgets/ops-pulse/manifest.json";
+  const nextRef = `blob:${"c".repeat(64)}`;
+  const next: WidgetManifest = { ...OPS_PULSE_CONTRACT_FIXTURE, version: "2.2.0", entry: { kind: "blob", ref: nextRef } };
+
+  function savedWith(version: string) {
+    const from = createWorkspaceStore();
+    from.getState().registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE);
+    from.getState().openAutoSplitPane({ widgetId: "ops-pulse", bindings: {}, manifestRef: ref });
+    const saved = JSON.parse(JSON.stringify(from.getState().serialize())) as { tabs: { panes: Record<string, PaneInstance> }[] };
+    for (const p of Object.values(saved.tabs[0].panes)) p.version = version;
+    return saved;
+  }
+
+  async function start(saved: unknown, published: WidgetManifest | null) {
+    const api = seededApi();
+    api.docs.delete("widgets/ops-pulse/manifest.json");
+    if (published) api.docs.set("widgets/ops-pulse/manifest.json", docOf("widgets/ops-pulse/manifest.json", published));
+    const load = withLoader(api);
+    vi.spyOn(api, "getWorkspace").mockResolvedValue(saved);
+    const workspace = createWorkspaceStore();
+    render(<App api={api} hud={createHud({ form: "side" })} workspace={workspace} recorder={new FakeMic()} />);
+    await eventually(() => expect(Object.keys(workspace.getState().panes)).toHaveLength(1));
+    return { load, pane: () => Object.values(workspace.getState().panes)[0], registered: () => workspace.getState().registry.get("ops-pulse")?.manifest };
+  }
+
+  it("starts with the store's manifest", async () => {
+    const { load, pane, registered } = await start(savedWith("2.2.0"), next);
+    await eventually(() => expect(pane()).toMatchObject({ version: "2.2.0", entryRef: nextRef }));
+    expect(registered()).toMatchObject({ version: "2.2.0", entry: { ref: nextRef } });
+    expect(load).toHaveBeenCalledWith(ref);
+  });
+
+  it("keeps the saved manifest, version and bundle, when the store's does not load", async () => {
+    const { load, pane } = await start(savedWith("2.2.0"), null);
+    await eventually(() => expect(load).toHaveBeenCalledTimes(1));
+    await flush();
+    expect(pane()).toMatchObject({ version: "2.0.0", entryRef: (OPS_PULSE_CONTRACT_FIXTURE.entry as { ref: string }).ref });
+  });
+
+  it("leaves a pane that agrees with its manifest to Update available", async () => {
+    const { load, pane } = await start(savedWith("2.0.0"), next);
+    await flush();
+    expect(load).not.toHaveBeenCalled();
+    expect(pane().version).toBe("2.0.0");
   });
 });

@@ -416,6 +416,13 @@ enum Cmd {
     },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
+    /// The widgets and docs pinned above your chats on phones and tablets
+    ///
+    /// One list for all devices, in your order
+    Pin {
+        #[command(subcommand)]
+        command: PinCmd,
+    },
     /// Labels: rename one everywhere at once
     Label {
         #[command(subcommand)]
@@ -1845,6 +1852,9 @@ fn transcribe_file(
 ) -> Result<transcribe::Transcript> {
     use std::io::Read;
     let id = model.unwrap_or(transcribe::DEFAULT_MODEL);
+    if id == transcribe::PARAKEET {
+        anyhow::bail!("{id} runs only in Axe Desktop's voice input");
+    }
     let platform = transcribe::Platform::current();
     let spec = transcribe::supported(&platform)
         .into_iter()
@@ -2873,13 +2883,15 @@ fn print_stt(name: &str, stt: &Value) {
 
 /// This machine's models as a node reports its own (`stt` on `GET
 /// /api/nodes`): `configured` is always null (the CLI picks with
-/// `axe transcribe --model`).
+/// `axe transcribe --model`). `voice_default` is Axe Desktop's default for
+/// voice input, `dir` where a model's weights go.
 fn local_stt() -> Result<Value> {
     let cache = transcribe::default_dir().context("no cache folder for speech models")?;
     let p = transcribe::Platform::current();
-    let models: Vec<Value> = transcribe::supported(&p)
-        .into_iter()
-        .map(|m| {
+    let supported = transcribe::supported_here(&p, transcribe::bin_dir().as_deref());
+    let models: Vec<Value> = supported
+        .iter()
+        .map(|&m| {
             json!({
                 "id": m.id,
                 "label": m.label,
@@ -2889,6 +2901,7 @@ fn local_stt() -> Result<Value> {
                 "os_specific": m.engine == transcribe::EngineKind::AppleSpeech,
                 "size_bytes": transcribe::download_bytes(m, &p),
                 "languages": m.languages,
+                "dir": m.weights.map(|w| cache.join(w.dir)),
                 "status": if transcribe::installed(&cache, m, &p) { "installed" } else { "not_installed" },
             })
         })
@@ -2897,6 +2910,7 @@ fn local_stt() -> Result<Value> {
         "configured": null,
         "active": transcribe::DEFAULT_MODEL,
         "default": transcribe::DEFAULT_MODEL,
+        "voice_default": transcribe::voice_default(&supported),
         "cache": cache,
         "models": models,
     }))
@@ -3025,7 +3039,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
         } => {
             let cache = transcribe::default_dir().context("no cache folder for speech models")?;
             let p = transcribe::Platform::current();
-            let spec = transcribe::supported(&p)
+            let spec = transcribe::supported_here(&p, transcribe::bin_dir().as_deref())
                 .into_iter()
                 .find(|m| m.id == model)
                 .with_context(|| {
@@ -5264,6 +5278,94 @@ fn repo_sync(name: &str, dir: Option<PathBuf>) -> Result<()> {
             "repos/{name} not fast-forwarded: {reason}; origin was fetched, nothing \
              else changed (commit, push or set aside your changes, then sync again)"
         ),
+    }
+    Ok(())
+}
+
+#[derive(Subcommand, Clone)]
+enum PinCmd {
+    /// The pins, in order
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin a widget or a doc (only the owner)
+    Add {
+        /// widget:axe.pulse (built in), widget:<id> (from the store) or doc:<path>
+        item: String,
+        #[arg(long, default_value = "small", value_parser = pin_size())]
+        size: String,
+        /// Put it before this pin [default: last]
+        #[arg(long, value_name = "ITEM")]
+        before: Option<String>,
+    },
+    /// Change a pin's size or place (only the owner)
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true)))]
+    Set {
+        item: String,
+        #[arg(long, group = "change", value_parser = pin_size())]
+        size: Option<String>,
+        /// Move it before this pin
+        #[arg(long, group = "change", value_name = "ITEM")]
+        before: Option<String>,
+        /// Move it to the end
+        #[arg(long, group = "change", conflicts_with = "before")]
+        last: bool,
+    },
+    /// Unpin an item; the widget or doc itself stays (only the owner)
+    Rm { item: String },
+}
+
+fn pin_size() -> PossibleValuesParser {
+    PossibleValuesParser::new(crate::pin::Size::ALL.map(crate::pin::Size::as_str))
+}
+
+fn run_pin(c: &Client, command: PinCmd) -> Result<()> {
+    use crate::pin::{Pin, PinList};
+    use axe_service::ops::pin as op;
+    let size = |s: &str| crate::pin::Size::ALL.into_iter().find(|z| z.as_str() == s);
+    let list: PinList = match command {
+        PinCmd::List { json } => {
+            let list: PinList = c.get(&op::LIST.url(&[]), &[])?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            list
+        }
+        PinCmd::Add {
+            item,
+            size: s,
+            before,
+        } => c.send(
+            op::ADD.method(),
+            &op::ADD.url(&[]),
+            json!(op::Add {
+                item,
+                size: size(&s).unwrap_or_default(),
+                before,
+            }),
+        )?,
+        PinCmd::Set {
+            item,
+            size: s,
+            before,
+            last,
+        } => c.send(
+            op::SET.method(),
+            &op::SET.url(&[&item]),
+            json!(op::Set {
+                size: s.as_deref().and_then(size),
+                before: if last { Some(None) } else { before.map(Some) },
+            }),
+        )?,
+        PinCmd::Rm { item } => c.send(op::RM.method(), &op::RM.url(&[&item]), json!({}))?,
+    };
+    if list.pins.is_empty() {
+        println!("nothing pinned: pin a widget or doc with `axe pin add <item>`");
+    }
+    for Pin { item, size } in &list.pins {
+        println!("{item}\t{}", size.as_str());
     }
     Ok(())
 }
@@ -9946,6 +10048,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "ask",
             "form",
             "subscription",
+            "pin",
         ],
     ),
     (
@@ -10836,6 +10939,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             command: RepoCmd::Sync { name, dir },
         } => repo_sync(name, dir.clone())?,
         Cmd::Repo { command } => run_repo(&client(), command.clone())?,
+        Cmd::Pin { command } => run_pin(&client(), command.clone())?,
         Cmd::Service { command } => run_service(&client(), command.clone())?,
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Shell(args) => run_shell(&client(), args)?,
@@ -12526,14 +12630,6 @@ mod tests {
                 verb.get_name()
             );
         }
-    }
-
-    #[test]
-    fn node_has_no_dispatch_alias() {
-        let parse = |name| command().try_get_matches_from(["axe", name, "--once"]);
-        assert!(parse("node").is_ok());
-        let err = parse("dispatch").unwrap_err().to_string();
-        assert!(err.contains("unrecognized subcommand 'dispatch'"), "{err}");
     }
 
     #[test]

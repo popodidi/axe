@@ -1993,38 +1993,44 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
 mod tests {
     use super::Config;
 
-    /// Keys an earlier release dropped fail like any unknown key, and
-    /// the error names them.
+    /// A misspelt or dropped key fails, and the error names it.
     #[test]
-    fn removed_keys_are_refused_by_name() {
-        for (text, key) in [
-            ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
-            ("[services]\nenabled = false\n", "enabled"),
-            ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
-            ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
-            ("[cli]\nskill_refresh = false\n", "cli"),
-            ("[experimental]\naxe_chat = true\n", "experimental"),
-            ("[node]\npush_dispatch = false\n", "push_dispatch"),
-            ("[blobs]\npublic_url = \"http://x\"\n", "public_url"),
-            ("[blobs]\nlink_url = \"http://x\"\n", "link_url"),
+    fn an_unknown_key_is_refused_by_name() {
+        for section in [
+            "",
+            "[pool]",
+            "[defaults]",
+            "[[rule]]",
+            "[metrics]",
+            "[services]",
+            "[node]",
+            "[blobs]",
+            "[server]",
+            "[resources]",
+            "[worktrees]",
+            "[otel]",
+            "[node_metrics]",
+            "[prompts]",
+            "[housekeeping]",
+            "[docs]",
+            "[forms]",
+            "[tunnels]",
+            "[log]",
+            "[telemetry]",
+            "[upgrade]",
         ] {
-            let err = format!("{:#}", Config::parse(text).unwrap_err());
-            assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+            let err = format!(
+                "{:#}",
+                Config::parse(&format!("{section}\nbogus = 1\n")).unwrap_err()
+            );
+            assert!(err.contains("unknown field `bogus`"), "{section}: {err}");
         }
     }
 
     #[test]
-    fn unknown_keys_fail() {
+    fn the_starter_parses_and_a_zero_sample_time_is_refused() {
         assert!(Config::parse("").is_ok());
         assert!(Config::parse(crate::config::STARTER).is_ok());
-        for bad in [
-            "[services]\nbogus = 1\n",
-            "[node]\nbogus = 1\n",
-            "[defaults]\nbogus = 1\n",
-            "[node_metrics]\nsample_seconds = 0\n",
-        ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
-        }
         let err = Config::parse("[node_metrics]\nsample_seconds = 0\n").unwrap_err();
         assert!(
             format!("{err:#}").contains("node_metrics.sample_seconds"),

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { bundledManifest, createDefaultRegistry } from "./canvas/presets";
-import { validateSchemaObject } from "./canvas/contract";
+import { validateSchemaObject } from "@axe-os/client-core";
 import { isAppKeyInTerminal, parseTerminalCall } from "./terminal";
 
 it("takes only the calls it knows, with only their own fields", () => {

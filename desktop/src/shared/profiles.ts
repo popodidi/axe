@@ -50,10 +50,11 @@ export type RcSettings = {
 };
 export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
 export type AppSettings = {
+  webLinks: "axe" | "browser";
   theme: Theme;
   appIcon: AppIcon;
   notifications: NotificationPrefs;
-  /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
+  /** Voice input's speech model on this Mac (`null`: automatic, `shared/stt.ts` `automaticModel`). */
   sttModel: string | null;
   rc: RcSettings;
 };
@@ -62,7 +63,7 @@ export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications" | "rc">
   notifications?: Partial<NotificationPrefs>;
   rc?: Partial<RcSettings>;
 };
-export const DEFAULT_APP: AppSettings = { theme: "system", appIcon: BUILT_ICON.stable, notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
+export const DEFAULT_APP: AppSettings = { webLinks: "axe", theme: "system", appIcon: BUILT_ICON.stable, notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
 
 function cleanBotList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -159,7 +160,7 @@ export type Activation = {
   /** Plain-language detail for a failed part or switch. */
   error?: string;
   /** Why the local node failed: its exit status and the last error it
-   * logged (Settings → Local Node shows it under the status). */
+   * logged (Settings → Nodes shows it under the status). */
   nodeError?: string;
   /** Task and bot runs the local node has in flight (absent: none). */
   runs?: number;
@@ -448,11 +449,15 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "appIcon", "notifications", "sttModel", "rc"]);
+    only(r, "settings", ["webLinks", "theme", "appIcon", "notifications", "sttModel", "rc"]);
     const p: AppSettingsPatch = {};
     if (r.sttModel !== undefined) {
       if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
       p.sttModel = r.sttModel;
+    }
+    if (r.webLinks !== undefined) {
+      if (r.webLinks !== "axe" && r.webLinks !== "browser") throw new InvalidPayload("webLinks: axe or browser");
+      p.webLinks = r.webLinks;
     }
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");

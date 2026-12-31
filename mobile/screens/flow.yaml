@@ -1,0 +1,149 @@
+# What screens.sh does in the app, as a person would, from a fresh install to
+# each main screen. A step whose words never appear fails the run.
+appId: io.axeos.mobile.edge
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil: { visible: "Your own server", timeout: 60000 }
+- takeScreenshot: 1-connect-${MODE}
+- tapOn: { id: "address" }
+- inputText: "localhost:8787"
+- tapOn: { id: "key" }
+- inputText: "key-1"
+- pressKey: Enter
+# Nothing answers over HTTPS here, so the app asks before it uses plain HTTP.
+- extendedWaitUntil: { visible: "This connection is not encrypted", timeout: 30000 }
+- tapOn: { id: "allow-http" }
+- takeScreenshot: 2-not-encrypted-${MODE}
+- tapOn: "Connect"
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
+- extendedWaitUntil: { visible: "Fleet, .*", timeout: 10000 }
+- tapOn: "Show threads of harbor"
+- extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
+- assertVisible: "Calendar sync bug.*"
+- takeScreenshot: 3-chats-${MODE}
+- tapOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
+- takeScreenshot: 4-chat-${MODE}
+- tapOn: "Back"
+- tapOn: { id: "thread-21" }
+- extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }
+- assertVisible: "3 replies"
+- takeScreenshot: 5-thread-${MODE}
+- tapOn: "Back"
+- longPressOn: { id: "pin-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- takeScreenshot: 11-pin-menu-${MODE}
+- tapOn: { id: "size-wide" }
+- extendedWaitUntil: { notVisible: "Unpin", timeout: 10000 }
+- longPressOn: { id: "pin-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- tapOn: "Arrange"
+- extendedWaitUntil: { visible: { id: "unpin-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 12-arrange-${MODE}
+# So slowly that the finger is still there when the tile is picked up.
+- swipe: { start: "15%,42%", end: "15%,30%", duration: 5000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.fleet", below: { id: "pin-doc:ops/slow-checkout.md" } }, timeout: 10000 }
+- tapOn: { id: "unpin-widget:axe.fleet" }
+- extendedWaitUntil: { notVisible: { id: "pin-widget:axe.fleet" }, timeout: 10000 }
+- tapOn: { id: "arrange-done" }
+# Pin it again and put it back in its place: the dark walk meets the same pins.
+- tapOn: { id: "pin-more" }
+- tapOn: { id: "free-widget:axe.fleet" }
+- extendedWaitUntil: { visible: { id: "off-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 13-pin-sheet-${MODE}
+# iOS must not take the handle for a pull at the sheet.
+- swipe: { from: { id: "grip-doc:ops/slow-checkout.md" }, direction: DOWN, duration: 1500 }
+- extendedWaitUntil: { visible: { id: "row-doc:ops/slow-checkout.md", below: { id: "row-widget:axe.fleet" } }, timeout: 10000 }
+- tapOn: "Close"
+- tapOn: { id: "pin-widget:axe.pulse" }
+- extendedWaitUntil: { visible: { id: "tab-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 14-pulse-${MODE}
+- tapOn: { id: "tab-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
+- tapOn: "Close"
+# A widget a bot made: from a chat in a sheet, from a pin over the whole screen.
+# A busy Mac may take half a minute to start the web view's process, and has the
+# text of a page before it is drawn.
+- tapOn: { id: "chat-c2" }
+- tapOn: "Calendar load.*"
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
+- assertVisible: "Made by scout for this server.*"
+- takeScreenshot: 15-widget-sheet-${MODE}
+- tapOn: "Close"
+- tapOn: "Back"
+- tapOn: { id: "pin-more" }
+- extendedWaitUntil: { visible: { id: "free-widget:sales" }, timeout: 10000 }
+- takeScreenshot: 16-pin-sheet-widgets-${MODE}
+- tapOn: { id: "free-widget:sales" }
+- extendedWaitUntil: { visible: { id: "off-widget:sales" }, timeout: 10000 }
+- tapOn: "Close"
+- tapOn: { id: "pin-widget:sales" }
+- extendedWaitUntil: { visible: "Largest payments", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
+- takeScreenshot: 17-widget-pin-${MODE}
+- setOrientation: LANDSCAPE_LEFT
+- extendedWaitUntil: { notVisible: { id: "tab-widget:sales" }, timeout: 10000 }
+- assertVisible: "this week"
+- takeScreenshot: 18-widget-turned-${MODE}
+- setOrientation: PORTRAIT
+- extendedWaitUntil: { visible: { id: "tab-widget:sales" }, timeout: 10000 }
+- tapOn: "Close"
+# The dark walk meets the same pins.
+- longPressOn: { id: "pin-widget:sales" }
+- tapOn: "Unpin"
+- extendedWaitUntil: { notVisible: { id: "pin-widget:sales" }, timeout: 10000 }
+- tapOn: "Search"
+# The keyboard comes up under the field: a tap on the way hits a key.
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "search-input" }
+- eraseText: 3
+- inputText: "wide"
+- tapOn: { id: "result-widget-wide-table" }
+- extendedWaitUntil: { visible: "rooms", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
+- takeScreenshot: 19-widget-wide-${MODE}
+- tapOn: "Close"
+- tapOn: "Clear text"
+- tapOn: { id: "search-input" }
+- inputText: "board"
+- tapOn: { id: "result-open-tasks-view" }
+- extendedWaitUntil: { visible: { id: "row-418" }, timeout: 10000 }
+- takeScreenshot: 6-tasks-${MODE}
+- tapOn: "Owner: All owners"
+- extendedWaitUntil: { visible: "harbor", timeout: 10000 }
+- takeScreenshot: 7-task-owner-${MODE}
+- tapOn: "harbor"
+- extendedWaitUntil: { visible: "Owner: harbor", timeout: 10000 }
+- tapOn: { id: "row-418" }
+- extendedWaitUntil: { visible: "#418.*", timeout: 10000 }
+# The page behind the sheet has a Back of its own.
+- tapOn: { id: "sheet-back" }
+- extendedWaitUntil: { visible: "Owner: harbor", timeout: 10000 }
+- tapOn: "Close"
+- tapOn: "Clear text"
+- tapOn: { id: "search-input" }
+- inputText: "fleet"
+- tapOn: { id: "result-open-fleet-view" }
+- extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
+- takeScreenshot: 8-fleet-${MODE}
+- tapOn: "Close"
+- tapOn: "Clear text"
+- tapOn: { id: "search-input" }
+- inputText: "runs"
+- tapOn: { id: "result-open-runs-view" }
+- extendedWaitUntil: { visible: { id: "row-bot-9" }, timeout: 10000 }
+- takeScreenshot: 9-runs-${MODE}
+- tapOn: "Close"
+# The search page: an arrow on Android, a cross on iOS.
+- tapOn: "Back|Close search"
+- tapOn: "Server localhost.*"
+# Only a live socket says so.
+- extendedWaitUntil: { visible: "Connected", timeout: 10000 }
+- takeScreenshot: 10-server-${MODE}
+# The key is not a password for iOS to save. Its offer can come over a minute
+# late and hides the app, so it fails whichever step it meets, or this one.
+- assertNotVisible: "Save Password.*|Not Now"

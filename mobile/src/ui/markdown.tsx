@@ -101,7 +101,7 @@ function Code({ text }: { text: string }) {
     });
   return (
     <View style={[s.pre, { backgroundColor: theme.codeBg }]}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.fill} contentContainerStyle={s.preText}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.preScroll} contentContainerStyle={s.preText}>
         <T size="sub" selectable={selectable} style={{ fontFamily: MONO }}>
           {text}
         </T>
@@ -309,6 +309,9 @@ const s = StyleSheet.create({
   link: { textDecorationLine: "underline" },
   code: { fontFamily: MONO, fontSize: 15 },
   pre: { borderRadius: radius.md, flexDirection: "row", alignItems: "flex-start" },
+  // From the code's own width, never `flex: 1`: that starts from none, and the
+  // bubble around it takes its width from what is in it.
+  preScroll: { flexGrow: 1, flexShrink: 1, flexBasis: "auto" },
   preText: { padding: 14, paddingRight: 4 },
   copy: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   list: { gap: 6 },

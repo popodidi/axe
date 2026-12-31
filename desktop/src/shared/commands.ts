@@ -89,6 +89,10 @@ export const COMMANDS = {
   "pane.press": { area: "Panes", title: "Use a pane's own buttons (sections, details, Retry)", rc: [CLICK] },
   "pane.signIn": { area: "You only", title: "Sign in to a web page", owner: "passwords and sealed forms" },
 
+  "find.query": { area: "Panes", title: "Find in a chat, a pane or a preview", keys: "find", rc: [CLICK] },
+  "find.step": { area: "Panes", title: "Go to the next or the previous match", rc: [CLICK] },
+  "find.close": { area: "Panes", title: "Close find", rc: [CLICK] },
+
   // Search, previews and links
   "search.toggle": { area: "Search and previews", title: "Search", keys: "search", rc: ["search.open", "ui.back"] },
   "search.query": { area: "Search and previews", title: "Type and filter in search", rc: ["search.open"] },
@@ -100,7 +104,12 @@ export const COMMANDS = {
 
   // Settings
   "settings.open": { area: "Settings", title: "Settings", keys: "settings", menu: "settings", rc: ["settings.open"] },
+  "bot.view": { area: "Settings", title: "Show a bot, its pages, and the page that makes one", rc: [CLICK] },
+  "node.view": { area: "Settings", title: "Show a node, its pages, what runs on it, and the page that adds one", rc: [CLICK] },
+  "routing.view": { area: "Settings", title: "Show which runtime does which work and why, and the page that adds a rule", rc: [CLICK] },
+  "runtime.view": { area: "Settings", title: "Show a runtime, and the page that adds one", rc: [CLICK] },
   "settings.close": { area: "Settings", title: "Close Settings", rc: ["settings.close", "ui.back"] },
+  "settings.webLinks": { area: "You only", title: "Choose where web links open", owner: "opening links outside Axe" },
   "settings.theme": { area: "Settings", title: "Choose the theme", rc: ["settings.theme"] },
   "settings.appIcon": { area: "Settings", title: "Choose the app icon", rc: ["settings.appIcon"] },
   "settings.notifications": {
@@ -122,7 +131,22 @@ export const COMMANDS = {
   "thread.start": { area: "You only", title: "Start a thread", owner: WRITES_AS_YOU },
   "chat.rename": { area: "You only", title: "Rename or archive a chat, a thread or a bot", owner: `renaming in the window: ${SERVER}` },
   "bot.start": { area: "You only", title: "Start a chat with a bot", owner: SERVER },
-  "node.speech": { area: "You only", title: "Choose a node's speech model", owner: SERVER },
+  "bot.manage": {
+    area: "You only",
+    title: "Make, pause, resume, stop, reset, move, change, archive or bring back a bot, and connect its Telegram",
+    owner: `changing a bot: ${SERVER}`,
+  },
+  "runtime.manage": {
+    area: "You only",
+    title: "Add, install, log in, check, retry, upgrade, rename or remove a runtime, and switch its bots",
+    owner: `changing a runtime: ${SERVER}`,
+  },
+  "node.manage": {
+    area: "You only",
+    title: "Add, drain, undrain, label or remove a node, move its bots, change its key, fix its stuck runs, choose its speech model, and turn this Mac's on or off",
+    owner: `changing a node: ${SERVER}`,
+  },
+  "routing.manage": { area: "You only", title: "Add, change or remove a rule for which runtime does which work", owner: `changing a rule: ${SERVER}` },
   "voice.record": { area: "You only", title: "Record with the microphone", owner: "recording with the microphone" },
   "clipboard.copy": { area: "You only", title: "Copy to the clipboard", owner: "the clipboard, which every app on this Mac shares" },
   "app.leave": { area: "You only", title: "Open or download in another app", owner: OTHER_APP },
@@ -160,6 +184,7 @@ export const FILE_COMMANDS: Readonly<Record<string, CommandId>> = {
   "components/cli-path.tsx": "cli.install",
   "components/conn-state.tsx": "connection.edit",
   "components/first-run.tsx": "setup.finish",
+  "components/new-bot.tsx": "bot.manage",
   "components/notification-settings.tsx": "settings.notifications",
   "components/notify-offer.tsx": "notifications.allow",
   "components/pairing-dialog.tsx": "setup.finish",
@@ -172,6 +197,7 @@ export const FILE_COMMANDS: Readonly<Record<string, CommandId>> = {
   "components/rename-bot.tsx": "chat.rename",
   "components/report-card.tsx": "report.problem",
   "components/report-dialog.tsx": "report.problem",
+  "components/runtime-login.tsx": "runtime.manage",
   "components/sealed-form-card.tsx": "form.sealed",
   "components/sealed-form-fields.tsx": "form.sealed",
   "components/update-banner.tsx": "updates.install",

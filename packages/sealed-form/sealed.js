@@ -1,6 +1,7 @@
 // Sealed form crypto: verifies a signed form spec and seals values to the
 // form's public key. Plain WebCrypto, no dependencies; runs in browsers and
-// in Node 20+ (globalThis.crypto).
+// in Node 20+ (globalThis.crypto). Where the engine has no WebCrypto, the
+// caller passes one to `openSpec`, `fingerprint` and `seal` as `crypto`.
 //
 // Spec link fragment: f=<base64url spec JSON>.<base64url ECDSA P-256 SHA-256
 // signature (r||s)> over the exact spec bytes.
@@ -12,7 +13,7 @@
 export const PREFIX = "sealed.v1.";
 export const VERSION = 1;
 const INFO = new TextEncoder().encode("sealed-form v1");
-const subtle = globalThis.crypto.subtle;
+const subtle = globalThis.crypto?.subtle;
 
 export function b64urlDecode(s) {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) throw new Error("not base64url");
@@ -57,8 +58,8 @@ export function tokenFrom(hash, search) {
 }
 
 /** SHA256: and the first 16 bytes of the key's SHA-256, in groups of four hex digits. */
-export async function fingerprint(rawKey) {
-  const d = new Uint8Array(await subtle.digest("SHA-256", rawKey)).slice(0, 16);
+export async function fingerprint(rawKey, crypto = globalThis.crypto) {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", rawKey)).slice(0, 16);
   const groups = [];
   for (let i = 0; i < 16; i += 2) {
     groups.push(((d[i] << 8) | d[i + 1]).toString(16).padStart(4, "0"));
@@ -109,7 +110,8 @@ function checkShape(spec, now) {
  * Checks the token's signature against the key it names and the form's
  * shape; returns {spec, rawKey, fingerprint}. Throws on any mismatch.
  */
-export async function openSpec(token, now = Date.now()) {
+export async function openSpec(token, now = Date.now(), crypto = globalThis.crypto) {
+  const { subtle } = crypto;
   const { bytes, sig, spec } = splitToken(token);
   if (spec.v !== VERSION) throw new Error("unsupported form version " + spec.v);
   if (!/^[0-9a-f]{32}$/.test(spec.form)) throw new Error("invalid form id");
@@ -119,7 +121,7 @@ export async function openSpec(token, now = Date.now()) {
   const ok = await subtle.verify({ name: "ECDSA", hash: "SHA-256" }, verifyKey, sig, bytes);
   if (!ok) throw new Error("the form's signature does not match its key");
   const expires = checkShape(spec, now);
-  return { spec, rawKey, fingerprint: await fingerprint(rawKey), expires };
+  return { spec, rawKey, fingerprint: await fingerprint(rawKey, crypto), expires };
 }
 
 /**
@@ -135,7 +137,8 @@ export function peekSpec(token, now = Date.now()) {
 }
 
 /** Encrypts `values` (an object) to the spec; returns the sealed reply text. */
-export async function seal(spec, rawKey, values) {
+export async function seal(spec, rawKey, values, crypto = globalThis.crypto) {
+  const { subtle } = crypto;
   const recipient = await subtle.importKey(
     "raw", rawKey, { name: "ECDH", namedCurve: "P-256" }, false, []);
   const eph = await subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
@@ -145,7 +148,7 @@ export async function seal(spec, rawKey, values) {
   const key = await subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: concat(ephRaw, rawKey), info: INFO },
     ikm, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
-  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(`${spec.form}|${spec.dispatcher}|${spec.expires}`);
   const plain = new TextEncoder().encode(JSON.stringify(values));
   const ct = new Uint8Array(await subtle.encrypt(

@@ -1,4 +1,4 @@
-import type { ConfigureInput, PaneInstance, WidgetManifest } from "./canvas/contract";
+import type { ConfigureInput, PaneInstance, WidgetManifest } from "@axe-os/client-core";
 
 export type WindowWidget = {
   pane: PaneInstance;
@@ -7,7 +7,7 @@ export type WindowWidget = {
 };
 
 export type WidgetRequest =
-  | { type: "link"; target: string; options?: { pane?: boolean; newTab?: boolean; altKey?: boolean; view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> } } }
+  | { type: "link"; target: string; options?: { userGesture?: boolean; pane?: boolean; newTab?: boolean; altKey?: boolean; view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> } } }
   | { type: "configure"; patch: ConfigureInput }
   | { type: "removed" };
 

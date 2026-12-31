@@ -28,7 +28,22 @@
 import { actionIcons } from "@axe-os/tokens";
 import { ActionMenu, AlertDialog, IconShapes, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
-import type { LinkModifiers } from "../../shared/canvas/contract";
+import {
+  ACTION_WORDS,
+  type Decision,
+  decisionOn,
+  DELETE_QUESTION,
+  hasReplies,
+  inlineRefs,
+  type LinkModifiers,
+  messageActions,
+  parseRef,
+  pluralReplies,
+  pressedIn,
+  PressKeys,
+  QUICK_REACTIONS,
+  who,
+} from "@axe-os/client-core";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions, showInMainChat } from "../link-router";
 import {
@@ -54,7 +69,6 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../../shared/api-types";
-import { ACTION_WORDS, decisionOn, DELETE_QUESTION, hasReplies, inlineRefs, messageActions, parseRef, pluralReplies, pressedIn, PressKeys, QUICK_REACTIONS, who, type Decision } from "@axe-os/client-core";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud, useHudStore } from "../hud-store";
@@ -294,7 +308,9 @@ function useRefParts(m: ChatMessage, text: string) {
     known,
     renderRef: (ref: string) => {
       const v = views.get(ref);
-      return v ? <RefChip view={v} onOpen={open} openHint={refHint} className={styles.inlineRef} /> : ref;
+      return (
+        <span data-find-skip="">{v ? <RefChip view={v} onOpen={open} openHint={refHint} className={styles.inlineRef} /> : ref}</span>
+      );
     },
     dock: (
       <div className={styles.refs}>
@@ -749,7 +765,7 @@ export const MessageView = memo(function MessageView({
   if (f.deleted) body = <p className={styles.tombstone}>Message deleted</p>;
   else if (m.kind === "button")
     body = (
-      <p className={styles.press}>
+      <p className={styles.press} data-find-text="">
         Pressed <strong>{f.press?.label ?? m.text}</strong>
       </p>
     );
@@ -785,9 +801,13 @@ export const MessageView = memo(function MessageView({
             onToggle={handleToggleExpand}
             contentKey={`${prose}\0${transcriptText}\0${attachmentKey}`}
           >
-            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
+            {hasProse && (
+              <div data-find-text="">
+                <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />
+              </div>
+            )}
             {voice && (
-              <p className={styles.transcript} aria-live="polite">
+              <p className={styles.transcript} aria-live="polite" data-find-text={transcript && transcript.text?.trim() ? "" : undefined}>
                 {transcript
                   ? transcript.text?.trim()
                     ? transcript.text

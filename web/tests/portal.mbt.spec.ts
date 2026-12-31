@@ -11,7 +11,7 @@ import {
   runMbt,
   type HttpFault,
 } from "@axe-os/ui/testing";
-import { display } from "../lib/runtimes";
+import { display } from "@axe-os/client-core/runtimes";
 import { notice } from "./fixtures";
 import { openView } from "./nav";
 import {

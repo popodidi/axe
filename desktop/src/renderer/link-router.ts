@@ -8,7 +8,7 @@
  * - In-document `#anchor` links stay internal to the document.
  * - Explicit downloads and explicit external-open actions retain their meaning.
  * - The click rule (`linkOptions`, the only place modifiers are read): a click
- *   or Enter opens the shared Preview Modal and leaves the layout alone;
+ *   or Enter normally opens the shared Preview Modal and leaves the layout alone;
  *   ⌘ (Ctrl elsewhere) opens a canvas pane; ⌘⇧ a new canvas tab. It holds for
  *   every ref, portal URL (`/d/<path>`, `/tasks/<id>`, `/b/<sha256>`), web URL
  *   and tunnel, from chat, canvas panes, ⌘K and notifications alike. A plain
@@ -19,7 +19,7 @@
  *   without losing conversation, draft, or scroll. An open preview closes.
  * - `mailto:` and explicit external/download actions use `openExternal`.
  * - Option (Alt) held on a web URL or `tunnel:<id>` ref opens it in the default
- *   browser instead, whatever else is held; other refs ignore it.
+ *   browser, or previews external links when the browser is the default.
  * - A store widget manifest (`doc:widgets/<id>/manifest.json`, no
  *   version) opened as a pane or tab mounts the widget itself (⌘-click,
  *   Preview Modal "Open in pane"); a normal click previews the manifest doc.
@@ -27,7 +27,20 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
-import { widgetOf, type WIDGETS } from "@axe-os/client-core";
+import {
+  type LinkModifiers,
+  type NamedWidgetId,
+  normalizeRef,
+  parseAppLink as parseLink,
+  type ParsedAppLink,
+  parseRef,
+  portalPath,
+  storeWidgetIdFromPath,
+  storeWidgetManifestPath,
+  storeWidgetRef,
+  widgetOf,
+} from "@axe-os/client-core";
+import type { AppSettings } from "../shared/profiles";
 import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
   canonicalOrigin,
@@ -36,20 +49,7 @@ import {
   isControlPlaneUrl,
   validateBrowserUrl,
 } from "../shared/browser";
-import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import {
-  isStoreWidgetId,
-  normalizeRef,
-  parseAppLink as parseLink,
-  parseRef,
-  parseRunId,
-  portalPath,
-  storeWidgetIdFromPath,
-  storeWidgetManifestPath,
-  storeWidgetRef,
-  type ParsedAppLink,
-} from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -72,6 +72,7 @@ export type BrowserLinkResolver = (
 ) => boolean | Promise<boolean>;
 
 export type AppLinkContext = {
+  webLinks?: AppSettings["webLinks"];
   api: AxeApi;
   workspace: WorkspaceStoreApi;
   hud: HudStore;
@@ -89,13 +90,15 @@ export type SplitPlacementOverride = {
 };
 
 /** Where a user's click asks for the item; none: the Preview Modal. */
-export type LinkPlace = Pick<AppLinkOptions, "pane" | "newTab" | "altKey">;
+export type LinkPlace = Pick<AppLinkOptions, "pane" | "newTab" | "altKey" | "userGesture">;
 
 /** The click rule: what the modifiers held with a click or Enter ask for.
  *  Option (Alt) is only passed on: `dispatchAppLink` decides whether the
  *  target heeds it. */
-export function linkOptions(e: LinkModifiers = {}): LinkPlace {
+export function linkOptions(e?: LinkModifiers): LinkPlace {
+  if (!e) return {};
   return {
+    userGesture: true,
     ...(e.metaKey || e.ctrlKey ? (e.shiftKey ? { newTab: true } : { pane: true }) : {}),
     ...(e.altKey ? { altKey: true } : {}),
   };
@@ -108,23 +111,9 @@ export function windowOpenOptions(disposition: string | undefined): LinkPlace {
   return disposition === "background-tab" ? { pane: true } : {};
 }
 
-/** The link a widget's `openResource` names, or null when malformed. */
-export function resourceRefToLink(ref: ResourceOpenRef): string | null {
-  switch (ref.kind) {
-    case "doc":
-      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
-    case "task":
-      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
-    case "blob":
-      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
-    case "chat":
-      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
-    case "browser":
-      return typeof ref.resource.url === "string" ? ref.resource.url : null;
-  }
-}
-
 export type AppLinkOptions = {
+  /** Only a click, Enter or the corresponding menu action may use the browser preference. */
+  userGesture?: boolean;
   originPaneId?: string | null;
   /** Optional one-shot manual split placement override (e.g. from `⌘D` / `⌘⇧D` -> `⌘K`).
    *  Overrides placement direction/anchor and fails honestly if `anchorPaneId` is
@@ -135,8 +124,7 @@ export type AppLinkOptions = {
   /** When true, creates and activates a new canvas workspace tab containing the opened resource
    *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
   newTab?: boolean;
-  /** Option (Alt) was held: a web target (`opensInDefaultBrowser`) opens in the default browser,
-   *  over every other placement; any other target ignores it. */
+  /** Option (Alt) reverses the external web preference. Other web URLs and tunnels open outside. */
   altKey?: boolean;
   explicitExternal?: boolean;
   download?: boolean;
@@ -178,11 +166,18 @@ export function menuLink(raw: string, serverUrl: string | undefined): MenuLink |
 /** A web link Axe opens nowhere, whatever was asked for: too long, or with a password in it. */
 export const refusedLink = (target: string): boolean => /^https?:/i.test(target.trim()) && !validateBrowserUrl(target).ok;
 
-/** Whether Option (Alt) sends `target` to the default browser: a full `http(s)` URL
+/** Whether Option (Alt) applies to `target`: a full `http(s)` URL
  *  (portal URLs too) or a `tunnel:<id>` ref. Other axe refs open in the app. */
 export function opensInDefaultBrowser(target: string): boolean {
   const t = target.trim();
   return /^https?:\/\//i.test(t) || parseRef(t)?.kind === "tunnel";
+}
+
+/** The preference applies to external web links only. Main allows only HTTPS for automatic handoff. */
+export function prefersBrowser(target: string, ctx: Pick<AppLinkContext, "webLinks" | "serverUrl" | "serverHost">): boolean {
+  if (ctx.webLinks !== "browser" || !/^https?:\/\//i.test(target.trim()) || refusedLink(target)) return false;
+  const server = resolveControlPlaneOrigin(ctx);
+  return !isControlPlaneUrl(target, server) && !isActiveServerBlobOrigin(target, server);
 }
 
 async function openOutside(url: string, api: AxeApi): Promise<DispatchOutcome> {
@@ -343,7 +338,7 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
 }
 
 /** Built-in widgets that open with no bindings, by name: the overviews, of which one per tab is enough, and Terminal. */
-export type OverviewWidgetId = Extract<(typeof WIDGETS)[number], { search: object }>["id"];
+export type OverviewWidgetId = NamedWidgetId;
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;
@@ -490,7 +485,8 @@ export async function dispatchAppLink(
     return { ok: true, action: "anchor", hash: parsed.hash };
   }
 
-  if (opts.altKey && opensInDefaultBrowser(rawTarget) && !refusedLink(rawTarget)) {
+  const browser = opts.userGesture && parsed.kind === "external" && prefersBrowser(rawTarget, ctx);
+  if (opts.altKey && opensInDefaultBrowser(rawTarget) && !refusedLink(rawTarget) && !browser) {
     return openInDefaultBrowser(rawTarget, parsed, ctx.api);
   }
 
@@ -536,7 +532,9 @@ export async function dispatchAppLink(
     }
   }
 
-  const openInPreview = !opts.pane && !opts.splitPlacement && !opts.newTab;
+  const openInPreview = (browser && opts.altKey) || (!opts.pane && !opts.splitPlacement && !opts.newTab);
+
+  if (browser && openInPreview && !opts.altKey && parsed.url.startsWith("https:")) return openInDefaultBrowser(rawTarget, parsed, ctx.api);
 
   if (parsed.kind === "bot") {
     if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {

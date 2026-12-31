@@ -170,7 +170,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "axe-core"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -190,6 +190,7 @@ dependencies = [
  "opus-pure",
  "p256",
  "proptest",
+ "pulldown-cmark",
  "rand_core 0.6.4",
  "rcgen",
  "ring",
@@ -213,8 +214,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "axe-model"
+version = "0.18.1"
+
+[[package]]
 name = "axe-node"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -234,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "axe-os"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -269,10 +274,11 @@ dependencies = [
 
 [[package]]
 name = "axe-server"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
+ "axe-model",
  "axe-service",
  "axe-telegram",
  "axe-telemetry",
@@ -287,6 +293,7 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "libc",
  "rand_core 0.6.4",
  "rusqlite",
  "rust-embed",
@@ -305,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "axe-service"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -317,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "axe-telegram"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
@@ -331,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "axe-telemetry"
-version = "0.17.4"
+version = "0.18.1"
 dependencies = [
  "serde_json",
  "zstd",
@@ -1928,6 +1935,17 @@ dependencies = [
  "miette",
  "prost-types",
  "thiserror",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]

@@ -1,0 +1,391 @@
+@value settingsStack from "../styles/breakpoints.module.css";
+
+/* Settings → Bots, and the dialogs its actions share with the side panel. The
+   list, the dots and the way back are runtimes-settings.module.css's. */
+.noted {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.note {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.handover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.effect {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* A line of the list. */
+.runs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 34%;
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.runsName {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A line that opens a page: the whole of it is the button. */
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: calc(var(--control-height-default) + 2 * var(--space-4px));
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  text-align: left;
+  cursor: pointer;
+}
+.link:focus-visible {
+  outline: none;
+}
+.linkLabel {
+  flex: none;
+  color: var(--text-secondary);
+}
+.linkValue {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.linkText {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.linkText[data-empty] {
+  color: var(--text-tertiary);
+}
+.link:is(:hover, :focus-visible) :is(.linkLabel, .chevron) {
+  color: var(--text-primary);
+  stroke: var(--text-primary);
+}
+.link:focus-visible .linkLabel {
+  text-decoration: underline;
+}
+.chevron {
+  flex: none;
+  width: var(--space-12px);
+  height: var(--space-12px);
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rows > * + * {
+  border-top: var(--border-subtle);
+}
+.rows > * {
+  padding: var(--space-6px) 0;
+}
+
+/* What it has going, on top of its page. */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2) 0;
+  margin: 0;
+  padding: var(--space-2) 0;
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+}
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  min-width: 0;
+  padding: 0 var(--space-2);
+}
+.stat + .stat {
+  border-left: var(--border-subtle);
+}
+.stat dt {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.stat dd {
+  overflow: hidden;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* One of several: a runtime, a node. */
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+  min-width: 0;
+  min-height: var(--control-height-default);
+  cursor: pointer;
+}
+.choice[data-off] {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.choice input,
+.also input {
+  flex: none;
+  margin: 0;
+}
+.choiceText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.nodeRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nodeRow > .choice {
+  flex: 1;
+}
+.also {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-6px);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+/* A long text of the bot's. */
+.editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+.text {
+  flex: 1;
+  width: 100%;
+  min-height: calc(var(--space-8) * 2);
+  padding: var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--card-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-body);
+  resize: none;
+}
+.text:focus {
+  border-color: var(--text-secondary);
+  outline: none;
+}
+.text:disabled {
+  color: var(--text-secondary);
+}
+.changed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--status-warning-bg);
+}
+.changedTitle {
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-control);
+}
+.theirs {
+  overflow: auto;
+  max-height: calc(var(--space-8) * 2);
+  margin: 0;
+  padding: var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--card-bg);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Labels and repos. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4px);
+  max-width: 100%;
+  padding: var(--space-4px) var(--space-6px) var(--space-4px) var(--space-10px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.chipText {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane .chips .chip button {
+  display: inline-flex;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-2px);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.pane .chips .chip button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+.pane .chips .chip button:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.chip svg {
+  width: var(--space-12px);
+  height: var(--space-12px);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.add {
+  display: flex;
+  gap: var(--space-1);
+}
+.add input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Telegram. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.token {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.pairing {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.pairing > svg {
+  flex: none;
+}
+.pairText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-12px);
+  min-width: 0;
+}
+
+@media settingsStack {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat:nth-child(odd) {
+    border-left: 0;
+  }
+  .pairing {
+    flex-wrap: wrap;
+  }
+}
+.nudge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--control-height-default);
+}
+.nudge [data-select] {
+  width: var(--settings-select-width);
+  max-width: 60%;
+}
+/* The buttons of the pages are the size of the others in Settings. */
+.pane :is(.add, .buttons) button {
+  min-height: var(--control-height-default);
+  padding: var(--space-half) var(--space-12px);
+  border-radius: var(--settings-control-radius);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.token .tokenInput {
+  width: 100%;
+}

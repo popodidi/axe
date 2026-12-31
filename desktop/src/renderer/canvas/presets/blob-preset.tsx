@@ -9,11 +9,13 @@
  * sandboxed frame.
  */
 import { useEffect, useState } from "react";
-import { Alert, Button, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
+import { Alert, Button, embedKind, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES, type HtmlFind } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { unwrap, useAxe } from "../../api";
+import { useFindSource, usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
+import { BlobMedia } from "../blob-media";
 import { useLinkDispatch } from "../link-context";
 import { useHtmlFrameHost } from "../html-host";
 import styles from "./blob-preset.module.css";
@@ -30,6 +32,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const [snap, setSnap] = useState<BlobMetaSnapshot | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
+  const [htmlFind, setHtmlFind] = useState<HtmlFind | null>(null);
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,6 +43,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const meta = snap?.meta ?? null;
   const displayName = meta?.name || boundName || `${sha256.slice(0, 12)}`;
   const kind = previewKind(meta?.content_type ?? "", displayName);
+  const played = embedKind(meta?.content_type ?? "");
   const blobSrc = api.blobUrl(sha256);
 
   useEffect(() => {
@@ -73,6 +77,9 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       live = false;
     };
   }, [api, kind, snap, meta?.size, sha256]);
+
+  useFindSource(htmlFind?.source ?? null);
+  usePageFind(textContent !== null && kind !== "html");
 
   const setFitMode = (mode: "fit" | "actual") => {
     const patch = { mode: "patch" as const, config: { fitMode: mode } };
@@ -139,7 +146,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         </div>
       </div>
 
-      <div className={styles.stage} data-kind={kind}>
+      <div className={styles.stage} data-kind={kind} data-find-root="">
         {kind === "image" ? (
           imgErrorSrc === blobSrc ? (
             <div className={styles.stateBox} role="status">
@@ -157,12 +164,14 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>
           ) : textContent !== null && kind === "html" ? (
-            <HtmlFrame title={`Preview of ${displayName}`} html={textContent} host={htmlHost} />
+            <HtmlFrame key={sha256} title={`Preview of ${displayName}`} html={textContent} onFind={setHtmlFind} host={htmlHost} />
           ) : textContent !== null ? (
             <pre className={styles.textPreview}>{textContent}</pre>
           ) : (
             <div className={styles.stateBox}>Loading preview…</div>
           )
+        ) : played === "video" || played === "audio" ? (
+          <BlobMedia key={blobSrc} kind={played} sha256={sha256} src={blobSrc} name={displayName} shown />
         ) : (
           <div className={styles.stateBox}>
             Binary file ({meta.size !== undefined ? formatBytes(meta.size) : "—"}). Use Open / Download to view externally.

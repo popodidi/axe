@@ -109,6 +109,8 @@ import { UpdateService, type SignedUpdater } from "./updater/update-service";
 import { ServerRanges } from "./updater/server-ranges";
 import type { UpdateState } from "../shared/updates";
 import type { AppGate } from "../shared/desktop-compat";
+import { PARAKEET } from "../shared/stt";
+import { Parakeet } from "./voice/parakeet";
 import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { pairingLink, type PairingRequest } from "../shared/profiles";
@@ -248,6 +250,7 @@ let windowChrome: WindowChromeHandle | null = null;
 let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
+let parakeet: Parakeet | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
 let onNewTabShortcut: (() => void) | null = null;
 let onCardAppKey: ((input: BeforeInputLike) => void) | null = null;
@@ -464,6 +467,7 @@ function createWindow() {
     if (process.platform === "darwin" && !quitting) {
       e.preventDefault();
       win?.hide();
+      send(CH.windowClosed, null);
     }
   });
   win.on("closed", () => {
@@ -673,11 +677,15 @@ app.whenReady().then(async () => {
     updater: signedUpdater,
     openExternal: (url) => shell.openExternal(url),
     beforeInstall: () => (quitting = true),
-    onFailed: (version) => telemetry.upgradeFailed(version),
+    onFailed: (version, error, count) => {
+      console.error(`[updater] ${version} did not download (${count} in a row): ${String(error)}`);
+      // One update that does not download is one problem, however often Axe tries.
+      if (count === 1) telemetry.upgradeFailed(version);
+    },
   });
   if (hooks) hooks.updates = updates;
   let manualUpdateDialog: Promise<void> | null = null;
-  const showUpdateFallbackDialog = async (state: UpdateState) => {
+  const showUpdateFallbackDialog = async (state: UpdateState): Promise<void> => {
     const spec = updateDialogSpec(state);
     const opts = {
       type: spec.type,
@@ -690,6 +698,7 @@ app.whenReady().then(async () => {
     const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
     if (response !== 0) return;
     if (spec.action === "download") void updates.download().catch(() => {});
+    else if (spec.action === "retry") await showUpdateFallbackDialog(await updates.check());
     else if (spec.action === "install") {
       try {
         updates.install();
@@ -1002,28 +1011,15 @@ app.whenReady().then(async () => {
     unwatch: (sid) => rcHost.unwatch(sid),
     reset: () => rcHost.onDisconnect(),
   });
-  // Voice input's model follows this Mac's node unless Settings picks one:
-  // the active profile's enrolled node, or a local server's only node.
-  const thisNode = async (): Promise<string | null> => {
-    const p = store.activeId ? store.get(store.activeId) : undefined;
-    if (!p?.node.enabled) return null;
-    if (p.node.enrollment) return p.node.enrollment.name;
-    if (p.server.mode !== "local") return null;
-    const cached = hub.getNodes();
-    if (cached.length > 0) return cached.length === 1 ? cached[0].name : null;
-    const nodes = await bridge.listNodes();
-    return nodes.ok && nodes.value.length === 1 ? nodes.value[0].name : null;
-  };
+  // Parakeet's helper ships beside the app's axe.
+  parakeet = new Parakeet({ bin: join(dirname(axe ?? ""), "axe-parakeet") });
   localStt = new LocalStt({
     axe,
     setting: () => settings.app.sttModel,
-    nodeModel: async () => {
-      const node = await thisNode();
-      if (!node) return null;
-      const r = await bridge.nodeStt(node);
-      return r.ok ? { node, model: r.value.active } : null;
-    },
     changed: () => send(CH.localStt, null),
+    // Core ML prepares the model on its first load: not during a dictation.
+    installed: (id, dir) => id === PARAKEET && parakeet?.warm(dir),
+    removing: (id) => id === PARAKEET && parakeet?.stop(),
   });
   browserViews = new BrowserViewManager({
     getActiveProfileId: () => activator.state.activeId ?? store.activeId ?? null,
@@ -1032,6 +1028,7 @@ app.whenReady().then(async () => {
     requestControlPlaneSession: () => bridge.createBrowserSession(),
     revokeControlPlaneSession: (cookieHeader, serverUrl) => bridge.endBrowserSession(cookieHeader, serverUrl),
     emit: (event) => send(CH.browserEvent, event),
+    onFound: (found) => send(CH.foundInView, found),
     openExternal: async (url) => {
       const no = externalRefusal(url, bridge.serverUrl);
       if (no) return { ok: false, status: 403, error: no };
@@ -1081,6 +1078,7 @@ app.whenReady().then(async () => {
   widgetViews = new WidgetViewManager({
     ...viewDeps,
     emit: (event) => send(CH.widgetEvent, event),
+    onFound: (found) => send(CH.foundInView, found),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
@@ -1144,7 +1142,7 @@ app.whenReady().then(async () => {
     fetchShown: (url) => session.defaultSession.fetch(url, { credentials: "omit" }),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
-    transcriber: new Transcriber({ axe, model: () => localStt!.voiceModel() }),
+    transcriber: new Transcriber({ axe, parakeet, dir: (id) => localStt!.dir(id), say: (t) => send(CH.liveText, t) }),
     localStt,
     profiles: {
       store,
@@ -1274,6 +1272,7 @@ app.whenReady().then(async () => {
       logs: logsOf,
       checkUpdates: checkUpdatesFromMenu,
       downloadUpdate: () => void updates.download().catch(() => {}),
+      retryUpdate: () => void updates.check(),
       installUpdate: () => {
         try {
           updates.install();
@@ -1325,6 +1324,7 @@ app.on("before-quit", () => {
   terminals?.closeAll();
   // A download in progress stops cleanly (no partial files).
   localStt?.stop();
+  parakeet?.stop();
   drafts?.flush();
   workspaces?.flush();
   uiStates?.flush();

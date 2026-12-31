@@ -732,11 +732,23 @@ span.heldDot {
   font-size: var(--text-label);
 }
 
+/* It opens the runtime in Settings. */
 .runtimeName {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
   font-weight: var(--weight-medium);
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text-primary);
+}
+.runtimeName:hover,
+.runtimeName:focus-visible {
+  outline: none;
+  text-decoration: underline;
 }
 
 .runtimeHarness,

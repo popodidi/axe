@@ -2,10 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskSummary } from "@axe-os/api-types";
 import type { ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
+import { type CanvasBoxHost, DONE_MS, type Finished } from "@axe-os/client-core";
 import { pulseAttention, pulseTask } from "../../../test/pulse-fixture";
 import { DoneTracker, MAX_CHECKS } from "./pulse-done";
-import { DONE_MS, type Finished } from "./pulse-model";
 import { DAYS, digestAttention, digestCost, digestHistory, doneByDay, heatOf, modelName, OTHER, spendByDay, stackDays } from "./pulse-stats";
 
 const NOW = new Date(2026, 4, 20, 15).getTime();

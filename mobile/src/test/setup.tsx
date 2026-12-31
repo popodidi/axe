@@ -57,3 +57,21 @@ jest.mock("react-native-webview", () => {
   const { View } = require("react-native");
   return { WebView: (props: object) => <View {...props} /> };
 });
+
+// Reanimated's own stand-in does not load here. Only the gestures look at it, and none of ours uses it.
+jest.mock("react-native-reanimated/mock", () => ({ default: { createAnimatedComponent: (c: unknown) => c }, isSharedValue: () => false }));
+
+/** The closed web view: what the app posts to a page is in `posts`; a test speaks for the page through its props. */
+jest.mock("../../modules/closed-web-view", () => {
+  const { useImperativeHandle } = require("react");
+  const { View } = require("react-native");
+  const posts: Record<string, any>[] = [];
+  return {
+    posts,
+    sha256: (bytes: Uint8Array) => require("node:crypto").createHash("sha256").update(bytes).digest("hex"),
+    ClosedWebView: ({ ref, ...props }: { ref: never }) => {
+      useImperativeHandle(ref, () => ({ post: async (m: string) => void posts.push(JSON.parse(m)) }));
+      return <View {...props} />;
+    },
+  };
+});

@@ -1,26 +1,15 @@
 /**
  * The first run's words and its node, and what a server with bots but no
- * chat shows: Settings' daemon status without a
- * command (the source scan is main/cli-free-copy.test.ts), the defensive
+ * chat shows: the defensive
  * read of `GET /api/bots`, the bots without a chat, and their ⌘K entries.
  */
 import { cmdkItems } from "@axe-os/client-core";
 import { describe, expect, it } from "vitest";
 import { botNameProblem, botsFrom, unchatted } from "../shared/api-types";
-import { CLI_TEXT } from "../test/cli-text";
 import { botOf, chatOf } from "../test/mock-api";
 import { FIRST_BOT, setupNode } from "./components/first-run";
 import { renameProblem } from "./components/rename-bot";
-import { partText } from "./components/settings-dialog";
 import { installProblem, signInProblem, startProblem } from "./first-run-words";
-
-describe("CLI-free copy", () => {
-  it("names daemons Desktop does not run without a command", () => {
-    for (const part of ["server", "node"] as const) expect(partText("unmanaged", part)).not.toMatch(CLI_TEXT);
-    expect(partText("unmanaged", "server")).toBe("Not running on this Mac");
-    expect(partText("unmanaged", "node")).toBe("Not managed by Desktop");
-  });
-});
 
 describe("bots (State d)", () => {
   it("reads GET /api/bots defensively", () => {

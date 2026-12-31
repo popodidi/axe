@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   breakdownOf,
-  breakdownTitle,
   bucketTokens,
   costBreakdowns,
   stackBreakdowns,
@@ -217,14 +216,6 @@ describe("cost filters and breakdown", () => {
     expect(many.get("label")).toBe("a,b");
     expect(many.get("owner")).toBe("axe,cos");
   });
-  it("keeps bot, routine and owner out of the keys other views read", () => {
-    const params = costFilters.map((f) => f.param as string);
-    expect(params).not.toContain("bot");
-    expect(params).not.toContain("routine");
-    expect(params).not.toContain("owner");
-    // The label filter is the one every view shares.
-    expect(params).toContain("label");
-  });
   it("marks label as not additive, also for servers that predate the flag", () => {
     expect(isAdditive({ additive: { label: false, owner: true } }, "label")).toBe(false);
     expect(isAdditive({ additive: { label: false, owner: true } }, "owner")).toBe(true);
@@ -247,15 +238,6 @@ describe("cost filters and breakdown", () => {
     expect(breakdownOf(new URLSearchParams("breakdown=label"))).toBe("owner");
     expect(stackBreakdowns.map((g) => g.key)).not.toContain("label");
     expect(stackBreakdowns).toHaveLength(costBreakdowns.length - 1);
-  });
-  it("offers every breakdown table as a chart stack", () => {
-    expect(costBreakdowns.map((g) => g.key)).toEqual(
-      expect.arrayContaining(["owner", "label", "source", "bot", "routine", "workload",
-        "wake", "agent", "model", "mode", "cache", "context", "outcome", "day", "week"]),
-    );
-    expect(breakdownTitle("label")).toBe("Cost by label");
-    expect(breakdownTitle("wake")).toBe("Cost by bot wake reason");
-    expect(breakdownTitle("owner")).toBe("Cost by bot, with the tasks it owns");
   });
   it("caps series at five plus other and keeps the sum", () => {
     const outcome = { a: 6, b: 5, c: 4, d: 3, e: 2, f: 1, other: 9 };

@@ -7,8 +7,17 @@
 // crates/axe-server/src/server/nodes_api.rs, allowed by `portal_write`).
 import { useState } from "react";
 import { errorText, portalWrite } from "../../lib/portal-write";
-import { inUse, needsInstall, percent, pickBody, removable, sizeText, sttOf, type SttModel } from "../../lib/stt";
-import type { NodeView } from "../../lib/nodes";
+import {
+  inUse,
+  needsInstall,
+  percent,
+  pickBody,
+  removable,
+  sizeText,
+  sttOf,
+  type SttModel,
+} from "@axe-os/client-core/stt";
+import type { NodeView } from "@axe-os/client-core/fleet-nodes";
 import { Button, Tag, useToast } from "../ui";
 import { PaneSection } from "./side-pane";
 import styles from "./node-stt.module.css";
@@ -74,7 +83,7 @@ export function NodeStt({ base, node, title, onChanged }: { base: string; node: 
                     {m.blurb && <span className={styles.blurb}>{m.blurb}</span>}
                   </span>
                 </label>
-                <span className={styles.size}>{sizeText(m.size_bytes)}</span>
+                <span className={styles.size}>{sizeText(m.sizeBytes)}</span>
                 <span className={styles.state}>
                   {m.status === "downloading" ? (
                     <>

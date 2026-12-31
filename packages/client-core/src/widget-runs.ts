@@ -6,7 +6,7 @@ import { contextLabel, OUTCOME_LABEL, runOutcome } from "./runs";
 import { duration, relTime } from "./text";
 import { described, NO_VALUES, waiting, type Values } from "./widget";
 
-/** Runs read from each source; a line below says the list is the latest ones. */
+/** The most runs read, of tasks and bots together; a line below the list says so. */
 export const RUNS_LIMIT = 100;
 
 const FILTERS: readonly Choice[] = [
@@ -121,6 +121,7 @@ export const runs = described<RunsData>()({
       },
     ];
     const rows = rowsOf(d, s);
+    const all = snap?.runs.length ?? 0;
     if (waiting(snap, snap?.runs.length ?? 0)) out.push({ type: "loading", label: "Loading runs…", rows: 4 });
     else if (snap?.status === "error")
       out.push({
@@ -158,7 +159,7 @@ export const runs = described<RunsData>()({
             };
           }),
         },
-        { type: "text", text: `The latest ${RUNS_LIMIT} task runs and ${RUNS_LIMIT} bot runs, newest first.`, quiet: true },
+        { type: "text", text: `${rows.length < all ? "From the" : "The"} latest ${all === 1 ? "run" : `${all} runs`} of tasks and bots, newest first.`, quiet: true },
       );
     return out;
   },

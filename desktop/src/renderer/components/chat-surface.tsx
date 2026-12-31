@@ -41,6 +41,10 @@
  * A reply's quote (Reply, or a bot's `reply_to`) scrolls its own list to
  * the original the same way, loading older history until it is there.
  *
+ * ⌘F finds text in the whole history of the chat, or of the thread when that
+ * is the one in use (find/chat-find.ts): its header turns into the find field.
+ * While a match is current, new messages wait behind the pill.
+ *
  * Wide, with `onThreadFocus` (Full chat, task 4197), the thread bar has a
  * focus toggle (maximize / minimize): focused, the thread covers the whole
  * surface and the primary chat stays mounted under it, hidden, at its
@@ -54,16 +58,21 @@
  */
 import { actionIcons } from "@axe-os/tokens";
 import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, type Decision } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions } from "../link-router";
+import { chatFind } from "../find/chat-find";
+import { CHAT, FindContext, useChatFinds, useFind, useFindSource, type FindScope } from "../find/find";
+import { FindBar, useFindBar } from "../find/find-bar";
+import type { FindSource } from "../find/surface";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { useHubMessages as useMessages } from "../hub-client";
-import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
+import { hubFindMessages, hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { BotPlacement } from "./bot-placement";
 import { Composer } from "./composer";
@@ -115,6 +124,9 @@ type ActiveGlide = { to: Glide; cancel: () => void };
  * chunk per animation frame, so no single frame renders a long history. */
 const FIRST_RENDER = 20;
 const RENDER_CHUNK = 20;
+
+/** Messages a page has when find loads the history up to a match: the server's most. */
+const FIND_PAGE = 500;
 
 /** Smooth-scroll duration (ms): calm ~240ms for short arrivals, up to 360ms for longer jumps. */
 function glideDuration(distance: number): number {
@@ -241,6 +253,12 @@ function toArrival(
   return scrollLane(el, target, smooth, onStep, onDone);
 }
 
+/** Keeps the lane at its end; a first chat's hint is read from its top. */
+function pinLane(el: HTMLElement) {
+  if (el.querySelector("[data-greeting]")) el.scrollTop = 0;
+  else scrollLane(el, "end", false);
+}
+
 const MessageList = memo(function MessageList({
   chat,
   me,
@@ -254,6 +272,7 @@ const MessageList = memo(function MessageList({
   jump = null,
   onShowInChat,
   greet,
+  canFind,
 }: {
   chat: Chat;
   me: string;
@@ -272,6 +291,8 @@ const MessageList = memo(function MessageList({
   onShowInChat?: (id: number) => void;
   /** A new profile's first chat: the greeting, until the owner has written. */
   greet?: "local" | "remote";
+  /** The server can search the chat (`CAP.chatFind`). */
+  canFind: boolean;
 }) {
   const api = useAxe();
   const q = useMessages(draft ? null : chat.id);
@@ -309,13 +330,15 @@ const MessageList = memo(function MessageList({
   });
   const handleOpenThread = useCallback((m: ChatMessage, o: HTMLElement) => onOpenThreadRef.current(m, o), []);
   /** A jump's message once it is in the list, until it is scrolled to. */
-  const [target, setTarget] = useState<number | null>(null);
+  const [target, setTarget] = useState<{ id: number; quiet?: boolean } | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
   /** Very long messages expanded in this chat/thread view; resets on chat/thread switch,
    * survives incidental message updates, edits, reactions and new arrivals. */
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() => new Set());
   /** Pending expand/collapse scroll anchor so reading position stays stable. */
   const pendingToggle = useRef<{ id: number; expanded: boolean; prevScrollTop: number } | null>(null);
+  /** Find has a current match: only the reader moves the lane. */
+  const held = useRef(false);
   /** Stops the lane following a running expand/collapse animation. */
   const stopFollow = useRef<(() => void) | null>(null);
   const list = q.data;
@@ -450,18 +473,25 @@ const MessageList = memo(function MessageList({
     if (!list) return;
     const known = seen.current;
     // New means after the newest shown: older history loaded for a jump is not.
-    const newest = known && known.size ? Math.max(...known) : -Infinity;
+    let newest = -Infinity;
+    known?.forEach((id) => (newest = Math.max(newest, id)));
     const fresh = known ? list.filter((m) => !known.has(m.id) && m.id > newest) : [];
     seen.current = new Set(list.map((m) => m.id));
     if (!el) return;
     if (!fresh.length) {
       // Edits, reactions, first load, older history: at the end, stay there
       // at once (a glide under way is left to finish).
-      if (atEnd.current && glide.current === null) scrollLane(el, "end", false);
+      if (atEnd.current && !held.current && glide.current === null) pinLane(el);
       return;
     }
     const mine = fresh.some((m) => m.sender === me);
     const active = glide.current !== null;
+    // At a match of find, the same as scrolled up, unless they fit below it.
+    if (!mine && held.current && atEnd.current && !active) {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX) return;
+      atEnd.current = false;
+      setAway(true);
+    }
     // Scrolled up to read: others' messages never move the lane.
     if (!mine && !atEnd.current && !active) {
       firstUnseen.current ??= fresh[0].id;
@@ -490,7 +520,7 @@ const MessageList = memo(function MessageList({
     if (!el || typeof ResizeObserver !== "function") return;
     const ro = new ResizeObserver(() => {
       laneHeight.current = el.clientHeight;
-      if (atEnd.current && glide.current === null) scrollLane(el, "end", false);
+      if (atEnd.current && !held.current && glide.current === null) pinLane(el);
     });
     ro.observe(el);
     if (column.current) ro.observe(column.current);
@@ -509,7 +539,7 @@ const MessageList = memo(function MessageList({
     stopGlide();
     burst.current = null;
     void hubLoadUntil(api, chat.id, goto.id)
-      .then((found) => live && found && setTarget(goto.id))
+      .then((found) => live && found && setTarget({ id: goto.id }))
       .catch(() => {});
     return () => {
       live = false;
@@ -517,12 +547,13 @@ const MessageList = memo(function MessageList({
   }, [api, chat.id, goto, stopGlide]);
   useLayoutEffect(() => {
     if (target === null) return;
-    const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
+    const el = box.current?.querySelector<HTMLElement>(`[data-message-id="${target.id}"]`);
     if (!el) return;
     setTarget(null);
-    el.scrollIntoView?.({ block: "center", behavior: reduced() ? "auto" : "smooth" });
     setAway(true);
-    setFlash(target);
+    // Find goes to the words in it by itself.
+    if (!target.quiet) el.scrollIntoView?.({ block: "center", behavior: reduced() ? "auto" : "smooth" });
+    setFlash(target.quiet ? null : target.id);
   }, [target, list, shownCount]);
   useEffect(() => {
     if (flash === null) return;
@@ -532,11 +563,48 @@ const MessageList = memo(function MessageList({
   // The press each message got (a `button` message names it): its buttons show as decided.
   const byId = useMemo(() => new Map((list ?? []).map((x) => [x.id, x])), [list]);
   const decided = useMemo(() => pressesIn(list ?? []), [list]);
-  // A jump renders its target at once, with everything after it.
-  const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target);
+  // A jump renders its target at once, with everything loaded: older rows drawn
+  // later would push it out of sight, and each chunk restyles the whole list.
+  const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target.id);
   if (targetAt >= 0 && list && list.length - targetAt > shownCount) {
-    setRendered((r) => ({ ...r, chat: chat.id, n: list.length - targetAt }));
+    setRendered((r) => ({ ...r, chat: chat.id, n: list.length }));
   }
+  const chatId = chat.id;
+  const whole = draft || (!!list && !q.hasMore);
+  /** Every message is in the page: a long chat is drawn in chunks. */
+  const drawn = whole && shownCount >= total;
+  const facts = useRef({ whole: drawn, root: root?.m.id ?? null });
+  useLayoutEffect(() => {
+    facts.current = { whole: drawn, root: root?.m.id ?? null };
+  });
+  const findSource = useCallback<FindSource>(
+    (report) =>
+      chatFind({
+        box: () => box.current,
+        root: () => facts.current.root,
+        whole: () => facts.current.whole,
+        older: canFind && !draft ? (words, before) => hubFindMessages(api, chatId, words, before) : null,
+        bring: async (id) => {
+          atEnd.current = false;
+          stopGlide();
+          burst.current = null;
+          const res = await api.hubAction({ type: "loadMessagesUntil", chatId, targetId: id, limit: FIND_PAGE });
+          if (!res.ok) throw new Error(res.error);
+          if (res.value.found) setTarget({ id, quiet: true });
+          return res.value.found;
+        },
+        expand: (id) => flushSync(() => setExpandedIds((ids) => new Set(ids).add(id))),
+        hold: (on) => {
+          if (held.current === on) return;
+          held.current = on;
+          const el = box.current;
+          if (on) stopGlide();
+          else if (el) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX;
+        },
+      })(report),
+    [api, chatId, canFind, draft, stopGlide],
+  );
+  useFindSource(findSource);
   let content: ReactNode;
   if (draft) content = <p className={styles.note}>{empty}</p>;
   else if (q.isPending) content = <p className={styles.note}>Loading…</p>;
@@ -577,6 +645,7 @@ const MessageList = memo(function MessageList({
     });
   }
   const greets = greet && list && !q.hasMore && !list.some((m) => m.sender === me) ? greet : null;
+  const hintOnly = !!greets && !list?.length;
   return (
     <div className={styles.lane}>
       <div
@@ -622,7 +691,7 @@ const MessageList = memo(function MessageList({
           }
         }}
       >
-        <div ref={column} className={styles.column} data-greeting={(greets && !list?.length) || undefined}>
+        <div ref={column} className={styles.column} data-greeting={hintOnly || undefined}>
           {root && (
             <MessageView
               chatId={root.chat.id}
@@ -642,10 +711,10 @@ const MessageList = memo(function MessageList({
           )}
           {greets && <FirstChat chat={chat} bot={chatTitle(chat, me)} me={me} local={greets === "local"} />}
           {root && !!list?.length && <RepliesSeparator count={list.length} />}
-          {greets && !list?.length ? null : content}
+          {hintOnly ? null : content}
         </div>
       </div>
-      {away && (
+      {away && !hintOnly && (
         <button data-command="chat.expand"
           data-control="chat-to-end"
           type="button"
@@ -839,7 +908,8 @@ export type ChatSurfaceProps = {
   /** Ref attached to the title switcher button for outside-click & focus return. */
   switcherRef?: React.RefObject<HTMLButtonElement | null>;
   /** Renames the chat's one bot, where its title's menu does. */
-  onRename?: () => void;
+  /** What the right-click menu of the title does to its bot. */
+  botActions?: ItemActions;
   /** Anchored local chat/thread popover rendered directly under the title trigger. */
   titlePopover?: React.ReactNode;
   /** The root message of a draft thread (nothing stored yet) in `chat`; `"tour"`:
@@ -865,6 +935,20 @@ export type ChatSurfaceProps = {
   notice?: ReactNode;
 };
 
+/** The width of the element `at` finds, measured again when `key` changes. */
+function useWidthOf(at: () => Element | null | undefined, key: unknown): number {
+  const [width, setWidth] = useState(0);
+  const find = useRef(at);
+  useLayoutEffect(() => {
+    const el = find.current();
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [key]);
+  return width;
+}
+
 /** What the thread pane shows: a thread, or a draft on message `root`. */
 type Pane = { key: string; chat: number; thread: Chat | null; root: number | null };
 
@@ -881,7 +965,7 @@ export function ChatSurface({
   switcherMeta,
   switcherOpen = false,
   switcherRef,
-  onRename,
+  botActions,
   titlePopover,
   onOpenThread,
   onDraftThread,
@@ -1004,7 +1088,7 @@ export function ChatSurface({
     }
   };
 
-  useLayoutEffect(() => itemMenu(onRename ? { renameBot: onRename } : {})(switcherRef?.current ?? null));
+  useLayoutEffect(() => itemMenu(botActions ?? {})(switcherRef?.current ?? null));
 
   const archiveActiveThread = async () => {
     if (!canManageThread || !shown?.thread || archivingThread) return;
@@ -1053,6 +1137,29 @@ export function ChatSurface({
     setThreadWidth(w);
   };
 
+  const canFind = capabilities.includes(CAP.chatFind);
+  const findId = useContext(FindContext)?.id ?? CHAT;
+  const mainFind = useFind(`${findId} main`, `chat ${chat.id}`);
+  const threadFind = useFind(`${findId} thread`, `chat ${shown?.thread?.id ?? `draft on ${rootId}`}`);
+  const paneOf = (name: "primary" | "thread") => surface.current?.querySelector<HTMLElement>(`[data-pane="${name}"]`);
+  const mainBar = useFindBar(mainFind, useWidthOf(() => paneOf("primary"), chat.id));
+  const threadBar = useFindBar(threadFind, useWidthOf(() => paneOf("thread")?.querySelector("header"), !!shown));
+  const mainScope = useMemo<FindScope>(() => ({ id: `${findId} main`, find: mainFind, box: surface }), [findId, mainFind]);
+  const threadScope = useMemo<FindScope>(() => ({ id: `${findId} thread`, find: threadFind, box: surface }), [findId, threadFind]);
+  /** Which of the two was clicked or typed in last. */
+  const engaged = useRef<string | undefined>(undefined);
+  const noteEngaged = (e: { target: EventTarget }) => {
+    if (e.target instanceof Element) engaged.current = e.target.closest<HTMLElement>("[data-pane]")?.dataset.pane ?? engaged.current;
+  };
+  useChatFinds(findId, () => {
+    const main = paneOf("primary");
+    if (!open || !main) return mainFind;
+    if (threadFocus || getComputedStyle(main).visibility === "hidden") return threadFind;
+    const at = document.activeElement;
+    const inThread = main.contains(at) ? false : paneOf("thread")?.contains(at) || engaged.current === "thread";
+    return inThread ? threadFind : mainFind;
+  });
+
   const openThread = useCallback(
     async (m: ChatMessage, opener: HTMLElement) => {
       setError("");
@@ -1078,10 +1185,13 @@ export function ChatSurface({
       data-focus-motion={focusMotion || undefined}
       data-testid="chat-surface"
       ref={surface}
+      onPointerDownCapture={noteEngaged}
+      onFocusCapture={noteEngaged}
     >
       <div className={styles.primary} data-pane="primary" inert={focusMotion === "in" || undefined}>
-        <header className={styles.header}>
-          <div className={styles.headerLeft}>
+        <header className={styles.header} data-find-full={mainBar.full ? "" : undefined}>
+          {mainBar.open && <FindBar find={mainFind} name={title} newestFirst />}
+          <div className={styles.headerLeft} hidden={mainBar.open}>
             {leading}
             <div className={styles.titleAnchor}>
               <button data-command="chat.switcher"
@@ -1103,7 +1213,7 @@ export function ChatSurface({
             {readOnly && <span className={styles.badge}>Read-only</span>}
             {status}
           </div>
-          {actions && <div className={styles.headerRight}>{actions}</div>}
+          {actions && <div className={styles.headerRight} hidden={mainBar.full}>{actions}</div>}
         </header>
         {notice}
         {error && (
@@ -1114,6 +1224,7 @@ export function ChatSurface({
         {/* One list per chat: a switch starts at the new chat's end, never
             from the last chat's offset or with its messages taken as seen
             (newer messages from me would glide the whole lane, task 3790). */}
+        <FindContext.Provider value={mainScope}>
         <MessageList
           key={chat.id}
           chat={chat}
@@ -1125,7 +1236,9 @@ export function ChatSurface({
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
           jump={jump?.chat === chat.id ? jump : null}
           greet={readOnly ? undefined : greet}
+          canFind={canFind}
         />
+        </FindContext.Provider>
         <div className={styles.dock} data-variant="primary">
           {!readOnly && (
             <StatusLine chat={chat} bot={title} placement={botsOf(chat)[0] ? <BotPlacement bot={botsOf(chat)[0]} /> : null} />
@@ -1159,8 +1272,9 @@ export function ChatSurface({
           role="region"
           aria-label="Thread"
         >
-          <header ref={itemMenu(threadActions)} className={styles.header}>
-            <div className={styles.headerLeft}>
+          <header ref={itemMenu(threadActions)} className={styles.header} data-find-full={threadBar.full ? "" : undefined}>
+            {threadBar.open && <FindBar find={threadFind} name={currentThreadTitle} newestFirst />}
+            <div className={styles.headerLeft} hidden={threadBar.open}>
               <button data-command="thread.close" data-control="thread-back" type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
                 <span aria-hidden="true">←</span>
                 <span className={styles.backLabel}>{title}</span>
@@ -1219,7 +1333,7 @@ export function ChatSurface({
                 </span>
               )}
             </div>
-            <div className={styles.headerRight}>
+            <div className={styles.headerRight} hidden={threadBar.full}>
               {canManageThread && (
                 <button data-command="chat.rename"
                   type="button"
@@ -1260,6 +1374,7 @@ export function ChatSurface({
             <div className={styles.tourAlone}>{tour?.card}</div>
           ) : (
             <>
+              <FindContext.Provider value={threadScope}>
               <MessageList
                 key={shown.key}
                 chat={shown.thread ?? chat}
@@ -1273,7 +1388,9 @@ export function ChatSurface({
                 root={root && { chat, m: root, readOnly, decided: pressesIn(parent.data ?? []).get(root.id), quoted: parent.data?.find((m) => m.id === root.reply_to) }}
                 onShowInChat={showInChat}
                 jump={shown.thread && jump?.chat === shown.thread.id ? jump : null}
+                canFind={canFind}
               />
+              </FindContext.Provider>
               <div className={styles.dock} data-variant="thread" data-tour={(tour && shown.thread?.id === tour.thread) || undefined}>
                 {tour && shown.thread?.id === tour.thread && tour.card}
                 {!threadReadOnly && shown.thread && <StatusLine chat={shown.thread} bot={title} />}

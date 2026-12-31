@@ -15,10 +15,10 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
-/// The manifest contract Desktop validates (`desktop/src/shared/canvas/contract.ts`).
+/// The manifest contract Desktop and the phone validate (`packages/client-core/src/widget-contract.ts`).
 pub const SCHEMA_VERSION: &str = "canvas.widget.v1";
-/// Largest bundle Desktop mounts (`MAX_WIDGET_BUNDLE_BYTES`,
-/// `desktop/src/shared/widget-sandbox.ts`).
+/// Largest bundle they mount (`MAX_WIDGET_BUNDLE_BYTES`,
+/// `packages/client-core/src/widget-sandbox.ts`).
 pub const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
 /// Where a widget's manifest doc lives in the store.
 pub const PREFIX: &str = "widgets/";
@@ -58,7 +58,9 @@ pub enum WidgetCmd {
     ///
     /// The manifest doc is shared with everyone on the instance (the same
     /// permission as any doc); each publish that changes it is a new version
-    /// (`axe doc log widgets/<id>/manifest.json`)
+    /// (`axe doc log widgets/<id>/manifest.json`).
+    /// With a `glance` in the manifest, says what a phone's tile cannot show
+    /// of that doc
     Publish {
         #[command(flatten)]
         src: Source,
@@ -90,6 +92,9 @@ pub enum WidgetCmd {
         interval: u64,
     },
     /// The store's widgets: id, version, title and bundle
+    ///
+    /// Under a widget whose glance doc a phone's tile cannot show, or only in
+    /// part, says why
     List {
         #[arg(long)]
         json: bool,
@@ -192,6 +197,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &WidgetCmd) -> Result<()> {
                         r["title"].as_str().unwrap_or("")
                     ),
                 }
+                print_glance(&r["glance"]);
             }
         }
         WidgetCmd::Rm { id, json } => {
@@ -223,7 +229,7 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 // ---------- ids and the manifest ----------
 
-/// `WIDGET_ID_RE` in `contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
+/// `WIDGET_ID_RE` in `widget-contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
 /// never the bundled `axe.*` namespace.
 pub fn check_id(id: &str) -> Result<()> {
     let ok = !id.is_empty()
@@ -299,7 +305,7 @@ fn is_semver(v: &str) -> bool {
         })
 }
 
-/// The store-manifest checks of `validateManifest` (`contract.ts`) that
+/// The store-manifest checks of `validateManifest` (`widget-contract.ts`) that
 /// need no schema engine, so a bad manifest fails here rather than in the
 /// pane. `entry` is set by pack and not checked.
 pub fn check_manifest(m: &Value) -> Result<()> {
@@ -345,6 +351,15 @@ pub fn check_manifest(m: &Value) -> Result<()> {
     }
     if !o.get("defaults").is_some_and(Value::is_object) {
         bail!("manifest.json: defaults must be an object");
+    }
+    if let Some(glance) = o.get("glance") {
+        // The path as the server keeps it: nothing around it.
+        let ok = glance
+            .as_str()
+            .is_some_and(|p| axe_core::doc::check_path(p).is_ok_and(|kept| kept == p));
+        if !ok {
+            bail!("manifest.json: glance must be the path of a store doc, such as \"{PREFIX}<id>/glance.json\" (no doc:, no web address)");
+        }
     }
     Ok(())
 }
@@ -594,7 +609,40 @@ pub fn publish(c: &Client, p: &Packed, message: Option<&str>) -> Result<Value> {
         "ref": format!("doc:{path}"),
         "doc_version": v["version"],
         "changed": v["changed"],
+        "glance": glance_state(c, &p.manifest),
     }))
+}
+
+/// The manifest's glance doc in the store, and what a phone's tile cannot
+/// show of it; null for a widget without one.
+fn glance_state(c: &Client, manifest: &Value) -> Value {
+    use axe_service::ops::doc as op;
+    let Some(path) = manifest["glance"].as_str() else {
+        return Value::Null;
+    };
+    let doc = c.get_private::<Value>(&op::SHOW.url(&[]), &[("path", path)]);
+    let problems = match doc {
+        Err(e) => vec![format!("not readable: {e:#}")],
+        Ok(doc) => match doc["content"].as_str().map(crate::glance::check) {
+            None => vec!["not a text doc".into()],
+            Some(Err(e)) => vec![e],
+            Some(Ok(blocks)) => blocks
+                .iter()
+                .map(|(i, e)| format!("blocks[{i}] is left out: {e}"))
+                .collect(),
+        },
+    };
+    json!({"path": path, "problems": problems})
+}
+
+fn print_glance(glance: &Value) {
+    for p in glance["problems"].as_array().into_iter().flatten() {
+        eprintln!(
+            "  glance {}: {}",
+            glance["path"].as_str().unwrap_or(""),
+            p.as_str().unwrap_or("")
+        );
+    }
 }
 
 fn print_published(v: &Value) {
@@ -610,6 +658,7 @@ fn print_published(v: &Value) {
         d[..d.len().min(12)].to_string()
     });
     println!("{}", s("ref"));
+    print_glance(&v["glance"]);
 }
 
 // ---------- list ----------
@@ -652,6 +701,7 @@ pub fn list(c: &Client) -> Result<Vec<Value>> {
                 "entry": m["entry"]["ref"],
                 "ref": format!("doc:{path}"),
                 "updated_at": d["updated_at"],
+                "glance": glance_state(c, &m),
             }),
             Err(e) => json!({"id": id, "ref": format!("doc:{path}"), "error": format!("{e:#}")}),
         });
@@ -861,6 +911,30 @@ mod tests {
         }
         for bad in ["1.0", "1.0.0.0", "v1.0.0", "1.0.0-", "1.a.0"] {
             assert!(!is_semver(bad), "{bad}");
+        }
+    }
+
+    /// The cases `validateManifest` is tested with too, so the two agree.
+    #[test]
+    fn the_same_rules_as_the_clients() {
+        let rules: Value = serde_json::from_str(include_str!(
+            "../../../packages/client-core/src/widget-rules.json"
+        ))
+        .unwrap();
+        assert_eq!(rules["schemaVersion"], SCHEMA_VERSION);
+        assert_eq!(rules["maxBundleBytes"], MAX_BUNDLE_BYTES);
+        for case in rules["cases"].as_array().unwrap() {
+            let mut m = rules["manifest"].as_object().unwrap().clone();
+            for (k, v) in case["change"].as_object().unwrap() {
+                if v.is_null() {
+                    m.remove(k);
+                } else {
+                    m.insert(k.clone(), v.clone());
+                }
+            }
+            let ok = case["ok"] == true || case["only"] == "client";
+            let got = check_manifest(&Value::Object(m));
+            assert_eq!(got.is_ok(), ok, "{}: {got:?}", case["name"]);
         }
     }
 

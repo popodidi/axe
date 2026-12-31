@@ -11,34 +11,19 @@ fn wait(mut f: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
-/// The pre-stored-rules node operations are gone (P9): `rule_select` (nodes
-/// before `runtime_layers`) and `round_robin` (the legacy config's cursor,
-/// once kept in the `rr` table) are unknown operations, and a new database
-/// has no `rr` table.
+/// The server reads this error to make a node that is too old register again.
 #[test]
-fn legacy_selection_operations_are_retired() {
+fn an_unknown_operation_is_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let c = db::open(&dir.path().join("db")).unwrap();
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
-    for (id, op, body) in [
-        ("a", "rule_select", json!({"task":1})),
-        ("b", "round_robin", json!({"rule":"defaults","len":2})),
-    ] {
-        let req = json!({"dispatcher":"one","generation":reg["generation"],"operation_id":id,"op":op,"body":body});
-        let err = remote::operation(&c, &req).unwrap_err();
-        assert!(
-            format!("{err:#}").contains(&format!("unknown dispatcher operation {op}")),
-            "{op}: {err:#}"
-        );
-    }
-    let rr: i64 = c
-        .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='rr'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(rr, 0);
+    let req = json!({"dispatcher":"one","generation":reg["generation"],"operation_id":"a","op":"nope","body":{}});
+    let err = remote::operation(&c, &req).unwrap_err();
+    assert!(
+        err.downcast_ref::<remote::UnknownOperation>().is_some(),
+        "{err:#}"
+    );
+    assert!(format!("{err:#}").contains("nope"), "{err:#}");
 }
 
 #[test]

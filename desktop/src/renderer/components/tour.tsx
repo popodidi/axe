@@ -17,6 +17,7 @@ import { shortcutKeycap, SHORTCUTS, type ShortcutId } from "../../shared/shortcu
 import type { SettingsSection } from "../../shared/ipc";
 import { newKey, unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import { requestRuntimes } from "../settings-request";
 import { useHubBots, useHubDocsList, useHubMessages, useHubRuntimes, useHubView } from "../hub-client";
 import { useHudStore } from "../hud-store";
 import { linkOptions } from "../link-router";
@@ -266,7 +267,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
       return (
         <Step title="No AI account is connected" text="I start by myself as soon as one works." error={error}>
           {row(
-            press("Connect an account", (e) => void links?.openControlPlane({ ref: "page:runtimes", ...linkOptions(e) }), "primary"),
+            press("Connect an account", () => requestRuntimes(), "primary"),
             on,
           )}
         </Step>
@@ -276,7 +277,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
         <Step title="I stopped without an answer" text="Often that is a usage limit, or an AI account that needs a new sign-in." error={error}>
           {row(
             press("Try again", () => void run(() => ask(ASK_AGAIN, tour)), "primary"),
-            press("Check the account", (e) => void links?.openControlPlane({ ref: "page:runtimes", ...linkOptions(e) })),
+            press("Check the account", () => requestRuntimes()),
             on,
           )}
         </Step>

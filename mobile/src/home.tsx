@@ -2,16 +2,17 @@
 import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
 import { unchatted, type Chat } from "@axe-os/api-types";
 import { ago, chatRailItems, chatSubtitle, type ChatRailItem } from "@axe-os/client-core";
-import { router } from "expo-router";
-import { useMemo, useState } from "react";
-import { FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
+import { router, useIsFocused } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Connect } from "./connect";
-import { act, useInlineThreads, useNotSent, useNow, useSession, useView } from "./hooks";
+import { act, useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
 import { session } from "./session";
 import { openSearch } from "./search";
 import { GUTTER, useTheme } from "./theme";
 import { AllThreadsRow, GAP, openChat, ThreadRow, TILE, Tile, Unread } from "./threads";
+import { HomePins } from "./tiles/home-pins";
 import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
 import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
@@ -126,6 +127,9 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
   );
 }
 
+/** The pins' first answer is waited for this long, so that the chats need not jump down. */
+const PINS_MS = 600;
+
 type Line = { key: string; item: ChatRailItem } | { key: "read-only"; count: number };
 
 export function Home() {
@@ -138,6 +142,32 @@ export function Home() {
   const chats = useView({ kind: "chats.summary" });
   const bots = useView({ kind: "bots.list" });
   const me = conn.principal;
+  const focused = useIsFocused();
+  const inSight = useAttended() && focused;
+  const { pins, loading: asking } = usePins(inSight);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!asking) return setLate(false);
+    const t = setTimeout(() => setLate(true), PINS_MS);
+    return () => clearTimeout(t);
+  }, [asking]);
+  const list = useRef<FlatList<Line>>(null);
+  /** The pins are scrolled away, up to the chats' own title. */
+  const [past, setPast] = useState(false);
+  const chatsAt = useRef(0);
+  const [arranging, setArranging] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const some = !!pins?.length;
+  useEffect(() => {
+    if (!arranging) return;
+    if (!focused || !some) return setArranging(false);
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setArranging(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [arranging, focused, some]);
+  const arrange = useCallback((on: boolean) => setArranging(on), []);
 
   const { lines, count } = useMemo(() => {
     const all = chats?.chats ?? [];
@@ -162,57 +192,116 @@ export function Home() {
 
   const { dot, label } = connLabel(conn);
   const loading = !chats || chats.status === "loading" || chats.status === "idle";
+  const waits = asking && !late && conn.status !== "offline";
+  const top = !!pins && !past;
+  const heading = (
+    <>
+      <T size="title" weight="700" accessibilityRole="header" maxFontSizeMultiplier={1.4} style={!!pins && s.chatsWord}>
+        Chats
+      </T>
+      {count > 0 && (
+        <T size="body" color="textTertiary" maxFontSizeMultiplier={1.6}>
+          {count}
+        </T>
+      )}
+    </>
+  );
+  const status = conn.status !== "connected" && <Dot color={dot} />;
   return (
     <SafeAreaView style={s.fill} edges={["top", "left", "right"]}>
       <View style={s.bar}>
-        <View style={s.title}>
-          <T size="title" weight="700" accessibilityRole="header" maxFontSizeMultiplier={1.4}>
-            Chats
-          </T>
-          {count > 0 && (
-            <T size="body" color="textTertiary" maxFontSizeMultiplier={1.6}>
-              {count}
+        {top ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
+            <T size="title" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.3} style={s.shrink}>
+              {conn.host}
             </T>
-          )}
-        </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
-          <Dot color={dot} />
-          <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
-            {conn.host}
-          </T>
-          <Glyph icon={actionIcons.chevronDown} size={15} />
-        </Pressable>
+            {status}
+            <Glyph icon={actionIcons.chevronDown} size={19} />
+          </Pressable>
+        ) : (
+          <>
+            {pins ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Chats, ${count}`} accessibilityHint="Goes to the top" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={s.title}>
+                {heading}
+              </Pressable>
+            ) : (
+              <View style={s.title}>{heading}</View>
+            )}
+            {!arranging && (
+              <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
+                {pins ? status : <Dot color={dot} />}
+                <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
+                  {conn.host}
+                </T>
+                <Glyph icon={actionIcons.chevronDown} size={15} />
+              </Pressable>
+            )}
+          </>
+        )}
+        {arranging && (
+          <Pressable testID="arrange-done" accessibilityRole="button" onPress={() => setArranging(false)} style={({ pressed }) => [s.done, { backgroundColor: theme.surface3 }, pressed && s.pressed]}>
+            <T weight="600" maxFontSizeMultiplier={1.4}>
+              Done
+            </T>
+          </Pressable>
+        )}
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       <View style={s.fill}>
         <FlatList
-          data={lines}
-          keyExtractor={(l) => l.key}
-          contentContainerStyle={[s.list, { paddingBottom: bar + Math.max(bottom, 12) + 24 }, !lines.length && s.grow]}
-          indicatorStyle={theme === colors.light ? "black" : "white"}
-          renderItem={({ item: l }) =>
-            "item" in l ? (
-              <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
-            ) : (
-              <View style={s.section}>
-                <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
-                  Read-only
-                </T>
-                <T size="sub" weight="500" color="textTertiary">
-                  {l.count}
-                </T>
-              </View>
-            )
+          ref={list}
+          testID="home"
+          data={waits ? [] : lines}
+          extraData={arranging}
+          scrollEnabled={!holding}
+          scrollEventThrottle={32}
+          onScroll={(e) => setPast(chatsAt.current > 0 && e.nativeEvent.contentOffset.y > chatsAt.current)}
+          ListHeaderComponent={
+            pins && !waits ? (
+              <>
+                <HomePins pins={pins} inSight={inSight} moving={inSight && !past} arranging={arranging} onArrange={arrange} onHolding={setHolding} />
+                <View onLayout={(e) => (chatsAt.current = e.nativeEvent.layout.y)} style={[s.title, s.chats, arranging && s.dimmed]}>
+                  <T size="head" weight="700" accessibilityRole="header" maxFontSizeMultiplier={2} style={s.chatsWord}>
+                    Chats
+                  </T>
+                  {count > 0 && (
+                    <T size="body" color="textTertiary" maxFontSizeMultiplier={2}>
+                      {count}
+                    </T>
+                  )}
+                </View>
+              </>
+            ) : undefined
           }
+          keyExtractor={(l) => l.key}
+          contentContainerStyle={[s.list, { paddingBottom: bar + Math.max(bottom, 12) + 24 }, !lines.length && s.grow, !!pins && s.listTop]}
+          indicatorStyle={theme === colors.light ? "black" : "white"}
+          renderItem={({ item: l }) => (
+            <View pointerEvents={arranging ? "none" : "auto"} style={arranging && s.dimmed}>
+              {"item" in l ? (
+                <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
+              ) : (
+                <View style={s.section}>
+                  <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
+                    Read-only
+                  </T>
+                  <T size="sub" weight="500" color="textTertiary">
+                    {l.count}
+                  </T>
+                </View>
+              )}
+            </View>
+          )}
           ListEmptyComponent={
-            conn.status === "offline" ? undefined : loading ? (
+            conn.status === "offline" ? undefined : loading || waits ? (
               <Notice title={conn.status === "connected" ? "Loading chats…" : "Connecting…"} />
             ) : (
               <Notice title={chats.error ? "Couldn't load your chats" : "No chats yet"} detail={chats.error ?? "Bots on this server appear here."} />
             )
           }
         />
-        <Fade />
+        {/* It would lie over the first tile's x. */}
+        {!arranging && <Fade />}
         <View style={s.foot} pointerEvents="box-none">
           <Fade bottom size={bar + Math.max(bottom, 12) + 24} />
           <Pressable
@@ -239,6 +328,11 @@ const s = StyleSheet.create({
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
   list: { paddingTop: 16 },
+  listTop: { paddingTop: 10 },
+  chats: { paddingHorizontal: GUTTER, paddingTop: 26, paddingBottom: 6 },
+  chatsWord: { fontSize: 20, lineHeight: 26 },
+  dimmed: { opacity: 0.35 },
+  done: { minHeight: controlHeight.touch, borderRadius: 22, justifyContent: "center", paddingHorizontal: 18 },
   foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
   search: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: GUTTER, paddingHorizontal: 22, borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth },
   chat: { flexDirection: "row", alignItems: "stretch" },

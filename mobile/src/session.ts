@@ -11,6 +11,7 @@ import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
 import { version } from "../package.json";
 import { forgetFiles } from "./files-kept";
+import { Pins } from "./pins";
 import { Presses } from "./presses";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
@@ -66,6 +67,7 @@ export class Session {
   readonly hub: AxeDataHub;
   readonly writing: Writing;
   readonly presses: Presses;
+  readonly pins: Pins;
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
@@ -87,6 +89,14 @@ export class Session {
       (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
     );
     this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
+    this.pins = new Pins(async (c) => {
+      const r = await this.hub.action(
+        c.do === "add" ? { type: "addPin", item: c.item, size: c.size } : c.do === "size" ? { type: "setPin", item: c.item, size: c.size } : c.do === "move" ? { type: "setPin", item: c.item, before: c.before } : { type: "removePin", item: c.item },
+      );
+      // The list here may be older than the one it was refused on.
+      if (!r.ok) this.hub.touch("pins", { force: true });
+      return r;
+    });
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
       this.hub.setPrincipal(conn.principal);
@@ -140,6 +150,7 @@ export class Session {
 
   private use(server: Server) {
     this.presses.forget();
+    this.pins.forget();
     this.hub.setConnected(false);
     this.hub.reset();
     void this.link.configure({ serverUrl: server.url, bearerToken: server.key });
@@ -156,6 +167,7 @@ export class Session {
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
     forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
+    this.pins.forget();
     this.link.stop();
     this.hub.setConnected(false);
     this.hub.reset();

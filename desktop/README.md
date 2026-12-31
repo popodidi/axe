@@ -204,7 +204,7 @@ component shows inside the chat card for a connected server without a bot.
 
 A login's form is verified and its secret sealed to the node's key in the
 renderer with the shared `@axe/sealed-form` module (`packages/sealed-form`,
-`src/shared/sealing.ts`); only the sealed reply crosses IPC
+`src/shared/sealing.ts`, `packages/client-core/src/sealing.ts`); only the sealed reply crosses IPC
 (`validate.submitForm`).
 
 Every new profile starts from `src/shared/fresh-ui-state.ts`: Full chat, the
@@ -285,9 +285,10 @@ older server: unbounded), and connects only inside it
 (`src/shared/desktop-compat.ts`; the bridge and the probe run the same
 check). Each profile's last seen range is kept in
 `<userData>/server-ranges.json` (`src/main/updater/server-ranges.ts`): a
-profile switch decides again from the release list already fetched, and
-an offer past another profile's range names that profile. Axe Edge skips
-ranges and connects to a release server only on `NODE_PROTOCOL`.
+profile switch decides again from the release list already fetched (and
+from the one a check it interrupted still brings), and an offer past
+another profile's range names that profile. Axe Edge skips ranges and
+connects to a release server only on `NODE_PROTOCOL`.
 
 `UpdateService` (`src/main/updater/`) checks on launch, every 6 hours and on
 Check for Updates (`release-feed.ts`: the GitHub REST API with
@@ -306,7 +307,11 @@ a 6-hour check the request to GitHub, for less than a day
   opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
 - Signed build: electron-updater (`signed-updater.ts`) downloads the
   `.zip` in the background, then "Update ready — Restart to install"
-  (`quitAndInstall()`, or on quit). Every published build is signed, and
+  (`quitAndInstall()`, or on quit). A failed download is "Download failed"
+  with a plain reason (`download-failure.ts`; the raw error goes to the log)
+  and "Retry", which is a check that starts the download again; it also runs
+  by itself after 30 minutes. From the second failure in a row Settings links
+  the `.dmg`. Every published build is signed, and
   fails without the repository secrets `MAC_CSC_LINK`,
   `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
   `APPLE_TEAM_ID`: Hardened Runtime, `notarytool` notarization, stapled;

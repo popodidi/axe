@@ -238,12 +238,12 @@ notifications](../concepts/notifications.md#access)).
 ### Security config
 
 The owner manages security config. A bot or task run can read it. `roles/bot.default` holds no `runtime.manage`,
-`admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
+`admission.manage`, `repo.rw`, `setup.rw` or `pin.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
-set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
+set|rm`, `axe pin add|set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
 own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
-`/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
+`/api/runtime-config`, `/api/repos`, `/api/setup`, `/api/pins`) need only `stats.read`.
 On top of the route table (`check_bot_exec_fields` in
 `crates/axe-service/src/bot_ops.rs` and `security_gate` in
 `crates/axe-service/src/host.rs`), a bot or task run may not:
@@ -509,6 +509,11 @@ This machine's own models, for `axe transcribe --model ID` (Axe Desktop's
 voice input runs it), need no server: `axe stt list --local`, `axe stt
 install ID --local` (`--json`: one progress line a second; Ctrl-C or
 SIGTERM stops it and leaves no partial files) and `axe stt rm ID --local`.
+The `axe` inside Axe Desktop also lists and installs `parakeet-tdt-0.6b-v2`
+(English, Apple silicon with macOS 14 or later), which only Desktop's
+[voice input](../guides/desktop.md#5c-voice-input) runs: `axe transcribe` and
+nodes do not. In `axe stt list --local --json`, `voice_default` is voice
+input's default and `dir` where a model's files go.
 They share `~/.cache/axe/stt` with a node on the same machine, so nothing
 is downloaded twice.
 
@@ -751,6 +756,7 @@ CLI and the registry against each other.
 | `chat.show` | Read | `GET /api/chats/{id}` | | `axe chat show` | `chat.member` | |
 | `chat.set` | Write | `PATCH /api/chats/{id}` | | `axe chat set` | `chat.member` | Collaboration |
 | `chat.log` | Read | `GET /api/chats/{id}/messages` | | `axe chat log` | `chat.member` | |
+| `chat.find` | Read | `GET /api/chats/{id}/find` | | | `chat.member` | |
 | `chat.message` | Read | `GET /api/chats/{id}/messages/{msg}` | | | `chat.member` | |
 | `chat.send` | Write | `POST /api/chats/{id}/messages` | | `axe chat send` | `chat.member` | Collaboration |
 | `chat.thread` | Write | `POST /api/chats/{id}/messages/{msg}/thread` | | | `chat.member` | Collaboration |
@@ -889,6 +895,10 @@ CLI and the registry against each other.
 | `setup.undismiss` | Destructive | `DELETE /api/setup/dismissals/{id}` | | | `setup.rw` | Security |
 | `owner.identities` | Read | `GET /api/owner/identities` | | | `owner.identity` | |
 | `owner.identity_rm` | Destructive | `DELETE /api/owner/identities/{kind}` | | | `owner.identity` | Security |
+| `pin.list` | Read | `GET /api/pins` | | `axe pin list` | `stats.read` | |
+| `pin.add` | Write | `POST /api/pins` | | `axe pin add` | `pin.rw` | Security |
+| `pin.set` | Write | `PATCH /api/pins/{item}` | | `axe pin set` | `pin.rw` | Security |
+| `pin.rm` | Destructive | `DELETE /api/pins/{item}` | | `axe pin rm` | `pin.rw` | Security |
 | `label.rename` | Write | `POST /api/labels/{name}/rename` | | `axe label rename` | `label.rename` | Collaboration |
 | `run.list` | Read | `GET /api/runs` | | | `task.rw` | |
 | `run.log` | Read | `GET /api/runs/{id}/log` | | | `task.rw` | |
@@ -972,6 +982,47 @@ pass on).
 `[telemetry] send` (`off` too when its log is off), and with `?activity=1` also
 `activity`: the last hour of its activity log, for a problem report; absent when
 the log is off.
+
+## Pins
+
+The widgets and docs you pin for the phone app: one list per server, the same
+on every phone and tablet. A new list holds Pulse. Once you unpin everything it
+stays empty. Only the owner changes it; bots and task runs may read it.
+
+```sh
+axe pin list                                      # in order, with sizes
+axe pin add doc:notes/plan.md                     # small, at the end
+axe pin add widget:sales --size wide --before widget:axe.pulse
+axe pin set widget:axe.pulse --size large --last
+axe pin rm doc:notes/plan.md
+```
+
+`GET /api/pins` and every change answer the whole list, in order:
+
+```json
+{"pins": [{"item": "widget:axe.pulse", "size": "wide"}]}
+```
+
+| Field | Value |
+|---|---|
+| `item` | `widget:axe.<name>` (built in), `widget:<id>` (from the store) or `doc:<path>` |
+| `size` | `small` (a third of a row), `wide` (a row) or `large` (a row, twice as tall) |
+| `before` | in a change: the pin to go before; `null` puts it last |
+
+- `POST /api/pins` takes `{"item", "size", "before"}` and answers 201. Without
+  `size` the pin is small, without `before` it is last.
+- `PATCH /api/pins/{item}` takes `size`, `before` or both; what you leave out
+  stays. `DELETE /api/pins/{item}` unpins. In the path, percent-encode the item
+  (`doc%3Anotes%2Fplan.md`).
+- Each change is about one pin, so two devices that change the list at the same
+  time both keep their change.
+- An unknown size or a malformed item is a 400, a pin that is not in the list a
+  404. An item that is already pinned, a 51st pin and a `before` that is not
+  pinned are a 409: read the list again.
+- The server does not check that an item exists. A pin of a removed widget or
+  doc stays until you unpin it.
+- A change announces the topic `pins` on `/api/stream` and on
+  `/api/chat/ws?topics=1`.
 
 ## Remote control
 
@@ -1204,8 +1255,8 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level, `min_protocol` and `min_node_protocol`, the oldest CLI
 (or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
-`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)), and
-`chat_kind_filter` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
+`chat_kind_filter` and `chat_find` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`

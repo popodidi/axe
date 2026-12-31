@@ -6,9 +6,11 @@
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
-import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
+import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
-import type { BridgeEvent, ConnState, ConnStatus } from "@axe-os/client-core";
+import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
+import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -16,7 +18,6 @@ import type { UpdateState } from "./updates";
 import { LINK_TOO_LONG, MAX_WEB_URL } from "./browser";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { WindowWidget, WidgetRequest } from "./widget-window";
-import type { WidgetManifest } from "./canvas/contract";
 import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
@@ -24,7 +25,7 @@ import type { PrivacyApi } from "./privacy";
 import type { SettingsSection } from "./settings-sections";
 import type { TelemetryNote } from "./telemetry-note";
 import type { TerminalCall, TerminalEvent } from "./terminal";
-import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
+import { LIVE_ID, MAX_LIVE_CHUNK, MAX_VOICE_BYTES, PCM_MIME, VOICE_LANGUAGES, type LiveText, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
 
@@ -39,12 +40,19 @@ export type WindowState = {
 };
 
 /** Whose placement to read: a bot's next wake or a task. */
-export type PlacementOf = { bot: string } | { task: number };
+export type PlacementOf = { bot: string; /** Its runs on one channel only. */ channel?: RuleChannel } | { task: number };
 
 /** A chat to open in the window: a thread opens over its parent. */
 export type ChatTarget = { chatId: number; threadId: number | null };
 /** What a clicked notification opens: a chat in the main chat, or any other ref by the click rule. */
 export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
+
+/** What to find in a native view: `step` 0 starts anew, 1 and -1 go to the next and the previous match. */
+export type FindInView = { text: string; step: 0 | 1 | -1 };
+/** `current` counts from 1. */
+export type FoundInView = { paneId: string; current: number; total: number };
+/** The longest words to find. */
+const MAX_FIND = 1000;
 
 export type AxeApi = {
   widgetWindows?(profile: string): Promise<string[]>;
@@ -85,6 +93,9 @@ export type AxeApi = {
   browserDestroy?(paneId: string): void;
   browserSetOccluded?(occluded: boolean): void;
   onBrowserEvent?(cb: (event: BrowserEvent) => void): () => void;
+  /** Find in a pane's native view (web page or generated widget). `null` ends it; `focus`: the view takes the keyboard back. */
+  findInView?(paneId: string, req: FindInView | null, focus?: boolean): Promise<Result<null>>;
+  onFoundInView?(cb: (event: FoundInView) => void): () => void;
   // Main-managed isolated WebContentsView Tier-2 generated widgets (Phase 3).
   widgetLoadManifest?(manifestRef: string): Promise<Result<WidgetManifest>>;
   widgetMount?(paneId: string, opts: WidgetMountOptions): Promise<Result<WidgetPaneState>>;
@@ -139,8 +150,16 @@ export type AxeApi = {
   /** Transcribes a voice recording on this Mac (the bundled `axe
    * transcribe`); sends nothing. 404 without a bundled axe. */
   transcribe(a: VoiceAudio): Promise<Result<Transcribed>>;
-  /** Kills the transcription in progress (its `axe` child). */
+  /** Kills the transcription in progress (its `axe` child, or the live one). */
   cancelTranscribe(): Promise<Result<null>>;
+  /** Text while the user speaks (`hasLiveText` models): starts recording `id`,
+   * takes its audio as it is recorded (`PCM_MIME`), and ends with its final text. */
+  startLive(id: string): Promise<Result<null>>;
+  liveAudio(id: string, pcm: Uint8Array): void;
+  endLive(id: string): Promise<Result<Transcribed>>;
+  onLiveText(cb: (t: LiveText) => void): () => void;
+  /** The window was closed (hidden): voice input stops. */
+  onWindowClosed(cb: () => void): () => void;
   // Speech-to-text models (shared/stt.ts). This Mac's, for voice input
   // (the bundled `axe stt … --local`): a download's progress shows in
   // `getLocalStt` (`onLocalStt` says when to read it again).
@@ -383,6 +402,8 @@ export const CH = {
   browserDestroy: "axe:browser-destroy",
   browserSetOccluded: "axe:browser-set-occluded",
   browserEvent: "axe:browser-event",
+  findInView: "axe:find-in-view",
+  foundInView: "axe:found-in-view",
   widgetLoadManifest: "axe:widget-load-manifest",
   widgetMount: "axe:widget-mount",
   widgetInspect: "axe:widget-inspect",
@@ -419,6 +440,11 @@ export const CH = {
   resolveRefs: "axe:resolve-refs",
   transcribe: "axe:transcribe",
   cancelTranscribe: "axe:cancel-transcribe",
+  startLive: "axe:start-live",
+  liveAudio: "axe:live-audio",
+  endLive: "axe:end-live",
+  liveText: "axe:live-text",
+  windowClosed: "axe:window-closed",
   getLocalStt: "axe:get-local-stt",
   localStt: "axe:local-stt",
   installLocalStt: "axe:install-local-stt",
@@ -539,7 +565,7 @@ export type MenuLink = {
   at?: [x: number, y: number];
 };
 /** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "splitRight", "splitDown", "zoom", "restore", "window", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete", "close"] as const;
+export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
@@ -697,6 +723,73 @@ const name = (v: unknown, what: string) => {
 };
 /** The node a change names, when it names one. */
 const onNode = (v: unknown): { node?: string } => (v === undefined ? {} : { node: validate.nodeStt(v)[0] });
+/** The bot a view or a change names. */
+const botName = (v: unknown, what: string) => {
+  const n = text(v, what, 40);
+  if (botNameProblem(n)) throw new InvalidPayload(`${what}: a bot name`);
+  return n;
+};
+const optBool = (r: Record<string, unknown>, keys: readonly string[]): Record<string, boolean> => {
+  const out: Record<string, boolean> = {};
+  for (const k of keys) {
+    if (r[k] === undefined) continue;
+    if (typeof r[k] !== "boolean") throw new InvalidPayload(`${k}: boolean`);
+    out[k] = r[k];
+  }
+  return out;
+};
+const required = (v: unknown, what: string, max: number) => {
+  const s = text(v, what, max);
+  if (!s.trim()) throw new InvalidPayload(`${what}: required`);
+  return s;
+};
+const names = (v: unknown, what: string): string[] => {
+  if (!Array.isArray(v) || v.length > 200) throw new InvalidPayload(`${what}: at most 200 names`);
+  return v.map((x) => required(x, what, 256));
+};
+/** The end of a node's log a view asks for (the server keeps no more than 2000 lines to hand). */
+const nodeLogsSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "node.logs" }> => {
+  const lines = optId(r.lines, "lines");
+  if (lines !== undefined && lines > 2000) throw new InvalidPayload("lines: an integer from 1 to 2000");
+  return { kind: "node.logs", node: validate.nodeStt(r.node)[0], ...(lines !== undefined ? { lines } : {}) };
+};
+const BOT_TEXTS = ["identity", "conduct", "nudge_after", "owner_ref", "agent", "backup", "home_context", "node"] as const;
+const BOT_LISTS = ["repos", "add_labels", "remove_labels", "allow_nodes", "disallow_nodes"] as const;
+/** The bot settings a client may change: the fields it names, no other. */
+const botEdit = (v: unknown): BotEdit => {
+  const r = record(v, "edit");
+  const out: Record<string, unknown> = optBool(r, ["stop"]);
+  for (const k of BOT_TEXTS) if (r[k] !== undefined) out[k] = text(r[k], k, TEXT_CAP);
+  for (const k of BOT_LISTS) if (r[k] !== undefined) out[k] = names(r[k], k);
+  const runs = optId(r.max_concurrent_runs, "max_concurrent_runs");
+  if (runs !== undefined) out.max_concurrent_runs = runs;
+  if (!Object.keys(out).some((k) => k !== "stop" && k !== "owner_ref")) throw new InvalidPayload("edit: nothing to change");
+  return out as BotEdit;
+};
+/** What an edit was made from. */
+const botExpect = (v: unknown): BotExpect => {
+  const r = record(v, "expect");
+  return {
+    ...(r.identity !== undefined ? { identity: text(r.identity, "identity", TEXT_CAP) } : {}),
+    ...(r.conduct !== undefined ? { conduct: text(r.conduct, "conduct", TEXT_CAP) } : {}),
+    ...(r.repos !== undefined ? { repos: names(r.repos, "repos") } : {}),
+  };
+};
+/** A Telegram bot's token, never quoted in a refusal. */
+const telegramToken = (v: unknown) => required(v, "token", 256);
+const newRule = (v: unknown): NewRule => {
+  const r = record(v, "rule");
+  if (!Array.isArray(r.use) || !r.use.length || r.use.length > 50) throw new InvalidPayload("use: 1 to 50 entries");
+  if (r.priority !== undefined && !Number.isSafeInteger(r.priority)) throw new InvalidPayload("priority: an integer");
+  return {
+    match: optText(record(r.match, "match"), ["workload", "repo", "goal", "label", "bot", "owner", "channel"], 256),
+    use: r.use.map((x) => {
+      const u = record(x, "use");
+      return { harness: required(u.harness, "harness", 64), ...optText(u, ["node", "model", "effort"], 128) };
+    }),
+    ...(r.priority !== undefined ? { priority: r.priority as number } : {}),
+  };
+};
 const FORM_ID = /^[0-9a-f]{32}$/;
 /** A sealed reply: the server's whole-reply cap (`MAX_SEALED`, `sealed.rs`), files included. */
 export const SEALED_CAP = 256 * 1024;
@@ -856,12 +949,14 @@ export const validate = {
   placement(of: unknown): [PlacementOf] {
     const r = record(of, "placement");
     const keys = Object.keys(r);
-    if (keys.length !== 1) throw new InvalidPayload("placement: one of bot or task");
-    if (keys[0] === "task") return [{ task: id(r.task, "task") }];
-    if (keys[0] !== "bot") throw new InvalidPayload("placement: one of bot or task");
+    if (keys.length === 1 && keys[0] === "task") return [{ task: id(r.task, "task") }];
+    if (!("bot" in r) || keys.some((k) => k !== "bot" && k !== "channel")) throw new InvalidPayload("placement: one of bot or task");
     const b = text(r.bot, "bot", 40);
     if (botNameProblem(b)) throw new InvalidPayload("bot: a bot name");
-    return [{ bot: b }];
+    if (r.channel === undefined) return [{ bot: b }];
+    const channel = CHANNELS.find(([c]) => c === r.channel)?.[0];
+    if (!channel) throw new InvalidPayload("placement: a channel");
+    return [{ bot: b, channel }];
   },
   pairChat(bot: unknown) {
     const b = text(bot, "bot", 80);
@@ -919,10 +1014,19 @@ export const validate = {
     const r = record(a, "audio");
     if (!(r.bytes instanceof Uint8Array) || r.bytes.byteLength === 0) throw new InvalidPayload("bytes: a non-empty Uint8Array");
     if (r.bytes.byteLength > MAX_VOICE_BYTES) throw new InvalidPayload(`audio is over the ${MAX_VOICE_BYTES} byte limit`);
-    if (typeof r.mime !== "string" || !/^audio\/(webm|ogg)(;\s*codecs=opus)?$/i.test(r.mime)) throw new InvalidPayload("mime: audio/webm or audio/ogg (Opus)");
+    if (typeof r.mime !== "string" || !(r.mime === PCM_MIME || /^audio\/(webm|ogg)(;\s*codecs=opus)?$/i.test(r.mime))) throw new InvalidPayload("mime: audio/webm or audio/ogg (Opus), or 16 kHz PCM");
     const language = VOICE_LANGUAGES.find((l) => l.id === r.language)?.id;
     if (!language) throw new InvalidPayload("language: one of the voice languages");
-    return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
+    const model = r.model === undefined ? {} : { model: validate.sttModel(r.model)[0] };
+    return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage, ...model }] as const;
+  },
+  liveId(id: unknown) {
+    if (typeof id !== "string" || !LIVE_ID.test(id)) throw new InvalidPayload("id: a live recording's id");
+    return [id] as const;
+  },
+  liveAudio(id: unknown, pcm: unknown) {
+    if (!(pcm instanceof Uint8Array) || pcm.byteLength === 0 || pcm.byteLength % 2 || pcm.byteLength > MAX_LIVE_CHUNK) throw new InvalidPayload("pcm: some 16-bit audio");
+    return [validate.liveId(id)[0], pcm] as const;
   },
   sttModel(m: unknown) {
     if (typeof m !== "string" || !MODEL_ID.test(m)) throw new InvalidPayload("model: a speech model id");
@@ -1166,6 +1270,14 @@ export const validate = {
         return [{ kind: "bots.list" }] as const;
       case "nodes.list":
         return [{ kind: "nodes.list" }] as const;
+      case "bot.detail":
+        return [{ kind: "bot.detail", bot: botName(r.bot, "bot") }] as const;
+      case "node.detail":
+        return [{ kind: "node.detail", node: validate.nodeStt(r.node)[0] }] as const;
+      case "node.logs":
+        return [nodeLogsSpec(r)] as const;
+      case "rules.list":
+        return [{ kind: "rules.list" }] as const;
       case "runtimes.list":
         return [{ kind: "runtimes.list", ...optText(r, ["node"], 128) }] as const;
       case "form.detail": {
@@ -1227,6 +1339,8 @@ export const validate = {
         return [opsViewSpec(r)!] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
+      case "pins.list":
+        return [{ kind: "pins.list" }] as const;
       case "tunnels.detail": {
         const tunnelId = text(r.tunnelId, "tunnelId", 128);
         if (!tunnelId) throw new InvalidPayload("tunnelId: required");
@@ -1362,6 +1476,15 @@ export const validate = {
     if (!out.url && !out.tunnelId) throw new InvalidPayload("target: url or tunnelId required");
     return [pid, out] as const;
   },
+  findInView(paneId: unknown, req: unknown, focus: unknown): readonly [string, FindInView | null, boolean] {
+    const [pid] = validate.browserPaneId(paneId);
+    if (focus !== undefined && typeof focus !== "boolean") throw new InvalidPayload("focus: boolean");
+    if (req === null) return [pid, null, focus === true] as const;
+    const { text: words, step } = (req ?? {}) as Partial<FindInView>;
+    if (typeof words !== "string" || words.length > MAX_FIND) throw new InvalidPayload(`text: at most ${MAX_FIND} characters`);
+    if (step !== 0 && step !== 1 && step !== -1) throw new InvalidPayload("step: 0, 1 or -1");
+    return [pid, { text: words, step }, false] as const;
+  },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);
     if (action !== "back" && action !== "forward" && action !== "reload" && action !== "stop" && action !== "authenticate" && action !== "focus") {
@@ -1398,6 +1521,7 @@ export const validate = {
       scope === "bots" ||
       scope === "nodes" ||
       scope === "runtimes" ||
+      scope === "rules" ||
       scope === "docs" ||
       scope === "blobs" ||
       scope === "tasks" ||
@@ -1407,6 +1531,7 @@ export const validate = {
       scope === "goals" ||
       scope === "routines" ||
       scope === "tunnels" ||
+      scope === "pins" ||
       scope === "stats"
     ) {
       parsedScope = scope;
@@ -1448,6 +1573,8 @@ export const validate = {
       } else if (r.kind === "node.stt") {
         const [node] = validate.nodeStt(r.node);
         parsedScope = { kind: "node.stt", node };
+      } else if (r.kind === "node.logs") {
+        parsedScope = nodeLogsSpec(r);
       } else if (r.kind === "doc.detail") {
         const path = text(r.path, "path", 512);
         const version = r.version === undefined ? undefined : text(r.version, "version", 128);
@@ -1600,6 +1727,18 @@ export const validate = {
   },
 };
 
+/** What can be pinned to the phone: a widget or a doc, by its reference. */
+const pinItem = (v: unknown) => {
+  const item = text(v, "item", 1024);
+  if (!pinSizes(item).length) throw new InvalidPayload("item: a widget or doc that can be pinned");
+  return item;
+};
+const pinPlace = (r: Record<string, unknown>): PinSetBody => {
+  const size = PIN_SIZES.find((s) => s === r.size);
+  if (r.size !== undefined && !size) throw new InvalidPayload("size: small, wide or large");
+  return { ...(size ? { size } : {}), ...(r.before === null ? { before: null } : r.before !== undefined ? { before: pinItem(r.before) } : {}) };
+};
+
 /**
  * Compile-time exhaustive validator map for every `HubAction["type"]` in
  * `@axe-os/data-hub`. Adding a new hub action without adding its validator here
@@ -1608,6 +1747,9 @@ export const validate = {
 type HubActionValidators = {
   [K in HubAction["type"]]: (r: Record<string, unknown>) => Extract<HubAction, { type: K }>;
 };
+
+/** The runtime a change names, and its node. */
+const runtimeOf = (r: Record<string, unknown>) => ({ name: name(r.name, "name"), ...onNode(r.node) });
 
 const hubActionValidators: HubActionValidators = {
   sendMessage(r) {
@@ -1652,6 +1794,11 @@ const hubActionValidators: HubActionValidators = {
     const limit = optId(r.limit, "limit");
     if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
     return { type: "loadOlderMessages", chatId, ...(limit !== undefined ? { limit } : {}) };
+  },
+  findMessages(r) {
+    const chatId = id(r.chatId, "chatId");
+    const before = optId(r.before, "before");
+    return { type: "findMessages", chatId, q: text(r.q, "q", 4000), ...(before !== undefined ? { before } : {}) };
   },
   loadMessagesUntil(r) {
     const chatId = id(r.chatId, "chatId");
@@ -1754,6 +1901,66 @@ const hubActionValidators: HubActionValidators = {
     const [node, model] = validate.nodeSttModel(r.node, r.model);
     return { type: "removeNodeStt", node, model };
   },
+  addPin(r) {
+    return { type: "addPin", item: pinItem(r.item), ...pinPlace(r) };
+  },
+  setPin(r) {
+    return { type: "setPin", item: pinItem(r.item), ...pinPlace(r) };
+  },
+  removePin(r) {
+    return { type: "removePin", item: pinItem(r.item) };
+  },
+  editBot(r) {
+    return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };
+  },
+  pauseBot: (r) => ({ type: "pauseBot", bot: botName(r.bot, "bot") }),
+  resumeBot: (r) => ({ type: "resumeBot", bot: botName(r.bot, "bot") }),
+  stopBot: (r) => ({ type: "stopBot", bot: botName(r.bot, "bot") }),
+  resetBot: (r) => ({ type: "resetBot", bot: botName(r.bot, "bot") }),
+  archiveBot(r) {
+    return { type: "archiveBot", bot: botName(r.bot, "bot"), ...(r.transferTo !== undefined ? { transferTo: botName(r.transferTo, "transferTo") } : {}) };
+  },
+  unarchiveBot: (r) => ({ type: "unarchiveBot", bot: botName(r.bot, "bot") }),
+  connectTelegram(r) {
+    return { type: "connectTelegram", bot: botName(r.bot, "bot"), token: telegramToken(r.token), ...optBool(r, ["takeOver"]) };
+  },
+  editTelegram(r) {
+    const e = record(r.edit, "edit");
+    const edit: TelegramEdit = optBool(e, ["enabled", "ops", "new_bot", "take_over"]);
+    if (e.options !== undefined) {
+      const { thinking_activity } = optBool(record(e.options, "options"), ["thinking_activity"]);
+      if (thinking_activity === undefined) throw new InvalidPayload("options: thinking_activity");
+      edit.options = { thinking_activity };
+    }
+    if (e.token !== undefined) edit.token = telegramToken(e.token);
+    return { type: "editTelegram", bot: botName(r.bot, "bot"), edit };
+  },
+  pairTelegram: (r) => ({ type: "pairTelegram", bot: botName(r.bot, "bot") }),
+  disconnectTelegram: (r) => ({ type: "disconnectTelegram", bot: botName(r.bot, "bot") }),
+  resetTelegramOwner: () => ({ type: "resetTelegramOwner" }),
+  createJoinCode: (r) => ({ type: "createJoinCode", ...optText(r, ["name"], 128) }),
+  createPairingCode: () => ({ type: "createPairingCode" }),
+  drainNode: (r) => ({ type: "drainNode", node: validate.nodeStt(r.node)[0], ...optBool(r, ["stopServices"]) }),
+  undrainNode: (r) => ({ type: "undrainNode", node: validate.nodeStt(r.node)[0] }),
+  migrateNode(r) {
+    return { type: "migrateNode", node: validate.nodeStt(r.node)[0], to: validate.nodeStt(r.to)[0], why: required(r.why, "why", ROLE_CAP), ...optBool(r, ["dryRun", "stop"]) };
+  },
+  labelNode: (r) => ({ type: "labelNode", node: validate.nodeStt(r.node)[0], add: names(r.add, "add"), remove: names(r.remove, "remove") }),
+  rotateNodeKey(r) {
+    const grace = r.graceSeconds;
+    if (grace !== undefined && (typeof grace !== "number" || !Number.isSafeInteger(grace) || grace < 0)) throw new InvalidPayload("graceSeconds: 0 or more");
+    return { type: "rotateNodeKey", node: validate.nodeStt(r.node)[0], ...(grace !== undefined ? { graceSeconds: grace } : {}) };
+  },
+  reconcileNode: (r) => ({ type: "reconcileNode", node: validate.nodeStt(r.node)[0], note: required(r.note, "note", ROLE_CAP) }),
+  removeNode: (r) => ({ type: "removeNode", node: validate.nodeStt(r.node)[0], ...optBool(r, ["force"]), ...optText(r, ["note"], ROLE_CAP) }),
+  cancelAddRuntime: (r) => ({ type: "cancelAddRuntime", ...runtimeOf(r) }),
+  checkRuntime: (r) => ({ type: "checkRuntime", ...runtimeOf(r) }),
+  retryRuntime: (r) => ({ type: "retryRuntime", ...runtimeOf(r) }),
+  upgradeRuntime: (r) => ({ type: "upgradeRuntime", ...runtimeOf(r) }),
+  nameRuntime: (r) => ({ type: "nameRuntime", ...runtimeOf(r), displayName: text(r.displayName, "displayName", 128) }),
+  removeRuntime: (r) => ({ type: "removeRuntime", ...runtimeOf(r) }),
+  addRule: (r) => ({ type: "addRule", rule: newRule(r.rule) }),
+  removeRule: (r) => ({ type: "removeRule", id: id(r.id, "id") }),
 };
 
 export const HUB_ACTION_TYPES = Object.keys(hubActionValidators) as readonly HubAction["type"][];

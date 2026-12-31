@@ -220,6 +220,40 @@ fn codex_hook_trust_notice_is_omitted_from_activity_on_fresh_and_resumed_runs() 
 }
 
 #[test]
+fn codex_config_warnings_are_not_activity_and_real_problems_are() {
+    let item = |message: &str| {
+        serde_json::json!({"type": "item.completed", "item": {"id": "item_0", "type": "error", "message": message, "severity": "warning"}})
+            .to_string()
+    };
+    let deprecated = "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.";
+    let started = r#"{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"ls","status":"in_progress"}}"#;
+    let run = [item(deprecated), item(deprecated)].join("\n");
+    assert_eq!(from_text(LogFormat::Codex, &run), None);
+    let run = [started, &item(deprecated), &item(deprecated)].join("\n");
+    assert_eq!(
+        from_text(LogFormat::Codex, &run).as_deref(),
+        Some("exec: ls")
+    );
+    for notice in [
+        "`[features].web_search` is deprecated because web search is enabled by default. (Remove it.)",
+        "Under-development features enabled: foo. Under-development features are incomplete and may behave unpredictably.",
+        "Ignored unsupported project-local config keys in /w/.codex/config.toml: notify.",
+    ] {
+        assert_eq!(line_activity(LogFormat::Codex, &item(notice)), None);
+    }
+    // Codex marks these as warnings too.
+    for problem in [
+        "Falling back from WebSockets to HTTPS transport. request timed out",
+        "Hook PostToolUse failed: `foo` is deprecated",
+    ] {
+        assert_eq!(
+            line_activity(LogFormat::Codex, &item(problem)),
+            Some(format!("error: {problem}"))
+        );
+    }
+}
+
+#[test]
 fn codex_real_errors_unrelated_hook_errors_and_fatal_failures_stay_visible() {
     // Normal real item error stays visible.
     let item_err = r#"{"type":"item.completed","item":{"id":"item_2","type":"error","message":"Model response failed: upstream timeout"}}"#;

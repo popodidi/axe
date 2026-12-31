@@ -11,7 +11,8 @@ module.exports = {
   moduleNameMapper: {
     ...preset.moduleNameMapper,
     "^@axe-os/(api-types|client-core|data-hub|tokens)$": "<rootDir>/../packages/$1/src/index.ts",
-    "^@axe-os/client-core/text$": "<rootDir>/../packages/client-core/src/text.ts",
+    "^@axe/sealed-form$": "<rootDir>/../packages/sealed-form/sealed.js",
+    "^@axe-os/client-core/(bots|fleet-nodes|rules|runtimes|sealing|stt|text)$": "<rootDir>/../packages/client-core/src/$1.ts",
   },
   // Shipped as ES modules only.
   transformIgnorePatterns: preset.transformIgnorePatterns.map((p) => p.replace("(?!", "(?!marked/|")),

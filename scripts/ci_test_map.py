@@ -126,7 +126,8 @@ def record(path, only=()):
             profiles.mkdir()
             # A tenth of the random sequences, as pull requests run.
             cases = ci_rust.mbt_cases(p, ws)
-            mine = {**env, 'LLVM_PROFILE_FILE': f'{profiles}/%m%c.profraw',
+            # DO_NOT_TRACK: cargo's own [env] (.cargo/config.toml) is not read here.
+            mine = {**env, 'DO_NOT_TRACK': '1', 'LLVM_PROFILE_FILE': f'{profiles}/%m%c.profraw',
                     **({'AXE_MBT_CASES': str(cases)} if cases else {})}
             # The binary itself, in its package's folder as cargo does: `cargo
             # test` of one program can link another binary than of them all.

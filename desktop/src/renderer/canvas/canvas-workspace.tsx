@@ -21,9 +21,8 @@ import {
   type DragEvent,
   type PointerEvent,
 } from "react";
-import { widgetHeading, widgetOf } from "@axe-os/client-core";
+import { type PaneInstance, widgetHeading, widgetOf } from "@axe-os/client-core";
 import { StateBadge, type Tone } from "@axe-os/ui";
-import type { PaneInstance } from "../../shared/canvas/contract";
 import {
   collectPaneIds,
   computeMinCanvasSize,
@@ -73,7 +72,10 @@ import {
 } from "./pane-icons";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-header-slot";
 import { PaneContent } from "./pane-renderer";
+import { usePhonePin } from "./phone-pin";
 import { noteChildViewFocus } from "../key-scope";
+import { FindContext, useFind, type FindScope } from "../find/find";
+import { FindBar, useFindBar } from "../find/find-bar";
 import styles from "./canvas-workspace.module.css";
 
 function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
@@ -201,6 +203,10 @@ function PaneBox({
   const [headerWidth, setHeaderWidth] = useState(0);
   const [overflowOpen, setOverflowOpen] = useState(false);
 
+  const find = useFind(pane.paneId);
+  const findBar = useFindBar(find, headerWidth);
+  const findScope = useMemo<FindScope>(() => ({ id: pane.paneId, find, box: containerRef }), [find, pane.paneId]);
+
   const compactActions = headerWidth > 0 && headerWidth < (hasCustomPrimary ? 400 : 240);
   const effectiveOverflowOpen = compactActions && overflowOpen;
 
@@ -263,6 +269,7 @@ function PaneBox({
   const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
 
+  const phonePin = usePhonePin(pane, label);
   const zoom = () => store.getState().toggleZoom(pane.paneId);
   /** What can be done with the pane now, for its header's buttons and right-click menu. */
   const actions = {
@@ -272,6 +279,7 @@ function PaneBox({
     ...(api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed
       ? { window: () => api.syncWidgetWindow?.(profile, pane.paneId, { pane, manifest, theme }, true) }
       : {}),
+    ...phonePin,
     close: () => store.getState().closePane(pane.paneId),
   } satisfies ItemActions;
 
@@ -302,6 +310,7 @@ function PaneBox({
   return (
     <LinkDispatchProvider originPaneId={pane.paneId}>
       <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
+        <FindContext.Provider value={findScope}>
         <section data-command="pane.focus"
           ref={containerRef}
           className={styles.pane}
@@ -333,8 +342,10 @@ function PaneBox({
             data-testid={`pane-header-${pane.paneId}`}
             data-custom-primary={hasCustomPrimary ? "" : undefined}
             data-compact-actions={compactActions ? "" : undefined}
+            data-find-full={findBar.full ? "" : undefined}
           >
-            {!hasCustomPrimary && (
+            {findBar.open && <FindBar find={find} name={label} />}
+            {!hasCustomPrimary && !findBar.open && (
               <div
                 className={styles.headerMeta}
                 draggable
@@ -349,11 +360,11 @@ function PaneBox({
             <div
               ref={setPrimaryEl}
               className={styles.headerPrimarySlot}
-              hidden={!hasCustomPrimary}
+              hidden={!hasCustomPrimary || findBar.open}
               draggable={hasCustomPrimary}
               onDragStart={handleHeaderDragStart}
             />
-            <div className={styles.actions}>
+            <div className={styles.actions} hidden={findBar.full}>
               <div ref={setExtraActionsEl} className={styles.extraActions} hidden={!hasExtraActions} />
               {hasExtraActions && <span className={styles.actionDivider} aria-hidden="true" />}
               {isDocPane && (
@@ -519,6 +530,7 @@ function PaneBox({
             </div>
           </div>
         </section>
+        </FindContext.Provider>
       </PaneHeaderSlotContext.Provider>
     </LinkDispatchProvider>
   );

@@ -18,7 +18,8 @@
  * (`desktop_compat`, `servers`): a newer one is `capped` until that server
  * updates. Another profile's server never holds an update back: when its
  * range stops below the offer, the offer names it (`elsewhere`). A profile
- * switch (`serverChanged`) decides again from the list already fetched.
+ * switch (`serverChanged`) decides again from the list already fetched, and
+ * once more when a check it dropped brings a newer list.
  * Axe Edge ignores ranges (it follows `main`; `desktop-compat.ts`).
  *
  * - Unsigned (a dry run or a local build, and releases before v0.17): the offer
@@ -29,7 +30,11 @@
  *   (`SignedUpdater`, electron-updater), then "Update ready — Restart to
  *   install" (`install()`: `quitAndInstall()`); Squirrel.Mac also installs
  *   a downloaded update on quit (never an older one: downgrades are off).
- *   A failed download falls back to the DMG offer.
+ *   A download that fails is `failed`, with the reason in plain words
+ *   (`download-failure.ts`). Every check from there is the retry: Retry,
+ *   Check for Updates, and one by itself after 30 minutes. It asks GitHub
+ *   first, so a release that was replaced or is now held is not downloaded;
+ *   when GitHub does not answer, it tries the offered release again.
  *
  * A newer release whose database schema is older than this Mac's data
  * (`localSchema`) is `held`, never offered: axe migrations run forward only.
@@ -55,6 +60,7 @@ import { inRange, rangeFit, type DesktopRange } from "../../shared/desktop-compa
 import type { UpdateChannel } from "../../shared/profiles";
 import { compareVersions } from "../../shared/semver";
 import { UPDATE_IDLE, type ServerRange, type UpdateMode, type UpdateRelease, type UpdateState } from "../../shared/updates";
+import { downloadFailure } from "./download-failure";
 import { FeedError, type Candidate, type FeedRelease } from "./release-feed";
 
 export const CHECK_EVERY_MS = 6 * 60 * 60_000;
@@ -91,6 +97,8 @@ export type UpdateDeps = {
   channel: UpdateChannel;
   feed: {
     newest(channel: UpdateChannel, current: string, range?: DesktopRange | null, opts?: { cached?: boolean }): Promise<Candidate | null>;
+    /** How many release lists were read: a change means a new list. */
+    readonly lists?: number;
     /** The newest version above `current` in any range, from the last fetch. */
     latest?(channel: UpdateChannel, current: string): string | null;
     /** Axe: Axe Edge's newest build above `current`, from the last fetch. */
@@ -112,8 +120,8 @@ export type UpdateDeps = {
   openExternal: (url: string) => Promise<void> | void;
   /** Just before `quitAndInstall()`: Desktop is quitting. */
   beforeInstall?: () => void;
-  /** An update to this version did not download. */
-  onFailed?: (version: string) => void;
+  /** An update to this version did not download, for the `count`th time in a row. */
+  onFailed?: (version: string, error: unknown, count: number) => void;
 };
 
 export class UpdateError extends Error {
@@ -247,13 +255,18 @@ export class UpdateService {
     const hostWillDo = timed && this.hostWillDo();
     this.joined = false;
     const newest = cached ? null : this.d.newestVersion?.ask().catch(() => null);
-    const offering = this.s.phase === "available" || this.s.phase === "downloading" || this.s.phase === "ready";
-    if (!offering) this.set({ phase: "checking" });
+    const offering = this.s.phase === "available" || this.s.phase === "ready";
+    // The download failed, or a profile switch dropped it: this check starts it again.
+    const again = this.s.phase === "failed" || this.s.phase === "downloading" ? this.offer : null;
+    if (again) this.set({ phase: "downloading", error: null });
+    else if (!offering) this.set({ phase: "checking" });
     const { channel, current } = { channel: this.s.channel, current: this.d.current };
     const { active, others } = this.servers();
     const range = active?.range ?? null;
     this.set({ server: active ? { ...active, fit: rangeFit(current, active.range) } : null });
     let found: Candidate | null;
+    let checkedAt = this.s.checkedAt;
+    const lists = this.d.feed.lists;
     try {
       let known = cached;
       if (hostWillDo) {
@@ -262,9 +275,15 @@ export class UpdateService {
         known = !!latest && compareVersions(latest, current) <= 0 && !this.joined && !this.s.nodeSkew;
       }
       found = await this.d.feed.newest(channel, current, range, { cached: known });
-      if (!known) this.githubAt = this.clock.now();
+      const now = this.clock.now();
+      if (!known) this.githubAt = now;
+      if (gen === this.gen) {
+        // A profile switch decides from the last fetch: the 6-hour timer stands.
+        if (!cached || this.timer === null) this.schedule(now + CHECK_EVERY_MS);
+        checkedAt = new Date(now).toISOString();
+      }
     } catch (e) {
-      if (gen !== this.gen) return this.state;
+      if (gen !== this.gen) return this.dropped(lists);
       const now = this.clock.now();
       const fe = e instanceof FeedError ? e : null;
       const message = fe?.kind === "rate_limited" ? "GitHub's rate limit: checking again when it resets" : e instanceof Error ? e.message : String(e);
@@ -272,19 +291,18 @@ export class UpdateService {
       // An offer outlives a failed check only inside the active server's range
       // (a profile switch may have moved it); a downloaded update always stays.
       const kept = this.s.phase === "ready" || !range || !this.s.release || inRange(this.s.release.version, range);
-      if (offering && kept) this.set({ error: message, checkedAt: new Date(now).toISOString() });
-      else {
-        this.offer = null;
-        this.set({ phase: "error", release: null, held: null, error: message, checkedAt: new Date(now).toISOString() });
-      }
       this.schedule(retry);
-      return this.state;
+      if (!again || !kept) {
+        if (offering && kept) this.set({ error: message, checkedAt: new Date(now).toISOString() });
+        else {
+          this.offer = null;
+          this.set({ phase: "error", release: null, held: null, failure: null, error: message, checkedAt: new Date(now).toISOString() });
+        }
+        return this.state;
+      }
+      found = again;
     }
-    if (gen !== this.gen) return this.state;
-    const now = this.clock.now();
-    // A profile switch decides from the last fetch: the 6-hour timer stands.
-    if (!cached || this.timer === null) this.schedule(now + CHECK_EVERY_MS);
-    const checkedAt = new Date(now).toISOString();
+    if (gen !== this.gen) return this.dropped(lists);
     const latest = range ? (this.d.feed.latest?.(channel, current) ?? null) : null;
     const local = this.d.localSchema();
     const held = found !== null && found.schema !== null && local !== null && found.schema < local;
@@ -304,17 +322,17 @@ export class UpdateService {
       if (this.s.phase === "ready") this.set({ checkedAt, error: null });
       else if (edge) {
         this.offer = { ...edge, schema: null };
-        this.set({ phase: "moved", release: release(this.offer), held: null, error: null, checkedAt });
+        this.set({ phase: "moved", release: release(this.offer), held: null, failure: null, error: null, checkedAt });
       } else {
         this.offer = null;
-        this.set({ phase: "up_to_date", release: null, held: null, error: null, checkedAt });
+        this.set({ phase: "up_to_date", release: null, held: null, failure: null, error: null, checkedAt });
       }
       return this.state;
     }
     if (held && found.schema !== null && local !== null) {
       if (this.s.phase !== "ready") {
         this.offer = null;
-        this.set({ phase: "held", release: release(found), held: { local, remote: found.schema }, error: null, checkedAt });
+        this.set({ phase: "held", release: release(found), held: { local, remote: found.schema }, failure: null, error: null, checkedAt });
       }
       return this.state;
     }
@@ -333,13 +351,26 @@ export class UpdateService {
       await this.d.updater!.download({ base: baseOf(found), channel: found.channel, version: found.version });
     } catch (e) {
       if (gen !== this.gen || this.offer !== found) return this.state;
-      this.d.onFailed?.(found.version);
-      this.set({ phase: "available", error: `The update did not download (${e instanceof Error ? e.message : String(e)}): download the DMG instead` });
+      const count = (this.s.failure?.count ?? 0) + 1;
+      this.d.onFailed?.(found.version, e, count);
+      this.set({ phase: "failed", failure: { count, reason: downloadFailure(e) } });
+      this.schedule(this.clock.now() + RETRY_MS);
       return this.state;
     }
     if (gen !== this.gen || this.offer !== found) return this.state;
-    this.set({ phase: "ready" });
+    this.set({ phase: "ready", failure: null });
+    // The timer may have gone off during a long download.
+    if (this.timer === null) this.schedule(this.clock.now() + CHECK_EVERY_MS);
     return this.state;
+  }
+
+  /** A check that a profile switch dropped. The switch decided from the list
+   * of that moment; when a new one was read since (`lists`: the count before),
+   * decide from it too, else what it brought is missed until a later check. */
+  private async dropped(lists: number | undefined): Promise<UpdateState> {
+    if (this.d.feed.lists === lists) return this.state;
+    await this.inflight;
+    return this.check(true);
   }
 
   /** Axe Edge's newer build when Axe points at it (`toAxeEdge`), else null. */
@@ -352,9 +383,9 @@ export class UpdateService {
     while (this.inflight) await this.inflight.catch(() => {});
   }
 
-  /** "Download DMG ↗" (or "Download Axe Edge ↗" when `moved`): opens the offered `.dmg` in the browser. */
+  /** "Download DMG ↗" ("Download Axe Edge ↗" when `moved`, "Download manually ↗" when `failed`): opens the offered `.dmg` in the browser. */
   async download(): Promise<void> {
-    if ((this.s.phase !== "available" && this.s.phase !== "moved") || !this.offer) throw new UpdateError("No update to download", 409);
+    if ((this.s.phase !== "available" && this.s.phase !== "moved" && this.s.phase !== "failed") || !this.offer) throw new UpdateError("No update to download", 409);
     await this.d.openExternal(this.offer.dmg);
   }
 

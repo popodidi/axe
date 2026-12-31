@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BrowserWindow, screen, type WebContents } from "electron";
-import { validateManifest } from "../shared/canvas/contract";
+import { validateManifest } from "@axe-os/client-core";
 import { CH, MAX_COPY } from "../shared/ipc";
 import { supportsWindow, type WindowWidget, type WidgetRequest } from "../shared/widget-window";
 import { isClosePaneShortcut } from "./close-pane-shortcut";
@@ -80,8 +80,8 @@ export class WidgetWindows {
     const entry = this.entries.get(sender);
     if (!entry || entry.profile !== this.deps.profile()) return;
     if (request?.type === "link" && typeof request.target === "string" && request.target.length <= MAX_COPY) {
-      const { pane, newTab, altKey, view } = request.options ?? {};
-      const link: WidgetRequest = { type: "link", target: request.target, options: { pane, newTab, altKey, view } };
+      const { pane, newTab, altKey, userGesture, view } = request.options ?? {};
+      const link: WidgetRequest = { type: "link", target: request.target, options: { pane, newTab, altKey, userGesture, view } };
       this.deps.showMain();
       if (this.canvasListens) this.deps.dispatch(entry.profile, entry.paneId, link);
       else this.heldLink = { entry, request: link };

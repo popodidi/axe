@@ -8,7 +8,7 @@
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type ItemAction, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
-import { draftKey, parseRef, portalPath } from "@axe-os/client-core";
+import { draftKey, isTouchScopeAuthorized, parseRef, portalPath, storeManifestDocPath } from "@axe-os/client-core";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { PairingError } from "./client/pairing";
 import { logPlace } from "./daemon-log";
@@ -17,8 +17,6 @@ import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
-import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
-import { storeManifestDocPath } from "../shared/canvas/contract";
 import type { WidgetWindows } from "./widget-windows";
 import { actionEntries, hasPortalPage, linkItems, mediaLink, type ChooseMenu, type PageClicks, type PageMedia } from "./context-menu";
 import type { Original, Originals } from "./originals";
@@ -353,6 +351,17 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.browserAction,
     guard((paneId: unknown, action: unknown) => (d.browserViews ? d.browserViews.action(...validate.browserAction(paneId, action)) : noBrowser())),
   );
+  handle(
+    CH.findInView,
+    guard(async (paneId: unknown, req: unknown, focus: unknown) => {
+      const [pid, words, back] = validate.findInView(paneId, req, focus);
+      const find = d.browserViews?.find(pid) ?? d.widgetViews?.find(pid);
+      if (!find) return refused(404, `no view for ${pid}`);
+      if (words) find.search(words);
+      else find.close(back);
+      return { ok: true, value: null };
+    }),
+  );
   on(CH.browserSetBounds, (e, paneId, bounds, visible) => {
     if (!validSender(e.senderFrame, d.app) || !d.browserViews) return;
     try {
@@ -532,6 +541,16 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     guard((a: unknown) => (d.transcriber ? d.transcriber.transcribe(...validate.transcribe(a)) : refused(404, "Voice input is not available in this build"))),
   );
   handle(CH.cancelTranscribe, guard(() => (d.transcriber?.cancel(), ok(null))));
+  handle(CH.startLive, guard((id: unknown) => (d.transcriber ? d.transcriber.startLive(...validate.liveId(id)) : refused(404, "Voice input is not available in this build"))));
+  handle(CH.endLive, guard((id: unknown) => (d.transcriber ? d.transcriber.endLive(...validate.liveId(id)) : refused(404, "Voice input is not available in this build"))));
+  on(CH.liveAudio, (e, id, pcm) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    try {
+      d.transcriber?.liveAudio(...validate.liveAudio(id, pcm));
+    } catch {
+      // Audio that is none is dropped.
+    }
+  });
   const noStt = () => refused(404, "Speech models are not available in this build");
   const local = d.localStt;
   handle(CH.getLocalStt, guard(() => (local ? local.view() : noStt())));
@@ -931,8 +950,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(
     CH.setAppSettings,
     guard((patch: unknown) => {
-      const value = P.settings.set(...validateProfile.app(patch));
+      const [change] = validateProfile.app(patch);
+      const value = P.settings.set(change);
       P.notify();
+      if (change.sttModel !== undefined) d.localStt?.picked();
       P.settingsChanged?.();
       return ok(value);
     }),

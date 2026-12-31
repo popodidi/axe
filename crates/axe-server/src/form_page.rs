@@ -108,16 +108,11 @@ mod tests {
         }
     }
 
+    /// `form/sealed.js` is a link: a copy in its place would go stale unseen.
     #[test]
     fn embeds_the_shared_sealed_form_module() {
         let shared = include_bytes!("../../../packages/sealed-form/sealed.js");
-        let Some(Answer::File(_, body)) = answer("/form/sealed.js") else {
-            panic!("no sealed.js");
-        };
-        assert_eq!(body, &shared[..]);
-        assert!(std::str::from_utf8(body)
-            .unwrap()
-            .contains("export async function seal("));
+        assert!(matches!(answer("/form/sealed.js"), Some(Answer::File(_, body)) if body == shared));
     }
 
     #[test]

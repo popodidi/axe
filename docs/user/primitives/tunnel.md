@@ -87,7 +87,7 @@ system user, and `axe shell` exits with its exit code.
   seconds) or after 30 minutes with nothing typed or shown. On Axe Cloud, a
   session also ends after at most 24 hours and can end earlier during an
   update. What ran in it ends too: run long work in `tmux` on the node.
-- **How many.** Four at once per node. A node with `shell = false` under
+- **How many.** Four sessions at once per node, TCP connections included. A node with `shell = false` under
   `[tunnels]` in its config takes none.
 - **The log** has who, which node, when and how many bytes, never what you type
   or see.
@@ -157,7 +157,7 @@ axe tunnel tcp 5432 --node devbox --listen 5432
   after 10 minutes with no bytes moved. On Axe Cloud, a session lasts at most
   24 hours and can end earlier during an update: run long work in `tmux` on the
   node.
-- **How many.** Four connections at once per node, and 16 in all.
+- **How many.** Four sessions at once per node, shells included, and 16 in all.
 - **The log** has who, which node, when and how many bytes, never the content.
 
 Without `--node` it uses the only connected node.

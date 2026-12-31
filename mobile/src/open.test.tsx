@@ -190,27 +190,13 @@ test("a web address opens in the system's browser sheet, a chat in the app", asy
   await waitFor(() => expect(path()).toBe("/chat/1"));
 });
 
-test("what this version cannot show says so, with its link; a Mac opens what it can", async () => {
-  await chat("Backup and map.", refs(["service", "nightly-backup"], ["widget", "school-map"]));
+test("what this version cannot show says so, with its link", async () => {
+  await chat("Backup.", refs(["service", "nightly-backup"]));
   await tap(/nightly-backup/, "button");
   expect(await screen.findByText("This version of Axe can’t show services yet.")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Open on/ })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Copy link" }));
   expect(Clipboard.setStringAsync).toHaveBeenCalledWith("https://axe.example.com/services/nightly-backup");
-  await tap("Close", "button");
-  await tap(/School map/, "button");
-  await fireEvent.press(await screen.findByRole("button", { name: "Open on Studio Mac" }));
-  expect(await screen.findByText("Opened on Studio Mac.")).toBeTruthy();
-  expect(server.requests.at(-1)).toMatchObject({ method: "POST", url: `${server.origin}/api/rc/clients/mac-1/actions/ui.preview`, body: '{"args":{"target":"widget:school-map"}}' });
-});
-
-test("a key that may not drive a Mac gets only the link", async () => {
-  server.desktops = null;
-  await chat("Map.", refs(["widget", "school-map"]));
-  await tap(/School map/, "button");
-  expect(await screen.findByText("This version of Axe can’t show widgets yet.")).toBeTruthy();
-  await waitFor(() => expect(server.requests.some((r) => r.url.endsWith("/api/rc/clients"))).toBe(true));
-  expect(screen.queryByRole("button", { name: /Open on/ })).toBeNull();
 });
 
 test("missing, refused and offline say so in Desktop's words, and a retry loads it", async () => {

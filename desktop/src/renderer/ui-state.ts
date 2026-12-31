@@ -28,7 +28,7 @@
  * or thread that no longer exists is dropped by the companion once the chat
  * list loads (`components/hud.tsx`).
  */
-import { SETTINGS_SECTIONS, type SettingsSection } from "../shared/settings-sections";
+import { placeOf, type SettingsSection } from "../shared/settings-sections";
 import type { ExpandedForm, Form, HudState } from "./hud-store";
 import { parseTour, type Tour } from "./tour";
 
@@ -49,8 +49,6 @@ export type UiState = {
 };
 
 export type PersistedUiState = { version: typeof UI_STATE_VERSION } & Omit<UiState, "companion" | "tour"> & { tour?: Tour } & { companion: Omit<UiState["companion"], "fresh"> & { fresh?: true } };
-
-const SECTIONS: ReadonlySet<string> = new Set(SETTINGS_SECTIONS.map(([section]) => section));
 
 const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 
@@ -95,7 +93,7 @@ export function parseUiState(raw: unknown): UiState | null {
       railCollapsed: c.railCollapsed === true,
       fresh: c.fresh === true,
     },
-    settingsSection: typeof r.settingsSection === "string" && SECTIONS.has(r.settingsSection) ? (r.settingsSection as SettingsSection) : null,
+    settingsSection: typeof r.settingsSection === "string" ? (placeOf(r.settingsSection)?.section ?? null) : null,
     tour: parseTour(r.tour),
   };
 }

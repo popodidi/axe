@@ -127,6 +127,23 @@ function makeTransport(overrides: Partial<AxeTransport> = {}): AxeTransport {
 }
 
 describe("AxeDataHub", () => {
+  it("finds a message far back while another load reads the same pages", async () => {
+    const all = Array.from({ length: 60 }, (_, i) => makeMsg(i + 1, 1, `m${i + 1}`));
+    const hub = new AxeDataHub({
+      transport: makeTransport({
+        listChats: vi.fn(async () => ({ ok: true as const, value: [makeChat(1)] })),
+        listMessages: vi.fn(async (_chat, q) => ({ ok: true as const, value: all.filter((m) => q.before === undefined || m.id < q.before).slice(-(q.limit ?? 10)) })),
+      }),
+    });
+    hub.setConnected(true);
+    let shown: ViewSnapshot | null = null as ViewSnapshot | null;
+    const view = hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 10 }, (s) => (shown = s));
+    await vi.waitFor(() => expect(shown?.status).toBe("ready"));
+    const load = (targetId: number) => hub.action({ type: "loadMessagesUntil", chatId: 1, targetId, limit: 10 });
+    expect(await Promise.all([load(35), load(5), load(99)])).toEqual([true, true, false].map((found) => ({ ok: true, value: { found } })));
+    view.unsubscribe();
+  });
+
   it("shares normalized chats across chats.summary and chats.search atomically", async () => {
     const c1 = makeChat(1, { status: "idle", unread: 0 });
     const transport = makeTransport({

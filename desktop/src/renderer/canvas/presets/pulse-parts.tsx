@@ -2,10 +2,10 @@
  * Pieces the `axe.pulse` sections share: meters, the hover tip, stacked days,
  * the day and hour heatmap and the lists that open past their first rows.
  */
-import { pctText } from "@axe-os/client-core";
+import { pctText, plural } from "@axe-os/client-core";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useFindFold } from "../../find/folds";
 import { sharePct } from "./cost-preset";
-import { plural } from "./pulse-model";
 import { sum, type Heat, type Stack } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 
@@ -217,9 +217,11 @@ const HeatGrid = memo(function HeatGrid({ heat, color }: { heat: Heat; color: st
 // ---- Lists -----------------------------------------------------------------
 
 /** The first `cap` rows, and the rest behind a button. */
-export function MoreList<T>({ items, cap, children }: { items: readonly T[]; cap: number; children: (item: T) => ReactNode }) {
+/** `words`: what an item says, so find reaches the ones past `cap`. */
+export function MoreList<T>({ items, cap, words, children }: { items: readonly T[]; cap: number; words: (item: T) => string; children: (item: T) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  useFindFold(button, open || items.length <= cap ? null : () => items.slice(cap).map(words).join("\n"), () => setOpen(true));
   useLayoutEffect(() => {
     // Folding a long list would leave the reader far below it.
     if (!open && document.activeElement === button.current) button.current?.scrollIntoView?.({ block: "nearest" });

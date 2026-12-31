@@ -8,22 +8,18 @@
 import { useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
+import { byOwnFirst, enrolled, nodeStatus, nodeTitle, titleOf } from "@axe-os/client-core/fleet-nodes";
 import {
-  byOwnFirst,
-  enrolled,
   matchText,
-  nodeStatus,
-  nodeTitle,
   ready,
   ruleBot,
   ruleCheck,
   ruleNodes,
-  titleOf,
   entryText,
   type Rule,
   type RuleCheck,
-} from "../../lib/nodes";
-import type { RuntimesView } from "../../lib/runtimes";
+} from "@axe-os/client-core/rules";
+import type { RuntimesView } from "@axe-os/client-core/runtimes";
 import { Alert, Button, Dialog, EmptyState, Panel, PanelHead, Skeleton, Table, Td, Th } from "../ui";
 import { NodeChip, type Fleet } from "./nodes";
 import { Runtimes, useOwnNode, type RuntimesControls } from "./runtimes";

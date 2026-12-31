@@ -24,6 +24,11 @@ export function useHtmlFrameHost(): HtmlFrameHost {
         if (now.current) void now.current.openLink(href, linkOptions(held));
         else void api.openExternal(href);
       },
+      findMarks: () => {
+        const css = getComputedStyle(document.documentElement);
+        const token = (name: string) => css.getPropertyValue(name).trim();
+        return { match: token("--find-match-bg"), current: token("--find-current-bg"), ink: token("--find-current-ink") };
+      },
       menu: (href, media) => void now.current?.linkMenu?.(href, media ? { clicked: true } : {}),
     }),
     [api],

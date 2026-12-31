@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use axe::harness_cli::write_script;
 use common::{die_with_parent, server_cmd, ChildGuard, BIN, TOKEN};
 
 /// An `axe mono` in a fresh HOME with no config: its portal URL, the child
@@ -16,20 +17,19 @@ struct Mono {
 }
 
 fn mono(home: &Path, args: &[&str]) -> Mono {
-    use std::os::unix::fs::PermissionsExt as _;
     // Every harness CLI is a signed-out stub, so the node probes no real login.
     let stubs = home.join("stubs");
     std::fs::create_dir_all(&stubs).unwrap();
     for h in axe::harness::HARNESSES {
         let stub = stubs.join(h.bin);
-        std::fs::write(&stub, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&stub, "#!/bin/sh\nexit 1\n");
     }
     let mut cmd = Command::new(BIN);
     cmd.arg("mono")
         .args(args)
         .env_clear()
         .env("HOME", home)
+        .env("DO_NOT_TRACK", "1")
         .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
         .current_dir(home)
         .stdout(Stdio::piped())

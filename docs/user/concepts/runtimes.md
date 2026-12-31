@@ -27,7 +27,7 @@ touches the login; `harness.rs`), `plan` and `disabled`.
 ## Display names
 
 To tell logins apart, open **Settings → Runtimes**, find the runtime on
-its node and choose **Edit name**. Save a new name or leave the field
+its node and choose **Edit name** (in Axe (macOS): **···** → **Rename…**). Save a new name or leave the field
 empty to restore the default. Only the owner can do this. From the CLI,
 use the same command to set or replace a name and `--clear` to remove it.
 
@@ -94,8 +94,10 @@ axe rule explain --bot ops --channel axe_chat
 
 A rule with both keys beats `bot=ops` alone (more keys win); `bot=ops` and
 `channel=telegram` alone tie, so `--priority`, then the newer rule, decides.
-A bot's primary and backup (`axe bot set --agent`, `--backup`) edit only its
-bare `bot=ops` rule. `axe rule explain --bot ops` with no `--channel` shows that
+A bot's primary and backup (`axe bot set --agent`, `--backup`) show and edit
+only its bare `bot=ops` rule, also when a channel rule names other runtimes. A
+rule for the bot and one of its repos (`bot=ops`, `repo=web`) decides all its
+runs: while there is one, both flags are refused and name it. `axe rule explain --bot ops` with no `--channel` shows that
 rule and names the channel rules beside it; `--context telegram:<chat_id>`
 shows one context's next run. Before going back to an axe release without this
 key, remove the `channel=` rules: it cannot read them.

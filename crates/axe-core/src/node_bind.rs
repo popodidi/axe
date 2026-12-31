@@ -693,6 +693,7 @@ pub fn set_bot(tx: &Transaction, name: &str, node: &str) -> Result<Option<String
 /// last heartbeat, else its last register) and what is bound to it. The
 /// server adds what it knows only in memory (`connected`, `build`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Node {
     /// The node id (`node:<name>` is its principal).
     pub name: String,
@@ -726,6 +727,7 @@ pub struct Node {
     /// What it said of itself at its last register (v53): its build
     /// (`version::build()`), protocol level, OS and CPU architecture.
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<crate::version::Build>"))]
     pub last_build: Option<serde_json::Value>,
     #[serde(default)]
     pub last_protocol: Option<i64>,
@@ -753,6 +755,100 @@ pub struct Node {
     /// Its speech-to-text model (v56); `None`: the built-in default.
     #[serde(default)]
     pub stt_model: Option<String>,
+}
+
+/// A node as the API returns it: its row and what the server holds in
+/// memory of it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeDetail"))]
+pub struct View {
+    #[serde(flatten)]
+    pub node: Node,
+    /// Its control link is up.
+    pub connected: bool,
+    pub principal: String,
+    /// Its build and protocol level, as it last said them.
+    #[cfg_attr(feature = "ts", ts(as = "Option<crate::version::Build>"))]
+    pub build: serde_json::Value,
+    #[cfg_attr(feature = "ts", ts(as = "Option<i64>"))]
+    pub protocol: serde_json::Value,
+    /// What it said when it registered with this server run; absent until
+    /// then, as the next two are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<i64>", optional = nullable))]
+    pub registered_at: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<String>", optional = nullable))]
+    pub host: Option<serde_json::Value>,
+    /// The oldest level it is served at: below it, it is paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub min_protocol: Option<u32>,
+    /// The tcp and shell sessions it takes; null from an older node.
+    pub sessions: serde_json::Value,
+    /// Its speech-to-text setting and models (`axe stt list --json`).
+    pub stt: serde_json::Value,
+}
+
+/// The newest lines of a node's daemon log, oldest first.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeLogs"))]
+pub struct Logs {
+    pub node: String,
+    pub lines: Vec<String>,
+}
+
+/// A code a new node joins with, shown once.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeJoinCode"))]
+pub struct JoinCode {
+    pub code: String,
+    /// Unix seconds.
+    pub expires_at: i64,
+    /// The name the node gets, when one was asked for.
+    pub name: Option<String>,
+    pub server: Option<String>,
+    /// What to run on the new computer.
+    pub command: String,
+}
+
+/// A node's new key, shown once.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeKey"))]
+pub struct NewKey {
+    pub node: String,
+    pub token: i64,
+    pub secret: String,
+    /// The keys that stop working after `grace_seconds`.
+    pub old_tokens: Vec<i64>,
+    pub grace_seconds: i64,
+    pub server: Option<String>,
+}
+
+/// One bot of a [`Migration`]: whether it can move, and why not.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BotMove {
+    pub bot: String,
+    /// The runtimes its rules name.
+    pub runtimes: Vec<String>,
+    /// Those the target node lacks.
+    pub missing: Vec<String>,
+    pub live_run: Option<i64>,
+    pub ok: bool,
+    pub problems: Vec<String>,
+}
+
+/// What moving a node's bots to another would do, or did.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeMigration"))]
+pub struct Migration {
+    pub from: String,
+    pub to: String,
+    pub dry_run: bool,
+    pub bots: Vec<BotMove>,
+    /// Empty on a dry run.
+    pub moved: Vec<String>,
 }
 
 /// Node `name`'s lifecycle state; `None` for a node never enrolled.
@@ -1387,6 +1483,7 @@ pub fn remove_blockers(conn: &Connection, name: &str) -> Result<Option<String>> 
 
 /// What [`remove`] did.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeRemoved"))]
 pub struct Removed {
     pub name: String,
     pub revoked_keys: Vec<i64>,
@@ -1396,6 +1493,15 @@ pub struct Removed {
     /// Archived bots unbound.
     pub unbound_bots: Vec<String>,
     pub reconciled: bool,
+}
+
+/// A removed node, and the open forms closed with it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "NodeRemoval"))]
+pub struct Removal {
+    #[serde(flatten)]
+    pub removed: Removed,
+    pub closed_forms: Vec<String>,
 }
 
 /// `axe node rm`: revokes node `name`'s keys, closes its tunnels, clears

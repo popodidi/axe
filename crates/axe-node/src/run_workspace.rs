@@ -68,8 +68,7 @@ pub fn build(
     server: Option<&crate::bot::ServerInfo>,
 ) -> Result<(PathBuf, Vec<String>)> {
     let repos = task.repos.as_deref().unwrap_or_default();
-    // Where it started, whatever the run root is by now.
-    let dir = cfg.run_roots().dir(&format!("task-{}", task.id));
+    let dir = task_dir(cfg, task.id);
     let out = build_task(cfg, task, repos, store, &dir, Mode::Run, skills, server)?;
     Ok((dir, out.cloned))
 }
@@ -193,6 +192,12 @@ pub fn build_bot(
 /// else where it will be made ([`crate::run_move`] moves it).
 pub fn bot_dir(cfg: &Config, home: &str) -> PathBuf {
     cfg.run_roots().dir(&format!("bot-{home}"))
+}
+
+/// The run folder of task `id`: where it started, whatever the run root is
+/// by now.
+pub fn task_dir(cfg: &Config, id: i64) -> PathBuf {
+    cfg.run_roots().dir(&format!("task-{id}"))
 }
 
 /// Name of a run's own temp folder inside its run folder.

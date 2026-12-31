@@ -1,6 +1,6 @@
 [package]
 name = "axe-server"
-version = "0.17.4"
+version = "0.18.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "axe's HTTP server: the API, the dashboard and the node protocol over axe-core, and the host of the Telegram gateway"
@@ -41,3 +41,6 @@ socket2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# By path alone: a test-only crate that is never published.
+axe-model = { path = "../axe-model" }
+libc.workspace = true

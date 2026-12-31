@@ -1,14 +1,15 @@
 /**
  * Voice input's options, remembered on this Mac (renderer localStorage,
  * which Electron keeps in the app's data folder): the microphone (none: the
- * system default) and the spoken language (`auto` detects it).
+ * system default), the spoken language (`auto` detects it) and whether the
+ * user answered the offer of the default model.
  */
 import { useSyncExternalStore } from "react";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../shared/voice";
 
-export type VoicePrefs = { deviceId: string | null; language: VoiceLanguage };
+export type VoicePrefs = { deviceId: string | null; language: VoiceLanguage; offerAnswered: boolean };
 export const VOICE_PREFS_KEY = "axe-desktop.voice";
-const DEFAULT: VoicePrefs = { deviceId: null, language: "auto" };
+const DEFAULT: VoicePrefs = { deviceId: null, language: "auto", offerAnswered: false };
 
 let current: VoicePrefs | null = null;
 const subs = new Set<() => void>();
@@ -19,6 +20,7 @@ function read(): VoicePrefs {
     return {
       deviceId: typeof raw?.deviceId === "string" && raw.deviceId ? raw.deviceId : null,
       language: VOICE_LANGUAGES.find((l) => l.id === raw?.language)?.id ?? DEFAULT.language,
+      offerAnswered: raw?.offerAnswered === true,
     };
   } catch {
     return DEFAULT;

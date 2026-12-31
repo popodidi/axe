@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { InvalidPayload, validate } from "../../shared/ipc";
+import { MAX_LIVE_CHUNK } from "../../shared/voice";
 import { CANCELLED, LocalStt, parseTranscript, Transcriber } from "./transcriber";
 
 const audio = { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 9, 9]), mime: "audio/webm;codecs=opus", language: "en" as const };
@@ -36,7 +37,7 @@ const LIST = JSON.stringify({
   default: "sensevoice-small",
   cache: "/x",
   models: [
-    { id: "sensevoice-small", label: "SenseVoice Small", blurb: "b", size_bytes: 0, status: "installed" },
+    { id: "sensevoice-small", label: "SenseVoice Small", blurb: "b", size_bytes: 0, languages: ["zh", "en"], dir: "/x/sense", status: "installed" },
     { id: "whisper-small", label: "Whisper Small", blurb: "b", size_bytes: 190_000_000, status: "not_installed" },
     { id: "apple-speech", label: "Apple Speech", blurb: "b", size_bytes: 19_000, status: "not_installed" },
   ],
@@ -46,7 +47,7 @@ describe("Transcriber", () => {
   it("runs the bundled axe with the model on a private copy and returns the text", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "t3780-"));
     const s = stub(`echo '${JSON.stringify({ text: " hello there ", lang: "en", audio_secs: 2.5 })}'`);
-    const r = await new Transcriber({ axe: s.axe, tmp, model: async () => "whisper-small" }).transcribe(audio);
+    const r = await new Transcriber({ axe: s.axe, tmp }).transcribe({ ...audio, model: "whisper-small" });
     expect(r).toEqual({ ok: true, value: { text: "hello there", lang: "en", audioSecs: 2.5 } });
     const [args, bytes, mode] = s.lines();
     expect(args).toMatch(/^transcribe \S+voice\.webm --json --language en --model whisper-small$/);
@@ -56,7 +57,7 @@ describe("Transcriber", () => {
     expect(readdirSync(tmp)).toEqual([]);
   });
 
-  it("an Ogg recording keeps its extension; no model provider passes none", async () => {
+  it("an Ogg recording keeps its extension; no model passes none", async () => {
     const s = stub(`echo '{"text":"x"}'`);
     await new Transcriber({ axe: s.axe }).transcribe({ ...audio, mime: "audio/ogg;codecs=opus" });
     expect(s.lines()[0]).toMatch(/voice\.ogg --json --language en$/);
@@ -98,11 +99,10 @@ describe("Transcriber", () => {
 describe("LocalStt", () => {
   const listing = (install = "") => stub(`case "$1 $2" in "stt list") echo '${LIST}';; "stt install") ${install};; "stt rm") echo "$3: removed";; esac`);
 
-  it("lists this Mac's models; voice input takes the setting, else this Mac's node's, else the default", async () => {
+  it("lists this Mac's models; voice input takes the setting, else the default", async () => {
     const s = listing();
     let setting: string | null = null;
-    let node: { node: string; model: string } | null = null;
-    const l = new LocalStt({ axe: s.axe, setting: () => setting, nodeModel: async () => node });
+    const l = new LocalStt({ axe: s.axe, setting: () => setting });
     const v = await l.view();
     if (!v.ok) throw new Error(v.error);
     expect(v.value.models.map((m) => [m.id, m.status, m.sizeBytes])).toEqual([
@@ -110,15 +110,26 @@ describe("LocalStt", () => {
       ["whisper-small", "not_installed", 190_000_000],
       ["apple-speech", "not_installed", 19_000],
     ]);
-    expect(v.value).toMatchObject({ setting: null, voiceModel: "sensevoice-small", follows: null });
+    expect(v.value.models[0].languages).toEqual(["zh", "en"]);
+    expect(v.value).toMatchObject({ setting: null, voiceModel: "sensevoice-small" });
     expect(s.lines()[0]).toBe("stt list --local --json");
-    node = { node: "macbook-pro", model: "whisper-small" };
-    expect(await l.view()).toMatchObject({ value: { voiceModel: "whisper-small", follows: "macbook-pro" } });
-    // A node model this Mac cannot run is not followed.
-    node = { node: "gpu-1", model: "whisper-large-v3-turbo" };
-    expect(await l.view()).toMatchObject({ value: { voiceModel: "sensevoice-small", follows: null } });
+    expect(await l.dir("sensevoice-small")).toBe("/x/sense");
+    expect(await l.dir("whisper-small")).toBeNull();
     setting = "apple-speech";
-    expect(await l.voiceModel()).toBe("apple-speech");
+    expect(await l.view()).toMatchObject({ value: { voiceModel: "apple-speech" } });
+    // One this Mac cannot run.
+    setting = "gone";
+    expect(await l.view()).toMatchObject({ value: { voiceModel: "sensevoice-small" } });
+  });
+
+  it("says when a model was downloaded, and before one is removed", async () => {
+    const s = listing("true");
+    const [installed, removing] = [vi.fn(), vi.fn()];
+    const l = new LocalStt({ axe: s.axe, setting: () => null, installed, removing });
+    l.install("sensevoice-small");
+    await vi.waitFor(() => expect(installed).toHaveBeenCalledWith("sensevoice-small", "/x/sense"));
+    await l.remove("sensevoice-small");
+    expect(removing).toHaveBeenCalledWith("sensevoice-small");
   });
 
   it("downloads with progress, once at a time, and reports a failure", async () => {
@@ -175,16 +186,29 @@ describe("validate.transcribe", () => {
   it("takes a bounded Opus recording and a known language", () => {
     expect(validate.transcribe(audio)[0]).toEqual(audio);
     expect(validate.transcribe({ ...audio, mime: "audio/ogg", language: "auto" })[0].language).toBe("auto");
+    const raw = { ...audio, mime: "audio/pcm;rate=16000", model: "parakeet-tdt-0.6b-v2" };
+    expect(validate.transcribe(raw)[0]).toEqual(raw);
   });
   it.each([
     ["no bytes", { ...audio, bytes: new Uint8Array() }],
     ["not bytes", { ...audio, bytes: [1, 2] }],
     ["over the limit", { ...audio, bytes: new Uint8Array((20 << 20) + 1) }],
     ["another type", { ...audio, mime: "video/webm" }],
+    ["another rate of raw audio", { ...audio, mime: "audio/pcm;rate=44100" }],
+    ["a model that is no id", { ...audio, model: "../x" }],
     ["an unknown language", { ...audio, language: "fr" }],
     ["not an object", "x"],
   ])("refuses %s", (_, a) => {
     expect(() => validate.transcribe(a)).toThrow(InvalidPayload);
+  });
+});
+
+describe("validate live audio", () => {
+  const id = "0b7c9a52-live";
+  it("takes a recording's id and a bounded chunk of 16-bit audio", () => {
+    expect(validate.liveAudio(id, new Uint8Array(3200))).toEqual([id, new Uint8Array(3200)]);
+    for (const bad of ["", "short", "../../x-long-enough", 7, null]) expect(() => validate.liveId(bad)).toThrow(InvalidPayload);
+    for (const bad of [new Uint8Array(), new Uint8Array(3), new Uint8Array(MAX_LIVE_CHUNK + 2), [1, 2], "x"]) expect(() => validate.liveAudio(id, bad)).toThrow(InvalidPayload);
   });
 });
 

@@ -1201,49 +1201,4 @@ mod tests {
             ["--model", "deepseek/deepseek-flash", "--thinking", "high"]
         );
     }
-    /// Antigravity (`agy` 1.5.22): the prompt as `--print`'s value, so model,
-    /// effort and bot arguments go in ahead of it; resume by the
-    /// conversation id the CLI printed; tools never ask (a soft-denied tool
-    /// still exits 0); its home is its login; Google sign-in only.
-    #[test]
-    fn antigravity_runs_agy_headless_with_its_own_home() {
-        let h = get("antigravity").unwrap();
-        assert_eq!(by_bin("agy").map(|h| h.name), Some("antigravity"));
-        assert_eq!(
-            h.launch,
-            [
-                "agy",
-                "--output-format",
-                "stream-json",
-                "--dangerously-skip-permissions",
-                "--print={prompt}"
-            ]
-        );
-        assert_eq!(
-            &h.resume[4..],
-            ["--conversation", "{session_id}", "--print={prompt}"]
-        );
-        assert_eq!(h.session, "jsonl:conversation_id");
-        assert_eq!(h.login_env, &[("HOME", "")]);
-        assert_eq!(h.home_own, &[".gemini", ".config/antigravity"]);
-        assert_eq!(h.logins, &[("device", None, "Google sign-in")]);
-        assert_eq!(h.device_login, (&["acp", "--login"][..], true));
-        assert_eq!(crate::provider::of_harness("antigravity").count(), 0);
-        assert_eq!(
-            crate::rule::Use {
-                node: None,
-                harness: "antigravity".into(),
-                model: Some("gemini-4-neon-high".into()),
-                effort: Some("high".into()),
-            }
-            .args(),
-            ["--model", "gemini-4-neon-high", "--effort", "high"]
-        );
-        assert_eq!(h.bot_args, ["--agent", "{bot_agent}"]);
-        assert_eq!(
-            fill(&[h.bot_agent_file.unwrap()], "bot_agent", "axe-os-bot"),
-            [".gemini/config/agents/axe-os-bot/agent.md"]
-        );
-        assert!(crate::sealed::check_env_name("HOME").is_err(), "reserved");
-    }
 }

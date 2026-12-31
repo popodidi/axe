@@ -5,7 +5,8 @@
  *   `axe transcribe <file> --json --language <l> --model <id>` and deletes
  *   the folder. Cancel kills that child (`axe` then kills its engine). A
  *   model not installed is refused by `axe`, never downloaded: the composer
- *   asks first (the first-use picker).
+ *   asks first (the first-use picker). Parakeet goes to its own helper
+ *   instead (`parakeet.ts`), also while the user still speaks (`startLive`).
  * - `LocalStt` lists, downloads (with progress; cancel kills the child,
  *   which leaves no partial files), and removes this Mac's models with
  *   `axe stt … --local`. They share `~/.cache/axe/stt` with a node on this
@@ -19,8 +20,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Result } from "../../shared/ipc";
-import { DEFAULT_STT_MODEL, sttFrom, type LocalStt as LocalSttView, type SttView } from "../../shared/stt";
-import type { Transcribed, VoiceAudio } from "../../shared/voice";
+import { localStt, PARAKEET, sttFrom, type LocalStt as LocalSttView, type SttView } from "../../shared/stt";
+import { PCM_MIME, type LiveText, type Transcribed, type VoiceAudio } from "../../shared/voice";
+import type { LiveRecording, Parakeet } from "./parakeet";
 
 /** What Main needs of a child process (`node:child_process` `spawn`). */
 export type Child = {
@@ -97,17 +99,32 @@ export const CANCELLED = "Transcription cancelled";
 
 export class Transcriber {
   private current: (() => void) | null = null;
+  private live: ({ id: string } & LiveRecording) | null = null;
+  /** Counts live recordings begun and cancels: one cancelled while it starts never does. */
+  private starts = 0;
 
-  constructor(private o: { axe: string | null; spawn?: Spawn; tmp?: string; model?: () => Promise<string> }) {}
+  constructor(
+    private o: {
+      axe: string | null;
+      spawn?: Spawn;
+      tmp?: string;
+      parakeet?: Pick<Parakeet, "transcribe" | "cancel"> & Partial<Pick<Parakeet, "live">>;
+      /** The folder of an installed model's files. */
+      dir?: (model: string) => Promise<string | null>;
+      /** Live text for the window. */
+      say?: (t: LiveText) => void;
+    },
+  ) {}
 
   async transcribe(a: VoiceAudio): Promise<Result<Transcribed>> {
+    if (a.model === PARAKEET) return this.withParakeet(a);
+    if (a.mime === PCM_MIME) return { ok: false, status: 400, error: "Transcription failed: this model takes no raw audio" };
     if (!this.o.axe) return { ok: false, status: 404, error: "This build of Axe Desktop has no bundled axe to transcribe with" };
     const dir = await mkdtemp(join(this.o.tmp ?? tmpdir(), "axe-voice-"));
     try {
       const file = join(dir, a.mime.startsWith("audio/ogg") ? "voice.ogg" : "voice.webm");
       await writeFile(file, a.bytes, { mode: 0o600 });
-      const model = this.o.model ? await this.o.model() : null;
-      const args = ["transcribe", file, "--json", "--language", a.language, ...(model ? ["--model", model] : [])];
+      const args = ["transcribe", file, "--json", "--language", a.language, ...(a.model ? ["--model", a.model] : [])];
       // One transcription at a time: a new one ends the one before.
       this.current?.();
       const run = runAxe(this.o.spawn ?? spawnAxe, this.o.axe, args, { timeoutMs: TRANSCRIBE_TIMEOUT_MS });
@@ -124,12 +141,50 @@ export class Transcriber {
     }
   }
 
-  /** Kills the transcription in progress (the composer's ✕ or Esc). */
+  private async withParakeet(a: VoiceAudio): Promise<Result<Transcribed>> {
+    // It writes wrong English for any other language: never sent one.
+    if (a.language !== "auto" && a.language !== "en") return { ok: false, status: 400, error: "Transcription failed: Parakeet understands English only" };
+    if (a.mime !== PCM_MIME) return { ok: false, status: 400, error: "Transcription failed: Parakeet takes raw audio" };
+    const dir = await this.o.dir?.(PARAKEET);
+    if (!this.o.parakeet || !dir) return { ok: false, status: 409, error: "Transcription failed: Parakeet is not on this Mac" };
+    return this.o.parakeet.transcribe(dir, a.bytes);
+  }
+
+  /** Recording `id` begins: its audio comes in `liveAudio`, its text goes to `say`. */
+  async startLive(id: string): Promise<Result<null>> {
+    const n = ++this.starts;
+    const dir = await this.o.dir?.(PARAKEET);
+    if (n !== this.starts) return { ok: false, status: 499, error: CANCELLED };
+    if (!this.o.parakeet?.live || !dir) return { ok: false, status: 409, error: "Parakeet is not on this Mac" };
+    let last = { fixed: "", text: "" };
+    const r = this.o.parakeet.live(dir, (t) => this.o.say?.({ id, ...(last = t) }));
+    this.live = { id, ...r };
+    // It ended by itself: the window goes on recording and asks for the text at the end.
+    void r.result.then((x) => !x.ok && x.status !== 499 && this.o.say?.({ id, ...last, error: x.error }));
+    return { ok: true, value: null };
+  }
+
+  liveAudio(id: string, pcm: Uint8Array) {
+    if (this.live?.id === id) this.live.audio(pcm);
+  }
+
+  /** All audio of `id` was sent: its final text. */
+  async endLive(id: string): Promise<Result<Transcribed>> {
+    const live = this.live;
+    if (live?.id !== id) return { ok: false, status: 409, error: "Transcription failed: this recording is over" };
+    this.live = null;
+    live.end();
+    return live.result;
+  }
+
+  /** Ends the transcription in progress (the composer's ✕ or Esc). */
   cancel(): boolean {
     const k = this.current;
     this.current = null;
+    this.live = null;
+    this.starts++;
     k?.();
-    return k !== null;
+    return this.o.parakeet?.cancel() || k !== null;
   }
 }
 
@@ -159,6 +214,8 @@ export class LocalStt {
   private installs = new Map<string, Install>();
   /** A failed download's error, until the next try or a removal. */
   private errors = new Map<string, string>();
+  /** Where each model's files are, or would be. */
+  private dirs = new Map<string, string>();
 
   constructor(
     private o: {
@@ -166,10 +223,12 @@ export class LocalStt {
       spawn?: Spawn;
       /** The Settings choice (`AppSettings.sttModel`). */
       setting: () => string | null;
-      /** This Mac's node (the active profile's enrolled node) and its model, when the server answers. */
-      nodeModel?: () => Promise<{ node: string; model: string } | null>;
       /** A download moved on or ended (the renderer re-reads). */
       changed?: () => void;
+      /** Model `id` was downloaded into `dir`. */
+      installed?: (id: string, dir: string) => void;
+      /** Model `id` is about to be removed. */
+      removing?: (id: string) => void;
     },
   ) {}
 
@@ -180,7 +239,9 @@ export class LocalStt {
     if (r.code !== 0) return { ok: false, status: 500, error: `Could not list speech models: ${lastLine(r.err, r.code)}` };
     let v: SttView | null = null;
     try {
-      v = sttFrom(JSON.parse(r.out));
+      const raw = JSON.parse(r.out) as { models?: { id: string; dir?: unknown }[] };
+      v = sttFrom(raw);
+      for (const m of raw.models ?? []) if (typeof m.dir === "string") this.dirs.set(m.id, m.dir);
     } catch {
       // Below.
     }
@@ -190,25 +251,18 @@ export class LocalStt {
       if (i && m.status !== "installed") Object.assign(m, { status: "downloading", downloaded: i.downloaded, total: i.total || m.sizeBytes });
       else if (this.errors.has(m.id) && m.status !== "installed") Object.assign(m, { status: "error", error: this.errors.get(m.id) });
     }
-    const supported = (id: string | null | undefined) => !!id && v.models.some((m) => m.id === id);
-    const setting = this.o.setting();
-    let voiceModel = v.default;
-    let follows: string | null = null;
-    if (supported(setting)) voiceModel = setting!;
-    else {
-      const n = await this.o.nodeModel?.().catch(() => null);
-      if (n && supported(n.model)) {
-        voiceModel = n.model;
-        follows = n.node;
-      }
-    }
-    return { ok: true, value: { ...v, configured: setting, active: voiceModel, setting, voiceModel, follows } };
+    return { ok: true, value: localStt(v, this.o.setting()) };
   }
 
-  /** Voice input's model: the Settings choice, else this Mac's node's, else the default. */
-  async voiceModel(): Promise<string> {
-    const v = await this.view();
-    return v.ok ? v.value.voiceModel : (this.o.setting() ?? DEFAULT_STT_MODEL);
+  /** The user picked another model: the renderer reads the view again. */
+  picked() {
+    this.o.changed?.();
+  }
+
+  /** The folder of model `id`'s files. */
+  async dir(id: string): Promise<string | null> {
+    if (!this.dirs.has(id)) await this.view();
+    return this.dirs.get(id) ?? null;
   }
 
   /** Starts downloading model `id` (a second call while it runs is a no-op). */
@@ -250,6 +304,7 @@ export class LocalStt {
       this.installs.delete(id);
       if (!i.cancelled && r.code !== 0) this.errors.set(id, failed ?? lastLine(r.err, r.code));
       this.o.changed?.();
+      if (r.code === 0) void this.dir(id).then((d) => d && this.o.installed?.(id, d));
     });
     return { ok: true, value: null };
   }
@@ -267,6 +322,7 @@ export class LocalStt {
     const axe = this.o.axe;
     if (!axe) return NO_AXE;
     if (this.installs.has(id)) return { ok: false, status: 409, error: `${id} is downloading: cancel it first` };
+    this.o.removing?.(id);
     const r = await runAxe(this.o.spawn ?? spawnAxe, axe, ["stt", "rm", id, "--local"], { timeoutMs: LIST_TIMEOUT_MS }).done;
     this.errors.delete(id);
     this.o.changed?.();

@@ -9,7 +9,7 @@
  * pill with the last change, and the consent dialog) sits in the chrome strip
  * (`middle`) and over the root, fed by `useRcDrive`. */
 import { Button, Dialog, ToastProvider, useToast } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
@@ -23,8 +23,9 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import type { SettingsSection } from "../shared/settings-sections";
+import { placeOf, type SettingsPage, type SettingsSection } from "../shared/settings-sections";
 import { SettingsDialog } from "./components/settings-dialog";
+import { useSettingsRequest } from "./settings-request";
 import { useVoiceSettingsRequest } from "./stt";
 import {
   ChromeButton,
@@ -56,7 +57,7 @@ import { shortcutKeycap } from "../shared/shortcuts";
 import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
 import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
-import { useProfiles, useTheme } from "./profiles";
+import { ProfilesContext, useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { RcPointer } from "./components/rc-point";
@@ -65,9 +66,11 @@ import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
+import { findKeys } from "./find/find";
 import { isRunnable, runCommand, type CommandWindow, type RunnableCommand } from "./commands";
 import { CanvasLayouts } from "./components/canvas-layouts";
 import { openLayout } from "./layouts";
+import { reloadMismatchedPanes } from "./canvas/store-widgets";
 import { revealCanvas } from "./link-router";
 import type { CommandId } from "../shared/commands";
 import { useOpenTargets } from "./open-targets";
@@ -98,9 +101,9 @@ export function Providers({
           <WorkspaceContext.Provider value={ws}>
             <PrivacyProvider>
             <ToastProvider errorAction={<ReportError />}>
-              <LinkDispatchProvider>
+              <ProfileLinks>
                 <RecorderContext.Provider value={recorder}>{children}</RecorderContext.Provider>
-              </LinkDispatchProvider>
+              </ProfileLinks>
             </ToastProvider>
             </PrivacyProvider>
           </WorkspaceContext.Provider>
@@ -152,6 +155,23 @@ function Frame({
   const windowState = useWindowState();
   const workspaceRef = useRef<HTMLElement>(null);
   const lastInsetsRef = useRef<{ left: number; right: number } | null>(null);
+  const panes = useWorkspaceStore();
+
+  // ⌘F and its keys, for the chat, the focused pane and the preview above them.
+  const canvasForm = useRef({ form, canvas: false });
+  useLayoutEffect(() => {
+    canvasForm.current = { form, canvas: showCanvas && !canvasLoading };
+  });
+  // Once, and before the effects that listen for Esc: a key replayed from a web
+  // page (`replayAppKey`) reaches the window's listeners in the order they came.
+  useLayoutEffect(
+    () =>
+      findKeys(() => {
+        const { form, canvas } = canvasForm.current;
+        return { form, paneId: canvas ? (panes.getState().focusedPaneId ?? null) : null };
+      }),
+    [panes],
+  );
 
   useLayoutEffect(() => {
     const apply = (width: number, notifyDelta: boolean) => {
@@ -222,38 +242,56 @@ function useClientSettings(p: ProfileView | undefined) {
   }, [store, side, width, railWidth]);
 }
 
+function ProfileLinks({ children }: { children: React.ReactNode }) {
+  const profiles = useProfiles();
+  return (
+    <ProfilesContext.Provider value={profiles}>
+      <LinkDispatchProvider>{children}</LinkDispatchProvider>
+    </ProfilesContext.Provider>
+  );
+}
+
 function Shell() {
   const api = useAxe();
   const store = useHudStore();
   const draftStore = useDraftStore();
   const workspace = useWorkspaceStore();
-  const state = useProfiles();
+  const state = useContext(ProfilesContext);
   const updates = useUpdates();
   const [pairing, donePairing] = usePairing();
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   // An open Settings moves to the section asked for, its unsaved edits kept.
-  const [target, setTarget] = useState<{ section?: SettingsSection }>({});
-  const openAt = useCallback((at?: SettingsSection) => {
+  const [target, setTarget] = useState<{ section?: SettingsSection; page?: SettingsPage["page"] }>({});
+  const openAt = useCallback((at?: SettingsSection, page?: SettingsPage["page"]) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    setTarget({ section: at });
+    // Bots, Nodes, Runtimes or Routing asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" || at === "bots" || at === "nodes" || at === "routing" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;
     });
   }, [store]);
   const heldRef = useRef(false);
-  const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** A runtime's login is open there. */
+  const loginRef = useRef(false);
+  const onHeld = useCallback((held: boolean, login: boolean) => {
+    heldRef.current = held;
+    loginRef.current = login;
+  }, []);
   /** The Settings section on screen (undefined: open, not on one yet; null: closed). */
   const shownSectionRef = useRef<SettingsSection | null | undefined>(null);
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
-      open: (at: SettingsSection) => {
-        shownSectionRef.current = at;
-        openAt(at);
+      open: (name: string) => {
+        const at = placeOf(name);
+        if (loginRef.current || !at) return false;
+        shownSectionRef.current = at.section;
+        openAt(at.section, at.page);
+        return true;
       },
       close: () => {
         if (heldRef.current) return false;
@@ -286,6 +324,8 @@ function Shell() {
   useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canReport: true }), [report, openAt]));
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
+  // A runtime to fix, a node or runtime of the Fleet widget.
+  useSettingsRequest(useCallback((at) => openAt(at.section, at.page), [openAt]));
   // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
@@ -369,6 +409,7 @@ function Shell() {
     ]).then(([saved, savedUi]) => {
       if (!live) return;
       workspace.getState().hydrate(saved ?? null);
+      void reloadMismatchedPanes(api, workspace, saved, () => live);
       store.getState().clearCmdkIntent();
       const ui = parseUiState(savedUi);
       if (ui) store.setState(companionPatch(ui));
@@ -597,10 +638,11 @@ function Shell() {
           profileId={activeId}
           theme={resolvedTheme}
           previewOccluded={upperModalOccluding}
-          onSettings={(at) => (at ? openAt(at) : openSettings())}
+          onSettings={(at, page) => (at ? openAt(at, page) : openSettings())}
           onCommand={command}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
+          ownNode={active?.node.enrollment?.name ?? null}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}

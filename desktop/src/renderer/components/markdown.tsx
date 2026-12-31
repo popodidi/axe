@@ -12,11 +12,10 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { CodeBlock as SharedCodeBlock, Markdown as SharedMarkdown, type MarkdownAllow } from "@axe-os/ui";
-import { REF_KINDS, refWords } from "@axe-os/client-core";
+import { type LinkModifiers, REF_KINDS, refWords } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions } from "../link-router";
 import styles from "./markdown.module.css";
@@ -43,7 +42,7 @@ function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   };
   return (
     <div ref={itemMenu({ code: copy })} className={styles.code}>
-      <button data-command="clipboard.copy" data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
+      <button data-command="clipboard.copy" data-control="code-copy" data-find-skip="" type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
       <SharedCodeBlock {...props}>{children}</SharedCodeBlock>

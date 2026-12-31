@@ -3,7 +3,7 @@ import { mergeRuns, selectTasks, serviceSummaries, type NodeMetricsSnapshot, typ
 import type { BotRun, NodeSample, NodeSeries, NodeSummary, RuntimeReport, Service, TaskRun, TaskSummary } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
 import type { Block, BlockOf, BlockType, DescribedWidget, Values, Widget, WidgetData } from "./index";
-import { fleet, runs, services, tasks, widgetHeading, WIDGETS } from "./index";
+import { fleet, runs, RUNS_LIMIT, services, tasks, widgetHeading, WIDGETS } from "./index";
 
 const NOW = Date.parse("2026-12-21T10:00:00Z");
 const GIB = 2 ** 30;
@@ -189,6 +189,17 @@ describe("Runs", () => {
     expect(head(runs, { runs: RUNS }, { source: "bot" })).toMatchObject({ title: "All · Bot runs", badge: { text: "1 running", tone: "info" }, spoken: "1 runs" });
   });
 
+  it("counts in its last line the runs it reads", () => {
+    const line = (r: object, settings?: Values) => say(runs, { runs: r }, settings).at(-1);
+    expect(line(RUNS)).toEqual({ type: "text", text: "The latest 4 runs of tasks and bots, newest first.", quiet: true });
+    expect(line(RUNS, { filter: "failed" })).toMatchObject({ text: "From the latest 4 runs of tasks and bots, newest first." });
+    expect(line(runsOf([], [botRun(9)]))).toMatchObject({ text: "The latest run of tasks and bots, newest first." });
+    // 100 of each are read, 100 of them are the latest.
+    const many = runsOf(Array.from({ length: 100 }, (_, i) => taskRun(i + 1)), Array.from({ length: 100 }, (_, i) => botRun(i + 1)));
+    expect(all(say(runs, { runs: many }), "list")[0]!.rows).toHaveLength(RUNS_LIMIT);
+    expect(line(many)).toMatchObject({ text: "The latest 100 runs of tasks and bots, newest first." });
+  });
+
   it("asks for the titles of the runs shown, and for each second only while one runs", () => {
     expect(reads(runs, { runs: RUNS })).toEqual({ runs: { kind: "runs.list", limit: 100 }, titles: { kind: "refs.batch", refs: ["task:7", "task:8"] } });
     expect(Object.keys(reads(runs, { runs: RUNS }, { source: "bot" }))).toEqual(["runs"]);
@@ -255,6 +266,7 @@ describe("Fleet", () => {
       whole: true,
       by: "claude-code",
       detail: "token expired",
+      manages: { node: "a", runtime: "claude-2" },
     });
     expect(head(fleet, data)).toEqual({ title: "Nodes and runtimes", state: "ready", badge: { text: "1 offline", tone: "danger" } });
   });

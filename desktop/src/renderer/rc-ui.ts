@@ -7,8 +7,15 @@
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
-import { authorizeTier2Capabilities, type WidgetBlockedEvent } from "../shared/widget-sandbox";
-import type { PaneInstance, ReadinessState, WidgetRegistry } from "../shared/canvas/contract";
+import type { WidgetDataPaused } from "../shared/widget-sandbox";
+import {
+  authorizeTier2Capabilities,
+  type PaneInstance,
+  type ReadinessState,
+  type WidgetBlockedEvent,
+  type WidgetManifest,
+  type WidgetRegistry,
+} from "@axe-os/client-core";
 import type { AxeApi, Result } from "../shared/ipc";
 import { ruleSettings, type RuleData } from "../shared/notify-rules";
 import type { CompanionSide } from "../shared/profiles";
@@ -116,7 +123,7 @@ export function windowSummary(store: HudStore, workspace?: WorkspaceStoreApi, se
 
 /** Settings as remote control reaches it: the dialog, and the notification rules on the server. */
 export type RcSettingsUi = {
-  open(section: SettingsSection): void;
+  open(section: string): boolean | void;
   /** False: the owner has unsaved edits there. */
   close(): boolean;
   /** The section shown; undefined: open, not on one yet; null: Settings is closed. */
@@ -214,7 +221,9 @@ async function ensureWidgetRegistered(
   api: Pick<AxeApi, "widgetLoadManifest">,
   widgetId: string,
   manifestRef?: string,
-): Promise<{ ok: true } | { ok: false; error: ReturnType<typeof rcError> }> {
+  /** Refuses a manifest of another version, before it is registered. */
+  version?: string,
+): Promise<{ ok: true; replaced?: WidgetManifest } | { ok: false; error: ReturnType<typeof rcError> }> {
   const reg = ws.getState().registry;
   if (manifestRef) {
     if (widgetId.startsWith("axe.")) {
@@ -236,11 +245,18 @@ async function ensureWidgetRegistered(
         error: rcError(400, "rc_invalid", `manifest id ${loaded.value.id} does not match widget ${widgetId}`),
       };
     }
+    if (version !== undefined && loaded.value.version !== version) {
+      return {
+        ok: false,
+        error: rcError(400, "rc_invalid", `the store has ${widgetId} ${loaded.value.version}, not ${version}`),
+      };
+    }
+    const replaced = reg.get(widgetId)?.manifest;
     const registered = reg.registerStore(loaded.value);
     if (!registered.ok) {
       return { ok: false, error: rcError(registered.error.status, registered.error.code, registered.error.message) };
     }
-    return { ok: true };
+    return { ok: true, replaced };
   }
   if (!reg.get(widgetId)) {
     return { ok: false, error: rcError(400, "rc_invalid", `unknown widget ${widgetId}`, unknownWidgetHint(reg)) };
@@ -423,9 +439,18 @@ async function runWorkspaceOp(
       const inst = ws.getState().panes[paneId];
       let nextVersion = typeof args.version === "string" ? args.version : undefined;
       let nextEntryRef: string | undefined;
-      if (typeof args.manifest === "string") {
-        const ensured = await ensureWidgetRegistered(ws, api, inst.widgetId, args.manifest);
+      let replaced: WidgetManifest | undefined;
+      const current = ws.getState().registry.get(inst.widgetId)?.manifest;
+      // A version alone means the pane's own manifest, re-read: the version and the bundle change together.
+      const own = nextVersion !== undefined && current?.source === "store" ? inst.manifestRef : undefined;
+      const manifestRef = typeof args.manifest === "string" ? args.manifest : own;
+      if (manifestRef === undefined && nextVersion !== undefined && current && nextVersion !== current.version) {
+        return { ok: false, error: rcError(400, "rc_invalid", `${inst.widgetId} is at version ${current.version}, not ${nextVersion}`) };
+      }
+      if (manifestRef !== undefined) {
+        const ensured = await ensureWidgetRegistered(ws, api, inst.widgetId, manifestRef, typeof args.manifest === "string" ? undefined : nextVersion);
         if (!ensured.ok) return ensured;
+        replaced = ensured.replaced;
         const loaded = ws.getState().registry.get(inst.widgetId)?.manifest;
         nextVersion = loaded?.version ?? nextVersion;
         if (loaded?.entry.kind === "blob") nextEntryRef = loaded.entry.ref;
@@ -440,6 +465,8 @@ async function runWorkspaceOp(
         entryRef: nextEntryRef,
       });
       if (!res.ok) {
+        // The pane keeps its version, so the widget keeps its manifest.
+        if (replaced) ws.getState().registry.registerStore(replaced);
         const extra = res.error.code === "rc_conflict" ? { rev: res.error.currentRev } : undefined;
         return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message, undefined, extra) };
       }
@@ -706,7 +733,7 @@ async function measureScreenshotTarget(
 async function inspectSandbox(
   api: Pick<AxeApi, "widgetInspect">,
   inst: PaneInstance,
-): Promise<{ status: string; error: string | null; entryRef: string | null; blockedEvents: WidgetBlockedEvent[] }> {
+): Promise<{ status: string; error: string | null; entryRef: string | null; blockedEvents: WidgetBlockedEvent[]; dataPaused: WidgetDataPaused | null }> {
   const live = api.widgetInspect ? await api.widgetInspect(inst.paneId) : null;
   if (live?.ok && live.value) {
     return {
@@ -714,6 +741,7 @@ async function inspectSandbox(
       error: live.value.error,
       entryRef: live.value.entryRef || inst.entryRef || null,
       blockedEvents: live.value.blockedEvents,
+      dataPaused: live.value.dataPaused,
     };
   }
   return {
@@ -721,6 +749,7 @@ async function inspectSandbox(
     error: live && !live.ok ? live.error : null,
     entryRef: inst.entryRef ?? null,
     blockedEvents: [],
+    dataPaused: null,
   };
 }
 
@@ -865,7 +894,7 @@ export async function applyRc(
       const done = app && (await actApp(app, call.name, call.args));
       if (done) return done;
       if (settings && call.name === SETTINGS_OPEN.name) {
-        settings.open(call.args.section as SettingsSection);
+        if (settings.open(String(call.args.section)) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging in a runtime or switching its bots", "wait until that is done") };
         return { ok: true, value: {} };
       }
       if (settings && call.name === SETTINGS_CLOSE.name) {

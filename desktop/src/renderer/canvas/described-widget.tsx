@@ -3,13 +3,29 @@
  * pane: reads the data its entry asks for, keeps its settings in the pane,
  * and draws what `describe()` returns (`blocks.tsx`).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Action, DescribedWidget as Entry, Values, WidgetData } from "@axe-os/client-core";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type Action,
+  type CanvasBoxHost,
+  type DescribedWidget as Entry,
+  type LinkModifiers,
+  type Managed,
+  type PaneInstance,
+  same,
+  type Values,
+  type WidgetData,
+  WidgetReads,
+} from "@axe-os/client-core";
 import type { ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../shared/canvas/contract";
-import { Blocks, same, type BlockContext } from "./blocks";
+import { requestNodes, requestRuntimes } from "../settings-request";
+import { usePageFind } from "../find/find";
+import { Blocks, type BlockContext } from "./blocks";
 import { useConfigure, useRunPane, useTaskPane } from "./presets/overview-parts";
 import styles from "./presets/overview-preset.module.css";
+
+/** A node or runtime in Settings, where it can be changed. */
+const manage = ({ node, runtime }: Managed) =>
+  runtime === undefined ? requestNodes({ k: "detail", node }) : requestRuntimes({ k: "detail", name: runtime, node });
 
 /** The pause after typing before the data is asked for. */
 const TYPED_DEBOUNCE_MS = 200;
@@ -25,35 +41,13 @@ function useNow(ms: number | null): number {
   return now;
 }
 
-/** The latest data for each name `reads` asks for. A name whose view changed keeps its old data until the new arrives. */
+/** The latest data for each name `reads` asks for. */
 function useWidgetData(host: CanvasBoxHost, entry: Entry, settings: Values): WidgetData {
   const [data, setData] = useState<WidgetData>({});
-  const open = useRef(new Map<string, { view: string; off: () => void }>());
+  const reads = useMemo(() => new WidgetReads((spec, got) => ({ off: host.hub.subscribe(spec, got) }), setData), [host]);
   const wanted = JSON.stringify(entry.reads(settings, data));
-  useEffect(() => {
-    const specs = JSON.parse(wanted) as Record<string, ViewSpec>;
-    const gone = [...open.current.keys()].filter((name) => !(name in specs));
-    for (const name of gone) {
-      open.current.get(name)?.off();
-      open.current.delete(name);
-    }
-    if (gone.length > 0) setData((d) => Object.fromEntries(Object.entries(d).filter(([name]) => !gone.includes(name))));
-    for (const [name, spec] of Object.entries(specs)) {
-      const view = JSON.stringify(spec);
-      const had = open.current.get(name);
-      if (had?.view === view) continue;
-      const off = host.hub.subscribe(spec, (snap) => setData((d) => ({ ...d, [name]: snap })));
-      open.current.set(name, { view, off });
-      had?.off();
-    }
-  }, [host, wanted]);
-  useEffect(() => {
-    const views = open.current;
-    return () => {
-      for (const v of views.values()) v.off();
-      views.clear();
-    };
-  }, [host]);
+  useEffect(() => reads.want(JSON.parse(wanted) as Record<string, ViewSpec>), [reads, wanted]);
+  useEffect(() => () => reads.close(), [reads]);
   return data;
 }
 
@@ -87,6 +81,7 @@ function useKept(pane: PaneInstance, host: CanvasBoxHost) {
 }
 
 export function DescribedWidget({ entry, pane, host }: { entry: Entry; pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const { now: typed, followed, keep } = useKept(pane, host);
   const settings = useMemo<Values>(() => ({ ...followed, ...pane.config }), [followed, pane.config]);
@@ -134,6 +129,7 @@ export function DescribedWidget({ entry, pane, host }: { entry: Entry; pane: Pan
     typed,
     act,
     type,
+    manage,
   };
   return (
     <div className={styles.root} data-testid={`${name}-preset-${pane.paneId}`}>

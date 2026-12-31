@@ -5,9 +5,20 @@
  * (`presets/overview-preset.module.css`).
  */
 import { memo, type MouseEvent, type ReactNode } from "react";
-import type { Action, Block, BlockOf, BlockType, Card, Filter, Row, Values } from "@axe-os/client-core";
+import {
+  type Action,
+  type Block,
+  type BlockOf,
+  type BlockType,
+  type Card,
+  type Filter,
+  type LinkModifiers,
+  type Managed,
+  type Row,
+  same,
+  type Values,
+} from "@axe-os/client-core";
 import { Alert, Button, LiveDot, Search, Select, Skeleton, StatusIcon } from "@axe-os/ui";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { Chevron, markData, Pills, StatTile } from "./presets/overview-parts";
 import styles from "./presets/overview-preset.module.css";
 
@@ -22,19 +33,13 @@ export type BlockContext = {
   /** Stable, so a row that did not change is not drawn again. */
   act: (action: Action, e: LinkModifiers) => void;
   type: (key: string, text: string) => void;
+  /** Opens a node or runtime in Settings. */
+  manage: (what: Managed) => void;
   /** Inside a section. */
   nested?: boolean;
 };
 
 type Drawn<T extends BlockType> = { block: BlockOf<T>; ctx: BlockContext };
-
-/** Whether two blocks, or parts of them, say the same. */
-export function same(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k as keyof typeof a], b[k as keyof typeof b]));
-}
 
 /** Of the context only the parts a row or card draws with. */
 const sameDrawn = (a: { of: string; ctx: BlockContext; item: unknown; selected?: boolean }, b: typeof a) =>
@@ -128,6 +133,15 @@ function RowContent({ row }: { row: Row }) {
 const RowItem = memo(function RowItem({ item: row, of, selected, ctx }: { item: Row; of: string; selected: boolean; ctx: BlockContext }) {
   const { action } = row;
   const testId = `${ctx.name}-${of}-${row.key}`;
+  const { manages } = row;
+  if (manages)
+    return (
+      <li>
+        <button data-command="node.view" type="button" className={styles.row} {...markData(row.mark)} data-testid={testId} title={row.about} onClick={() => ctx.manage(manages)}>
+          <RowContent row={row} />
+        </button>
+      </li>
+    );
   if (!action)
     return (
       <li className={styles.staticRow} data-testid={testId}>
@@ -172,11 +186,18 @@ function ListBlock({ block, ctx }: Drawn<"list">) {
 
 const CardItem = memo(function CardItem({ item: card, of, ctx }: { item: Card; of: string; ctx: BlockContext }) {
   const mark = markData(card.mark);
+  const { manages } = card;
   return (
-    <article className={styles.card} aria-label={card.title} data-testid={`${ctx.name}-${of}-${card.key}`}>
+    <article className={styles.card} data-opens={manages ? "" : undefined} aria-label={card.title} data-testid={`${ctx.name}-${of}-${card.key}`}>
       <header className={styles.cardHead}>
         <span className={styles.dot} {...mark} aria-hidden="true" />
-        <span className={styles.cardTitle}>{card.title}</span>
+        {manages ? (
+          <button data-command="node.view" type="button" className={styles.cardTitle} aria-label={`${card.title}: open in Settings`} title={card.title} onClick={() => ctx.manage(manages)}>
+            {card.title}
+          </button>
+        ) : (
+          <span className={styles.cardTitle}>{card.title}</span>
+        )}
         <span className={styles.status} {...mark}>
           {card.state}
         </span>
