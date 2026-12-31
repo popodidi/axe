@@ -1132,7 +1132,7 @@ impl App {
             let n = if few { n * (4 + busy.min(8)) } else { 0 };
             out.push((n, Step::Look(chat)));
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
-            out.push((if few { 6 } else { 0 }, Step::Bury(chat)));
+            out.push((if few { 12 } else { 0 }, Step::Bury(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }

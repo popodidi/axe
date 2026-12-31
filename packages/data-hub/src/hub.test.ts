@@ -1006,6 +1006,25 @@ describe("AxeDataHub", () => {
     sSearch.unsubscribe();
     hub.dispose();
   });
+
+  it("counts a thread once when a search finds it and its chat", async () => {
+    let status = "idle";
+    const rows = () => [
+      makeChat(1, { thread_summary: { total: 1, unread: 0, working: status === "working" ? 1 : 0 } }),
+      makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 100, last_message: 101, status }),
+    ];
+    const listChats = vi.fn(async () => ({ ok: true as const, value: rows() }));
+    const pageChats = vi.fn(async () => ({ ok: true as const, value: { chats: rows(), next: null } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pageChats }), clock: new FakeClock() });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await new Promise((r) => setImmediate(r));
+    status = "working";
+    hub.subscribe({ kind: "chats.search", q: "b", limit: 10 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    expect(pageChats).toHaveBeenCalled();
+    expect(hub.getChat(1)?.thread_summary?.working).toBe(1);
+    hub.dispose();
+  });
 });
 
 it("refreshes both panes and older placements after a comment write", async () => {
