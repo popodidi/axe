@@ -2057,11 +2057,17 @@ export class AxeDataHub {
       if (slice.status === "error") this.rereadFailed();
       const nextIds: number[] = [];
       const seen = new Set<number>();
+      const first = slice.ids.length === 0;
       for (const c of res.value) {
         const removedAt = this.removedChats.get(c.id);
         if (removedAt !== undefined && removedAt > startSeq) continue;
+        const known = first || this.chats.has(c.id);
         // A message told meanwhile moves a chat on, and says nothing of its status.
         if (!this.mergeRestChat(c, startSeq, true)) again = true;
+        // A thread the live updates have not told of yet may hang from a message it shows.
+        if (!known && c.parent_chat_id != null && c.root_message_id != null && !c.archived_at) {
+          if (this.messages.get(c.root_message_id)?.data.thread?.chat_id !== c.id) this.recount(c.parent_chat_id, c.root_message_id);
+        }
         if (!seen.has(c.id)) {
           seen.add(c.id);
           nextIds.push(c.id);

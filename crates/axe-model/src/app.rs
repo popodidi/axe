@@ -2189,6 +2189,11 @@ impl App {
                 _ => None,
             };
             for thing in of.chain(did).chain(read) {
+                if let Thing::Chat(c) = thing {
+                    if let Some((above, _)) = w.talk.chats.thread_of(c) {
+                        w.word.insert(Thing::Chat(above), self.turn);
+                    }
+                }
                 w.word.insert(thing, self.turn);
             }
         }
