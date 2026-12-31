@@ -7,7 +7,7 @@
 //! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
 //! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
 //! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
-//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A task's run the node was told of only after an outage, just before the server hears the list it made earlier: the server ends that run as unknown, and nobody tells the node. A machine that sleeps, or loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
+//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A machine that sleeps, or loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
 //!
 //! Who holds what, and what is on its way, is the central models' alone:
 //! [`Whole::sys`], told of the real node's words instead of making them up.
@@ -360,8 +360,8 @@ pub enum Saw {
         run: Option<Run>,
         ask: Ask,
     },
-    /// It makes request `0` again, word for word.
-    AsksAgain(u64),
+    /// It makes request `0` again, for this work under this number.
+    AsksAgain(u64, Work, Option<i64>),
     /// Its loop makes a request the models do not know. `true`: one it
     /// writes down first.
     AsksOther(bool),
@@ -833,9 +833,19 @@ impl Whole {
                 }
                 return Ok(Some(self.sys.asks(n, work, number, run, ask)));
             }
-            Saw::AsksAgain(id) => {
-                let known = self.sys.nodes[n].calls.iter().any(|c| c.id == id);
-                need!(known, "node {n} makes request {id} again, which is over");
+            Saw::AsksAgain(id, work, number) => {
+                let calls = &mut self.sys.nodes[n].calls;
+                let Some(c) = calls.iter_mut().find(|c| c.id == id) else {
+                    return Err(format!("node {n} makes request {id} again, which is over"));
+                };
+                // A notice says the number it has now, or none.
+                if c.ask == Ask::Notice {
+                    (c.work, c.number) = (work, number);
+                }
+                need!(
+                    (c.work, c.number) == (work, number),
+                    "node {n} makes request {id} again, for {work} under {number:?}"
+                );
                 self.at[n].busy = true;
             }
             Saw::AsksOther(noted) => {
@@ -1445,9 +1455,9 @@ impl Whole {
                 if self.sys.nodes[n].removed {
                     continue;
                 }
-                let runs = at.runs.iter().filter(|(r, _)| !self.dropped(r));
                 on.extend(
-                    runs.map(|(_, m)| m)
+                    at.runs
+                        .values()
                         .filter(|m| m.work == w && m.pid.is_some() && !m.doomed)
                         .map(|m| (n, Some(m.number))),
                 );
@@ -1475,11 +1485,6 @@ impl Whole {
         Ok(())
     }
 
-    /// The server ended `run` for good: the node had not said it has it.
-    fn dropped(&self, run: &Run) -> bool {
-        self.sys.dropped.contains(run)
-    }
-
     /// Whether `n` cannot know yet that it lost `w`: that is still on its
     /// way to it.
     fn unaware(&self, n: Node, w: Work) -> bool {
@@ -1495,8 +1500,7 @@ impl Whole {
         });
         // It has the list, but its loop waits for an answer.
         let unread = w.0 == Kind::Service && self.at[n].unread;
-        // A task's run is only taken from a node that did not list it.
-        told || unread || (w.0 == Kind::Task && self.at[n].linked != Some(p.conn))
+        told || unread
     }
 
     /// Whether `d` is the arrival of a request to do `ask` about `w`.
@@ -1681,8 +1685,7 @@ impl Whole {
             );
             for w in works().filter(|w| w.0 != Kind::Service) {
                 let open = self.sys.open(w).filter(|o| o.node == n).map(|o| o.run);
-                let runs = at.runs.iter().filter(|(r, _)| !self.dropped(r));
-                let mut runs = runs.filter(|(_, m)| m.work == w);
+                let mut runs = at.runs.iter().filter(|(_, m)| m.work == w);
                 let has = runs.find(|(_, m)| m.pid.is_some()).map(|(r, _)| *r);
                 need!(
                     open == has,

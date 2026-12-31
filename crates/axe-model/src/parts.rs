@@ -110,6 +110,8 @@ pub struct Open {
     pub node: Node,
     pub number: i64,
     pub since: Secs,
+    /// When its node last got a key for it: it starts no process before.
+    pub keyed: Option<Secs>,
     /// The owner asked for its end.
     pub stopping: bool,
     /// It is in a step that must not be cut.

@@ -780,7 +780,7 @@ impl Rig {
                                 return Err(format!("said again, {said} became {v}"));
                             }
                             let id = *id;
-                            self.b.model.saw(n, Saw::AsksAgain(id))?;
+                            self.b.model.saw(n, Saw::AsksAgain(id, work, number))?;
                             id
                         }
                         None => {
@@ -1797,6 +1797,10 @@ const STORIES: &[(&str, Story)] = &[
     ),
     ("a start answered after the outage", late_start),
     (
+        "a start answered after the outage, its key too late",
+        late_key,
+    ),
+    (
         "a list of services that a new connection makes void",
         list_of_an_old_connection,
     ),
@@ -1977,8 +1981,9 @@ fn late_claim_alone(rig: &mut Rig) -> Result<(), String> {
 }
 
 /// The answer to the start of a task's run is lost, and comes after a long
-/// outage: before the server hears which runs the node has.
-fn late_start(rig: &mut Rig) -> Result<(), String> {
+/// outage. The list of its runs that the node made before that is still on
+/// its way: the node.
+fn started_late(rig: &mut Rig) -> Result<Node, String> {
     let t = Work(Kind::Task, 0);
     rig.boot()?;
     let (n, id) = rig.until_asked(t, Ask::Start)?;
@@ -1991,14 +1996,54 @@ fn late_start(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Back(n))?;
     for _ in 0..12 {
         rig.all(Step::Later(1))?;
-        rig.flow(|_, d| *d == Do::Hear(n))?;
+        rig.flow(|m, d| *d == Do::Hear(n) || m.asks(d, t, Ask::Key))?;
     }
+    // The node knows the run by now, and its list does not name it.
+    let run = rig.b.model.tasks[0].open.map(|o| o.run);
+    is!(run.is_some_and(|r| rig.b.model.at[n].runs.contains_key(&r)));
+    let first = rig.b.model.nodes[n].link.up.front();
+    is!(first.is_some_and(|m| matches!(&m.message, Msg::Runs(_, open) if open.is_empty())));
+    Ok(n)
+}
+
+/// The agent starts before the server hears that list: its run goes on, for
+/// both.
+fn late_start(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    let n = started_late(rig)?;
+    rig.flow(|_, d| *d == Do::Hear(n))?;
+    let (_, pid) = rig.runs(t).ok_or("the task does not run")?;
     rig.live(30)?;
-    // The run is over for the server and its agent works on, by itself.
+    is!(rig.runs(t) == Some((n, pid)) && alive(pid));
+    is!(rig.b.model.tasks[0].state == TaskState::InProgress);
+    // It says how it ended, and the server takes that.
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.live(6)?;
+    is!(rig.b.model.tasks[0].open.is_none());
+    is!(rig.b.model.hold[&t].node().is_none());
+    Ok(())
+}
+
+/// The server hears that list first: the run is over, and no agent starts.
+/// Resumed, the task runs once.
+fn late_key(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    let n = started_late(rig)?;
+    rig.step(&Do::Hear(n))?;
     is!(rig.b.model.tasks[0].open.is_none());
     is!(rig.b.model.tasks[0].state == TaskState::Escalated);
-    let mut runs = rig.b.model.at[n].runs.values();
-    is!(runs.any(|m| m.work == t && m.pid.is_some_and(alive)));
+    let started = |rig: &Rig| {
+        let mut runs = rig.b.model.at.iter().flat_map(|m| m.runs.values());
+        runs.any(|m| m.work == t && m.pid.is_some())
+    };
+    for _ in 0..15 {
+        rig.live(1)?;
+        is!(!started(rig));
+    }
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.live(15)?;
+    is!(rig.runs(t).is_some_and(|(_, p)| alive(p)));
     Ok(())
 }
 

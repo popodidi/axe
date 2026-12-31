@@ -639,6 +639,17 @@ pub fn run_context_event(conn: &Connection, run: i64) -> Result<Option<CoreEvent
         .map(|(bot, context)| CoreEvent::ContextStateChanged { bot, context }))
 }
 
+/// Whether bot run `run` is in a chat its bot is no longer a member of.
+pub(crate) fn run_left_chat(conn: &Connection, run: i64) -> Result<bool> {
+    match run_context_event(conn, run)? {
+        Some(CoreEvent::ContextStateChanged { bot, context }) => match chat_of_key(&context) {
+            Some(chat) => Ok(!is_member(conn, chat, &format!("bot:{bot}"))?),
+            None => Ok(false),
+        },
+        _ => Ok(false),
+    }
+}
+
 /// The chat of a context key `axe_chat:<id>`.
 pub fn chat_of_key(key: &str) -> Option<i64> {
     key.strip_prefix(CHANNEL)?.strip_prefix(':')?.parse().ok()
@@ -812,7 +823,7 @@ fn attach_thread_summaries(conn: &Connection, who: &str, chats: &mut [Chat]) -> 
                COALESCE(SUM(
                  CASE WHEN EXISTS(
                    SELECT 1 FROM bot_contexts bc
-                   WHERE bc.context_key = 'chat:' || t.id AND bc.live_run_id IS NOT NULL
+                   WHERE bc.context_key = '{CHANNEL}:' || t.id AND bc.live_run_id IS NOT NULL
                  ) THEN 1 ELSE 0 END
                ), 0) AS working
              FROM chats t
