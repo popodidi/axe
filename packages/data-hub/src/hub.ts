@@ -198,8 +198,8 @@ type MessagesSlice = {
   error: string | null;
   hasMore: boolean;
   loadingOlder: boolean;
-  /** Something between its messages may be missing: the next page starts it anew. */
-  apart: boolean;
+  /** Those with maybe something missing after them: gone with the next page, unless it has them. */
+  apart: Set<number>;
   /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
   updatedAt: number;
@@ -838,7 +838,7 @@ export class AxeDataHub {
           error: null,
           hasMore: true,
           loadingOlder: false,
-          apart: false,
+          apart: new Set(),
           replied: new Set(),
           updatedAt: 0,
           rev: 0,
@@ -1516,7 +1516,7 @@ export class AxeDataHub {
     if (slice && !hadInSlice) {
       slice.ids = insertSortedUnique(slice.ids, m.id);
       slice.rev++;
-      if (!this.connected && slice.status !== "ready") slice.apart = true;
+      if (!this.connected && slice.status !== "ready") slice.apart.add(m.id);
     }
 
     let parentTouched: number | null = null;
@@ -1527,9 +1527,9 @@ export class AxeDataHub {
     if (pId != null && rId != null && !chat?.archived_at) {
       const root = this.messages.get(rId);
       const thread = root?.data.thread;
-      // Every reply to a message that was itself told is told too, from the first.
-      const fromFirst = chat?.last_message == null || (thread === undefined && !!root?.liveRev);
-      const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : fromFirst;
+      // One it was out of may have replies it was not told of.
+      const isFirst = chat !== undefined && chat.last_message == null && this.joinedAt(chat) !== undefined;
+      const isNew = thread?.last_at ? Date.parse(m.at) > Date.parse(thread.last_at) : isFirst;
       if (!root) {
         this.missedThread(pId, rId);
       } else if (isNew) {
@@ -1949,7 +1949,7 @@ export class AxeDataHub {
         error: null,
         hasMore: false,
         loadingOlder: false,
-        apart: false,
+        apart: new Set(),
           replied: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
@@ -2113,14 +2113,14 @@ export class AxeDataHub {
       }
       // Preserve messages that arrived via WS while REST was in flight, or older
       // pages loaded.
-      const apart = slice.apart;
-      slice.apart = false;
+      const first = res.value[0]?.id ?? 0;
+      const last = res.value.at(-1)?.id ?? 0;
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
-        if (rec && (rec.liveRev > startSeq || (!apart && res.value.length > 0 && id < res.value[0]!.id))) {
-          idSet.add(id);
-        }
+        const live = rec !== undefined && rec.liveRev > startSeq;
+        if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
+      slice.apart.clear();
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2793,7 +2793,7 @@ export class AxeDataHub {
     const slice = this.messagesByChat.get(chat.id);
     if (!slice) return;
     this.markStale(slice);
-    slice.apart = true;
+    slice.apart = new Set(slice.ids);
     if (slice.refCount > 0) void this.fetchMessages(slice.chatId, slice.limit, true);
   }
 
@@ -2922,7 +2922,7 @@ export class AxeDataHub {
         error: null,
         hasMore: true,
         loadingOlder: false,
-        apart: false,
+        apart: new Set(),
           replied: new Set(),
         updatedAt: 0,
         rev: 0,
@@ -3190,10 +3190,9 @@ export class AxeDataHub {
     const slice = this.messagesByChat.get(chatId);
     if (!slice) return;
     if (rootId !== undefined) {
-      const at = slice.ids.indexOf(rootId);
-      if (at < 0) return this.missedThread(chatId, rootId);
-      // The newest page does not have that one.
-      if (slice.ids.length - at > slice.limit) return void this.rereadMessage(chatId, rootId);
+      // The newest page may not have that one any more.
+      if (slice.ids.includes(rootId)) return void this.rereadMessage(chatId, rootId);
+      return this.missedThread(chatId, rootId);
     }
     this.markStale(slice);
     if (slice.refCount > 0) void this.fetchMessages(chatId, slice.limit, true);

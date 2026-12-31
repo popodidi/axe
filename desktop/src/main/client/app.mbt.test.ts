@@ -294,7 +294,7 @@ async function cutDown(edge: boolean, why: string) {
         [steps, why, shorter] = [model.ask<string[]>({ ask: "failed" }), again, true];
       } else at += size;
     }
-    if (tries <= 0 || (size === 1 && !shorter)) break;
+    if (tries <= 0 || (size <= 1 && !shorter)) break;
   }
   const trace: string[] = [];
   model.ask({ ask: "repeat", keep: steps.map((_, i) => i) });
