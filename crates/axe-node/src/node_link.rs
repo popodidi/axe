@@ -30,6 +30,37 @@ pub struct Journal {
     /// `bot_run:<id>`): each operation of that work names its fence.
     #[serde(default)]
     pub fences: BTreeMap<String, i64>,
+    /// The last process was told to stop and ended all it ran, but could not
+    /// report it ([`Store::stopped`]): what is open here or on the server has
+    /// no process left. The next one settles that once the server let it
+    /// connect, and clears this before it runs anything.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+impl Journal {
+    /// Whether a request or a run is open in it.
+    fn open(&self) -> bool {
+        let mut logs = self.logs.values().chain(self.bot_logs.values());
+        self.pending.is_some() || logs.any(|l| !l.finished)
+    }
+
+    /// Has the server settle what this node left open (`note` says why), and
+    /// closes it here.
+    fn settle(&mut self, client: &Client, note: &str) -> Result<()> {
+        let _: Value = client.send(
+            "POST",
+            "/api/dispatcher/reconcile",
+            json!({"id": self.id, "generation": self.generation, "note": note}),
+        )?;
+        self.pending = None;
+        for log in self.logs.values_mut().chain(self.bot_logs.values_mut()) {
+            log.finished = true;
+        }
+        self.generation.clear();
+        self.stopped = false;
+        Ok(())
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct LocalLog {
@@ -67,6 +98,8 @@ pub struct Store {
     pub stt: crate::stt::Stt,
     /// Pushed dispatch (`push.rs`).
     pub push: Arc<crate::push::Push>,
+    /// Told to stop, it gave up a request it had written down.
+    gave_up: AtomicBool,
 }
 
 /// A server-side drain ([`Store::server_drain`]).
@@ -121,6 +154,9 @@ const SILENT: Duration = Duration::from_secs(20);
 
 /// The recovery command an operator runs after a node stopped mid-run.
 const RECONCILE: &str = "axe node --reconcile-note '<note>'";
+
+/// The note of a node that settles its last stop at its start.
+const STOPPED: &str = "the node was told to stop and ended all it ran, but could not report it";
 
 /// The startup refusal for a journal with unfinished runs: the exact
 /// recovery command, and whether the server is newer than this node (then a
@@ -212,13 +248,7 @@ impl Store {
             }
         };
         if let Some(id) = bound.filter(|id| *id != journal.id) {
-            let open = journal.pending.is_some()
-                || journal
-                    .logs
-                    .values()
-                    .chain(journal.bot_logs.values())
-                    .any(|l| !l.finished);
-            if open {
+            if journal.open() {
                 bail!(
                     "this node's key speaks for node {id}, but its journal ({}) is node {} with open runs; \
                      finish them with the old key (or reconcile: {RECONCILE}) before switching keys",
@@ -232,26 +262,23 @@ impl Store {
             );
             journal.id = id;
             journal.generation.clear();
+            // That was another node's stop.
+            journal.stopped = false;
         }
         if let Some(note) = reconcile {
             if note.trim().is_empty() {
                 bail!("reconciliation requires an audit note");
             }
-            let _: Value = Client::from_env("ops".into()).send(
-                "POST",
-                "/api/dispatcher/reconcile",
-                json!({"id":journal.id,"generation":journal.generation,"note":note}),
-            )?;
-            journal.pending = None;
-            for log in journal
-                .logs
-                .values_mut()
-                .chain(journal.bot_logs.values_mut())
-            {
-                log.finished = true;
-            }
-            journal.generation.clear();
+            journal.settle(&Client::from_env("ops".into()), note)?;
         }
+        let recovery = |id: &str| -> Result<Value> {
+            until_reachable(wait_stop, || {
+                client.send("POST", "/api/dispatcher/recovery", json!({ "id": id }))
+            })
+        };
+        // The stop before ended all it ran, so nobody has to say that first:
+        // settled once this process is connected ([`Store::start_control`]).
+        journal.stopped &= adopt.is_empty();
         let mut open_runs: Vec<i64> = journal
             .logs
             .iter()
@@ -264,9 +291,10 @@ impl Store {
         if !adopt.is_empty() && reconcile.is_none() && open_runs != handed {
             bail!("the journal's open runs {open_runs:?} are not the handed-over runs {handed:?}");
         }
-        if journal.pending.is_some()
-            || journal.bot_logs.values().any(|l| !l.finished)
-            || (adopt.is_empty() && !open_runs.is_empty())
+        if !journal.stopped
+            && (journal.pending.is_some()
+                || journal.bot_logs.values().any(|l| !l.finished)
+                || (adopt.is_empty() && !open_runs.is_empty()))
         {
             let server = client
                 .clone()
@@ -275,16 +303,10 @@ impl Store {
             bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
         let check: Value = match adopt.is_empty() {
-            true => until_reachable(wait_stop, || {
-                client.send(
-                    "POST",
-                    "/api/dispatcher/recovery",
-                    json!({"id": journal.id}),
-                )
-            })?,
+            true => recovery(&journal.id)?,
             false => json!({}),
         };
-        if check["unresolved"] == true {
+        if check["unresolved"] == true && !journal.stopped {
             bail!(
                 "server has unresolved runs or claims; confirm no old workers are alive, then run: {RECONCILE}"
             );
@@ -306,6 +328,7 @@ impl Store {
             instance: uuid::Uuid::new_v4().to_string(),
             stt: crate::stt::Stt::new(crate::transcribe::default_dir()),
             push: Arc::default(),
+            gave_up: AtomicBool::new(false),
         })
     }
 
@@ -372,6 +395,9 @@ impl Store {
                     // the server took away.
                     let stale = crate::push::stale_fence(&e);
                     if !stale && self.stop.load(Ordering::SeqCst) {
+                        // A refusal is an answer: only a lost one is open.
+                        let lost = durable && crate::client::retryable(&e);
+                        self.gave_up.fetch_or(lost, Ordering::SeqCst);
                         return Err(e);
                     }
                     // Refused at the protocol gate, before the server read
@@ -399,6 +425,7 @@ impl Store {
                     axe_core::warn!("axe node: server unavailable; retaining operation: {e}");
                     for _ in 0..delay * 10 {
                         if self.stop.load(Ordering::SeqCst) {
+                            self.gave_up.fetch_or(durable, Ordering::SeqCst);
                             return Err(e);
                         }
                         std::thread::sleep(Duration::from_millis(100));
@@ -406,6 +433,18 @@ impl Store {
                     delay = (delay * 2).min(10);
                 }
             }
+        }
+    }
+    /// The node was told to stop and ended every process it ran: its next
+    /// start may settle what it could not report ([`Journal::stopped`]).
+    /// `cut_short`: its loop ended on a failed request, and may hold what
+    /// the journal does not name.
+    pub fn stopped(&self, cut_short: bool) -> Result<()> {
+        let mut j = self.journal.lock().unwrap();
+        j.stopped = cut_short || j.open() || self.gave_up.load(Ordering::SeqCst);
+        match j.stopped {
+            true => save(&self.path, &j),
+            false => Ok(()),
         }
     }
     pub fn log(&self, run: i64, path: PathBuf, finished: bool) -> Result<()> {
@@ -623,6 +662,17 @@ impl Store {
                         Some(socket_config()),
                         3,
                     )?;
+                    // The server lets one process of a node connect: none but
+                    // this one has the node's work, and the last one ended
+                    // all of it. Settled, it connects anew.
+                    if journal.lock().unwrap().stopped {
+                        axe_core::info!("axe node: settling what the last stop could not report");
+                        let mut j = journal.lock().unwrap();
+                        if let Err(e) = j.settle(&client, STOPPED) {
+                            bail!("the last stop is not settled: {e:#}; if it stays so, confirm no old workers are alive, then run: {RECONCILE}");
+                        }
+                        return save(&path, &j);
+                    }
                     // Short reads: between them the socket sends what the
                     // node loop queued (`push.rs`); silence past `SILENT`
                     // ends the link, as the old 20 s read timeout did.
@@ -708,9 +758,15 @@ impl Store {
                         let q: Value = serde_json::from_str(message.to_text()?)?;
                         set_drain(&server_drain, ServerDrain::of(&q));
                         if q["dispatcher_generation"] == generation {
-                            if let Some(ids) = q["aborts"].as_array() {
-                                *aborts.lock().unwrap() =
-                                    ids.iter().filter_map(Value::as_i64).collect();
+                            // Added to those the loop has not taken yet: the
+                            // list does not name a fenced run, which is
+                            // cancelled only once.
+                            let ids = q["aborts"].as_array().into_iter().flatten();
+                            let mut aborts = aborts.lock().unwrap();
+                            for id in ids.filter_map(Value::as_i64) {
+                                if !aborts.contains(&id) {
+                                    aborts.push(id);
+                                }
                             }
                         }
                         // `log` reads a task run, `bot_log` a bot run: separate id spaces.

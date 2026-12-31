@@ -21,7 +21,10 @@ Rust tests it can affect, in up to three parallel jobs (`scripts/ci_rust.py`):
 those of the changed crates and every crate that depends on them, or of the
 tests that read a changed file outside `crates/`. The random model tests
 (`*_mbt`, and the models of `crates/axe-model` in `axe-server`'s unit tests) run
-a tenth of their sequences there. The release gate runs every
+a tenth of their sequences there. Desktop's connection and chat data run against
+the same models, built as WebAssembly
+(`desktop/src/main/client/app.mbt.test.ts`): its unit tests need `rustc` and
+`rustup target add wasm32-unknown-unknown`. The release gate runs every
 test and every sequence. A test that starts to read another repository file
 needs an entry in that script's `READERS`; `scripts/test_ci_rust.py` fails
 until it has one. The `rust` job is the result of all of them. Dashboard checks:

@@ -1002,7 +1002,8 @@ pub fn reconcile_to(conn: &Connection, v: &Value, sink: &dyn EventSink) -> Resul
 }
 
 /// Resolves what node `id` left open: its claimed tasks are escalated
-/// (`runtime`, with `note`), its runs and bot runs end, and its lease goes.
+/// (`runtime`, with `note`), its runs and bot runs end, the API tokens of its
+/// services are revoked, and its lease goes.
 /// Claims and runs no node owns are resolved too (they block every
 /// register). Another node's runs are untouched.
 pub fn reconcile_node(conn: &Connection, id: &str, note: &str) -> Result<()> {
@@ -1067,6 +1068,7 @@ pub fn reconcile_node_to(
         events.extend(messaging::run_context_event(&tx, run)?);
     }
     crate::bot::reconcile(&tx, id, note)?;
+    crate::iam::revoke_services_on(&tx, &crate::node_bind::of_dispatcher(id), epoch())?;
     crate::lease::release_node(&tx, id)?;
     tx.execute(
         "UPDATE dispatch_runs SET phase='finished' WHERE dispatcher=?1 AND phase!='aborted'",

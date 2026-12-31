@@ -158,6 +158,11 @@ pub struct Machine {
     trouble: bool,
     /// What it wrote down then is not known: it may refuse to start.
     doubt: bool,
+    /// Told to stop, it ended all it ran: when it starts it settles what is
+    /// open by itself, once the server let it connect.
+    stopped: bool,
+    /// What it ran when the owner settled it, and nothing got through.
+    unasked: BTreeSet<Run>,
     /// The request it waits for is one it writes down first.
     wrote: bool,
     /// Its loop has written down a request that was not done.
@@ -209,6 +214,8 @@ impl Machine {
             tasks_on: 0,
             trouble: false,
             doubt: false,
+            stopped: false,
+            unasked: BTreeSet::new(),
             wrote: false,
             pending: false,
             free: 0,
@@ -312,6 +319,8 @@ pub enum Do {
     Boot(Node),
     /// The owner says that nothing of what it ran is alive.
     Reconcile(Node),
+    /// The owner says the same to the server, of one that lives and is cut off.
+    Settle(Node),
     /// The program is told to go for an update.
     Leave(Node),
     /// The program is told to stop.
@@ -334,6 +343,7 @@ impl fmt::Display for Do {
             Do::Kill(n) => write!(f, "the program of node {n} dies with all it runs"),
             Do::Boot(n) => write!(f, "the program of node {n} starts"),
             Do::Reconcile(n) => write!(f, "the owner says nothing of node {n} is alive"),
+            Do::Settle(n) => write!(f, "the owner takes node {n} for dead, and it is cut off"),
             Do::Leave(n) => write!(f, "the program of node {n} is told to go for an update"),
             Do::Halt(n) => write!(f, "the program of node {n} is told to stop"),
         }
@@ -384,6 +394,8 @@ pub enum Saw {
     Exits(bool),
     /// It did not start: something is unresolved.
     Refuses,
+    /// It starts, and settles what it left open when it was told to stop.
+    Settles,
 }
 
 type Res<T = ()> = Result<T, String>;
@@ -527,11 +539,10 @@ impl Whole {
                 m.old_offers.clear();
                 m.cuts.clear();
             }
-            Do::Reconcile(n) => {
+            Do::Reconcile(n) => self.settled(n),
+            Do::Settle(n) => {
                 self.sys.reconciled(n);
-                self.at[n].runs.clear();
-                self.at[n].claims.clear();
-                (self.at[n].pending, self.at[n].doubt) = (false, false);
+                self.at[n].unasked = self.at[n].runs.keys().copied().collect();
             }
             Do::Leave(n) => {
                 (self.at[n].life, self.at[n].saw) = (Life::Draining(now), false);
@@ -544,6 +555,15 @@ impl Whole {
             }
             _ => {}
         }
+    }
+
+    /// Nothing of `n` is open any more, in its books or the server's.
+    fn settled(&mut self, n: Node) {
+        self.sys.reconciled(n);
+        let at = &mut self.at[n];
+        at.runs.clear();
+        at.claims.clear();
+        (at.pending, at.doubt, at.stopped) = (false, false, false);
     }
 
     /// Counts a fault for every kind of work alive on `n`.
@@ -666,10 +686,11 @@ impl Whole {
         at.heard = now;
         match m {
             Msg::Offer { work, number } => at.offers.push_back((work, number)),
-            Msg::Cancel { run, why, .. } => {
-                let end = match why {
-                    Why::Asked => End::Stopped,
-                    Why::Fenced => End::NodeStopped,
+            Msg::Cancel { run, why, work } => {
+                // It does not tell why a task's run was cancelled.
+                let end = match (why, work.0) {
+                    (Why::Fenced, Kind::Bot) => End::NodeStopped,
+                    _ => End::Stopped,
                 };
                 match at.runs.get_mut(&run) {
                     Some(m) => {
@@ -873,16 +894,17 @@ impl Whole {
                 let on = self.at[n].on() && self.at[n].linked.is_none();
                 need!(on, "node {n} dials although it is connected, or off");
                 let fresh = self.at[n].fresh && !self.at[n].dialling;
+                let stopped = self.at[n].stopped;
                 need!(
-                    !fresh || self.at[n].doubt || !self.stuck(n),
+                    !fresh || stopped || self.at[n].doubt || !self.stuck(n),
                     "node {n} starts with something unresolved"
                 );
-                (self.at[n].dialling, self.at[n].doubt) = (true, false);
+                (self.at[n].dialling, self.at[n].doubt) = (true, stopped);
             }
             Saw::HangsUp => {
                 let deaf = self.at[n].linked.is_some() && silence >= DEAF;
                 need!(
-                    deaf || self.at[n].leaves(),
+                    deaf || self.at[n].leaves() || self.at[n].stopped || self.at[n].fresh,
                     "node {n} ended its connection, {silence} s after it heard the server"
                 );
                 self.at[n].unlinked();
@@ -890,7 +912,7 @@ impl Whole {
             Saw::Up(work, run, pid) => self.up(n, work, run, pid)?,
             Saw::Gone(pid) => self.gone(n, pid, fenced)?,
             // It gives up its first try, if it cannot get through.
-            Saw::Exits(false) if self.at[n].fresh && self.at[n].trouble => {
+            Saw::Exits(false) if (self.at[n].fresh || self.at[n].stopped) && self.at[n].trouble => {
                 self.left(n)?;
                 self.at[n].unlinked();
                 self.at[n].life = Life::Off;
@@ -908,7 +930,7 @@ impl Whole {
                 let at = &mut self.at[n];
                 at.unlinked();
                 at.claims.clear();
-                at.doubt = true;
+                (at.doubt, at.stopped) = (true, true);
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
                 at.runs.retain(|_, m| m.noted);
@@ -944,6 +966,7 @@ impl Whole {
                     at.claims
                 );
                 let at = &mut self.at[n];
+                at.stopped = matches!(at.life, Life::Stopping(_)) && at.gave_up;
                 at.unlinked();
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
@@ -952,12 +975,26 @@ impl Whole {
                 self.sys.cov.join("told to go, it ends with nothing open");
             }
             Saw::Refuses => {
+                need!(
+                    !self.at[n].stopped,
+                    "node {n} does not start, but it ended all it ran when it was told to stop"
+                );
                 let must = self.stuck(n) || self.at[n].doubt;
                 need!(must, "node {n} does not start, with nothing unresolved");
                 self.at[n].life = Life::Off;
                 self.sys
                     .cov
                     .guard("a node starts: nothing is unresolved", false);
+            }
+            Saw::Settles => {
+                // Another process under its name would still be connected.
+                need!(
+                    self.at[n].stopped && !self.at[n].fresh,
+                    "node {n} settles by itself, and did not end what it ran, or was not let in"
+                );
+                self.settled(n);
+                self.at[n].fresh = true;
+                self.sys.cov.join("told to stop, it settles at its start");
             }
         }
         Ok(None)
@@ -1206,6 +1243,14 @@ impl Whole {
     }
 
     fn said(&mut self, n: Node, m: Msg) -> Res {
+        // It goes on without having settled anything.
+        if std::mem::take(&mut self.at[n].stopped) {
+            need!(
+                !self.sys.unresolved(n),
+                "node {n} works on with something unresolved"
+            );
+            self.at[n].doubt = false;
+        }
         let at = &mut self.at[n];
         need!(
             at.linked.is_some(),
@@ -1302,8 +1347,8 @@ impl Whole {
             return out;
         }
         self.unheard(n, &mut out);
-        // It is told nothing any more.
-        if self.sys.nodes[n].removed {
+        // It is told nothing any more, or has to settle first.
+        if self.sys.nodes[n].removed || at.stopped {
             return out;
         }
         for (w, number) in &at.offers {
@@ -1506,7 +1551,12 @@ impl Whole {
         });
         // It has the list, but its loop waits for an answer.
         let unread = w.0 == Kind::Service && self.at[n].unread;
-        told || unread
+        // Taken for dead, it hears of that once the server has its list.
+        let list = |m: &crate::link::Sent<Msg>| matches!(m.message, Msg::Runs(..));
+        let mut runs = self.at[n].runs.iter();
+        let unasked = runs.any(|(r, m)| m.work == w && self.at[n].unasked.contains(r))
+            && (!p.link.connected() || !self.at[n].said.1 || p.link.up.iter().any(list));
+        told || unread || unasked
     }
 
     /// Whether `d` is the arrival of a request to do `ask` about `w`.
@@ -1565,7 +1615,16 @@ impl Whole {
             Do::Kill(n) => at(n).on() && reach(n),
             Do::Boot(n) => !at(n).on() && reach(n) && !peer(n).removed,
             Do::Reconcile(n) => {
-                !at(n).on() && reach(n) && !peer(n).removed && (self.stuck(n) || at(n).doubt)
+                !at(n).on()
+                    && reach(n)
+                    && !peer(n).removed
+                    && !at(n).stopped
+                    && (self.stuck(n) || at(n).doubt)
+            }
+            // Its loop waits for nothing, and the server holds its place no more.
+            Do::Settle(n) => {
+                let gone = !reach(n) && !peer(n).link.connected();
+                gone && at(n).on() && !at(n).busy && !peer(n).removed
             }
             Do::Leave(n) | Do::Halt(n) => at(n).life == Life::On && at(n).linked.is_some(),
         }

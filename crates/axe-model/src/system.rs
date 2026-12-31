@@ -1976,17 +1976,16 @@ impl System {
             if self.hold[&w].node() != Some(n) {
                 continue;
             }
-            // The key of a service stays good until it starts again.
-            let key = self.services.get(w.1).and_then(|s| s.key);
             let e = self.holder(w, "its node starts anew", |h| h.removed(n));
             if e.is_some() {
                 self.cov
                     .join(format!("node starts anew, taken away: {}", w.0.name()));
             }
             self.announced(w, e);
-            if w.0 == Kind::Service {
-                self.services[w.1].key = key;
-            }
+        }
+        // Whether or not another node may hold the service.
+        for s in self.services.iter_mut().filter(|s| s.key == Some(n)) {
+            s.key = None;
         }
         for t in &mut self.tasks {
             if t.claim.is_some_and(|c| c.0 == n) || t.open.is_some_and(|o| o.node == n) {

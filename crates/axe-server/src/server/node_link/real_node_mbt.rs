@@ -250,6 +250,8 @@ struct Rig {
     at: Vec<Machine>,
     /// Something was done while looking: look again.
     again: bool,
+    /// The node whose requests that no step delivers are not answered.
+    quiet: Option<Node>,
     /// What each thread was seen at last.
     slept: clock::Threads,
     /// The notices the server took, by the name the nodes gave them.
@@ -329,6 +331,7 @@ impl Rig {
             rt,
             at: vec![],
             again: false,
+            quiet: None,
             slept: Default::default(),
             notices: BTreeSet::new(),
             at_step: (RIGS.fetch_add(1, SeqCst) + 1, 0, "it begins".into()),
@@ -996,7 +999,7 @@ impl Rig {
     /// Answers one request the models do not know.
     fn pass_on(&mut self) -> Result<bool, String> {
         for n in 0..NODES {
-            if self.silent(n) {
+            if self.silent(n) || self.quiet == Some(n) {
                 continue;
             }
             let quiet =
@@ -1035,6 +1038,9 @@ impl Rig {
             }
             if req.path.last().is_some_and(|p| p == "admission") && r.status == 200 {
                 self.b.model.is_there(n);
+            }
+            if req.path.last().is_some_and(|p| p == "reconcile") && r.status == 200 {
+                self.b.model.saw(n, Saw::Settles)?;
             }
             let v: Value = serde_json::from_slice(&req.body).unwrap_or_default();
             if matches!(h.what, What::Loop(_)) && !(r.status == 503 && v["op"].is_string()) {
@@ -1435,6 +1441,15 @@ impl Rig {
                     let r = self.serve(&h.req.take().unwrap());
                     h.answer(&r);
                 }
+            }
+            Do::Settle(n) => {
+                let path = format!("/api/nodes/{}/reconcile", NODE[n]);
+                let r = call(self.b.st(), "POST", &path, &json!({"note": "it is dead"}));
+                if r.status != 200 {
+                    return Err(format!("node {n} was not settled: {}", text(&r)));
+                }
+                self.b.model.did(d);
+                self.nothing_new()
             }
             Do::Leave(n) | Do::Halt(n) => {
                 self.b.model.did(d);
@@ -2009,6 +2024,12 @@ const STORIES: &[(&str, Story)] = &[
         stubborn_service_cut_off,
     ),
     ("told to stop after a long outage", stopped_after_an_outage),
+    ("told to stop, its last request lost", stopped_unheard),
+    ("told to stop, its last answer lost", stopped_unanswered),
+    ("told to stop between two requests", stopped_between),
+    ("told to stop, its last request refused", stopped_refused),
+    ("a dead node is settled", settled_dead),
+    ("a node is settled and lives", settled_alive),
     ("a task that ran too often", ran_too_often),
     (
         "an update beside a step that must not be cut",
@@ -2072,6 +2093,12 @@ impl Rig {
             }
         }
         Err(format!("nobody asks: {ask:?} of {w}"))
+    }
+
+    /// Whether request `id` of node `n` says that a run ended.
+    fn finishes(&self, n: Node, id: u64) -> bool {
+        let mut calls = self.b.model.nodes[n].calls.iter();
+        calls.any(|c| c.id == id && matches!(c.ask, Ask::Finish(_)))
     }
 
     /// The process of the open run of `w`, and its node.
@@ -2407,6 +2434,191 @@ fn stopped_after_an_outage(rig: &mut Rig) -> Result<(), String> {
     rig.step(&Do::Boot(n))?;
     rig.live(5)?;
     is!(rig.b.model.at[n].life == Life::On);
+    Ok(())
+}
+
+/// A node is told to stop, and the server does not hear how its runs ended
+/// (`heard`: it hears of the first, and the node does not get the answer).
+/// The node ended them all, so it starts again without its owner's word.
+fn stopped_open(rig: &mut Rig, heard: bool) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, pid) = rig.runs(t).ok_or("the task does not run")?;
+    if !heard {
+        rig.all(Step::Silent(n))?;
+    }
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..90 {
+        let ends = |d: &Do| matches!(*d, Do::Arrive(at, id, _) if at == n && rig.finishes(n, id));
+        let last = rig.requests()[n].iter().copied().find(|d| ends(d));
+        if let Some(Do::Arrive(_, id, _)) = last.filter(|_| heard) {
+            rig.step(&Do::Arrive(n, id, true))?;
+            rig.all(Step::Silent(n))?;
+        }
+        if rig.b.model.at[n].life == Life::Off {
+            break;
+        }
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off && !alive(pid));
+    is!(rig.b.model.sys.unresolved(n));
+    rig.all(Step::Back(n))?;
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    is!(rig.b.model.tasks[0].open.is_none());
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.live(15)?;
+    is!(rig.runs(t).is_some_and(|(_, p)| alive(p)));
+    Ok(())
+}
+
+fn stopped_unheard(rig: &mut Rig) -> Result<(), String> {
+    stopped_open(rig, false)
+}
+
+fn stopped_unanswered(rig: &mut Rig) -> Result<(), String> {
+    stopped_open(rig, true)
+}
+
+/// A node has claimed a task and asks for what it needs to start it, and is
+/// told to stop when the server is gone: nothing in its books is open.
+fn stopped_between(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+    let all = tasks.chain((0..BOT.len()).map(|b| Work(Kind::Bot, b)));
+    for (w, (n, _)) in all
+        .filter_map(|w| Some((w, rig.runs(w)?)))
+        .collect::<Vec<_>>()
+    {
+        rig.step(&Do::End(n, w, End::Clean))?;
+    }
+    rig.live(3)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    let (n, id) = rig.until_asked(t, Ask::Claim)?;
+    // The answer comes, and what the node asks next is lost.
+    rig.quiet = Some(n);
+    rig.step(&Do::Arrive(n, id, false))?;
+    is!(rig.b.model.at[n].busy && !rig.b.model.at[n].unresolved());
+    rig.all(Step::Silent(n))?;
+    rig.quiet = None;
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..90 {
+        if rig.b.model.at[n].life == Life::Off {
+            break;
+        }
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off && rig.b.model.sys.unresolved(n));
+    rig.all(Step::Back(n))?;
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    Ok(())
+}
+
+/// A node starts a task its owner takes back, and is told to stop before
+/// the server refuses it: it was answered, so nothing is left to settle.
+fn stopped_refused(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    let (n, id) = rig.until_asked(t, Ask::Start)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.step(&Do::Halt(n))?;
+    rig.step(&Do::Arrive(n, id, false))?;
+    rig.live(30)?;
+    is!(rig.b.model.at[n].life == Life::Off && !rig.b.model.sys.unresolved(n));
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    Ok(())
+}
+
+/// A node dies and its owner settles it: the keys of its services end.
+fn settled_dead(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let keyed = |rig: &Rig, n: Node| rig.b.model.services.iter().any(|s| s.key == Some(n));
+    let (n, _) = rig
+        .runs(Work(Kind::Task, 0))
+        .ok_or("the task does not run")?;
+    if !keyed(rig, n) {
+        rig.all(Step::Move(0, n))?;
+        rig.live(20)?;
+    }
+    is!(keyed(rig, n));
+    rig.step(&Do::Kill(n))?;
+    is!(keyed(rig, n));
+    rig.step(&Do::Reconcile(n))?;
+    is!(!keyed(rig, n));
+    Ok(())
+}
+
+/// The owner takes a node for dead that is only cut off. Once it is back it
+/// is told that its runs are over, and hears more before its loop, which
+/// waits for an answer, gets to that: it ends them all the same.
+fn settled_alive(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let on = |rig: &Rig, n: Node| -> Vec<(Work, Pid)> {
+        let tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+        let runs = tasks.filter_map(|t| Some((t, rig.runs(t)?)));
+        runs.filter(|r| r.1 .0 == n)
+            .map(|r| (r.0, r.1 .1))
+            .collect()
+    };
+    let n = (0..NODES).find(|n| on(rig, *n).len() > 1);
+    let n = n.ok_or("no node runs two tasks")?;
+    // Its loop has nothing to say while it is cut off.
+    for b in 0..BOT.len() {
+        let b = Work(Kind::Bot, b);
+        if rig.runs(b).is_some_and(|r| r.0 == n) {
+            rig.step(&Do::End(n, b, End::Clean))?;
+        }
+    }
+    rig.live(3)?;
+    let (ends, (stays, pid)) = (on(rig, n)[0].0, on(rig, n)[1]);
+    rig.all(Step::Silent(n))?;
+    for _ in 0..7 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    rig.step(&Do::Settle(n))?;
+    is!(rig.b.model.tasks[stays.1].state == TaskState::Escalated && alive(pid));
+
+    rig.all(Step::Back(n))?;
+    let finish =
+        |rig: &Rig, d: &Do| matches!(*d, Do::Arrive(at, id, _) if at == n && rig.finishes(n, id));
+    let mut waits = false;
+    for _ in 0..40 {
+        rig.all(Step::Later(1))?;
+        for _ in 0..50 {
+            let mut next = rig.requests().concat();
+            next.extend((0..NODES).flat_map(|n| [Do::Hear(n), Do::Carry(n)]));
+            // It is connected: before it is told, its loop begins to wait.
+            let told = |d: &Do| *d == Do::Carry(n) && !waits;
+            let next = next
+                .into_iter()
+                .find(|d| rig.can(d) && !finish(rig, d) && !told(d));
+            let Some(d) = next else { break };
+            rig.step(&d)?;
+        }
+        if !waits && rig.b.model.nodes[n].link.connected() {
+            rig.step(&Do::End(n, ends, End::Clean))?;
+            waits = true;
+        }
+    }
+    is!(waits && rig.b.model.at[n].busy && alive(pid));
+    rig.live(10)?;
+    is!(!alive(pid));
     Ok(())
 }
 
