@@ -24,6 +24,15 @@ pub const NODE_TOKEN: &str = "axe_k_test-node-key--0123456789abcdefghijklmnopqr"
 /// so bot counts, slots and wakes stay the test's own.
 pub const OWNER: &str = "bot:fixture";
 
+/// A transaction that holds the write lock from its start, for a test that
+/// writes to the database of a running server. One that began as a reader (a
+/// claim reads before it writes) fails with "database is locked", without
+/// waiting, once the server has written in between.
+pub fn write_tx(conn: &mut rusqlite::Connection) -> rusqlite::Transaction<'_> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap()
+}
+
 /// Creates [`OWNER`], paused, on `c` unless it exists; returns its name.
 pub fn ensure_owner_bot(c: &mut rusqlite::Connection) -> String {
     ensure_paused_bot(c, OWNER)

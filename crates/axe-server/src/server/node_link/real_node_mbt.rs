@@ -1659,6 +1659,7 @@ fn a_share_of_the_suite() {
             let config = Config {
                 seed,
                 cases: cases.parse().unwrap(),
+                part: (0, 1),
                 steps: STEPS,
                 tries: if trace() { 0 } else { 40 },
             };

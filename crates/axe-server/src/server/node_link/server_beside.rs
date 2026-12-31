@@ -115,9 +115,14 @@ pub fn keep_leases(st: &State) {
     }
 }
 
+/// The state `axe server` builds at its start ([`state`]), open to all.
+pub fn server(path: &Path) -> Arc<State> {
+    Arc::new(state(path))
+}
+
 /// The state `axe server` builds at its start (`super::super::run`), on the
 /// database at `path`; the stores nothing here uses are shared.
-pub fn server(path: &Path) -> Arc<State> {
+pub fn state(path: &Path) -> State {
     let shared = |name: &str| {
         let p: PathBuf = template().dir.path().join(name);
         Some(p.to_string_lossy().into_owned())
@@ -137,7 +142,7 @@ pub fn server(path: &Path) -> Arc<State> {
     let db = db::Db::with_writer(conn, path, db::READERS, 256).unwrap();
     let beside = |name: &str| path.with_file_name(name);
     let live = axe_core::live::Live::open(&db.write().0, remote::epoch()).unwrap();
-    Arc::new(State {
+    State {
         live,
         metrics: crate::metrics::Metrics::new(&[], &[]),
         config_path: beside("config.toml"),
@@ -179,7 +184,7 @@ pub fn server(path: &Path) -> Arc<State> {
         pair_attempts: Default::default(),
         push: super::super::scheduler::Push::new(),
         cfg,
-    })
+    }
 }
 
 pub fn request(method: &str, path: &str, body: &Value) -> Request {

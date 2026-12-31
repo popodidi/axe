@@ -100,3 +100,11 @@ bytes = "1"
 httparse = "1"
 futures-util = { version = "0.3", default-features = false }
 socket2 = "0.6"
+
+# Most of what a random test waits for is the model thinking after every step
+# and SQLite: worth compiling well.
+[profile.dev.package.axe-model]
+opt-level = 2
+
+[profile.dev.package.libsqlite3-sys]
+opt-level = 2

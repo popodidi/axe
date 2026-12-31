@@ -10,6 +10,10 @@
 //!   each primitive ([`parts`]): what it needs to hold work and let it go.
 //! - [`node`]: the node's program on top of that: what it runs, believes and
 //!   still has to say.
+//! - [`chat`]: who said what, who has read it, and which bot it wakes.
+//! - [`retry`]: whether an action happened, and only once.
+//! - [`talk`]: the owner's devices and two bots over one server. It joins
+//!   those two, and gives each client a link.
 //! - [`explore`]: seeded random sequences of steps, shrunk when one fails.
 //! - [`coverage`]: what the sequences really reached.
 //!
@@ -17,15 +21,19 @@
 //! choose (which node gets an offer), the test passes the choice in and the
 //! model says whether it was allowed.
 //!
-//! Time is a number of seconds the caller passes in.
+//! Time is a number of seconds the caller passes in ([`chat`] counts in
+//! milliseconds).
 
+pub mod chat;
 pub mod coverage;
 pub mod explore;
 pub mod holder;
 pub mod link;
 pub mod node;
 pub mod parts;
+pub mod retry;
 pub mod system;
+pub mod talk;
 
 /// Seconds since the test's own beginning of time.
 pub type Secs = u64;

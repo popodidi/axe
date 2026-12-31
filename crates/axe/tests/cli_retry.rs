@@ -226,39 +226,6 @@ fn write_retried_after_a_lost_reply_is_applied_once() {
     assert_eq!(notes(&srv, "1", "lost-reply"), 1);
 }
 
-#[test]
-fn server_replays_a_request_id_and_rejects_its_reuse() {
-    let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
-    srv.ok(&[
-        "task",
-        "add",
-        "--owner",
-        common::OWNER,
-        "--label",
-        "p",
-        "--title",
-        "t",
-    ]);
-    let post = |body: &str| match ureq::post(&format!("{}/api/tasks/1/notes", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .set("X-Axe-Request-Id", "fixed-id-1")
-        .send_json(serde_json::json!({ "body": body }))
-    {
-        Ok(r) => (r.status(), r.into_string().unwrap()),
-        Err(ureq::Error::Status(c, r)) => (c, r.into_string().unwrap()),
-        Err(e) => panic!("{e}"),
-    };
-    let first = post("once");
-    let replay = post("once");
-    assert!(first.0 < 300, "{first:?}");
-    assert_eq!(first, replay);
-    assert_eq!(notes(&srv, "1", "once"), 1);
-    let reused = post("different");
-    assert_eq!(reused.0, 409, "{reused:?}");
-    assert_eq!(notes(&srv, "1", "different"), 0);
-}
-
 /// A new key or node join code is in the first reply only: the reply stored
 /// for a retry says what was done, and nothing on the server has the secret.
 #[test]

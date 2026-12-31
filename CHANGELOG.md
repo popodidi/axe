@@ -13,6 +13,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **An audio file sent to a bot arrives as a file.** A `.wav`, `.m4a` or `.mp3` file, or music in `.ogg`, attached to an axe chat reached the bot as a voice message that could not be transcribed. The bot now gets the file, with what you wrote beside it. Voice notes are transcribed as before. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **A bot at work in a thread shows it.** The chat list of Axe (macOS) and the phone app marks a bot as working also when its run is in a thread and not in the chat itself. The server never counted those, so the mark stayed off.
 - **A bot you take out of a chat is not woken for its old messages.** When a bot was removed from a chat during its run, and that run was then cut off, for example by a restart of its node, the bot was woken again for the messages it had been given there. It no longer is.
+- **A thread shows when its newest reply came.** With two replies in the same second, a message could show the time of the first of them on its thread. It now shows the newest.
 
 ## v0.19.0
 

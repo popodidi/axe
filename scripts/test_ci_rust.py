@@ -158,19 +158,19 @@ class RandomTestsTest(unittest.TestCase):
     MBT = sorted({p for p in WS.programs() if p.endswith('_mbt')} | set(ci_rust.UNIT_MBT))
 
     def test_the_count_of_every_program_is_found(self):
-        self.assertGreaterEqual(len(self.MBT), 10)
+        self.assertGreaterEqual(len(self.MBT), 9)
         for program in self.MBT:
             self.assertIsNotNone(ci_rust.mbt_cases(program, WS), program)
 
     def test_a_program_that_does_not_read_the_variable_keeps_its_count(self):
         with mock.patch.object(ci_rust, 'CASES', re.compile('(no match)')):
-            self.assertEqual(ci_rust.commands(['test:chat_mbt'], False, WS),
-                             [({}, ['--workspace', '--test', 'chat_mbt'])])
+            self.assertEqual(ci_rust.commands(['test:iam_mbt'], False, WS),
+                             [({}, ['--workspace', '--test', 'iam_mbt'])])
 
     def test_full_never_sets_the_count(self):
         self.assertTrue(all(env == {} for env, _ in ci_rust.commands(sorted(WS.programs()), True, WS)))
-        self.assertIn(({'AXE_MBT_CASES': '100'}, ['--workspace', '--test', 'chat_mbt']),
-                      ci_rust.commands(['test:chat_mbt'], False, WS))
+        self.assertIn(({'AXE_MBT_CASES': '100'}, ['--workspace', '--test', 'iam_mbt']),
+                      ci_rust.commands(['test:iam_mbt'], False, WS))
 
     def test_a_unit_program_with_random_tests_runs_a_share_too(self):
         for programs in (['unit:axe-server'], sorted(p for p in WS.programs() if p.startswith('unit:'))):
@@ -199,7 +199,7 @@ class RandomTestsTest(unittest.TestCase):
                     mock.patch.object(ci_rust.Workspace, 'load', return_value=WS), \
                     contextlib.redirect_stdout(io.StringIO()):
                 ran.return_value.returncode = 0
-                self.assertEqual(ci_rust.run(['test:chat_mbt', 'test:node_isolation'], True), 0)
+                self.assertEqual(ci_rust.run(['test:iam_mbt', 'test:node_isolation'], True), 0)
             return ran.call_args.kwargs['env']
 
         with mock.patch.dict('os.environ'):

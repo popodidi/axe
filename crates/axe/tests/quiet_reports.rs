@@ -111,7 +111,7 @@ impl Changes {
 
 fn allow(c: &mut Connection, bot: &str, nodes: &[&str]) {
     let nodes: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
-    let tx = c.transaction().unwrap();
+    let tx = common::write_tx(c);
     node_bind::set_allowed(&tx, bot, &nodes).unwrap();
     tx.commit().unwrap();
 }

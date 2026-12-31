@@ -87,6 +87,7 @@ export class Session {
       store,
       () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
       (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
+      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments: [], idempotencyKey, replyTo }),
     );
     this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
     this.pins = new Pins(async (c) => {

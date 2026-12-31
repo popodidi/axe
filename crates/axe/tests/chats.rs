@@ -332,133 +332,6 @@ fn a_cut_off_run_gives_no_messages_back_in_a_chat_its_bot_left() {
     }
 }
 
-/// A direct chat wakes its bot on every message, in the bot's own
-/// `axe_chat:<id>` context, debounced like a Telegram burst; a group chat
-/// wakes a bot only on `@name` or a reply to it; nobody is woken by its own
-/// message; and bot replies stop waking anyone at the hop cap.
-#[test]
-fn messages_wake_bot_members_by_the_chat_policy_in_their_own_context() {
-    let (_d, mut c) = rig();
-    let direct = new_chat(&mut c, "owner", &["bot:a"], None);
-    assert_eq!(
-        (direct.kind.as_str(), direct.policy.bot_wake.as_str()),
-        ("direct", "all")
-    );
-    post(&mut c, "owner", direct.id, "one", T0 * 1000);
-    post(&mut c, "owner", direct.id, "two", T0 * 1000 + 200);
-    let key = format!("axe_chat:{}", direct.id);
-    assert_eq!(queued(&c, "a"), [(key.clone(), 2)]);
-    // One burst: both due together, 500 ms after the last.
-    let due: Vec<String> = c
-        .prepare("SELECT DISTINCT due_at FROM bot_wakes WHERE run_id IS NULL")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    assert_eq!(due, [bot::ts_ms(T0 * 1000 + 700)]);
-    // The bot's reply wakes nobody (the owner is no bot; never itself).
-    post(&mut c, "bot:a", direct.id, "hi", T0 * 1000 + 300);
-    assert_eq!(queued(&c, "a"), [(key, 2)]);
-
-    // `mention`: a bot wakes on `@name` or a reply to it.
-    let quiet = new_chat(&mut c, "owner", &["b"], Some("mention"));
-    let qkey = format!("axe_chat:{}", quiet.id);
-    post(&mut c, "owner", quiet.id, "nobody named", T0 * 1000);
-    assert!(!queued(&c, "b").iter().any(|(k, _)| *k == qkey));
-    post(&mut c, "owner", quiet.id, "@bb x", T0 * 1000);
-    assert!(
-        !queued(&c, "b").iter().any(|(k, _)| *k == qkey),
-        "`@bb` is not `@b`"
-    );
-    post(&mut c, "owner", quiet.id, "@b please", T0 * 1000);
-    assert_eq!(queued(&c, "b"), [(qkey.clone(), 1)]);
-    // Two members at most: no group.
-    let e = chat::create(
-        &mut c,
-        &chat::NoopSink,
-        "owner",
-        &NewChat {
-            with: vec!["a".into(), "b".into()],
-            ..NewChat::default()
-        },
-        T0,
-    )
-    .unwrap_err();
-    assert!(e.to_string().contains(chat::GROUPS_DISABLED), "{e:#}");
-
-    // Bots answering each other in their own chat (no owner in it): at
-    // the hop cap the message is stored but wakes nobody; a message
-    // nothing in the chat caused starts a new chain.
-    link(&c, "a", "b");
-    let pair = chat::pair(&mut c, &chat::NoopSink, "bot:a", "b", T0).unwrap();
-    assert_eq!(
-        (pair.kind.as_str(), pair.policy.bot_wake.as_str()),
-        ("direct", "all")
-    );
-    assert!(!pair.members.iter().any(|m| m.principal == "owner"));
-    let e = chat::post(
-        &mut c,
-        &chat::NoopSink,
-        "owner",
-        pair.id,
-        &Post {
-            text: "me too".into(),
-            client: "headless_cli".into(),
-            ..Post::default()
-        },
-        T0 * 1000,
-    )
-    .unwrap_err();
-    assert!(e.downcast_ref::<axe::db::Forbidden>().is_some(), "{e:#}");
-    let mut last = None;
-    for i in 0..6 {
-        let who = if i % 2 == 0 { "bot:a" } else { "bot:b" };
-        last = Some(
-            chat::post(
-                &mut c,
-                &chat::NoopSink,
-                who,
-                pair.id,
-                &Post {
-                    text: format!("ping {i}"),
-                    client: "headless_cli".into(),
-                    ..Post::default()
-                },
-                T0 * 1000,
-            )
-            .unwrap(),
-        );
-    }
-    let last = last.unwrap();
-    assert!(last.hops >= chat::MAX_HOPS, "{last:?}");
-    assert_eq!(last.flags["hop_capped"], true);
-    let capped_wakes: i64 = c
-        .query_row(
-            "SELECT COUNT(*) FROM bot_wakes WHERE chat_message_ref=?1",
-            [last.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(capped_wakes, 0);
-    let fresh = chat::post_from(
-        &mut c,
-        &chat::NoopSink,
-        "bot:a",
-        pair.id,
-        &Post {
-            text: "new ask".into(),
-            client: "headless_cli".into(),
-            ..Post::default()
-        },
-        T0 * 1000,
-        chat::Chain::Fresh,
-    )
-    .unwrap();
-    assert_eq!(fresh.hops, 1);
-    assert_eq!(fresh.flags["woke"], serde_json::json!(["bot:b"]));
-}
-
 /// Membership is the authorization unit: a bot sees and posts only in its
 /// chats, adds a bot only with `bot.reach` on it, and edits or deletes only
 /// its own messages; the owner sees every chat. Every change reaches the
@@ -1467,70 +1340,6 @@ fn two_axe_chat_threads_and_a_telegram_chat_run_at_once() {
         .collect();
     ks.sort();
     assert!(ks.contains(&k1) && ks.contains(&k2) && ks.contains(&"telegram:42".to_string()));
-}
-
-/// A chat's status follows its bot's run live: a chat socket gets
-/// `context_state_changed` when the owner's message queues a wake, when a
-/// real node's run starts on it and when that run ends, and the chat reads
-/// `queued`, then `working`, then `idle` at each (task 3719).
-#[test]
-fn chat_status_follows_the_run_on_the_socket() {
-    let dir = tempfile::tempdir().unwrap();
-    let srv = node_server(dir.path());
-    let out = dir.path().join("out");
-    let outs = out.display().to_string();
-    let env = [("BOTTEST_OUT", outs.as_str()), ("AXE_TEST_BIN", BIN)];
-    let o = srv.dispatcher(&["--once"], &env).wait();
-    assert!(o.status.success(), "{o:?}");
-    let f = dir.path().join("bot.json");
-    std::fs::write(&f, json!({"name":"b","agent":"claude-1"}).to_string()).unwrap();
-    srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
-    let chat = owner_chat(&srv, "b");
-    {
-        let conn = Connection::open(&srv.db).unwrap();
-        conn.busy_timeout(Duration::from_secs(5)).unwrap();
-        conn.execute("DELETE FROM bot_wakes", []).unwrap();
-    }
-    let read = || srv.get(&format!("/api/chats/{chat}"))["status"].clone();
-    assert_eq!(read(), "idle");
-    let mut ws = chat_socket(&srv, "").unwrap();
-    catch_up(&mut ws);
-    // The status at the next `context_state_changed` of `b` in the chat.
-    let changed = |ws: &mut Ws| loop {
-        match frame(ws) {
-            Frame::Json(v) if v["type"] == "context_state_changed" => {
-                assert_eq!(
-                    (
-                        v["chat_id"].as_i64(),
-                        v["bot"].as_str(),
-                        v["context"].as_str()
-                    ),
-                    (
-                        Some(chat),
-                        Some("b"),
-                        Some(format!("axe_chat:{chat}").as_str())
-                    ),
-                    "{v}"
-                );
-                return read();
-            }
-            Frame::Json(_) => {}
-            f => panic!("{f:?}"),
-        }
-    };
-    say(&srv, chat, "owner", "hello", None);
-    assert_eq!(changed(&mut ws), "queued");
-    // The burst's 500 ms quiet is over before the node's one pass.
-    std::thread::sleep(Duration::from_millis(700));
-    let node = srv.dispatcher(&["--once"], &env);
-    // The fake run holds until `go`: the chat reads working meanwhile.
-    assert_eq!(changed(&mut ws), "working");
-    wait_for("the run", || files(&out, "started-").len() == 1);
-    assert_eq!(read(), "working");
-    std::fs::write(out.join("go"), "").unwrap();
-    assert_eq!(changed(&mut ws), "idle");
-    let o = node.wait();
-    assert!(o.status.success(), "{o:?}");
 }
 
 /// What `/cancel` in Axe Desktop asks for: `bot.stop` on one chat's context
@@ -2793,112 +2602,35 @@ fn a_chat_with_a_bot_is_not_introduced_as_the_owners() {
     assert!(!s.contains(OWNER), "{s}");
 }
 
-/// A bot's chat with one other bot never sees an owner message, so the hop
-/// chain follows what woke the posting run (`chat::Chain`, store doc
-/// harvis/docs/decisions/axe-chat-model.md §4.6): an exchange of wakes still
-/// stops at the cap, but a later ask that nothing in the chat caused (a new
-/// run, a task run) wakes the other bot again instead of the chat staying
-/// capped for good, as it did when only an owner message reset the chain.
+/// On a server open to everyone no key says which run posts, so a bot's
+/// message goes on from the newest one of anyone else (`chat::Chain::Latest`):
+/// the chain stops at the cap there too.
 #[test]
-fn a_bot_pair_chat_caps_a_wake_loop_but_not_the_next_ask() {
+fn without_a_run_the_newest_message_counts_for_the_chain() {
     let (_d, mut c) = rig();
     link(&c, "a", "b");
     let pair = chat::pair(&mut c, &chat::NoopSink, "bot:a", "b", T0).unwrap();
-    let key = chat::context_key(pair.id);
-    let send = |c: &mut Connection, who: &str, text: &str, at: i64, chain: chat::Chain| {
-        chat::post_from(
-            c,
+    for i in 1..=chat::MAX_HOPS + 1 {
+        let who = if i % 2 == 1 { "bot:a" } else { "bot:b" };
+        let p = Post {
+            text: format!("ping {i}"),
+            client: "headless_cli".into(),
+            ..Post::default()
+        };
+        let at = T0 * 1000;
+        let m = chat::post_from(
+            &mut c,
             &chat::NoopSink,
             who,
             pair.id,
-            &Post {
-                text: text.into(),
-                client: "headless_cli".into(),
-                ..Post::default()
-            },
-            at * 1000,
-            chain,
-        )
-        .unwrap()
-    };
-    // Each run answers the message that woke it: a wake loop, capped.
-    let mut at = T0 + 10;
-    let first = send(&mut c, "bot:a", "ask 0", at, chat::Chain::Fresh);
-    assert_eq!(
-        (first.hops, first.flags["woke"].clone()),
-        (1, json!(["bot:b"]))
-    );
-    let mut last = first;
-    for i in 1..6 {
-        let me = if i % 2 == 1 { "b" } else { "a" };
-        at += 10;
-        let Some(run) = claim(&mut c, me, &key, at * 1000) else {
-            assert_eq!(
-                last.flags["hop_capped"], true,
-                "only a capped message wakes nobody"
-            );
-            break;
-        };
-        last = send(
-            &mut c,
-            &format!("bot:{me}"),
-            &format!("re {i}"),
+            &p,
             at,
-            chat::Chain::Run(run.run),
-        );
-        bot::finish(&c, run.run, Some(0), "exit", Some("s"), None, at).unwrap();
-        assert_eq!(last.hops, i + 1, "{last:?}");
-    }
-    assert_eq!(last.hops, chat::MAX_HOPS);
-    assert_eq!(last.flags["hop_capped"], true);
-    assert!(last.flags["woke"].is_null(), "{last:?}");
-    // The old rule (the newest message of anyone else) keeps the chat capped.
-    let stuck = send(
-        &mut c,
-        "bot:a",
-        "next day",
-        at + 86_400,
-        chat::Chain::Latest,
-    );
-    assert_eq!(stuck.flags["hop_capped"], true);
-    // A run that no chat message woke, or a task run, starts a new chain.
-    let a_run: i64 = c
-        .query_row(
-            "INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
-             SELECT id,'x','fresh','c','d','g','2026-12-15T00:00:00Z' FROM bots WHERE name='a'
-             RETURNING id",
-            [],
-            |r| r.get(0),
+            chat::Chain::Latest,
         )
         .unwrap();
-    let ask = send(
-        &mut c,
-        "bot:a",
-        "a new ask",
-        at + 86_600,
-        chat::Chain::Run(a_run),
-    );
-    assert_eq!(ask.hops, 1, "{ask:?}");
-    assert_eq!(ask.flags["woke"], json!(["bot:b"]), "{ask:?}");
-    let from_task = send(
-        &mut c,
-        "bot:a",
-        "from a task run",
-        at + 86_700,
-        chat::Chain::Fresh,
-    );
-    assert_eq!((from_task.hops, from_task.cause), (1, None));
-    // The answer continues the new chain from the message that woke it.
-    let run = claim(&mut c, "b", &key, (at + 86_800) * 1000).unwrap();
-    let answer = send(
-        &mut c,
-        "bot:b",
-        "done",
-        at + 86_800,
-        chat::Chain::Run(run.run),
-    );
-    assert_eq!(answer.hops, 2, "{answer:?}");
-    assert_eq!(answer.flags["woke"], json!(["bot:a"]), "{answer:?}");
+        assert_eq!(m.hops, i);
+        assert_eq!(m.flags["woke"].is_null(), i >= chat::MAX_HOPS, "{m:?}");
+    }
 }
 
 /// Every page of `chat::page` for `who` and `q`, `limit` at a time: the
@@ -4753,7 +4485,7 @@ fn atomic_send_and_thread_real_bot_context_idempotency_races_and_guards() {
 
     // Claim the actual bot run and verify its real context and rendered prompt.
     let claimed = {
-        let tx = conn.transaction().unwrap();
+        let tx = common::write_tx(&mut conn);
         let c = bot::claim(
             &tx,
             "alpha",

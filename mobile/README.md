@@ -61,13 +61,21 @@ The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
 
-## New chat
+## A bot without a chat
 
-The button beside Search lists the bots (`src/app/new-chat.tsx`), those without a
-chat first; `newChatBots` in `packages/client-core` has the order and the filter.
-A bot has one main chat. For one without, `src/app/chat/[id].tsx` shows an empty
-chat and asks the server for the real one with the first message; the server
-gives the chat it has, so no second one is made.
+A bot has one main chat. The chat list and search also list the bots that have
+none yet. For one of those, `src/app/chat/[id].tsx` shows an empty chat and asks
+the server for the real one with the first message; the server gives the chat it
+has, so no second one is made.
+
+## A thread from the message box
+
+The button at the left of the message box makes its text the first message of a
+new thread; typing `/thread ` does the same. The server posts the message, opens
+the thread and wakes the bot only there, in one step. Until that has worked the
+text stays in the box with one key, so trying again never makes a second thread
+(`src/writing.ts`). Where a thread can start, and the command, are Desktop's
+rules, in `packages/client-core/src/commands.ts`.
 
 ## Search
 

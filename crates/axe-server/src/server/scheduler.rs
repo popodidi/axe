@@ -584,12 +584,11 @@ fn push_services(st: &Arc<State>, node: &str) -> Result<()> {
     };
     let Some(seq) = seq else { return Ok(()) };
     let query = json!({"kind": "services", "seq": seq, "services": services});
-    if node_link::submit_on(st, node, &connection, query).is_ok() {
-        st.push
-            .on_link(node, &connection, |e| e.services.pushed(&services));
-    } else {
-        st.push
-            .on_link(node, &connection, |e| e.services_due = Some(Instant::now()));
+    if node_link::submit_on(st, node, &connection, query).is_err() {
+        st.push.on_link(node, &connection, |e| {
+            e.services.unsent();
+            e.services_due = Some(Instant::now());
+        });
     }
     Ok(())
 }

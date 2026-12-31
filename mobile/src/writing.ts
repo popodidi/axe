@@ -4,7 +4,7 @@
  * phone. A message keeps one key from its first try, also over a restart, so
  * trying again never posts it twice.
  */
-import type { ChatMessage, Result } from "@axe-os/api-types";
+import type { Chat, ChatMessage, Result, ThreadStartResult } from "@axe-os/api-types";
 import { flagsOf } from "@axe-os/api-types";
 import { DraftBook, draftKey, sendKeyFor, type SendKey } from "@axe-os/client-core";
 
@@ -23,26 +23,29 @@ const UNSENT = "axe.unsent";
 const none: Unsent[] = [];
 export const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 
-type Saved = { unsent: Record<string, Unsent[]>; again: Record<string, SendKey>; replies: Record<string, Quoted> };
+type Saved = { unsent: Record<string, Unsent[]>; again: Record<string, SendKey>; replies: Record<string, Quoted>; threads: Record<string, true> };
 
 /** What was on its way when the app ended may have arrived or not: Retry finds out. */
 function readUnsent(text: string | null): Saved {
   try {
     const v = JSON.parse(text ?? "") as Partial<Saved>;
     const unsent = Object.entries(v.unsent ?? {}).map(([at, list]) => [at, list.map((u) => ({ ...u, state: "failed" as const }))]);
-    return { unsent: Object.fromEntries(unsent), again: v.again ?? {}, replies: v.replies ?? {} };
+    return { unsent: Object.fromEntries(unsent), again: v.again ?? {}, replies: v.replies ?? {}, threads: v.threads ?? {} };
   } catch {
-    return { unsent: {}, again: {}, replies: {} };
+    return { unsent: {}, again: {}, replies: {}, threads: {} };
   }
 }
 
 export class Writing {
   private readonly book: DraftBook;
   private unsent: Record<string, Unsent[]>;
-  /** A message taken back into the box, sent again unchanged, keeps its key. */
+  /** A message taken back into the box, or a thread that did not start, sent again unchanged, keeps its key. */
   private again: Record<string, SendKey>;
   /** What the text in a box replies to. */
   private replies: Record<string, Quoted>;
+  /** The boxes whose text starts a new thread, and those of them that start one now. */
+  private threads: Record<string, true>;
+  private starting = new Set<string>();
   private listeners = new Set<() => void>();
 
   constructor(
@@ -50,12 +53,13 @@ export class Writing {
     /** The server and who is signed in there. */
     private readonly place: () => { server: string; principal: string },
     private readonly post: (chat: number, text: string, key: string, replyTo: number | undefined) => Promise<Result<ChatMessage>>,
+    private readonly start: (chat: number, text: string, key: string, replyTo: number | undefined) => Promise<Result<ThreadStartResult>>,
   ) {
     this.book = new DraftBook(store.read(DRAFTS), (book) => store.write(DRAFTS, book), {
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     });
-    ({ unsent: this.unsent, again: this.again, replies: this.replies } = readUnsent(store.read(UNSENT)));
+    ({ unsent: this.unsent, again: this.again, replies: this.replies, threads: this.threads } = readUnsent(store.read(UNSENT)));
   }
 
   subscribe = (cb: () => void) => {
@@ -80,7 +84,7 @@ export class Writing {
   }
 
   private save() {
-    this.store.write(UNSENT, JSON.stringify({ unsent: this.unsent, again: this.again, replies: this.replies }));
+    this.store.write(UNSENT, JSON.stringify({ unsent: this.unsent, again: this.again, replies: this.replies, threads: this.threads }));
   }
 
   draft = (chat: Box) => this.book.get(this.at(chat));
@@ -103,6 +107,21 @@ export class Writing {
   private quote(at: string, to: Quoted | undefined) {
     const { [at]: _, ...rest } = this.replies;
     this.replies = to ? { ...rest, [at]: to } : rest;
+  }
+
+  threadIn = (chat: Box): boolean => !!this.threads[this.at(chat)];
+  startingIn = (chat: Box): boolean => this.starting.has(this.at(chat));
+
+  /** Whether the box's text starts a new thread. */
+  setThread(chat: Box, on: boolean) {
+    this.mark(this.at(chat), on);
+    this.save();
+    this.tell();
+  }
+
+  private mark(at: string, on: boolean) {
+    const { [at]: _, ...rest } = this.threads;
+    this.threads = on ? { ...rest, [at]: true } : rest;
   }
 
   /** What was written before a thread or a bot had a chat goes to the new chat's box. */
@@ -131,6 +150,39 @@ export class Writing {
     void this.attempt(at, chat, { key, text, reply });
   }
 
+  /**
+   * Starts a thread with the box's text. The text stays until the thread is
+   * there. Its key is saved first: asking again, also after a restart, finds
+   * the same thread. Null: nothing to send.
+   */
+  async startThread(chat: number): Promise<Result<Chat> | null> {
+    const at = this.at(chat);
+    const text = this.book.get(at);
+    if (!text.trim() || this.starting.has(at)) return null;
+    // The server takes no message's key for a thread, so the two never share one.
+    const send = sendKeyFor(this.again[at] ?? null, text, this.replies[at]?.id, "thread", newKey);
+    this.again[at] = send;
+    this.starting.add(at);
+    this.save();
+    this.book.flush();
+    this.tell();
+    const r = await this.start(chat, text, send.key, send.reply).catch((e: unknown): Result<ThreadStartResult> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : String(e) }));
+    this.starting.delete(at);
+    // Not there any more: the server was forgotten meanwhile.
+    if (r.ok && this.again[at] === send) {
+      delete this.again[at];
+      this.quote(at, undefined);
+      this.mark(at, false);
+      this.save();
+      // What was typed on after it stays.
+      const now = this.book.get(at);
+      this.book.set(at, now.startsWith(text) ? now.slice(text.length).trimStart() : now);
+      this.book.flush();
+    }
+    this.tell();
+    return r.ok ? { ok: true, value: r.value.thread } : r;
+  }
+
   retry(chat: number, key: string) {
     const at = this.at(chat);
     const u = this.unsent[at]?.find((x) => x.key === key);
@@ -143,7 +195,7 @@ export class Writing {
   edit(chat: number, key: string) {
     const at = this.at(chat);
     const u = this.unsent[at]?.find((x) => x.key === key);
-    if (!u || u.state === "sending") return;
+    if (!u || u.state === "sending" || this.starting.has(at)) return;
     const now = this.book.get(at);
     this.again[at] = { key, text: u.text, reply: u.reply?.id, atts: "" };
     if (u.reply) this.quote(at, u.reply);
@@ -179,6 +231,7 @@ export class Writing {
     this.unsent = others(this.unsent);
     this.again = others(this.again);
     this.replies = others(this.replies);
+    this.threads = others(this.threads);
     this.save();
     this.book.drop(server);
     this.tell();

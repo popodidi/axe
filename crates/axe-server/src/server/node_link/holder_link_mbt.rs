@@ -571,6 +571,7 @@ fn run(seed: u64, cases: u64) -> Coverage {
     let config = Config {
         seed,
         cases,
+        part: (0, 1),
         steps: STEPS,
         tries: u64::MAX,
     };
