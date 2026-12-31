@@ -249,6 +249,18 @@ pub fn ensure(conn: &Connection, bot: i64, key: &str) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+/// The key of the context a new wake of bot `bot` for `key` goes to: `key`
+/// itself, or `background` when that is a chat the bot is not in (it left, or
+/// was taken out). What was bound to the chat still happens, but not there.
+pub fn for_wake(conn: &Connection, bot: i64, key: &str) -> Result<String> {
+    if let Some(chat) = crate::messaging::chat_of_key(key) {
+        if !crate::messaging::bot_is_member(conn, chat, bot)? {
+            return Ok(BACKGROUND.to_string());
+        }
+    }
+    Ok(key.to_string())
+}
+
 /// The id of bot `bot`'s context `key`, if it exists.
 pub fn find(conn: &Connection, bot: i64, key: &str) -> Result<Option<i64>> {
     Ok(conn

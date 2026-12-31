@@ -155,7 +155,13 @@ run's own token; a reader who may not read runs does not get it.
 
 Membership is the permission: a bot reads and writes only its own chats,
 and adds another bot only when that bot lets it reach it (`axe bot access
-allow`). In its own direct chat with you and threads rooted there, a bot may
+allow`). A member that leaves a chat, or is taken out, leaves its threads too:
+it no longer reads them, and no message there wakes it. The chat's queued
+messages for it are dropped. What else was bound to the chat or a thread (a
+schedule, a watch, its own `axe bot wake`) is kept and runs in the bot's
+`background` context while the bot is not in there. Adding it to the chat again
+does not bring back the old threads: add it to each one (`axe chat members
+<thread> add bot:ops`). In its own direct chat with you and threads rooted there, a bot may
 also rename (`axe chat set <id> --title ...`) and archive or unarchive
 (`axe chat archive <id>`, `--undo`) regardless of who opened the chat or
 thread; changing `bot_wake` policy, changing members, and managing bot-to-bot
@@ -259,7 +265,8 @@ visible message after `<msg_id>` as
 `{"type":"message","chat_id":C,"message":{...}}`, then
 `{"type":"ready","last":N}`, then live frames, each naming its `chat_id`
 (a thread's also `parent_chat_id` and `root_message_id`): new messages,
-`message_updated`, `message_deleted`, `read_cursor_updated`,
+`message_updated`, `message_deleted`, `read_cursor_updated` (also a bot's, as
+its run takes messages),
 `context_state_changed` (a bot's `status` in the chat moved: a message
 queued it, its run started or ended; re-read the chat), `chat_changed`,
 `thread_created` (with the

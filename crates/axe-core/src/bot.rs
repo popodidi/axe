@@ -2013,7 +2013,10 @@ fn add_wake_from(
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let context = &match context.map(str::trim).filter(|c| !c.is_empty()) {
-        Some(k) => crate::bot_context::resolve(&tx, b.id, k)?,
+        Some(k) => {
+            let bound = crate::bot_context::resolve(&tx, b.id, k)?;
+            crate::bot_context::for_wake(&tx, b.id, &bound)?
+        }
         None => crate::bot_context::BACKGROUND.to_string(),
     };
     let key = match key {
@@ -3316,16 +3319,25 @@ pub fn set_activity(conn: &Connection, run: i64, activity: &str) -> Result<bool>
 /// Wakes a run took through its prompt go back to the queue (marked
 /// redelivered). When the bot has left the run's chat meanwhile, the chat's
 /// messages do not: they stay with the run, as the queued ones went when it
-/// left (`messaging::remove_member`). Its other wakes there always return.
+/// left (`messaging::remove_member`), and its other wakes return in
+/// `background`. Nor does a message deleted since: there is nothing to read.
 fn undeliver(conn: &Connection, run: i64) -> Result<usize> {
     crate::subscription::detach_ride(conn, run)?;
     let left = crate::messaging::run_left_chat(conn, run)?;
-    Ok(conn.execute(
+    let returned = conn.execute(
         "UPDATE bot_wakes SET run_id=NULL, delivered_via=NULL, redelivered=1
          WHERE run_id=?1 AND delivered_via='prompt'
-           AND NOT (?2 AND chat_message_ref IS NOT NULL)",
+           AND NOT (chat_message_ref IS NOT NULL AND (?2 OR EXISTS (
+             SELECT 1 FROM chat_messages m WHERE m.id=chat_message_ref
+               AND json_extract(m.flags,'$.deleted'))))",
         params![run, left],
-    )?)
+    )?;
+    if left {
+        if let Some(ctx) = crate::lease::context_of_run(conn, run)? {
+            crate::messaging::clear_context(conn, ctx)?;
+        }
+    }
+    Ok(returned)
 }
 
 /// Ends a run. `reason`: `exit` (with `code`), `stop` (owner interrupt), `pause`,

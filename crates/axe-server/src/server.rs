@@ -2472,9 +2472,15 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
     let (writer_kib, reader_kib) = cfg.server.db_cache_kib();
-    let api_conn = db::open_cached(&opts.db_path, writer_kib).inspect_err(|_| {
+    let mut api_conn = db::open_cached(&opts.db_path, writer_kib).inspect_err(|_| {
         axe_core::telemetry::critical(axe_core::telemetry::names::Problem::Database, 0);
     })?;
+    let ended = axe_core::messaging::end_left_threads(&mut api_conn, remote::epoch())?;
+    if ended > 0 {
+        axe_core::info!(
+            "axe server: ended {ended} thread memberships of members who left the chat"
+        );
+    }
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;
@@ -4090,6 +4096,8 @@ fn fnv1a(parts: &[&[u8]]) -> String {
 /// the write runs and the response is stored after it, so a retry after a lost
 /// reply returns the original response instead of applying the write again
 /// (or, when that response showed a secret, the error of [`shown_once`]).
+/// The response is only for the credential that made the request: another one
+/// with the same id is refused.
 /// A retry while the reservation has no response (still running, or the server
 /// stopped mid-write) gets a 503 and never re-runs the write.
 fn replayable(st: &State, req: &Request, id: &str) -> Response {
@@ -4103,14 +4111,21 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
     let query = serde_json::to_vec(&query).unwrap_or_default();
     let path = req.path.join("/");
     let fingerprint = fnv1a(&[req.method.as_bytes(), path.as_bytes(), &query, &req.body]);
+    let sender = access::sender(st, req);
     let reserved = (|| -> Result<Option<Response>> {
-        let request = json!({"at": remote::epoch(), "fingerprint": fingerprint}).to_string();
+        let request = json!({"at": remote::epoch(), "fingerprint": fingerprint, "sender": sender})
+            .to_string();
         let prior = remote::cli_reserve(&st.conn(), &key, &request)?;
         let Some((request, response)) = prior else {
             return Ok(None);
         };
         let request: serde_json::Value = serde_json::from_str(&request)?;
-        if request["fingerprint"] != fingerprint.as_str() {
+        // One kept by a server from before `sender` has none, for the hour
+        // after the upgrade: its client may be waiting for it.
+        let other = |s: &str| s != sender;
+        if request["fingerprint"] != fingerprint.as_str()
+            || request["sender"].as_str().is_some_and(other)
+        {
             return Ok(Some(error(
                 409,
                 "request id reused with a different request",

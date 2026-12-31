@@ -2,8 +2,8 @@
 //! wakes & runs, schedules, subscriptions, board, channels, and Telegram
 //! actions.
 use axe_core::{
-    board, bot, bot_archive, bot_context, channel, channels, db, harness, iam, node_bind, remote,
-    schedule, subscription, Connection,
+    board, bot, bot_archive, bot_context, channel, channels, db, harness, iam, messaging,
+    node_bind, remote, schedule, subscription, Connection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1774,6 +1774,12 @@ fn inbox(c: &Call) -> Result<Reply, ServiceError> {
     if take {
         c.host
             .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
+    }
+    if let Some(run) = b.run.filter(|_| take && !out.wakes.is_empty()) {
+        let taken: Vec<i64> = out.wakes.iter().map(|w| w.id).collect();
+        let reads = messaging::run_reads(&c.host.conn(false), run, Some(&taken))?;
+        let sink = c.host.chat_sink();
+        reads.into_iter().for_each(|ev| sink.emit(ev));
     }
     Reply::ok(out)
 }

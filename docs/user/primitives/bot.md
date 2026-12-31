@@ -149,7 +149,9 @@ session, one live-run slot and its own failure count:
 - `axe_chat:<chat>`: each [axe_chat](../guides/axe-chat.md) chat it is in.
 - `background`: schedules, subscriptions, service and goal notices, and
   wakes from outside a run, unless bound (`--context` on `wake`,
-  `schedule add`, `subscribe`).
+  `schedule add`, `subscribe`). One bound to a chat the bot is not in, for
+  example because it was taken out, runs here too; it goes to the chat again
+  once the bot is back in it.
 
 Up to `max_concurrent_runs` (default 3) contexts of a bot run at once, an
 owner message's context first. A run's hooks take only its own context's

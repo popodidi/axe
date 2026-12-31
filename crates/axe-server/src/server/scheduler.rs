@@ -1112,9 +1112,15 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
     let room = |task: bool, kind: &str| nodes.iter().any(|n| has_room(st, n, task, kind));
     let mut places = Places::new(st, nodes, now);
     if room(false, lease::BOT) {
-        for r in reading(|| lease::ready_bots(&st.conn(), remote::epoch_ms()))? {
+        let mut out: HashMap<String, i64> = HashMap::new();
+        for (r, free) in reading(|| lease::ready_bots(&st.conn(), remote::epoch_ms()))? {
+            let gone = out.entry(r.subject.clone()).or_default();
+            if *gone >= free {
+                continue;
+            }
             if let Some(node) = places.place(r.kind, &r.work, &r.plan)? {
                 if offer(st, &node, &r, now)? {
+                    *gone += 1;
                     places.offered();
                 }
             }
