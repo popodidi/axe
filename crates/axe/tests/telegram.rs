@@ -1132,7 +1132,7 @@ fn typing_is_refreshed_while_a_woken_run_is_live() {
         rig.stub.calls("sendChatAction").len() == 1
     });
     let mut conn = rig.db();
-    let tx = conn.transaction().unwrap();
+    let tx = common::write_tx(&mut conn);
     let c = bot::claim(&tx, "cos", None, "c1", "d", "g", axe::remote::epoch() + 30)
         .unwrap()
         .expect("the message wake is due");
@@ -1172,7 +1172,7 @@ fn typing_is_refreshed_while_a_woken_run_is_live() {
 /// Claims bot `cos`'s due wake: its run is live until [`bot::finish`].
 fn start_run(rig: &Rig) -> (rusqlite::Connection, i64) {
     let mut conn = rig.db();
-    let tx = conn.transaction().unwrap();
+    let tx = common::write_tx(&mut conn);
     let c = bot::claim(&tx, "cos", None, "c1", "d", "g", axe::remote::epoch() + 30)
         .unwrap()
         .expect("the message wake is due");
@@ -2905,7 +2905,7 @@ fn owner_commands_are_handled_without_waking_the_bot() {
     // that cancelling keeps.
     {
         let mut conn = rig.db();
-        let tx = conn.transaction().unwrap();
+        let tx = common::write_tx(&mut conn);
         bot::claim(&tx, "cos", None, "c1", "d", "g", axe::remote::epoch())
             .unwrap()
             .unwrap();
@@ -3307,7 +3307,7 @@ fn pausing_after_repeated_failures_alerts_the_owner() {
     let mut conn = rig.db();
     for i in 0..3 {
         let now = axe::remote::epoch();
-        let tx = conn.transaction().unwrap();
+        let tx = common::write_tx(&mut conn);
         let c = bot::claim(&tx, "cos", None, &format!("c{i}"), "d", "g", now)
             .unwrap()
             .expect("ready: failed wakes return to the queue");
@@ -8549,7 +8549,7 @@ fn last_event(rig: &Rig) -> i64 {
 fn owner_commands_and_their_api_twins_record_the_same_actions() {
     let live_run = |rig: &Rig| {
         let mut conn = rig.db();
-        let tx = conn.transaction().unwrap();
+        let tx = common::write_tx(&mut conn);
         bot::claim(&tx, "cos", None, "c1", "d", "g", axe::remote::epoch())
             .unwrap()
             .unwrap();

@@ -4753,7 +4753,7 @@ fn atomic_send_and_thread_real_bot_context_idempotency_races_and_guards() {
 
     // Claim the actual bot run and verify its real context and rendered prompt.
     let claimed = {
-        let tx = conn.transaction().unwrap();
+        let tx = common::write_tx(&mut conn);
         let c = bot::claim(
             &tx,
             "alpha",

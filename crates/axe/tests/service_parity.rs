@@ -31,8 +31,10 @@ impl Db {
     }
 
     fn open_with(srv: &common::Server, tunnels_domain: Option<&str>) -> Db {
-        let c = rusqlite::Connection::open(&srv.db).unwrap();
+        let mut c = rusqlite::Connection::open(&srv.db).unwrap();
         c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
+        // As the server's own writer: the operations read before they write.
+        c.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         let docs = axe_core::doc::Store::open(&Default::default(), &srv.db).unwrap();
         let blobs = axe_core::blob::Store::open(&Default::default(), &srv.db).unwrap();
         Db {
