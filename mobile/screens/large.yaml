@@ -13,7 +13,8 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "bot-front-desk" }
 - extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
-- tapOn: "Message front-desk"
+# An iPhone reads an empty box as its label and its placeholder, both the same.
+- tapOn: "Message front-desk.*"
 - inputText: "Who rings the school?"
 - tapOn: "Send"
 - extendedWaitUntil: { notVisible: "Start a conversation with front-desk", timeout: 10000 }

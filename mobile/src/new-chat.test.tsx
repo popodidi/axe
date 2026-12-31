@@ -82,7 +82,8 @@ test("a bot with a chat opens it, and nothing is made", async () => {
 
 test("a bot without one opens an empty chat, made with the first message", async () => {
   await write();
-  expect(screen.getByText("Start a conversation with front-desk")).toBeTruthy();
+  // Capped: at an iPhone's largest text it would be cut off above the keyboard.
+  expect(screen.getByText("Start a conversation with front-desk").props.maxFontSizeMultiplier).toBe(1.6);
   expect(pairs()).toHaveLength(0);
   await send();
   await waitFor(() => expect(posts()).toHaveLength(1));

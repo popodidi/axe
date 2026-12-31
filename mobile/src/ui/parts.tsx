@@ -165,7 +165,7 @@ export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => vo
 export function Notice({ title, detail, children }: { title: string; detail?: string; children?: ReactNode }) {
   return (
     <View style={s.notice}>
-      <T size="head" weight="600" style={s.center}>
+      <T size="head" weight="600" maxFontSizeMultiplier={detail ? undefined : 1.6} style={s.center}>
         {title}
       </T>
       {!!detail && (
