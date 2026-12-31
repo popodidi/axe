@@ -14,6 +14,10 @@
 //! - [`retry`]: whether an action happened, and only once.
 //! - [`talk`]: the owner's devices and two bots over one server. It joins
 //!   those two, and gives each client a link.
+//! - [`app`]: an app on top of that: what it was told, what it still has to
+//!   say, what it may show.
+//! - [`wire`]: how the server writes that ([`json`]): the one place where
+//!   the models say what a request, an answer or a frame looks like.
 //! - [`explore`]: seeded random sequences of steps, shrunk when one fails.
 //! - [`coverage`]: what the sequences really reached.
 //!
@@ -24,16 +28,21 @@
 //! Time is a number of seconds the caller passes in ([`chat`] counts in
 //! milliseconds).
 
+pub mod app;
 pub mod chat;
 pub mod coverage;
 pub mod explore;
 pub mod holder;
+pub mod json;
 pub mod link;
 pub mod node;
 pub mod parts;
 pub mod retry;
 pub mod system;
 pub mod talk;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+pub mod wire;
 
 /// Seconds since the test's own beginning of time.
 pub type Secs = u64;

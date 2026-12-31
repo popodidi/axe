@@ -365,7 +365,10 @@ Traces and screenshots go to `test-results/` and stay.
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:
 `AXE_MBT_CASES`, `AXE_MBT_SEED`, `AXE_MBT_PATH`, `AXE_MBT_REPLAY`,
 `AXE_MBT_REPORT`) and the real-seam tests (IPC, drafts, `profiles.json`,
-security, layer boundaries). `UpdateService`'s suite
+security, layer boundaries). `src/main/client/app.mbt.test.ts` runs the
+connection and the chat data against the models the server is checked with
+(`crates/axe-model`, built with `rustc` and
+`rustup target add wasm32-unknown-unknown`). `UpdateService`'s suite
 (`updater/update-service.mbt.test.ts`) runs it with the real feed over a
 fake GitHub (`src/test/fake-github.ts`: rate limits, errors, bad feeds),
 in unsigned and signed builds, switching profiles, against a migrating
