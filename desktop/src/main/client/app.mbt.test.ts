@@ -45,9 +45,10 @@ class App {
   private did: Done[] = [];
   private calls = new Map<number, { reply: (r: Response) => void; fail: (e: Error) => void }>();
   private sockets = new Map<number, Record<string, ((...a: unknown[]) => void)[]>>();
-  /** Sockets that are open, and those that nothing comes through any more. */
+  /** Sockets that were made, that nothing comes through any more, and that were closed. */
   private made = new Set<number>();
   private dead = new Set<number>();
+  private over = new Set<number>();
   private views = new Map<string, { spec: ViewSpec; rev: number; view: ViewSnapshot; end: () => void }>();
   private said = new AsyncLocalStorage<number>();
   private changed = true;
@@ -77,11 +78,12 @@ class App {
     this.hub = new AxeDataHub({ transport: bridgeTransport(this.bridge), clock: this.clock, connected: false });
     // As in main/index.ts.
     this.bridge.onState((s) => {
-      this.did.push({ did: "state", status: s.status, principal: s.principal });
+      this.did.push({ did: "state", status: s.status, principal: s.principal, capabilities: s.capabilities });
       this.hub.setPrincipal(s.principal);
       this.hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     });
     this.bridge.onEvent((e) => {
+      if (e.type === "message") this.note("heard", e.message.id);
       if (e.type !== "notification" && e.type !== "notification_read" && e.type !== "notifications_sync") this.hub.applyEvent(e);
     });
     this.show("chats", { kind: "chats.summary" });
@@ -110,7 +112,10 @@ class App {
     const on: Record<string, ((...a: unknown[]) => void)[]> = {};
     this.sockets.set(n, on);
     this.note("open", n, { url, key: headers.authorization?.replace("Bearer ", ""), protocol: headers["x-axe-protocol"] });
-    const shut = () => void (this.sockets.delete(n) && this.note("shut", n));
+    const shut = () => {
+      if (!this.over.has(n)) this.note("shut", n);
+      this.over.add(n);
+    };
     return {
       on: (e: string, cb: (...a: never[]) => void) => void (on[e] ??= []).push(cb as never),
       close: shut,
@@ -167,9 +172,8 @@ class App {
         for (const cb of this.sockets.get(v.socket)?.message ?? []) cb(v.text);
         break;
       case "close": {
-        const on = this.sockets.get(v.socket);
-        this.sockets.delete(v.socket);
-        for (const cb of on?.close ?? []) cb(v.code, "");
+        this.over.add(v.socket);
+        for (const cb of this.sockets.get(v.socket)?.close ?? []) cb(v.code, "");
         break;
       }
       case "silence":
