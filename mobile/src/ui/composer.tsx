@@ -12,6 +12,7 @@ import { useTheme } from "../theme";
 import type { Box as At } from "../writing";
 import { Microphone, VoiceLine, VoiceNote } from "./dictation";
 import { Glyph, sendIcon, useScale } from "./glyphs";
+import { boxName } from "./field";
 import { T } from "./text";
 
 const LINE = 22;
@@ -80,13 +81,11 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
   }, [voice, mic, text]);
   const words = voice && voice.words.end > voice.words.start ? voice.words : null;
   const hint = voice ? VOICE_STATE[voice.phase] : placeholder;
-  // React Native on an iPhone calls an empty box of several lines by its label and its placeholder: the same words twice.
-  const named = Platform.OS === "ios" && !text && hint === label;
   const field = (
     <TextInput
       key="field"
       ref={input}
-      accessibilityLabel={named ? undefined : label}
+      accessibilityLabel={hint === label ? boxName(label, text) : label}
       placeholder={hint}
       placeholderTextColor={theme.textTertiary}
       selectionColor={theme.accentBlue}

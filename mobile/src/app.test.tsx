@@ -554,7 +554,8 @@ test("all threads: the filter, the archived ones and the order are Desktop's", a
   await shown();
   await expand();
   await fireEvent.press(await screen.findByTestId("all-threads"));
-  const field = await screen.findByLabelText("Filter threads in harbor");
+  // VoiceOver reads the placeholder of an empty box: that is its name then.
+  const field = await findBox("Filter harbor threads…");
   // Desktop's page, for the same threads.
   const desktop = (query: string, includeArchived: boolean) => rankSidebarThreads(server.chats.filter((c) => c.parent_chat_id === 2), 2, { query, includeArchived }).map((t) => t.id);
   const rows = () => within(screen.getByTestId("threads")).getAllByTestId(/^thread-/).map((r) => Number((r.props.testID as string).slice(7)));

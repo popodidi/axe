@@ -12,6 +12,7 @@ import { GUTTER, useTheme } from "../../theme";
 import { openChat, ThreadRow, Tile } from "../../threads";
 import { Glyph } from "../../ui/glyphs";
 import { ConnNote, Fade, Notice, Round } from "../../ui/parts";
+import { boxName } from "../../ui/field";
 import { T } from "../../ui/text";
 
 export default function ThreadsScreen() {
@@ -51,7 +52,7 @@ export default function ThreadsScreen() {
       <View style={[s.filter, { backgroundColor: theme.surface2 }]}>
         <Glyph icon={actionIcons.search} />
         <TextInput
-          accessibilityLabel={`Filter threads in ${title}`}
+          accessibilityLabel={boxName(`Filter threads in ${title}`, query)}
           placeholder={`Filter ${title} threads…`}
           placeholderTextColor={theme.textTertiary}
           selectionColor={theme.accentBlue}

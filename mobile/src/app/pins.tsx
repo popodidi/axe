@@ -20,6 +20,7 @@ import { GUTTER, useTheme } from "../theme";
 import { announceMove, Arranged, beforeWhich, Grip, MOVES } from "../tiles/arrange";
 import { stack } from "../tiles/layout";
 import { Glyph, handleIcon, Mark, pinIcon, useScale } from "../ui/glyphs";
+import { boxName } from "../ui/field";
 import { T } from "../ui/text";
 
 const ROW = 56;
@@ -99,7 +100,7 @@ function Find({ pins, made, change, onDone }: { pins: readonly Pin[]; made: read
         <TextInput
           autoFocus
           testID="find-input"
-          accessibilityLabel="Find a doc or widget"
+          accessibilityLabel={boxName("Find a doc or widget", q)}
           placeholder="Find a doc or widget…"
           placeholderTextColor={theme.textTertiary}
           selectionColor={theme.accentBlue}
