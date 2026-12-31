@@ -447,7 +447,7 @@ fn pushed_run(srv: &Server, n: &mut Node, task: i64) -> (i64, i64) {
     assert_eq!(offer["work"]["id"], task, "{offer}");
     let f = offer["fence_token"].as_i64().unwrap();
     n.answer(&offer, "accepted");
-    let claim = format!("c{task}");
+    let claim = format!("dispatch:{task}");
     let claimed = n
         .op(srv, "claim", json!({"task":task,"claim":claim,"fence":f}))
         .unwrap();
