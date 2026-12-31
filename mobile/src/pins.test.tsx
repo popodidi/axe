@@ -421,7 +421,11 @@ describe("the Pin tile", () => {
     server.items = [{ id: "ops/release.md", ref: "doc:ops/release.md", kind: "doc", path_or_id: "ops/release.md", title: "Release", subtitle: "ops/release.md" } as never];
     await open();
     await press("Find a doc or widget…");
+    // VoiceOver reads the placeholder of an empty box: that is its name then.
+    expect(screen.getByTestId("find-input").props.placeholder).toBe("Find a doc or widget…");
+    expect(screen.getByTestId("find-input").props.accessibilityLabel).toBeUndefined();
     await fireEvent.changeText(screen.getByTestId("find-input"), "rel");
+    expect(screen.getByTestId("find-input").props.accessibilityLabel).toBe("Find a doc or widget");
     await rest();
     await fireEvent.press(await screen.findByTestId("free-doc:ops/release.md"));
     await waitFor(() => expect(pinned()).toContain("doc:ops/release.md"));

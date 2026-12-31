@@ -12,6 +12,7 @@ import { useTheme } from "../theme";
 import type { Box as At } from "../writing";
 import { Microphone, VoiceLine, VoiceNote } from "./dictation";
 import { Glyph, sendIcon, useScale } from "./glyphs";
+import { boxName } from "./field";
 import { T } from "./text";
 
 const LINE = 22;
@@ -79,12 +80,13 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
     else follow(at);
   }, [voice, mic, text]);
   const words = voice && voice.words.end > voice.words.start ? voice.words : null;
+  const hint = voice ? VOICE_STATE[voice.phase] : placeholder;
   const field = (
     <TextInput
       key="field"
       ref={input}
-      accessibilityLabel={label}
-      placeholder={voice ? VOICE_STATE[voice.phase] : placeholder}
+      accessibilityLabel={hint === label ? boxName(label, text) : label}
+      placeholder={hint}
       placeholderTextColor={theme.textTertiary}
       selectionColor={theme.accentBlue}
       multiline

@@ -6,6 +6,7 @@ import Storage from "expo-sqlite/kv-store";
 import * as ReactNative from "react-native";
 import { session } from "./session";
 import { Server, NOW } from "./test/server";
+import { findBox, getBox, queryBox } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -31,7 +32,7 @@ async function open(id = "chat-c1", there = "318 bookings") {
   await fireEvent.press(await screen.findByTestId(id, undefined, { timeout: 4000 }));
   await screen.findByText(there);
 }
-const box = () => screen.getByLabelText(/^Message ledger/);
+const box = () => getBox(/^Message ledger/);
 const type = (text: string) => fireEvent.changeText(box(), text);
 const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
 const toggle = () => screen.getByRole("button", { name: "New thread" });
@@ -41,7 +42,7 @@ const starts = () => server.requests.filter((r) => r.url.endsWith("/threads") &&
 const threads = () => server.chats().filter((c) => c.parent_chat_id === 1);
 /** The new thread is on the screen, with `text` as its first message. */
 async function opened(text: string) {
-  expect(await screen.findByLabelText("Reply in thread")).toBeTruthy();
+  expect(await findBox("Reply in thread")).toBeTruthy();
   expect(within(screen.getByTestId("messages")).getByText(text)).toBeTruthy();
   expect(screen.getByText("No replies yet")).toBeTruthy();
 }
@@ -192,7 +193,7 @@ test("who went elsewhere before the thread is there stays there", async () => {
   await screen.findByTestId("home");
   await act(async () => go());
   await waitFor(() => expect(session.writing.draft(1)).toBe(""));
-  expect(screen.queryByLabelText("Reply in thread")).toBeNull();
+  expect(queryBox("Reply in thread")).toBeNull();
   expect(session.writing.threadIn(1)).toBe(false);
 });
 
@@ -200,10 +201,10 @@ test("no button in a thread, where the command is only text", async () => {
   await open("chat-c2", "Checkout is back to 0.3 s.");
   expect(screen.getByTestId("thread-button")).toBeTruthy();
   await fireEvent.press(screen.getByRole("button", { name: /^1 reply/ }));
-  const reply = await screen.findByLabelText("Reply in thread");
+  const reply = await findBox("Reply in thread");
   expect(screen.queryByTestId("thread-button")).toBeNull();
   await fireEvent.changeText(reply, "/thread one");
-  expect(screen.getByLabelText("Reply in thread").props.value).toBe("/thread one");
+  expect(getBox("Reply in thread").props.value).toBe("/thread one");
 });
 
 test("no button in a chat one only reads, nor with a bot that has no chat", async () => {
@@ -214,9 +215,9 @@ test("no button in a chat one only reads, nor with a bot that has no chat", asyn
   expect(screen.queryByTestId("thread-button")).toBeNull();
   await press("Back");
   await fireEvent.press(await screen.findByTestId("chat-bfront-desk"));
-  await fireEvent.changeText(await screen.findByLabelText("Message front-desk"), "/thread one");
+  await fireEvent.changeText(await findBox("Message front-desk"), "/thread one");
   expect(screen.queryByTestId("thread-button")).toBeNull();
-  expect(screen.getByLabelText("Message front-desk").props.value).toBe("/thread one");
+  expect(getBox("Message front-desk").props.value).toBe("/thread one");
 });
 
 test("a server without threads offers none", async () => {
@@ -230,5 +231,15 @@ test("at the largest text the buttons stand under the text", async () => {
   await open();
   const line = () => within(screen.getByTestId("box-buttons"));
   expect(line().getByRole("button", { name: "New thread" })).toBeTruthy();
-  expect(line().queryByLabelText("Message ledger")).toBeNull();
+  const box = getBox("Message ledger");
+  for (let up = box.parent; up; up = up.parent) expect(up.props.testID).not.toBe("box-buttons");
+});
+
+test.each([1, 3.1])("the status line at text size %s: its name only where there is room, and always for a screen reader", async (fontScale) => {
+  const { window, screen: whole } = { window: ReactNative.Dimensions.get("window"), screen: ReactNative.Dimensions.get("screen") };
+  ReactNative.Dimensions.set({ window: { ...window, fontScale }, screen: { ...whole, fontScale } });
+  await open();
+  const line = within(screen.getByLabelText(/^ledger \w+/));
+  expect(line.queryAllByText("ledger")).toHaveLength(fontScale === 1 ? 1 : 0);
+  await act(async () => ReactNative.Dimensions.set({ window, screen: whole }));
 });

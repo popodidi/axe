@@ -7,6 +7,7 @@ import Storage from "expo-sqlite/kv-store";
 import { Alert, AppState, StyleSheet } from "react-native";
 import { session } from "./session";
 import { NOW, Server } from "./test/server";
+import { findBox, getBox, queryBox, spoken } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -160,7 +161,7 @@ async function openLedger() {
   await fireEvent.press(screen.getByTestId("chat-c1"));
   await screen.findByText("318 bookings");
 }
-const box = () => screen.getByLabelText("Message ledger");
+const box = () => getBox("Message ledger");
 async function write(text: string) {
   await fireEvent.changeText(box(), text);
   await fireEvent.press(screen.getByRole("button", { name: "Send" }));
@@ -208,6 +209,17 @@ test("a message that was there after all is not listed as not sent once its chat
   await waitFor(() => expect(screen.queryByTestId("pending")).toBeNull());
   expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
   expect(session.writing.unsentIn(1)).toEqual([]);
+});
+
+test("VoiceOver says the message box's name once, empty and filled", async () => {
+  await openLedger();
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "Hello");
+  expect(box().props.accessibilityLabel).toBe("Message ledger");
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "");
+  await fireEvent.press(screen.getByTestId("thread-button"));
+  expect(spoken(getBox(/^Message ledger/))).toBe("Message ledger, in a new thread Start a thread…");
 });
 
 test("a message that was refused goes back into the box, before what is there", async () => {
@@ -375,7 +387,7 @@ test("one's own message: react, edit and delete, with Desktop's words", async ()
   await fireEvent.changeText(box(), "A draft");
   await hold(101);
   await pick("Edit");
-  const edit = await screen.findByLabelText("Edit message");
+  const edit = await findBox("Edit message");
   expect(edit.props.value).toBe("How did December go?");
   await fireEvent.changeText(edit, "How did the year go?");
   await fireEvent.press(button("Save"));
@@ -394,7 +406,7 @@ test("a thread starts from a message with its first reply, and keeps the text wh
   await hold(102);
   await pick("Reply in thread");
   expect(await screen.findByText("No replies yet")).toBeTruthy();
-  const reply = () => screen.getByLabelText("Reply in thread");
+  const reply = () => getBox("Reply in thread");
   expect(wrote(/\/thread$/)).toHaveLength(0);
   server.up = false;
   await fireEvent.changeText(reply(), "And the refunds?");
@@ -441,10 +453,10 @@ test("a thread's first message leads back to its place in the chat, and its pres
   expect(menu()).toEqual(["Show in chat", "Copy text"]);
   await pick("Show in chat");
   await waitFor(() => expect(screen.queryByText("Is it tested?")).toBeNull());
-  expect(screen.getByLabelText("Message harbor")).toBeTruthy();
+  expect(getBox("Message harbor")).toBeTruthy();
   // Back leads to the list, not to the same chat again.
   await fireEvent.press(button("Back"));
-  await waitFor(() => expect(screen.queryByLabelText("Message harbor")).toBeNull());
+  await waitFor(() => expect(queryBox("Message harbor")).toBeNull());
   expect(screen.getByText("Bots")).toBeTruthy();
 });
 
@@ -465,7 +477,8 @@ test("all threads: the filter, the archived ones and the order are Desktop's", a
   await shown();
   await expand();
   await fireEvent.press(await screen.findByTestId("all-threads"));
-  const field = await screen.findByLabelText("Filter threads in harbor");
+  // VoiceOver reads the placeholder of an empty box: that is its name then.
+  const field = await findBox("Filter harbor threads…");
   // Desktop's page, for the same threads.
   const desktop = (query: string, includeArchived: boolean) => rankSidebarThreads(server.chats().filter((c) => c.parent_chat_id === 2), 2, { query, includeArchived }).map((t) => t.id);
   const rows = () => within(screen.getByTestId("threads")).getAllByTestId(/^thread-/).map((r) => Number((r.props.testID as string).slice(7)));

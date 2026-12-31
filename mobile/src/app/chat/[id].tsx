@@ -60,8 +60,8 @@ const boxWith = (bot: string) => `bot:${bot}`;
 
 const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: actionIcons.delete };
 
-/** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. */
-function StatusLine({ chat }: { chat: Chat }) {
+/** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. `named`: the header has the bot's name, and the line no room for it. */
+function StatusLine({ chat, named }: { chat: Chat; named: boolean }) {
   const rights = useRights();
   const b = useBots()?.find((x) => x.name === botsOf(chat)[0]);
   const state = botState(chat.status);
@@ -83,9 +83,11 @@ function StatusLine({ chat }: { chat: Chat }) {
         style={({ pressed }) => [s.status, pressed && s.pressed]}
       >
         <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
-        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
-          {bot}
-        </T>
+        {!named && (
+          <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
+            {bot}
+          </T>
+        )}
         <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
           {STATE_LABEL[state]}
         </T>
@@ -457,7 +459,7 @@ export default function ChatScreen() {
             {problem}
           </T>
         )}
-        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} />}
+        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} named={large && [title, subtitle].includes(botsOf(chat)[0])} />}
         {(chat || newBot !== null) &&
           !readOnly &&
           (chat?.archived_at ? (
