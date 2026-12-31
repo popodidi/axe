@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 mod phone;
-use phone::{Phone, NEWEST};
+use phone::{Phone, BEAT, NEWEST};
 
 /// Which app it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,9 @@ pub enum Program {
 
 /// It hears nothing for this long: the connection is dead.
 const DEAD: Ms = 45_000;
+/// Cut off, it tries again within this time; and so much late may be what it
+/// does by the clock.
+const SOON: Ms = 1_000;
 /// The same after it woke up.
 const DEAD_AWAKE: Ms = 5_000;
 /// So long after it was last looked at the app forgets a chat; and the most
@@ -197,6 +200,8 @@ pub enum Step {
     /// It presses, and is at another server or anew at this one, before the
     /// answer comes or after that.
     Carried(Id, Id, bool),
+    /// The server has its press, no answer comes, and it presses the other.
+    Unsure(Id, Id),
 }
 
 const BUILDS: [Build; 5] = [
@@ -544,6 +549,8 @@ struct Socket {
     due: Ms,
     /// It woke up since then, and has given it a last, shorter time.
     probed: bool,
+    /// When it last asked whether anything is there.
+    looked: Ms,
     /// The phone: news the connection has yet to bring, and until when; and
     /// it did not.
     doubts: Vec<(Ms, Id)>,
@@ -646,6 +653,14 @@ pub struct App {
     broken: BTreeSet<String>,
     /// The server told it to begin anew, and it does so at once.
     at_once: bool,
+    /// Its connection broke off: by then it tries again.
+    soon: Option<Ms>,
+    /// What it asked for by itself in this step and when, and in which epoch.
+    asked: (u32, BTreeMap<String, Ms>),
+    /// What it read since the server said hello, if nothing else happened.
+    once: Option<BTreeSet<String>>,
+    /// When it last heard that something is so.
+    stirred: Option<Ms>,
     acts: Vec<Act>,
     numbers: i64,
     looks: BTreeSet<Id>,
@@ -787,6 +802,10 @@ impl App {
             failed: BTreeSet::new(),
             broken: BTreeSet::new(),
             at_once: false,
+            soon: None,
+            asked: Default::default(),
+            once: None,
+            stirred: None,
             acts: vec![],
             numbers: 0,
             looks: BTreeSet::new(),
@@ -1484,7 +1503,9 @@ impl App {
         let carried = [Step::Arrive(0), Step::Reply(0), Step::Rest].map(|s| s.kind());
         if !carried.contains(&step.kind()) && *step != Step::Later(2000) {
             self.reads.clear();
+            self.once = None;
         }
+        self.asked = (self.epoch, BTreeMap::new());
         self.do_it(step)?;
         let changed = !self.todo.is_empty() || before != self.shape();
         self.cov.step(&step.kind(), changed);
@@ -1880,7 +1901,7 @@ impl App {
 
     fn new_epoch(&mut self) {
         self.epoch += 1;
-        (self.at_once, self.away) = (false, false);
+        (self.at_once, self.away, self.soon) = (false, false, None);
     }
 
     fn turned_away(&mut self, status: &'static str) {
@@ -2084,7 +2105,7 @@ impl App {
 
     /// What an answer that reaches the app says of the one who asked.
     fn outcome(&mut self, c: &Call, status: u16) {
-        self.phone.answered(self.now);
+        self.phone.answered(c.since, self.now);
         let mine = c.epoch == self.epoch;
         if mine && c.probes() {
             self.away = !(200..300).contains(&status);
@@ -2107,6 +2128,9 @@ impl App {
         self.loaded(&c, status < 300);
         if c.view().is_some() && c.epoch == self.epoch {
             *self.reads.entry(c.path.clone()).or_default() += 1;
+            if let Some(once) = self.once.as_mut().filter(|_| status < 300) {
+                once.insert(c.path.clone());
+            }
         }
         let v = [
             ("call", c.n.into()),
@@ -2255,6 +2279,7 @@ impl App {
         if c.act.is_none() {
             return;
         }
+        (self.once, self.stirred) = (None, Some(self.now));
         self.heard += 1;
         if !body["members"].is_null() {
             w.unsure.insert(Thing::Chat(body["id"].num().unwrap()));
@@ -2393,7 +2418,7 @@ impl App {
         self.cov
             .moved("connection", "down", "connect", "connecting");
         let s = self.socket.as_mut().unwrap();
-        (s.made, s.heard) = (true, self.now);
+        (s.made, s.heard, s.looked) = (true, self.now, self.now);
         let n = s.n;
         self.act("open", map([("socket", n.into())]));
     }
@@ -2403,7 +2428,16 @@ impl App {
         let s = self.socket.as_ref().unwrap();
         let v = map([("socket", s.n.into()), ("code", i64::from(code).into())]);
         self.act("close", v);
+        self.hurry(code, self.now);
         self.drop_socket();
+    }
+
+    /// One that worked is over: the app tries again soon.
+    fn hurry(&mut self, code: u16, at: Ms) {
+        let worked = self.socket.as_ref().is_some_and(|s| s.hello);
+        if worked && ![GONE, RELOAD].contains(&code) {
+            self.soon = Some(at + SOON);
+        }
     }
 
     /// The app ends its connection, and something is still on its way on it.
@@ -2496,6 +2530,17 @@ impl App {
                 self.last = Some(v.clone());
             }
             self.act("frame", v);
+            match f {
+                Frame::Hello(_) => {
+                    // Of what it heard just before it may still ask.
+                    let quiet = self.stirred.is_none_or(|t| self.now > t + SOON);
+                    // And of a chat it was let into meanwhile.
+                    let quiet = quiet && self.worlds[self.at].joined.is_empty();
+                    self.once = quiet.then(BTreeSet::new);
+                }
+                Frame::Ready(_) => {}
+                _ => (self.once, self.stirred) = (None, Some(self.now)),
+            }
             self.heard += 1;
             self.turn += 1;
             only_said &= matches!(f, Frame::Message(..));
@@ -2769,7 +2814,8 @@ impl App {
         let w = &self.worlds[self.at];
         let apart = w.apart.contains(&c) || w.joined.contains_key(&c);
         // Of a chat it was taken out of it shows nothing to go back from.
-        let from = |l: &Json| !l["messages"].list().is_empty();
+        let out = w.taken.contains_key(&c);
+        let from = |l: &Json| !out || !l["messages"].list().is_empty();
         let more = self.log(c);
         let more = more.is_some_and(|l| l["hasMore"] == true.into() && from(l));
         let under_way = |a: &Act| !a.done && a.goes_back.is_some_and(|(of, _)| of == c);
@@ -2853,6 +2899,7 @@ impl App {
             "open" => self.opened(n, at, e),
             "shut" => self.shut(n, at),
             "ping" => {
+                self.looks_at_it(at)?;
                 if let Some(s) = self
                     .socket
                     .as_mut()
@@ -2957,8 +3004,26 @@ impl App {
                 return Err(format!("it tries that more than {most} times"));
             }
         }
+        let at = e["at"].num().unwrap_or(self.now);
         if method == "GET" && (path == "/healthz" || path == "/api/version") {
-            self.away = false;
+            self.in_time(at)?;
+            (self.away, self.soon) = (false, None);
+        }
+        if path == NEWEST {
+            self.looks_at_it(at)?;
+        }
+        // What it reads by itself it reads once, as long as nothing happens.
+        if act.is_none() && method == "GET" && ![NEWEST, "/healthz"].contains(&path) {
+            if self.asked.0 != self.epoch {
+                self.asked = (self.epoch, BTreeMap::new());
+            }
+            let before = self.asked.1.insert(path.into(), at);
+            // The messages of a chat may tell it to look at the lists again.
+            let log = path.contains("/messages?limit=");
+            let read = log && self.once.as_ref().is_some_and(|o| o.contains(path));
+            if read || before.is_some_and(|t| at < t + SOON) {
+                return Err(format!("it reads {path} twice, and nothing happened"));
+            }
         }
         if self.reads.get(path).is_some_and(|n| *n > OFTEN) {
             return Err(format!("it reads {path} without end"));
@@ -2987,6 +3052,29 @@ impl App {
             self.failed.remove(&view);
         }
         self.calls.push(c);
+        Ok(())
+    }
+
+    fn in_time(&self, at: Ms) -> Result<(), String> {
+        match self.soon {
+            Some(by) if at > by => Err("it was cut off, and takes its time to try again".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// It asks whether its connection still brings anything.
+    fn looks_at_it(&mut self, at: Ms) -> Result<(), String> {
+        let hidden = self.phone.hidden;
+        let Some(s) = self.socket.as_mut().filter(|s| s.made && !s.over) else {
+            return Ok(());
+        };
+        if !hidden && at > s.looked + BEAT + SOON {
+            return Err(format!(
+                "it did not look at its connection since {}",
+                s.looked
+            ));
+        }
+        s.looked = at;
         Ok(())
     }
 
@@ -3022,6 +3110,7 @@ impl App {
             heard: at,
             due: at + DEAD,
             probed: false,
+            looked: at,
             doubts: vec![],
             over: false,
             news: false,
@@ -3047,6 +3136,7 @@ impl App {
         } else if s.dead {
             self.cov.join("it finds out that a connection is dead");
         }
+        self.hurry(1006, at);
         self.drop_socket();
         Ok(())
     }
@@ -3136,6 +3226,14 @@ impl App {
         let version = self.worlds[self.at].build.version().json();
         if connected && self.can_do != version["capabilities"] {
             return Err(format!("it thinks the server can {}", self.can_do));
+        }
+        self.in_time(self.now)?;
+        let forgot = |s: &&Socket| s.made && self.now > s.looked + BEAT + SOON;
+        if let Some(s) = self.socket.as_ref().filter(forgot) {
+            return Err(format!(
+                "it did not look at its connection since {}",
+                s.looked
+            ));
         }
         if let Some(s) = self.socket.as_ref().filter(|s| s.due < self.now) {
             return Err(format!(

@@ -19,6 +19,8 @@ pub(super) const BEAT: Ms = 15_000;
 /// What it was told last, before it went to the background or by an answer
 /// since, it still asks about.
 const DUE: Ms = 1_000;
+/// And about what that says, but not for ever.
+const ROUNDS: u32 = 3;
 /// What was typed so long ago is kept.
 const TYPING: Ms = 250;
 /// The longest it waits between two tries.
@@ -69,8 +71,11 @@ enum Press {
 #[derive(Debug, Default)]
 pub(super) struct Phone {
     pub(super) hidden: bool,
-    /// Since when, or since the last answer after that.
+    /// Since when, or since the last answer after that. What an answer calls
+    /// for has one too: how many such rounds, and when this one began.
     hid: Ms,
+    rounds: u32,
+    round: Ms,
     /// Who it thinks it is.
     pub(super) knows: String,
     written: BTreeMap<Place, Written>,
@@ -103,8 +108,14 @@ fn shows(log: &Json, id: Id) -> bool {
 }
 
 impl Phone {
-    pub(super) fn answered(&mut self, now: Ms) {
-        self.hid = now;
+    /// It has an answer to what it asked then.
+    pub(super) fn answered(&mut self, asked: Ms, now: Ms) {
+        if asked > self.round {
+            (self.rounds, self.round) = (self.rounds + 1, now);
+        }
+        if self.rounds <= ROUNDS {
+            self.hid = now;
+        }
     }
 
     /// In the background, with nothing left that was due when it went.
@@ -223,6 +234,7 @@ impl App {
                     }
                     let carried = [false, true].map(|b| (20, Step::Carried(chat, id, b)));
                     out.extend(carried);
+                    out.push((20, Step::Unsure(chat, id)));
                 }
             }
         }
@@ -264,7 +276,7 @@ impl App {
                 there(c) && free && to.is_none_or(shown)
             }
             Step::Press(c, id, _) => there(c) && few && self.may_press(*c, *id),
-            Step::Carried(c, id, _) => {
+            Step::Carried(c, id, _) | Step::Unsure(c, id) => {
                 let made = self.phone.presses.contains_key(id);
                 there(c) && calm && self.may_press(*c, *id) && !made
             }
@@ -301,6 +313,7 @@ impl App {
                 self.haunt();
                 self.new_epoch();
                 (self.phone.hidden, self.phone.hid) = (true, self.now);
+                (self.phone.rounds, self.phone.round) = (0, self.now);
                 self.keep();
                 self.act("hide", map([]));
             }
@@ -444,6 +457,14 @@ impl App {
                     all.extend([Step::Arrive(0), Step::Reply(0)]);
                 }
                 all.extend([Step::Go(self.at), Step::Rest, Step::Look(*c), Step::Rest]);
+                self.plan(all);
+            }
+            Step::Unsure(c, id) => {
+                let press = |data: &str| Step::Press(*c, *id, data.into());
+                let gone = [Step::Arrive(0), Step::Drop(0), Step::Later(1500)];
+                let mut all = vec![press("yes"), Step::Cut(false)];
+                all.extend(gone.iter().cycle().take(9).cloned());
+                all.extend([press("no"), Step::Arrive(0), Step::Reply(0), Step::Rest]);
                 self.plan(all);
             }
             _ => unreachable!(),
