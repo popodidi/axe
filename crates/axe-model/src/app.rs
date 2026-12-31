@@ -104,6 +104,9 @@ pub enum Step {
     // Whoever uses the app.
     Look(Id),
     Leave(Id),
+    /// Opens it just before it forgets what it left, and the last message there
+    /// changes meanwhile.
+    Forget(Id),
     /// Has it in front of them, and so reads it.
     Watch(Option<Id>),
     Say(Ask),
@@ -546,6 +549,8 @@ pub struct App {
     can_do: Json,
     shown: Json,
     going: Going,
+    /// What follows that, the last one first.
+    then: Vec<Step>,
     /// Compare with what is so, after this step; and that was done.
     settled: bool,
     rested: bool,
@@ -651,6 +656,7 @@ impl App {
             can_do: Json::Null,
             shown: Json::Null,
             going: Going::No,
+            then: vec![],
             settled: false,
             rested: false,
             calm: 0,
@@ -685,7 +691,10 @@ impl App {
             return Some(Step::Say(ask));
         }
         match self.going.clone() {
-            Going::No => None,
+            Going::No => {
+                let next = self.then.pop()?;
+                self.can(&next).then_some(next).or_else(|| self.follow())
+            }
             Going::Overtake(Some(s)) => {
                 if let Some(i) = self.calls.iter().position(|c| c.got.is_none()) {
                     let before = self.calls[..i].iter().filter(|c| c.got.is_none()).count();
@@ -939,6 +948,20 @@ impl App {
             .filter(|ms| *ms > 0)
     }
 
+    /// Whoever said the last thing in a chat says it differently.
+    fn changes(&self, chat: Id) -> Option<talk::Step> {
+        let (c, text) = (
+            &self.worlds[self.at].talk.chats,
+            self.worlds[self.at].talk.text(false),
+        );
+        let id = c.log(chat).into_iter().next_back()?;
+        let key = match c.message(id)?.sender {
+            Who::Owner => Key::Desk,
+            Who::Bot(b) => Key::Bot(b),
+        };
+        Some(talk::Step::Do(key, Ask::Edit { chat, id, text }))
+    }
+
     fn others(&self, elsewhere: bool) -> Vec<(u64, Step)> {
         let i = if elsewhere { 1 - self.at } else { self.at };
         let w = &self.worlds[i];
@@ -1057,6 +1080,7 @@ impl App {
             let n = if soon { 5 } else { 1 };
             let n = if few { n * (4 + busy.min(8)) } else { 0 };
             out.push((n, Step::Look(chat)));
+            out.push((if few { 8 } else { 0 }, Step::Forget(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
@@ -1228,6 +1252,10 @@ impl App {
             Step::Later(_) => true,
             Step::Look(c) => open && there(*c) && !self.looks.contains(c),
             Step::Leave(c) => self.looks.contains(c),
+            Step::Forget(c) => {
+                let soon = self.forgets_in().is_some_and(|ms| ms > 1000);
+                soon && self.connected() && self.can(&Step::Look(*c)) && self.changes(*c).is_some()
+            }
             Step::Watch(None) => self.watch.is_some(),
             Step::Watch(Some(c)) => self.looks.contains(c) && self.watch != Some(*c),
             Step::Say(a) => {
@@ -1331,6 +1359,12 @@ impl App {
                 if self.watch == Some(*c) {
                     self.watched(None);
                 }
+            }
+            Step::Forget(c) => {
+                let ms = self.forgets_in().unwrap() - 1000;
+                let change = Step::Overtake(self.changes(*c).unwrap());
+                self.then = vec![Step::Later(1000), change, Step::Look(*c)];
+                self.later(ms)?;
             }
             Step::Watch(c) => self.watched(*c),
             Step::Say(a) => self.say(a),
