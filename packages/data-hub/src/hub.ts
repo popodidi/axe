@@ -1502,6 +1502,8 @@ export class AxeDataHub {
         if (msgSlice) {
           for (const mid of msgSlice.ids) this.messages.delete(mid);
           msgSlice.ids = [];
+          msgSlice.loadingOlder = false;
+          msgSlice.older = null;
           msgSlice.rev++;
           if (msgSlice.refCount === 0 && !this.pausedSlices().has(msgSlice)) this.messagesByChat.delete(e.chat_id);
         }
@@ -2221,12 +2223,10 @@ export class AxeDataHub {
       return { ok: false, status: 0, error: "connection changed" };
     }
 
+    // Another load may run since it was let in again.
+    if (this.removedAfter(chatId, startSeq)) return { ok: true, value: { loaded: 0, hasMore: false } };
     slice.loadingOlder = false;
     slice.older = null;
-    if (this.removedAfter(chatId, startSeq)) {
-      this.notifyMessages(chatId);
-      return { ok: true, value: { loaded: 0, hasMore: false } };
-    }
     // Let in again meanwhile: what this page came before is gone, or will be.
     if (slice.apart.has(before) || !slice.ids.includes(before)) {
       this.notifyMessages(chatId);
