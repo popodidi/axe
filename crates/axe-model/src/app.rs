@@ -298,17 +298,6 @@ impl World {
     fn told_later(&self, thing: Thing, at: u64) -> bool {
         self.told.get(&thing).is_some_and(|t| *t > at)
     }
-
-    /// Whether it was told after that moment of a thread that hangs from that
-    /// message, or of a reply.
-    fn heard_below(&self, root: Id, at: u64) -> bool {
-        let c = &self.talk.chats;
-        let below = |t: &Id| c.thread_of(*t).is_some_and(|(_, r)| r == root);
-        let mut replies = c.ids().filter(below).flat_map(|t| c.log(t));
-        self.told_later(Thing::Replies(root), at)
-            || replies.any(|id| self.told_later(Thing::Said(id), at))
-    }
-
     /// The app has `thing` as it was at that moment, and has heard of the
     /// messages up to `had`.
     fn counted(&mut self, thing: Thing, at: u64, had: Option<Id>) {
@@ -1200,7 +1189,7 @@ impl App {
             }
             out.push((2, Step::Leave(chat)));
             out.push((8, Step::Glance(chat)));
-            out.push((20, Step::Miss(chat)));
+            out.push((60, Step::Miss(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
             out.push((30, Step::More(chat)));
@@ -1386,6 +1375,10 @@ impl App {
             }
             Step::Miss(c) => {
                 let mine = w.who() != Who::Owner && w.talk.chats.is_member(*c, w.who());
+                let mine = mine
+                    && self
+                        .log(*c)
+                        .is_some_and(|l| !l["messages"].list().is_empty());
                 open && self.connected() && live.is_some() && self.looks.contains(c) && mine
             }
             Step::Watch(None) => self.watch.is_some(),
@@ -1858,6 +1851,15 @@ impl App {
             w.hushed.retain(|_, at| *at > was);
         }
         self.counts_told |= !body["chats"].is_null() || !body["unread"].is_null();
+        let one = c.act.is_some().then_some(&body);
+        for c in body["chats"].list().iter().chain(one) {
+            // That it was let in again it can have from here first.
+            let id = c["id"].num().unwrap_or_default();
+            if !c["members"].is_null() && w.joined.get(&id).is_some_and(|t| *t <= was) {
+                w.joined.remove(&id);
+                w.apart.insert(id);
+            }
+        }
         for c in body["chats"].list() {
             late |= w.told_later(Thing::Chat(c["id"].num().unwrap()), was);
         }
@@ -1880,10 +1882,7 @@ impl App {
         for thing in whole.chain(chats) {
             if let Thing::Said(id) = thing {
                 w.fresh.insert(thing);
-                // What it heard of meanwhile it knows only if it had the message.
-                if !w.heard_below(id, was) {
-                    w.fresh.insert(Thing::Replies(id));
-                }
+                w.fresh.insert(Thing::Replies(id));
                 if Some(id) > had && c.act.is_none() {
                     w.early.insert(id);
                 }

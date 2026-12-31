@@ -200,7 +200,7 @@ type MessagesSlice = {
   loadingOlder: boolean;
   /** Something between its messages may be missing: the next page starts it anew. */
   apart: boolean;
-  /** Messages it did not have that got a reply while an older page was on its way. */
+  /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
   updatedAt: number;
   rev: number;
@@ -1426,24 +1426,8 @@ export class AxeDataHub {
         this.syncThreadSlicesForChat(e.chat);
         this.syncChatSearchSlicesForChat(e.chat);
         // Let in again: what it said went with it, and its threads may be others.
-        const joined = (c?: Chat) => c?.members.find((m) => m.principal === this.principal && !m.left_at)?.joined_at;
-        const back = prev !== undefined && joined(prev) !== joined(e.chat);
-        if (this.goneChats.delete(e.chat.id) || back) {
-          if (e.chat.parent_chat_id != null) this.recount(e.chat.parent_chat_id, e.chat.root_message_id ?? undefined);
-          // Its parent's count is from while it was out, or from before.
-          if (e.chat.parent_chat_id != null && back) this.touch("chats", { force: true });
-          for (const slice of this.chatThreads.values()) {
-            if (slice.parentChatId !== e.chat.id) continue;
-            this.markStale(slice);
-            if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true);
-          }
-          const slice = this.messagesByChat.get(e.chat.id);
-          if (slice) {
-            this.markStale(slice);
-            slice.apart = true;
-            if (slice.refCount > 0) void this.fetchMessages(slice.chatId, slice.limit, true);
-          }
-        }
+        const back = prev !== undefined && this.joinedAt(prev) !== this.joinedAt(e.chat);
+        if (this.goneChats.delete(e.chat.id) || back) this.letInAgain(e.chat, back);
         if (e.chat.kind === "thread" && e.chat.parent_chat_id != null) {
           const wasArchived = !!prev?.archived_at;
           const isArchived = !!e.chat.archived_at;
@@ -2076,6 +2060,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    if (!slice.loadingOlder) slice.replied.clear();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -2123,7 +2108,7 @@ export class AxeDataHub {
       const idSet = new Set<number>();
       for (const m of res.value) {
         // A thread counted on meanwhile may count a reply twice, or be archived.
-        if (!this.mergeRestMessage(m, startSeq)) again = true;
+        if (!this.mergeRestMessage(m, startSeq) || slice.replied.has(m.id)) void this.rereadMessage(chatId, m.id);
         idSet.add(m.id);
       }
       // Preserve messages that arrived via WS while REST was in flight, or older
@@ -2171,8 +2156,8 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    if (!slice.inFlight) slice.replied.clear();
     slice.loadingOlder = true;
-    slice.replied.clear();
     this.notifyMessages(chatId);
 
     let res: Result<ChatMessage[]>;
@@ -2786,6 +2771,32 @@ export class AxeDataHub {
     if ((chat.thread_summary?.total ?? 0) > 0) this.touch("chats", { force: true });
   }
 
+  private joinedAt(chat: Chat): string | undefined {
+    return chat.members.find((m) => m.principal === this.principal && !m.left_at)?.joined_at;
+  }
+
+  /**
+   * It was out of `chat` for a while, and not told what was said: its messages
+   * and threads are read again. `known`: nor was it told that it was out.
+   */
+  private letInAgain(chat: Chat, known: boolean): void {
+    if (chat.parent_chat_id != null) {
+      this.recount(chat.parent_chat_id, chat.root_message_id ?? undefined);
+      // Its parent's count is from while it was out, or from before.
+      if (known) this.touch("chats", { force: true });
+    }
+    for (const slice of this.chatThreads.values()) {
+      if (slice.parentChatId !== chat.id) continue;
+      this.markStale(slice);
+      if (slice.refCount > 0) void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true);
+    }
+    const slice = this.messagesByChat.get(chat.id);
+    if (!slice) return;
+    this.markStale(slice);
+    slice.apart = true;
+    if (slice.refCount > 0) void this.fetchMessages(slice.chatId, slice.limit, true);
+  }
+
   /** What a thread adds to its parent's summary, from its first message until it is archived. */
   private countOf(thread: Chat | undefined): ThreadCounts {
     if (!thread || thread.archived_at || thread.last_message == null) return { total: 0, unread: 0, working: 0 };
@@ -2805,6 +2816,10 @@ export class AxeDataHub {
       rev: ++this.entityRev,
       liveRev: existing?.liveRev ?? 0,
     });
+    if (existing && this.joinedAt(existing.data) !== this.joinedAt(c)) {
+      this.letInAgain(c, true);
+      return true;
+    }
     if (withParent) return true;
     // Whether its parent counts one that is new here only the list tells.
     if (existing) this.countInParent(existing.data, c, ++this.liveSeq, false);
@@ -2868,8 +2883,7 @@ export class AxeDataHub {
   /** A message of the chat may be on its way, from before its thread was so. */
   private missedThread(chatId: number, rootId: number): void {
     const slice = this.messagesByChat.get(chatId);
-    if (slice?.inFlight) slice.inFlight.missed = true;
-    if (slice?.loadingOlder) slice.replied.add(rootId);
+    if (slice?.inFlight || slice?.loadingOlder) slice.replied.add(rootId);
   }
 
   private bumpThreadSummary(
@@ -3175,9 +3189,12 @@ export class AxeDataHub {
   private recount(chatId: number, rootId?: number): void {
     const slice = this.messagesByChat.get(chatId);
     if (!slice) return;
-    const at = rootId === undefined ? -1 : slice.ids.indexOf(rootId);
-    // The newest page does not have that one.
-    if (at >= 0 && slice.ids.length - at > slice.limit) return void this.rereadMessage(chatId, rootId!);
+    if (rootId !== undefined) {
+      const at = slice.ids.indexOf(rootId);
+      if (at < 0) return this.missedThread(chatId, rootId);
+      // The newest page does not have that one.
+      if (slice.ids.length - at > slice.limit) return void this.rereadMessage(chatId, rootId);
+    }
     this.markStale(slice);
     if (slice.refCount > 0) void this.fetchMessages(chatId, slice.limit, true);
   }
