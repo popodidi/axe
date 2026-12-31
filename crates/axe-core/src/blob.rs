@@ -363,20 +363,41 @@ fn link_key(path: &Path) -> Result<Vec<u8>> {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    match opts.open(path) {
-        Ok(mut f) => {
-            f.write_all(key.as_bytes())?;
-            f.sync_all()?;
+    // Written beside it, then linked to its name: the file appears whole, and
+    // the first of several servers wins.
+    let tmp = path.with_file_name(format!("link.key.{}.tmp", uuid::Uuid::new_v4()));
+    let linked = write_new(&tmp, &key).map(|()| std::fs::hard_link(&tmp, path));
+    let _ = std::fs::remove_file(&tmp);
+    let made = match linked.with_context(|| format!("create {}", tmp.display()))? {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            // A filesystem without hard links.
+            write_new(path, &key)
+        }
+        made => made,
+    };
+    match made {
+        Ok(()) => {
+            // The name must outlast a crash too: links signed from now on need it.
+            if let Some(Ok(dir)) = path.parent().map(File::open) {
+                let _ = dir.sync_all();
+            }
             Ok(key.into_bytes())
         }
         // Another server created it first.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => link_key(path),
         Err(e) => Err(e).with_context(|| format!("create {}", path.display())),
     }
+}
+
+/// Writes `text` to a new file only its owner can read.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts.open(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
 }
 
 /// A sha256 id: 64 lowercase hex digits.
@@ -1169,6 +1190,55 @@ mod tests {
         // A second open reuses the key, so links survive a restart.
         let again = Store::open(&Blobs::default(), &dir.path().join("axe.db")).unwrap();
         assert_eq!(again.link_path(&sha, Some("a b.txt"), 1000), path);
+    }
+
+    /// Servers that start on one new folder at the same moment.
+    #[test]
+    fn openers_of_a_new_store_share_one_whole_key() {
+        const OPENERS: usize = 16;
+        for round in 0..100 {
+            let dir = tempfile::tempdir().unwrap();
+            let db = dir.path().join("axe.db");
+            let start = std::sync::Barrier::new(OPENERS);
+            let keys: Vec<Vec<u8>> = std::thread::scope(|s| {
+                let open = || {
+                    start.wait();
+                    Store::open(&Blobs::default(), &db).map(|s| s.key)
+                };
+                let openers: Vec<_> = (0..OPENERS).map(|_| s.spawn(open)).collect();
+                openers
+                    .into_iter()
+                    .map(|o| o.join().unwrap())
+                    .collect::<Result<_>>()
+                    .unwrap_or_else(|e| panic!("round {round}: {e:#}"))
+            });
+            let blobs = dir.path().join("blobs");
+            let kept = std::fs::read(blobs.join("link.key")).unwrap();
+            assert_eq!(kept.len(), 64);
+            assert!(keys.iter().all(|k| *k == kept), "round {round}");
+            let mut names: Vec<_> = std::fs::read_dir(&blobs)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["link.key", "sha256", "tmp"], "nothing left behind");
+        }
+    }
+
+    #[test]
+    fn a_new_link_key_is_private_and_an_empty_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("link.key");
+        link_key(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::write(&path, "").unwrap();
+        let err = link_key(&path).unwrap_err().to_string();
+        assert!(err.ends_with("link.key is empty"), "{err}");
     }
 
     #[test]
