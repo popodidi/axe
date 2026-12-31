@@ -1529,9 +1529,11 @@ export class AxeDataHub {
     const rId = rootMessageId ?? chat?.root_message_id ?? undefined;
     // Nothing is said in an archived thread: an older message, told late.
     if (pId != null && rId != null && !chat?.archived_at) {
-      const root = this.messages.get(rId)?.data;
-      const thread = root?.thread;
-      const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : chat?.last_message == null;
+      const root = this.messages.get(rId);
+      const thread = root?.data.thread;
+      // Every reply to a message that was itself told is told too, from the first.
+      const fromFirst = chat?.last_message == null || (thread === undefined && !!root?.liveRev);
+      const isNew = thread ? Date.parse(m.at) > (Date.parse(thread.last_at ?? "") || 0) : fromFirst;
       if (!root) {
         this.missedThread(pId);
       } else if (isNew) {
@@ -1572,6 +1574,8 @@ export class AxeDataHub {
   private readUpTo(chatId: number, seq: number): void {
     this.seenChats.delete(chatId);
     const chat = this.chats.get(chatId)?.data;
+    // A list on its way may be from before that.
+    if (!chat && this.chatsList.inFlight) this.chatsList.inFlight.missed = true;
     if (!chat || chat.unread === 0) return;
     // Only the server can count what came after it.
     if (seq < (chat.last_message ?? 0)) return this.touch("chats", { force: true });
@@ -3163,6 +3167,8 @@ export class AxeDataHub {
     if (archived || thread.last_message == null) {
       this.setThread(rec, archived ? null : { chat_id: thread.id, reply_count: 0, last_at: null, unread: 0 }, seq);
     } else {
+      // Not all of its replies were told.
+      if (!rec.data.thread) this.setThread(rec, null, rec.threadRev);
       this.recount(parentChatId);
     }
     this.notifyMessages(parentChatId);
