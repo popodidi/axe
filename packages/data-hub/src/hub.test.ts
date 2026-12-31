@@ -1437,6 +1437,50 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("reads a message again also when the connection is made anew meanwhile, and at once when the server is back", async () => {
+    const clock = new FakeClock();
+    const at = (n: number) => `2026-12-17T00:00:${n}Z`;
+    const mark = { chat_id: 11, reply_count: 1, last_at: at(10), unread: 0 };
+    const all = [1, 2, 3].map((id) => makeMsg(id, 1, `m${id}`, id === 1 ? { thread: mark } : {}));
+    const listMessages = vi.fn(async (_: number, q: { before?: number; limit?: number }) => {
+      const now = structuredClone(all.filter((m) => m.id < (q.before ?? Infinity)).slice(-(q.limit ?? 100)));
+      await new Promise<void>((r) => void clock.setTimeout(r, 200));
+      return { ok: true as const, value: now };
+    });
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 1, last_message: 10 });
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1), thread] }), listMessages }), clock });
+    const run = async (ms: number) => {
+      for (let i = 0; i < ms; i += 50) {
+        clock.advance(50);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    const twice = (id: number) => {
+      all[0]!.thread = { ...mark, reply_count: all[0]!.thread!.reply_count + 2, last_at: at(id + 1) };
+      for (const n of [id + 1, id]) hub.applyEvent({ type: "message", chat_id: 11, parent_chat_id: 1, root_message_id: 1, message: makeMsg(n, 11, "r", { at: at(n) }) });
+    };
+    const count = () => hub.getMessages(1).find((m) => m.id === 1)?.thread?.reply_count;
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await run(500);
+    const older = hub.action({ type: "loadOlderMessages", chatId: 1, limit: 2 });
+    await run(500);
+    await older;
+    twice(20);
+    await run(50);
+    hub.applyEvent({ type: "resync" });
+    await run(2_000);
+    expect(count()).toBe(3);
+
+    hub.setConnected(false);
+    twice(30);
+    await run(200_000);
+    hub.setConnected(true);
+    await run(1_000);
+    expect(count()).toBe(5);
+    hub.dispose();
+  });
+
   it("asks for more threads again when that failed", async () => {
     const all = [11, 12].map((id) => makeChat(id, { kind: "thread", parent_chat_id: 1, root_message_id: id * 10, last_message: id * 10 + 1 }));
     let down = true;
