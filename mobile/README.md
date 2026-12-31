@@ -102,11 +102,13 @@ the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`
 service. On iPhone nothing starts unless the language works without the network,
 and each request requires that; on Android it is the on-device recognizer, there
 from Android 12 on. Without one the app says so, and offers to have an Android
-phone fetch a language it can. The languages are those ready on
-the phone; Android before 13 does not list them, so there the phone's is used.
+phone fetch a language it can. The languages are those ready on the phone;
+Android before 13 does not list them, so there the phone's is used.
 
-Simulators and emulators may have no recognizer. The tests use a stand-in
-(`src/test/setup.tsx`): what it hears and how fast needs a real phone.
+The tests use a stand-in for the recognizer (`src/test/setup.tsx`). An Android
+emulator with Google's services has the real one, once it has fetched its
+language, and takes speech over gRPC (`emulator -grpc <port>`, `injectAudio`). A
+simulator has none.
 
 ## Search
 

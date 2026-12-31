@@ -19,12 +19,17 @@ internal fun listening(language: String?) = Intent(RecognizerIntent.ACTION_RECOG
   putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
   putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
   if (language != null) putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+    // One session over the pauses: between two of them it hears nothing for most of a second.
+    putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 60_000)
+  }
 }
 
 /**
- * One dictation, on the main thread. Android's recognizer ends with each
- * pause, so it is started again until the person stops.
+ * One dictation, on the main thread. A recognizer that ends with a pause, as
+ * all do before Android 13, is started again until the person stops.
  */
 @RequiresApi(Build.VERSION_CODES.S)
 internal class Recording(context: Context, language: String, private val send: (Map<String, Any>) -> Unit) : RecognitionListener {
@@ -52,6 +57,15 @@ internal class Recording(context: Context, language: String, private val send: (
     if (stopping || over) return
     stopping = true
     recognizer.stopListening()
+  }
+
+  /** The last words may come after the recognizer says it is over. */
+  private fun endSoon() {
+    main.removeCallbacksAndMessages(null)
+    main.postDelayed({
+      keep()
+      end("done")
+    }, 800)
   }
 
   fun abort() {
@@ -97,16 +111,26 @@ internal class Recording(context: Context, language: String, private val send: (
     main.post { begin() }
   }
 
+  override fun onSegmentResults(segmentResults: Bundle) {
+    words(segmentResults, true)
+    if (stopping) endSoon()
+  }
+
+  override fun onEndOfSegmentedSession() {
+    keep()
+    main.post { begin() }
+  }
+
   override fun onError(error: Int) {
     if (over) return
+    if (stopping) return endSoon()
     keep()
     when (error) {
       SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> return end("language")
       // Nobody spoke for a while; or the last try is not quite over.
       SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> Unit
-      else -> return end(if (stopping) "done" else "failed")
+      else -> return end("failed")
     }
-    if (stopping) return end("done")
     broken = if (SystemClock.elapsedRealtime() - begun < 500) broken + 1 else 0
     if (broken > 4) return end("failed")
     main.postDelayed({ begin() }, if (broken > 0) 250L else 0L)
