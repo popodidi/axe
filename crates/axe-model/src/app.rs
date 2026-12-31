@@ -2305,7 +2305,10 @@ impl App {
         let here = format!("http://{}", host(self.at));
         // What it reads because of what the person did is not that.
         let said = |n: &i64| self.acts.iter().any(|a| a.n == *n && a.ask.is_some());
-        let act = e["act"].num().filter(|n| method != "GET" || !said(n));
+        // Nor is one message read again.
+        let one = url.contains("before=") && url.ends_with("&limit=1");
+        let act = e["act"].num();
+        let act = act.filter(|n| method != "GET" || !(one || said(n)));
         let Some(path) = url.strip_prefix(&here) else {
             return Err("it asks a server it was not set to".into());
         };
