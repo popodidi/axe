@@ -15,7 +15,7 @@ const fresh: Setup = {
   steps: [
     { id: "node", state: "done", detail: "node online" },
     { id: "runtime", state: "todo", unlocks: ["run tasks"], detail: "connect Claude or Codex" },
-    { id: "bot", state: "todo", detail: "create the first bot: `axe bot add cos`" },
+    { id: "bot", state: "todo", detail: "create your first bot: `axe bot add atlas`" },
     { id: "channel", state: "blocked", needs: ["bot"] },
   ],
   dismissed: [],

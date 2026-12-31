@@ -93,7 +93,7 @@ With exactly one node they move to it on the upgrade. With two or more
 nodes the server refuses to start, changes nothing and prints:
 
 ```text
-schema 51: bots cos, ops live on no node and this server has 2 nodes (desk, laptop), so axe cannot tell where they live. With the axe release you ran before, bind each one: `axe bot set NAME --node ID --why "bind before upgrade"` (ids from `axe node list`), then start this release again. The database is unchanged.
+schema 51: bots atlas, ops live on no node and this server has 2 nodes (desk, laptop), so axe cannot tell where they live. With the axe release you ran before, bind each one: `axe bot set NAME --node ID --why "bind before upgrade"` (ids from `axe node list`), then start this release again. The database is unchanged.
 ```
 
 Fix it with the release you ran before, then upgrade again:
@@ -101,7 +101,7 @@ Fix it with the release you ran before, then upgrade again:
 ```sh
 axe node list                                       # the node ids
 for b in $(axe bot list --all --json | jq -r '.[].name'); do echo "$b $(axe bot show "$b" | grep '^node:')"; done   # node:default needs one
-axe bot set cos --node desk --why "bind before upgrade"     # each bot the message names
+axe bot set atlas --node desk --why "bind before upgrade"     # each bot the message names
 ```
 
 Check: `axe bot show NAME` prints `node: node:<id>` for every bot the
@@ -186,7 +186,7 @@ owner`. The upgrade kept your node's id: find it, mint its key, and start
 the node with it.
 
 ```sh
-axe node list --all       # <id>  active  offline  ...  bots cos  ...
+axe node list --all       # <id>  active  offline  ...  bots atlas  ...
 id=<the node's id>
 (umask 077; axe node rotate-key "$id" --grace 0 --json \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["secret"])' > ~/.config/axe/node.token)
@@ -220,18 +220,18 @@ created as `human` before this release stays where it is but never runs.
 
 ```sh
 axe setup         # [!] Give work a bot  attention: 1 open work item no bot owns; give each an active bot: axe task set 2 --owner bot:<name>
-axe bot list      # the bots you can give it to; with none: axe bot add cos
-axe task set 2 --owner bot:cos --state pending --note "owned by cos after the v0.12 upgrade"
+axe bot list      # the bots you can give it to; with none: axe bot add atlas
+axe task set 2 --owner bot:atlas --state pending --note "owned by atlas after the v0.12 upgrade"
 ```
 
 A routine is set from its template (the fields `axe routine add` takes):
 
 ```sh
 axe routine show 3 | python3 -c 'import json,sys; r=json.load(sys.stdin); print(json.dumps({k: v for k, v in r.items() if k in "agent name cron timezone title detail workload repos labels pre_check model effort skills use".split() and v is not None}))' > r.json
-axe routine set 3 --file r.json --owner bot:cos
+axe routine set 3 --file r.json --owner bot:atlas
 ```
 
-A service: `axe service set <name> --owner bot:cos --command '<its
+A service: `axe service set <name> --owner bot:atlas --command '<its
 command>'` (its command as `axe service show <name>` prints it).
 
 Check: `axe setup` no longer shows "Give work a bot".
@@ -271,7 +271,7 @@ axe setup              # Node done, no "Give work a bot"
 ```
 
 Queue a task for a bot and watch a node run it: `axe task add --owner
-bot:cos --title "post-upgrade check" --detail "Note the time, then mark this done"`, then `axe task log <id>` until it is done.
+bot:atlas --title "post-upgrade check" --detail "Note the time, then mark this done"`, then `axe task log <id>` until it is done.
 
 ## Roll back
 

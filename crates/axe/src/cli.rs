@@ -591,8 +591,16 @@ enum SkillCmd {
         #[arg(long)]
         no_link: bool,
     },
-    /// Show the installed skill's state against this binary
+    /// Print a page of the skill, or show the installed copy's state
+    ///
+    /// `axe skill show routing` prints `references/routing.md` as this binary
+    /// has it, so it needs no installed skill. Without PAGE: the installed
+    /// skill's state against this binary
     Show {
+        /// The page, by its file name in the skill's `references` folder
+        #[arg(conflicts_with = "dir")]
+        page: Option<String>,
+        /// The installed copy, when it is not in ~/.agents/skills/axe
         #[arg(long)]
         dir: Option<PathBuf>,
     },
@@ -2272,7 +2280,7 @@ enum WebCmd {
         #[arg(long)]
         ttl: Option<String>,
         /// The page it lands on after signing in: a path such as
-        /// '/bots/cos?tab=board' (a bot's board), or `board` for the board
+        /// '/bots/atlas?tab=board' (a bot's board), or `board` for the board
         /// of --bot (default: the dashboard's first page)
         #[arg(long)]
         next: Option<String>,
@@ -6277,8 +6285,8 @@ impl ContextArgs {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot by NAME with the defaults (`axe bot add cos`: the first
-    /// bot, which owns your tasks, routines and services), or from JSON:
+    /// Create a bot by NAME with the defaults (`axe bot add atlas`: your
+    /// first bot owns your tasks, routines and services), or from JSON:
     /// name, agent (default claude), identity, conduct, notes, nudge_after
     /// (default 10m), labels (what it works on: its runs get the docs
     /// attached to each). Other local bots may reach (wake, message) it
@@ -8003,6 +8011,10 @@ enum ChatCmd {
         /// Buttons: "Label=data,Other=data2" (data 1-64 bytes)
         #[arg(long)]
         buttons: Option<String>,
+        /// The owner asked for detail: send a bot's text to them whatever its
+        /// length (else over 700 characters is refused)
+        #[arg(long)]
+        long: bool,
         #[arg(long)]
         json: bool,
     },
@@ -8030,6 +8042,9 @@ enum ChatCmd {
         /// Remove the buttons
         #[arg(long)]
         clear_buttons: bool,
+        /// The owner asked for detail (as on `send`)
+        #[arg(long)]
+        long: bool,
     },
     /// React to a message: `react [CHAT] ID EMOJI` (empty EMOJI removes yours)
     React {
@@ -10727,8 +10742,8 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
     let mut out = axe_core::setup::render(&s);
     if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
         out.push_str(
-            "Set up from the portal's Bots and Runtimes views, or `axe bot add cos` (the first \
-             bot owns your tasks, routines and services: pass --owner bot:cos from a shell), \
+            "Set up from the portal's Bots and Runtimes views, or `axe bot add atlas` (your first \
+             bot owns your tasks, routines and services: pass --owner bot:atlas from a shell), \
              `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
@@ -10837,7 +10852,12 @@ fn run_skill(command: &SkillCmd) -> Result<()> {
                 println!("{line}");
             }
         }
-        SkillCmd::Show { dir } => println!("{}", crate::skill::status(dir.as_deref())?),
+        SkillCmd::Show {
+            page: Some(page), ..
+        } => print!("{}", crate::skill::page(page)?),
+        SkillCmd::Show { page: None, dir } => {
+            println!("{}", crate::skill::status(dir.as_deref())?)
+        }
     }
     Ok(())
 }
@@ -11210,9 +11230,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             // and a shell's task needs an owning bot.
             println!("first task, with the stub agent (no model):");
             println!("  axe server --no-auth &");
-            println!("  axe bot add cos");
+            println!("  axe bot add atlas");
             println!(
-                "  axe task add --owner bot:cos --label demo --title \"first task\" --agent stub"
+                "  axe task add --owner bot:atlas --label demo --title \"first task\" --agent stub"
             );
             println!("  axe node --once");
             println!("  axe task list --all");
@@ -12143,6 +12163,37 @@ fn chat_message_line(m: &Value) -> String {
     continued(&line)
 }
 
+/// Refuses a bot's text of over [`crate::bot::OWNER_TEXT_CHARS`] characters to
+/// the owner's chat, unless `long`. A chat with another bot and a person's own
+/// messages have no limit.
+fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> Result<()> {
+    let (n, max) = (text.chars().count(), crate::bot::OWNER_TEXT_CHARS);
+    let bot = actor.starts_with("bot:")
+        || ["AXE_BOT", "AXE_TASK"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+    if long || n <= max || !bot {
+        return Ok(());
+    }
+    let v: Value = c.get_private(&format!("/api/chats/{chat}"), &[("as", actor)])?;
+    let members: Vec<&str> = v["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["principal"].as_str())
+        .collect();
+    let bots = members.iter().filter(|m| m.starts_with("bot:")).count();
+    if bots > 1 || !members.contains(&axe_core::iam::OWNER) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "not sent: the text has {n} characters, and a bot's message to the owner has at most \
+         {max}. Send the answer in one sentence and at most four short lines; leave out the steps \
+         and checks, or put them in a doc or an attached file (--file). Only if the owner asked \
+         for detail: the same command with --long"
+    )
+}
+
 fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
     let base = |chat: i64| format!("/api/chats/{chat}");
     // Reads name the caller too: with the legacy token the server takes it.
@@ -12159,6 +12210,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             blob,
             text_file,
             buttons,
+            long,
             json,
         } => {
             if thread_title.is_some() && thread.is_none() && !*new_thread {
@@ -12180,6 +12232,12 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 }
                 _ => chat_and_rest(args, need)?,
             };
+            let text = match text_file {
+                Some(f) => read_file(f)?,
+                None => rest.first().cloned().unwrap_or_default(),
+            };
+            // Before a thread is opened or a file uploaded.
+            check_length(c, actor, chat, &text, *long)?;
             // `--thread MSG`: the thread on that message of the chat,
             // opened on first use (`messaging::thread`).
             let chat = match thread {
@@ -12196,10 +12254,6 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                     v["id"].as_i64().context("the server sent no thread id")?
                 }
                 None => chat,
-            };
-            let text = match text_file {
-                Some(f) => read_file(f)?,
-                None => rest.first().cloned().unwrap_or_default(),
             };
             let mut attachments = Vec::new();
             for f in file {
@@ -12290,6 +12344,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             args,
             buttons,
             clear_buttons,
+            long,
         } => {
             // [CHAT] ID [TEXT]: two values are ID TEXT, except with a button
             // flag (the text is optional) when the second is a message id:
@@ -12302,6 +12357,9 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             };
             let (chat, rest) = chat_and_rest(args, need)?;
             let id = msg_id(rest.first().context("give the message id")?)?;
+            if let Some(text) = rest.get(1) {
+                check_length(c, actor, chat, text, *long)?;
+            }
             let buttons = match (buttons, clear_buttons) {
                 (Some(b), _) => Some(parse_buttons(b)?.0),
                 (None, true) => Some(Vec::new()),

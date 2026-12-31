@@ -18,7 +18,9 @@ app's own process (`src/session.ts`).
 ```sh
 npm ci
 npm run typecheck
-npm test                 # unit and whole-app screen tests, on a made-up server
+npm test                 # unit and whole-app screen tests, on a made-up server, and the app's
+                         # connection, data and message box beside the shared models (needs rustc
+                         # and `rustup target add wasm32-unknown-unknown`)
 npm run bundle           # what CI bundles, iOS and Android
 engine/hermes.sh /tmp/hermes && npm run engine -- /tmp/hermes
 ```

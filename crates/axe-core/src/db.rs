@@ -840,7 +840,7 @@ pub fn active_bots(conn: &Connection) -> Result<Vec<String>> {
 fn active_bots_hint(conn: &Connection) -> Result<String> {
     let bots = active_bots(conn)?;
     Ok(if bots.is_empty() {
-        "no bots exist yet; create one first with 'axe bot add cos'".into()
+        "no bots exist yet; create one first with 'axe bot add atlas'".into()
     } else {
         format!("active bots: {}", bots.join(", "))
     })
@@ -848,11 +848,11 @@ fn active_bots_hint(conn: &Connection) -> Result<String> {
 
 /// Asserts a work owner (task, goal, routine, service, tunnel): exactly
 /// `bot:<name>` of an existing bot that is not archived. Nothing is coerced:
-/// `cos`, `human` and `none` are refused with what to pass instead.
+/// `atlas`, `human` and `none` are refused with what to pass instead.
 pub fn check_work_owner(conn: &Connection, owner: &str) -> Result<()> {
     let Some(name) = owner.strip_prefix("bot:") else {
         bail!(
-            "invalid owner {owner:?}: work must be owned by an active bot in the form bot:<name> (e.g. bot:cos); \"human\" and \"none\" are not valid work owners"
+            "invalid owner {owner:?}: work must be owned by an active bot in the form bot:<name> (e.g. bot:atlas); \"human\" and \"none\" are not valid work owners"
         );
     };
     let active = !name.is_empty()

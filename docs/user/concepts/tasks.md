@@ -39,8 +39,8 @@ OOM killer, an outside kill), `drain` (a rollout drain cut it at the
 deadline, or a self-upgrade could not hand it over; it resumes in the same
 session; a run handed over a self-upgrade ends `exit` as usual), `kill` (`axe task abort`),
 `node_stopped` (its node stopped and killed it), `reconciled` (its node went
-away without reporting it, and `axe node reconcile` or `axe node --reconcile-note`
-ended it; or its node no longer reported it as running, on a reconnect or its report every 5 minutes), `spawn_failed` (it never started) or `settled` (the session handed its task back and wrote its final result, but its process stayed alive: [Architecture](architecture.md)). Runs that ended before
+away without reporting it, and `axe node reconcile`, `axe node --reconcile-note`
+or the next start of a node that had been told to stop ended it; or its node no longer reported it as running, on a reconnect or its report every 5 minutes), `spawn_failed` (it never started) or `settled` (the session handed its task back and wrote its final result, but its process stayed alive: [Architecture](architecture.md)). Runs that ended before
 schema v55 have none. Code: `db::END_REASONS`.
 
 Tasks may declare prerequisites (`blocked_by`, `axe task deps`). A dependency wait

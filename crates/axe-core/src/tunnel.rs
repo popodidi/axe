@@ -262,7 +262,7 @@ fn check_owner(conn: &Connection, owner: &str) -> Result<()> {
             ),
         };
     }
-    bail!("invalid tunnel owner {owner:?}: a tunnel is owned by an active bot (bot:<name>, e.g. bot:cos) or an open task (task:<N>)")
+    bail!("invalid tunnel owner {owner:?}: a tunnel is owned by an active bot (bot:<name>, e.g. bot:atlas) or an open task (task:<N>)")
 }
 
 fn event(

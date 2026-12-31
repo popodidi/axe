@@ -51,11 +51,11 @@ asserts it and says what to pass instead:
 
 ```text
 $ axe task add --title T --detail-file spec.md
-error: missing required --owner bot:<name>: non-bot callers must name an owning bot; active bots: cos, ops
+error: missing required --owner bot:<name>: non-bot callers must name an owning bot; active bots: atlas, ops
 $ axe task add --title T --detail-file spec.md --owner human
-error: invalid owner "human": work must be owned by an active bot in the form bot:<name> (e.g. bot:cos); "human" and "none" are not valid work owners
+error: invalid owner "human": work must be owned by an active bot in the form bot:<name> (e.g. bot:atlas); "human" and "none" are not valid work owners
 $ axe task add --title T --detail-file spec.md --owner bot:typo
-error: owner "bot:typo" not found (or archived); active bots: cos, ops
+error: owner "bot:typo" not found (or archived); active bots: atlas, ops
 ```
 
 `axe task set --owner bot:<name>` gives a task to another bot; an owner
@@ -67,13 +67,13 @@ owner (`human`) as history.
 A bot changes only its own work: the tasks, [goals](goal.md),
 [routines](routine.md), [services](service.md) and [tunnels](tunnel.md)
 it owns. A task run acts for its task's owner. Making work for another
-bot (`axe task add --owner bot:ops` from bot `cos`), noting on, editing,
+bot (`axe task add --owner bot:ops` from bot `atlas`), noting on, editing,
 aborting or moving another bot's task, and changing another bot's goal,
 routine (its `pre_check` included), service or tunnel are refused (403)
 with the way to get it done: ask that bot in chat
 ([`axe chat send ops`](../guides/axe-chat.md#asking-another-bot)), and it
 changes its own work. You can let one bot control another's work with a binding
-(`axe iam grant bot:cos --perm bot.control --on bot:ops`). `[server]
+(`axe iam grant bot:atlas --perm bot.control --on bot:ops`). `[server]
 owned_work` is `enforce` by default; `audit` only records them
 ([API](../reference/api.md#owned-work)).
 

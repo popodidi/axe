@@ -338,7 +338,7 @@ fn encode(s: &str) -> String {
 }
 
 /// `\n<a href="<web>/<path>">label</a>` (a dashboard view's path, such as
-/// `goals` or `services?q=cos`), or nothing without a public URL.
+/// `goals` or `services?q=atlas`), or nothing without a public URL.
 fn view_link(web: Option<&str>, path: &str, label: &str) -> String {
     match web {
         Some(w) => {

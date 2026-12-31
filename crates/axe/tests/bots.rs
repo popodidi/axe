@@ -268,15 +268,32 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         rc: false,
         rc_clients: Vec::new(),
     };
+    // The reply shape comes last; a run in no axe_chat chat has no limit to know.
+    let (rest, shape) = system.split_once("\n# Reply shape\n\n").unwrap();
+    assert!(
+        shape.contains("starts with the answer") && !shape.contains("--long"),
+        "{shape}"
+    );
+    let shape = |context| {
+        let facts = off.clone().in_context(context, None);
+        let b = bot::get(&rig.db(), "b").unwrap();
+        bot::full_system_prompt(&b, &facts, &[], "\nLISTED\n")
+    };
+    let chat = shape(Some("axe_chat:7"));
+    let (_, last) = chat.split_once("\nLISTED\n").unwrap();
+    assert!(
+        last.starts_with("\n# Reply shape\n") && last.contains("over 700 characters"),
+        "{last}"
+    );
     assert_eq!(
-        system,
+        rest,
         format!(
             "{}\n\n{}\n\n## Environment\n- Portal links: off (no domain)\n\n# Identity (bot b)\n\nlabels: a\n\nIDENTITY-TEXT\n\n# Code of conduct\n\nCONDUCT-TEXT\n",
             bot::protocol(&off).trim_end(),
             bot::messaging_section(&off).trim_end()
         )
     );
-    for absent in ["axe tg", "/d/", "axe tunnel", "## Retro feedback"] {
+    for absent in ["axe tg", "/d/", "a link to a web app", "`Retro #N"] {
         assert!(!system.contains(absent), "{absent}: {system}");
     }
     assert!(
@@ -299,8 +316,8 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         lines[2..].join("\n"),
         "Fresh session. Your notes (`axe bot show --notes`, revision 0) as of this run:\n\
          <notes>\nNOTES-TEXT\n</notes>\n\
-         Read `axe bot log --limit 50` and \
-         `axe goal list --bot $AXE_BOT` first."
+         Only when you need more: `axe bot log --limit 50`, \
+         `axe goal list --bot $AXE_BOT`."
     );
     for text in ["IDENTITY-TEXT", "CONDUCT-TEXT", "ARCHIVED-TEXT"] {
         assert!(!prompt.contains(text), "{prompt}");
@@ -790,6 +807,9 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
         !system.contains("description:") && !system.contains("Attached knowledge"),
         "front matter stripped, an inlined bundle is not listed again: {system}"
     );
+    // The reply shape is the last thing a bot reads.
+    let last = system.rsplit("\n# ").next().unwrap();
+    assert!(last.starts_with("Reply shape\n"), "{system}");
 
     rig.srv
         .ok(&["doc", "detach", "bundles/responsive", "owner:bot:b"]);
@@ -1803,8 +1823,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     assert!(!c.telegram);
     let prompt = bot::render_prompt(&c, false);
     assert!(
-        !prompt.contains("axe tg")
-            && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
+        !prompt.contains("axe tg") && prompt.contains("`axe bot log --limit 50`, `axe goal list"),
         "{prompt}"
     );
     c.telegram = true;

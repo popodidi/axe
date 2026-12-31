@@ -6,9 +6,7 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { Alert, AppState, StyleSheet } from "react-native";
 import { session } from "./session";
-import { store } from "./store";
 import { chat, FakeServer, message, NOW } from "./test/fake-server";
-import { Writing } from "./writing";
 import { findBox, getBox, queryBox, spoken } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
@@ -145,35 +143,6 @@ test("a thread shows its first message above the replies", async () => {
   expect(screen.getAllByText("Checkout is back to 0.3 s.").length).toBeGreaterThan(0);
 });
 
-test("a dropped socket reconnects from the last message, with nothing lost or doubled", async () => {
-  await launch();
-  await shown();
-  await fireEvent.press(screen.getByTestId("chat-c1"));
-  await screen.findByText("318 bookings");
-  await act(async () => server.post(message(300, 1, "bot:ledger", "Before the drop.")));
-  await act(async () => server.drop());
-  server.messages.push(message(301, 1, "bot:ledger", "While away."));
-  await act(async () => jest.advanceTimersByTime(1000));
-  expect(await screen.findByText("While away.")).toBeTruthy();
-  expect(screen.getAllByText("Before the drop.")).toHaveLength(1);
-  expect(server.sockets.at(-1)!.url).toContain("after=300");
-});
-
-test("the background closes the socket; coming back catches up", async () => {
-  await launch();
-  await shown();
-  await waitFor(() => expect(server.open).toHaveLength(1));
-  await act(async () => appState("background"));
-  expect(server.open).toHaveLength(0);
-  await act(async () => jest.advanceTimersByTime(60_000));
-  expect(server.open).toHaveLength(0);
-  server.messages.push(message(400, 3, "bot:scout", "Sent them a note."));
-  server.chats[2] = { ...server.chats[2], unread: 1 };
-  await act(async () => appState("active"));
-  await waitFor(() => expect(names()[0]).toMatch(/^scout, Idle, 1 unread/));
-  expect(server.open).toHaveLength(1);
-});
-
 test("a revoked key signs out and never shows the chats", async () => {
   await launch();
   await shown();
@@ -227,17 +196,6 @@ test("a send whose answers are lost, then sent again, is there once", async () =
   expect(posted()).toEqual(["How did December go?", "Send the sheet."]);
 });
 
-test("a send whose answer is lost is sent once its message comes over the socket", async () => {
-  await openLedger();
-  server.sends = ["lose-answer"];
-  await write("Send the sheet.");
-  await pass(0);
-  expect(await screen.findAllByText("Send the sheet.")).toHaveLength(1);
-  expect(screen.queryByTestId("pending")).toBeNull();
-  await pass(5000);
-  expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
-});
-
 test("VoiceOver says the message box's name once, empty and filled", async () => {
   await openLedger();
   expect(spoken(box())).toBe("Message ledger");
@@ -260,35 +218,6 @@ test("a message that was refused goes back into the box, before what is there", 
   expect(screen.queryByTestId("pending")).toBeNull();
 });
 
-test("a draft and a message that was not sent are there after a restart", async () => {
-  await openLedger();
-  server.sends = ["lose", "lose", "lose"];
-  await write("Not yet.");
-  await pass(2000);
-  await screen.findByText(/^Not sent/);
-  await fireEvent.changeText(box(), "Half a thought");
-  await act(async () => appState("background"));
-
-  const place = () => ({ server: server.origin, principal: "owner" });
-  const sent: string[][] = [];
-  const none = async () => ({ ok: false, status: 0, error: "" }) as const;
-  const again = new Writing(store, place, async (_, text, key) => (sent.push([text, key]), { ok: true, value: message(900, 1, "owner", text) }), none);
-  expect(again.draft(1)).toBe("Half a thought");
-  expect(again.draft(2)).toBe("");
-  const [u] = again.unsentIn(1);
-  expect(u).toMatchObject({ text: "Not yet.", state: "failed" });
-  again.retry(1, u!.key);
-  await act(async () => {});
-  const keys = server.requests.filter((r) => r.method === "POST" && r.url.endsWith("/messages")).map((r) => (JSON.parse(r.body!) as { idempotency_key: string }).idempotency_key);
-  expect(new Set(keys)).toEqual(new Set([u!.key]));
-  expect(sent).toEqual([["Not yet.", u!.key]]);
-  expect(again.unsentIn(1)).toEqual([]);
-
-  await act(async () => appState("active"));
-  await act(() => session.disconnect());
-  expect(new Writing(store, place, none, none).draft(1)).toBe("");
-});
-
 test("the message box: not in a chat one only reads, and the list tells what was not sent", async () => {
   await openLedger();
   server.sends = ["lose", "lose", "lose"];
@@ -309,37 +238,6 @@ test("a heading keeps its size and weight, and a marked quote is a callout", asy
   expect(screen.getByRole("header", { name: "Before" })).toHaveStyle({ fontSize: 18, fontWeight: "600" });
   expect(screen.getByText("Warning")).toBeTruthy();
   expect(screen.getByText("Stop at one second.")).toBeTruthy();
-});
-
-test("close code 4000 reconnects at once and reloads the chat", async () => {
-  await openLedger();
-  await act(async () => server.post(message(300, 1, "bot:ledger", "Before.")));
-  const reads = () => server.requests.filter((r) => r.method === "GET" && r.url.includes("/api/chats/1/messages")).length;
-  const before = reads();
-  server.messages = server.messages.map((m) => (m.id === 102 ? { ...m, text: "Edited while behind." } : m));
-  server.messages.push(message(301, 1, "bot:ledger", "While behind."));
-  await act(async () => server.drop(4000));
-  await pass(0);
-  expect(await screen.findByText("While behind.")).toBeTruthy();
-  expect(await screen.findByText("Edited while behind.")).toBeTruthy();
-  expect(screen.getAllByText("Before.")).toHaveLength(1);
-  expect(reads()).toBe(before + 1);
-  expect(server.open).toHaveLength(1);
-});
-
-test("a socket that is dead without closing is found out and replaced", async () => {
-  await openLedger();
-  await pass(16_000);
-  expect(server.sockets).toHaveLength(1);
-  server.mute = true;
-  server.messages.push(message(300, 1, "bot:ledger", "After the change of network."));
-  await pass(15_000);
-  server.mute = false;
-  await pass(3_000);
-  await pass(1_000);
-  expect(await screen.findByText("After the change of network.")).toBeTruthy();
-  expect(server.sockets).toHaveLength(2);
-  expect(server.open).toHaveLength(1);
 });
 
 /* ---- Threads, replies and buttons ---- */

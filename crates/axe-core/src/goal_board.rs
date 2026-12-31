@@ -191,7 +191,7 @@ fn first_sentence(s: &str) -> &str {
 }
 
 /// At most `limit` characters, cut at a word boundary with `…`.
-fn clip(s: &str, limit: usize) -> String {
+pub fn clip(s: &str, limit: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= limit {
         return s.to_string();

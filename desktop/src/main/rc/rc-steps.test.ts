@@ -248,9 +248,8 @@ describe("the window's summary for a new run", () => {
   });
 });
 
-it("the bots' cheat sheet names only paths, actions and arguments this app has", () => {
-  const text = readFileSync(resolve(import.meta.dirname, "../../../../crates/axe-core/src/bot_protocol.md"), "utf8");
-  const sheet = /## Axe Desktop remote control\n([\s\S]*?)<!-- end -->/.exec(text)![1];
+it("the bots' manual names only paths, actions and arguments this app has", () => {
+  const sheet = readFileSync(resolve(import.meta.dirname, "../../../../skills/axe/references/desktop.md"), "utf8");
   const entries = new Map(rcEntries().map((e) => [e.name, e]));
   const names = [...sheet.matchAll(/\b(?:companion|workspace|settings|search|ui|profile|rc)\.[a-z][\w.]*\w/g)].map((m) => m[0]);
   expect(names.length).toBeGreaterThan(15);

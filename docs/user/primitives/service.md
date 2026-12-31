@@ -85,8 +85,9 @@ never runs on two at once. A moved service starts on its new node only
 after the old one stopped it; the old node's late status reports, notices
 and token requests are refused. A node that cannot reach the server for
 45 seconds kills such services, before the server may hand them to
-another node, and runs them again once it is back in touch. A service of a
-bot on one node keeps running while the server is away, as before.
+another node, and starts none of them until it is back in touch and the
+server has told it again what to run. A service of a bot on one node keeps
+running while the server is away, as before.
 
 ## Restart policy
 

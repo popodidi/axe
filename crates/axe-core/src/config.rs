@@ -1936,8 +1936,8 @@ poll_seconds = 5
 #
 # A stub agent: no model. It notes where it ran and marks its task done.
 # `axe init` also writes its runtime, `runtimes/stub/runtime.toml`.
-#   axe bot add cos
-#   axe task add --owner bot:cos --label demo --title "first task" --agent stub
+#   axe bot add atlas
+#   axe task add --owner bot:atlas --label demo --title "first task" --agent stub
 #   axe node --once
 [agents.stub]
 cmd = ["sh", "-c", "axe task note \"$AXE_TASK\" \"stub agent ran in $PWD\" && axe task set \"$AXE_TASK\" --state done"]

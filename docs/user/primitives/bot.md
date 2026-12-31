@@ -13,8 +13,8 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 ## When to use it
 
-- [Level 1](../levels/level-1-delegation.md): a chief of staff that turns
-  your requests into tasks, follows them up and brings back only decisions.
+- [Level 1](../levels/level-1-delegation.md): a bot that turns your
+  requests into tasks, follows them up and brings back only decisions.
 - An owner for a domain (ops, a product area) that should react to events,
   not wait for you to ask.
 
@@ -22,7 +22,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 | Command | What it does |
 |---|---|
-| `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may message it (a `local_bots` binding on it) unless `--owner-only` |
+| `axe bot add atlas` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); your first one owns the work you make from a shell (`--owner bot:atlas`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). A bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
 | `axe tg send 'text'` / `axe chat send 'text'` | Talk on Telegram (`--reply-to ID` to quote an earlier message) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
@@ -189,6 +189,12 @@ its Runs and Wakes tabs this way
 A bot's notes are its working memory: open threads and judgment, capped at
 12 KiB. A run that exits cleanly with 120k tokens of context or more
 retires the session (not on Codex, which compacts by itself), and the next wake starts fresh with the notes in its first prompt.
+That prompt also carries the last messages of the run's own chat, on Telegram or
+in axe_chat: at most 10 and 4,000 characters, each with its sender, marked as
+history. A new thread starts with the chat before it. The bot reads more with
+`axe chat log`, `axe tg log` or `axe bot log` when it needs to
+(`recent_text` in `crates/axe-core/src/bot.rs`).
+
 `axe bot set NAME --shrink-at 200k`
 overrides that threshold per bot, and `axe bot show NAME` prints the `rotation` in
 effect. Done history goes to the bot's notes archive with
@@ -231,6 +237,11 @@ run, and not for button presses, reactions, schedules or messages from other
 bots. The server decides it from the stored messages, so both the server and
 the node need a version that has it; a runtime without hooks has only the bot
 protocol's rule. See `unanswered` in `crates/axe-core/src/bot.rs`.
+
+The last lines of a bot's system prompt say how a message to you looks: the
+answer first, then at most four short lines, more only when you ask. The bot's
+conduct may say otherwise. In axe_chat a long text needs
+[`--long`](../guides/axe-chat.md#long-messages).
 
 Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
@@ -291,7 +302,11 @@ only. See `TgBot::accepted` and `typing_loop` in
 `crates/axe-telegram/src/telegram.rs`.
 
 The bot protocol (runs, wakes, memory, authority, Telegram) is built in;
-bundles in the [store](store.md) only add opinions. It mentions only what the
+bundles in the [store](store.md) only add opinions. It holds the rules a bot needs
+before it acts, at most 11 KB (`BUILT_IN_RULES_BYTES` in `crates/axe-core/src/bot.rs`,
+checked in CI). How to do rarer things (sealed forms, services, routing, goals, retro
+ratings, control of Axe (macOS)) is on pages of the [axe skill](../../../skills/axe/SKILL.md),
+which a bot opens with `axe skill show <page>`. It mentions only what the
 bot has: the Telegram sections when the bot has an active Telegram channel,
 retro feedback when the card is on and can reach you, portal, doc, blob and sign-in links
 when the server has `[server] domain`, and tunnels when they are on. The node
@@ -388,7 +403,7 @@ cat > bot.json <<'JSON'
 {
   "name": "ops",
   "labels": ["web"],
-  "identity": "You are ops, the owner's chief of staff for the web project.",
+  "identity": "You are ops. You look after the web project.",
   "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
 }
 JSON

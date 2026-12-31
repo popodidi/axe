@@ -21,7 +21,11 @@ Rust tests it can affect, in up to three parallel jobs (`scripts/ci_rust.py`):
 those of the changed crates and every crate that depends on them, or of the
 tests that read a changed file outside `crates/`. The random model tests
 (`*_mbt`, and the models of `crates/axe-model` in `axe-server`'s unit tests) run
-a tenth of their sequences there. The release gate runs every
+a tenth of their sequences there. The connection and chat data of Desktop
+(`desktop/src/main/client/app.mbt.test.ts`) and of the phone app, with its
+message box (`mobile/src/app.mbt.test.ts`), run against the same models, built
+as WebAssembly: their unit tests need `rustc` and
+`rustup target add wasm32-unknown-unknown`. The release gate runs every
 test and every sequence. A test that starts to read another repository file
 needs an entry in that script's `READERS`; `scripts/test_ci_rust.py` fails
 until it has one. The `rust` job is the result of all of them. Dashboard checks:
@@ -57,6 +61,11 @@ prompt eval: invented cases against a real model, on a throwaway server in a
 sandbox, with a report of accuracy and speed and a comparison of two runs. It
 needs a logged-in runtime, so CI does not run it:
 [tools/prompt-eval](../../../tools/prompt-eval/README.md).
+
+Every run of every bot carries the built-in rules, so a unit test limits their size
+(`the_built_in_rules_stay_small` in `crates/axe-core/src/bot.rs`). Over the limit, move
+how-to text to a page in `skills/axe/references` and leave one line under "Manuals" in
+`bot_protocol.md`; rules that protect the owner stay in the prompt.
 
 ## What a release keeps working
 

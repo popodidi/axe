@@ -593,6 +593,7 @@ impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();
         let minter = service_minter(&store);
+        let push = Arc::clone(&store.push);
         let cfg_forms_path = cfg.forms.key_path();
         let limits = node_metrics::Limits::from_env();
         if let Some(l) = limits.summary() {
@@ -653,7 +654,8 @@ impl Dispatcher {
                 cfg.run_roots(),
                 Some(url),
             )
-            .with_minter(minter),
+            .with_minter(minter)
+            .with_push(push),
             service_notices: Vec::new(),
             service_sync: None,
             declared: None,
@@ -1754,7 +1756,13 @@ impl Dispatcher {
         // The link outlives a stop until the loop is done, so the services'
         // last state goes out on it.
         self.store.push.held.store(true, Ordering::SeqCst);
-        let r = self.run_loop(once, stop);
+        let r = self.run_loop(once, Arc::clone(&stop));
+        if stop.load(Ordering::SeqCst) && self.handing.is_empty() {
+            self.kill_all();
+            if let Err(e) = self.store.stopped(r.is_err()) {
+                axe_core::warn!("axe node: the stop is not written down: {e:#}");
+            }
+        }
         self.store.push.close(Duration::from_secs(5));
         r
     }
@@ -2464,6 +2472,8 @@ impl Dispatcher {
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
                     );
+                    // Again on the next tick.
+                    self.store.aborts.lock().unwrap().push(self.runs[i].run_id);
                     i += 1;
                     continue;
                 }
@@ -3093,7 +3103,9 @@ impl Dispatcher {
         let silent = push.silent();
         let lost = silent >= crate::push::self_fence();
         let killed = !push.services_fenced.lock().unwrap().is_empty();
-        if killed || (lost && !self.services_fenced) {
+        // The silence may be over by now, if this loop was blocked meanwhile.
+        let lapsed = push.take_lapse();
+        if killed || lapsed || (lost && !self.services_fenced) {
             if lost {
                 // Pushed before the silence: it may name fenced ones.
                 *push.services.lock().unwrap() = None;
@@ -3288,15 +3300,25 @@ fn sleep_interruptible(d: Duration, stop: &AtomicBool) {
     }
 }
 
+impl Dispatcher {
+    /// Ends every process it still runs, without a word to the server.
+    fn kill_all(&mut self) {
+        self.services.kill_all();
+        for mut run in std::mem::take(&mut self.runs) {
+            kill_child(&mut run.child);
+        }
+        for mut run in std::mem::take(&mut self.bots) {
+            kill_child(&mut run.child);
+        }
+        for mut check in std::mem::take(&mut self.pre_checks) {
+            check.kill();
+        }
+    }
+}
+
 impl Drop for Dispatcher {
     fn drop(&mut self) {
-        self.services.kill_all();
-        for run in &mut self.runs {
-            kill_child(&mut run.child);
-        }
-        for run in &mut self.bots {
-            kill_child(&mut run.child);
-        }
+        self.kill_all();
     }
 }
 

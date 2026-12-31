@@ -86,7 +86,7 @@ READERS = (
     ('bundles/', ('test:bots',)),
     # Built into the `axe` binary too (crates/axe/build.rs); these are the
     # programs that look at the content.
-    ('skills/axe/', ('test:self_update', 'unit:axe-node', 'unit:axe-os')),
+    ('skills/axe/', ('test:prompt_profiles', 'test:self_update', 'unit:axe-node', 'unit:axe-os')),
     ('packages/sealed-form/', ('package:axe-server',)),
     ('packages/client-core/src/widget-rules.json', ('unit:axe-os',)),
     ('packages/client-core/src/glance-rules.json', ('unit:axe-os',)),

@@ -126,7 +126,7 @@ fn readiness_follows_state_and_the_start_panel_dismissal_persists() {
     assert!(out.contains("[x] Node"), "{out}");
     assert!(out.contains("[ ] Connect a runtime"), "{out}");
     assert!(
-        out.contains("[ ] Create a bot       todo: create the first bot: `axe bot add cos`"),
+        out.contains("[ ] Create a bot       todo: create your first bot: `axe bot add atlas`"),
         "{out}"
     );
     let json_out: Value = serde_json::from_str(&srv.ok(&["setup", "--json"])).unwrap();

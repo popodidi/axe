@@ -97,7 +97,7 @@ export function buildSyntheticFixture(seed = 42, scale = { tasks: 240, bots: 16,
     const name = `agent-${i}`;
     bots.push({
       name,
-      role: i === 1 ? "chief-of-staff" : "worker",
+      role: i === 1 ? "lead" : "worker",
       state: i % 5 === 0 ? "paused" : "active",
       archived: false,
       archived_at: null,

@@ -11,7 +11,7 @@
 //!
 //! Work (tasks, goals, routines, services, tunnels) is owned by a bot (store
 //! doc harvis/docs/decisions/axe-bot-owned-primitives.md), so the bot step
-//! needs nothing before it and suggests `cos`; after an upgrade, open work
+//! needs nothing before it; after an upgrade, open work
 //! no bot owns is an `owners` step with the command that gives each item a
 //! bot.
 
@@ -247,8 +247,7 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
             ..step(
                 "bot",
                 TODO,
-                "create the first bot: `axe bot add cos` (cos, chief of staff, is the suggested name)"
-                    .into(),
+                "create your first bot: `axe bot add atlas` (any name)".into(),
             )
         }
     };
@@ -470,9 +469,9 @@ mod tests {
             ]
         );
         assert_eq!(s.steps[1].needs, ["node"]);
-        // The first bot comes before any work and needs nothing: cos.
+        // The first bot comes before any work and needs nothing.
         assert!(s.steps[2].needs.is_empty());
-        assert!(s.steps[2].detail.contains("axe bot add cos"), "{s:?}");
+        assert!(s.steps[2].detail.contains("axe bot add atlas"), "{s:?}");
         assert_eq!(s.steps[3].needs, ["bot"]);
         assert_eq!(s.steps[1].unlocks, ["run tasks", "routines", "bots"]);
     }

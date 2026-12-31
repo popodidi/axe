@@ -42,6 +42,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -49,6 +50,7 @@ use anyhow::{bail, Context, Result};
 use axe_core::run_roots::RunRoots;
 
 use crate::config::Services as Cfg;
+use crate::push::Push;
 use crate::service::{Notice, Service, Status};
 
 /// Variables a service never inherits from the node: they belong to
@@ -314,6 +316,9 @@ pub struct Supervisor {
     /// ([`crate::service::NewService::api_token`]); none: such a service
     /// does not start.
     minter: Option<Minter>,
+    /// When the server was last heard, and the live services the self-fence
+    /// kills ([`start`]).
+    push: Option<Arc<Push>>,
     log_root: PathBuf,
     run_roots: RunRoots,
     server_url: Option<String>,
@@ -336,6 +341,7 @@ impl Supervisor {
         Supervisor {
             cfg,
             minter: None,
+            push: None,
             log_root,
             run_roots: run_roots.into(),
             server_url,
@@ -348,6 +354,12 @@ impl Supervisor {
     /// Mints opted-in services' API tokens with `m`.
     pub fn with_minter(mut self, m: Minter) -> Self {
         self.minter = Some(m);
+        self
+    }
+
+    /// Starts and lists services under a lease fence by what `p` heard.
+    pub fn with_push(mut self, p: Arc<Push>) -> Self {
+        self.push = Some(p);
         self
     }
 
@@ -663,18 +675,18 @@ impl Supervisor {
             }
             // Due: start.
             if p.want && !p.alive() && p.next_start.is_some_and(|t| now >= t) {
+                let started = start(
+                    &p.svc,
+                    self.minter.as_ref(),
+                    self.push.as_deref(),
+                    &self.log_root,
+                    &self.run_roots,
+                    self.server_url.as_deref(),
+                );
+                let Some(started) = started else { continue };
                 p.next_start = None;
                 p.status.next_start_at = None;
                 let first = p.started.is_none();
-                let started = service_token(self.minter.as_ref(), &p.svc).and_then(|token| {
-                    spawn(
-                        &p.svc,
-                        &self.log_root,
-                        &self.run_roots,
-                        self.server_url.as_deref(),
-                        token.as_deref(),
-                    )
-                });
                 match started {
                     Ok((child, log)) => {
                         if !first {
@@ -714,7 +726,7 @@ impl Supervisor {
         let (log_root, run_roots) = (&self.log_root, &self.run_roots);
         let server_url = self.server_url.as_deref();
         let hold = self.hold;
-        let minter = self.minter.as_ref();
+        let (minter, push) = (self.minter.as_ref(), self.push.as_deref());
         let p = self.procs.get_mut(key).expect("key from map");
         let exited = match p.child.as_mut().map(|c| c.try_wait()) {
             Some(Ok(Some(st))) => Some(st),
@@ -791,9 +803,8 @@ impl Supervisor {
                 );
                 log_line(log_root, &p.svc, &what);
             } else {
-                let started = service_token(minter, &p.svc).and_then(|token| {
-                    spawn(&p.svc, log_root, run_roots, server_url, token.as_deref())
-                });
+                let started = start(&p.svc, minter, push, log_root, run_roots, server_url);
+                let Some(started) = started else { return };
                 match started {
                     Ok((child, log)) => {
                         p.status.pid = Some(child.id());
@@ -984,6 +995,32 @@ fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String
         .context("mint the service's API token")
 }
 
+/// Starts `svc` ([`spawn`]) with its token. `None`: it has a lease fence and
+/// the server was silent for the self-fence time, so another node may run it;
+/// the loop forgets it on its next tick. Looked at last: the services before
+/// it and its own token may each have waited for the server.
+fn start(
+    svc: &Service,
+    minter: Option<&Minter>,
+    push: Option<&Push>,
+    log_root: &Path,
+    run_roots: &RunRoots,
+    server_url: Option<&str>,
+) -> Option<Result<(Child, PathBuf)>> {
+    let token = service_token(minter, svc);
+    let push = push.filter(|_| svc.fence.is_some());
+    if push.is_some_and(Push::lapsed) {
+        return None;
+    }
+    let started = token.and_then(|t| spawn(svc, log_root, run_roots, server_url, t.as_deref()));
+    if let (Some(push), Ok((child, _))) = (push, &started) {
+        // At once: the rest of this tick may wait past the self-fence time.
+        let mut pids = push.service_pids.lock().unwrap();
+        pids.insert(svc.key(), child.id());
+    }
+    Some(started)
+}
+
 /// Starts `svc`: `sh -c <command>` in its cwd (default: [`default_dir`],
 /// created if missing), in its own process group, with its bot's variables
 /// and sealed env values and its own env, output appended
@@ -1165,6 +1202,50 @@ mod tests {
             std::fs::read_to_string(log_path(&self.dir.path().join("logs"), "s"))
                 .unwrap_or_default()
         }
+    }
+
+    /// Services under a lease fence, long-running and scheduled, are due
+    /// after the server was silent for the self-fence time, and it is there
+    /// again: neither starts, nor counts a failure, until it is declared
+    /// anew. One without a fence starts.
+    #[test]
+    fn after_a_long_silence_only_a_service_without_a_fence_starts() {
+        let push = Arc::new(Push::default());
+        let mut r = Rig::new(cfg());
+        r.sup = r.sup.with_push(Arc::clone(&push)).with_clock(r.t0, 0);
+        let mut held = svc("held", "sleep 30", "always");
+        held.fence = Some(7);
+        let mut timed = svc("timed", "sleep 30", "never");
+        timed.fence = Some(8);
+        timed.spec.schedule = Some(crate::service::Schedule {
+            cron: "* * * * *".into(),
+            timezone: "UTC".into(),
+            timeout_seconds: 60,
+            catch_up: true,
+        });
+        let own = svc("s", "sleep 30", "always");
+        let all = [held, timed, own];
+        r.sup.apply(&all, r.at(0.0));
+        push.silent_for(crate::push::SELF_FENCE);
+        push.heard();
+        assert!(push.silent() < crate::push::SELF_FENCE);
+        r.sup.tick(r.at(61.0));
+        for name in ["held", "timed"] {
+            let st = r.state(name);
+            assert!(st.pid.is_none() && st.failures == 0, "{name}: {st:?}");
+        }
+        assert!(r.state("s").pid.is_some());
+        assert!(push.service_pids.lock().unwrap().is_empty());
+
+        // The loop looks, and the server declares them again.
+        assert!(push.take_lapse() && !push.lapsed());
+        assert_eq!(r.sup.fence(), ["held", "timed"]);
+        r.sup.apply(&all, r.at(61.0));
+        r.sup.tick(r.at(121.0));
+        let pids = push.service_pids.lock().unwrap().clone();
+        assert_eq!(pids, r.sup.fenced_pids());
+        assert_eq!(pids.len(), 2);
+        r.sup.kill_all();
     }
 
     #[test]

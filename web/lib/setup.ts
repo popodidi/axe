@@ -93,7 +93,7 @@ export function stepDetail(s: SetupStep, fleet?: { enrolled: number; active: num
       return sentence(d);
     case "bot":
       if (s.state === "done") return count(names(d), "bot", "bots");
-      return "Suggested first bot: cos, a chief of staff";
+      return "Create your first bot";
     case "runtime":
       if (s.state === "done") {
         const total = /^(\d+) ready · /.exec(d);
