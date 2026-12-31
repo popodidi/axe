@@ -1080,7 +1080,7 @@ impl App {
             let n = if soon { 5 } else { 1 };
             let n = if few { n * (4 + busy.min(8)) } else { 0 };
             out.push((n, Step::Look(chat)));
-            out.push((if few { 8 } else { 0 }, Step::Forget(chat)));
+            out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
@@ -1363,7 +1363,7 @@ impl App {
             Step::Forget(c) => {
                 let ms = self.forgets_in().unwrap() - 1000;
                 let change = Step::Overtake(self.changes(*c).unwrap());
-                self.then = vec![Step::Later(1000), change, Step::Look(*c)];
+                self.then = vec![Step::Flow(30), Step::Later(1000), change, Step::Look(*c)];
                 self.later(ms)?;
             }
             Step::Watch(c) => self.watched(*c),
