@@ -17,6 +17,11 @@
 //! time read here, which the kernel's own clock does not reach: the limit
 //! never comes. Nothing the suites look at may hang on one.
 //!
+//! In the process that moves the clock a sleep of some length is a real one. Its
+//! threads share locks with the one that moves it: SQLite sleeps between two
+//! tries at a lock of its files while it has the server's connection, and
+//! nobody would end that sleep if the mover waits for that connection.
+//!
 //! All else in the test program keeps the real time.
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -24,7 +29,7 @@ use std::fs::File;
 use std::os::fd::RawFd;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering::SeqCst};
 
 const SECOND: i64 = 1_000_000_000;
 /// A sleep no longer than this, and a wait for a socket that is no longer
@@ -80,6 +85,12 @@ struct Page {
 }
 
 static PAGE: AtomicPtr<Page> = AtomicPtr::new(std::ptr::null_mut());
+/// This process moves the shared clock.
+static MOVES: AtomicBool = AtomicBool::new(false);
+/// The real sleeps of its threads, who have something left to do: how many
+/// last, and above that ([`BEGUN`]) how many began.
+static SLEEPS: AtomicU64 = AtomicU64::new(0);
+const BEGUN: u64 = 1 << 32;
 
 fn page() -> Option<&'static Page> {
     // SAFETY: null, or a mapping that is never undone.
@@ -111,6 +122,7 @@ impl Shared {
         let len = std::mem::size_of::<Page>() as u64;
         std::fs::File::create(file).unwrap().set_len(len).unwrap();
         REAL.set(true);
+        MOVES.store(true, SeqCst);
         let page = map(file);
         for pipe in &page.pipes {
             let mut fds = [0 as RawFd; 2];
@@ -182,7 +194,8 @@ impl Shared {
     /// Whether every thread of this process but the calling one, and of all
     /// processes under it, sleeps and did since the last look `before`.
     pub fn quiet(&self, threads: &mut Threads) -> bool {
-        threads.asleep()
+        let sleeps = SLEEPS.load(SeqCst);
+        sleeps.is_multiple_of(BEGUN) && threads.asleep() && SLEEPS.load(SeqCst) == sleeps
     }
 }
 
@@ -304,20 +317,26 @@ extern "C" fn clock_nanosleep(
     t: *const libc::timespec,
     left: *mut libc::timespec,
 ) -> libc::c_int {
-    match shared() {
+    let shared = shared();
+    let until = flags & libc::TIMER_ABSTIME != 0;
+    let ours = shared.is_some() && MOVES.load(SeqCst) && !until;
+    match shared.filter(|_| !ours) {
         Some(p) => {
             let at = unsafe { nanos(&*t) };
-            let until = flags & libc::TIMER_ABSTIME != 0;
             sleep(p, if until { at - p.now.load(SeqCst) } else { at });
             0
         }
-        // This one gives the error itself.
-        None => match unsafe { libc::syscall(libc::SYS_clock_nanosleep, id, flags, t, left) } {
-            0 => 0,
-            _ => std::io::Error::last_os_error()
-                .raw_os_error()
-                .unwrap_or(libc::EINTR),
-        },
+        None => {
+            SLEEPS.fetch_add(u64::from(ours) * (BEGUN + 1), SeqCst);
+            let r = unsafe { libc::syscall(libc::SYS_clock_nanosleep, id, flags, t, left) };
+            // This one gives the error itself.
+            let e = std::io::Error::last_os_error().raw_os_error();
+            SLEEPS.fetch_sub(ours.into(), SeqCst);
+            match r {
+                0 => 0,
+                _ => e.unwrap_or(libc::EINTR),
+            }
+        }
     }
 }
 

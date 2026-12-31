@@ -124,6 +124,8 @@ pub struct Machine {
     pub services: BTreeMap<usize, Serves>,
     /// What it was last told of its services, and in which message.
     pub declared: Vec<Told>,
+    /// Its loop waited for no answer when the last second went by.
+    idle: bool,
     /// The lists before, back to one its loop did read: a node that goes
     /// takes no new one.
     before: Vec<Told>,
@@ -216,6 +218,7 @@ impl Machine {
             claims: BTreeMap::new(),
             saw: false,
             saw_at: 0,
+            idle: false,
             may_saw: None,
             cuts: BTreeMap::new(),
             owed: BTreeMap::new(),
@@ -630,9 +633,12 @@ impl Whole {
             let silence = now - m.heard;
             // The services it held by a number are forgotten, running or not.
             m.forgot |= silence >= SELF_FENCE;
-            if silence > SELF_FENCE && !m.busy {
+            // Its loop looks once in each round, and not on its way from one
+            // request to the next.
+            if silence > SELF_FENCE && !m.busy && m.idle {
                 m.declared.retain(|t| t.number.is_none());
             }
+            m.idle = !m.busy;
             // A run that ended before, and its loop did not see yet, counts
             // as ended by the fence too.
             if silence >= SELF_FENCE {

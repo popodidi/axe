@@ -26,6 +26,9 @@
 //! A failure names a seed and its steps. `AXE_MBT_SEED` with that seed runs
 //! it again, and `AXE_MBT_TRACE` prints each step, what the nodes asked and
 //! said, and what they wrote, without cutting the sequence down.
+//! Nothing here waits without an end: the process that keeps a share watches
+//! how far it is ([`Watch`]), and ends it with where it stands and what each
+//! process waits for.
 //! `AXE_MBT_CASES` and `AXE_MBT_REPORT` are those of the suite beside
 //! (`holder_link_mbt`), of whose count this one runs a small part.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -33,14 +36,17 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, TaskState, Work};
-use axe_model::system::{Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES, TASKS};
+use axe_model::system::{
+    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, TASKS,
+};
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -113,7 +119,7 @@ const REFUSED: i32 = 3;
 
 /// `signal` sets `flag`.
 fn signal(signal: libc::c_int, flag: &Arc<AtomicBool>) {
-    use std::sync::atomic::{AtomicPtr, Ordering::SeqCst};
+    use std::sync::atomic::AtomicPtr;
     static FLAGS: [AtomicPtr<AtomicBool>; 32] =
         [const { AtomicPtr::new(std::ptr::null_mut()) }; 32];
     extern "C" fn set(signal: libc::c_int) {
@@ -248,6 +254,8 @@ struct Rig {
     slept: clock::Threads,
     /// The notices the server took, by the name the nodes gave them.
     notices: BTreeSet<String>,
+    /// Which one of this process it is, and the step it takes.
+    at_step: (u64, u64, String),
 }
 
 fn trace() -> bool {
@@ -293,13 +301,9 @@ fn alive(pid: Pid) -> bool {
 
 /// Waits until none of `pids` is alive.
 fn gone(pids: &[Pid]) {
-    for _ in 0..200_000 {
-        if !pids.iter().any(|p| alive(*p)) {
-            return;
-        }
+    while pids.iter().any(|p| alive(*p)) {
         wait(100);
     }
-    panic!("{pids:?} do not end");
 }
 
 impl Machine {
@@ -327,7 +331,9 @@ impl Rig {
             again: false,
             slept: Default::default(),
             notices: BTreeSet::new(),
+            at_step: (RIGS.fetch_add(1, SeqCst) + 1, 0, "it begins".into()),
         };
+        rig.stands();
         std::fs::create_dir_all(rig.path("procs")).unwrap();
         std::fs::write(rig.path("agent.sh"), AGENT).unwrap();
         for n in 0..NODES {
@@ -365,6 +371,8 @@ impl Rig {
 log_dir = {logs:?}
 poll_seconds = 1
 drain_abort_seconds = {CUT_AFTER}
+[defaults]
+max_runs = {MAX_RUNS}
 [pool]
 total = 8
 [services]
@@ -429,13 +437,11 @@ bot_args = ["--bot"]
     // --- Rest: every thread sleeps, and nothing new came.
 
     fn sleep_all(&mut self) {
-        for i in 0..80_000 {
-            if self.clock.quiet(&mut self.slept) {
-                return;
-            }
+        let mut i = 0;
+        while !self.clock.quiet(&mut self.slept) {
             wait(if i < 40 { 40 } else { 250 });
+            i += 1;
         }
-        panic!("the processes do not come to rest");
     }
 
     /// Takes in what came from the nodes and the server; whether anything
@@ -1073,6 +1079,7 @@ impl Rig {
                 let whole = self.clock.pass(end);
                 if whole {
                     self.b.model.second();
+                    self.stands();
                     keep_leases(self.b.st());
                 }
                 self.nothing_new()?;
@@ -1507,6 +1514,24 @@ impl Rig {
 }
 
 impl Rig {
+    /// Writes down how far it is, for the process that watches.
+    fn stands(&self) {
+        let Some(file) = std::env::var_os(KEPT) else {
+            return;
+        };
+        let (rig, step, what) = &self.at_step;
+        let now = self.b.model.now;
+        let mut text = format!("sequence {rig} it ran, step {step}, at {now} s: {what}\n");
+        for (n, m) in self.at.iter().enumerate() {
+            for r in m.held.iter().filter_map(|h| h.req.as_ref()) {
+                let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+                let op = v["op"].as_str().unwrap_or_default();
+                text += &format!("by then node {n} waited for {} {op}\n", r.path.join("/"));
+            }
+        }
+        std::fs::write(file, text).unwrap();
+    }
+
     /// `e`, with what the nodes wrote.
     fn explain(&self, e: String) -> String {
         let log = |n: &str| std::fs::read_to_string(self.path(n).join("node.log"));
@@ -1538,6 +1563,9 @@ impl Subject for Rig {
         if trace() {
             println!("{:>4} {d}", self.b.model.now);
         }
+        self.at_step.1 += 1;
+        self.at_step.2 = d.to_string();
+        self.stands();
         self.checked(d).map_err(|e| self.explain(e))
     }
 
@@ -1598,8 +1626,12 @@ const SHARE: &str = "AXE_TEST_NODE_SHARE";
 /// Where it writes what it reached.
 const REACHED: &str = "AXE_TEST_NODE_REACHED";
 
-/// Set for the process that runs it, under the one that keeps it.
+/// Set for the process that runs it, under the one that keeps it: the file
+/// it writes to how far it is.
 const KEPT: &str = "AXE_TEST_NODE_KEPT";
+
+/// How many sequences this process began, those to cut one down too.
+static RIGS: AtomicU64 = AtomicU64::new(0);
 
 /// Not a test of its own: a share of the sequences, with a clock of its own.
 #[test]
@@ -1663,12 +1695,145 @@ fn dies_with_us(c: &mut Command) -> &mut Command {
     unsafe { c.pre_exec(set) }
 }
 
+/// How long a share may stand still: many times what a second of its clock
+/// takes. See [`Watch::stuck`].
+const STILL: Duration = Duration::from_secs(60);
+/// Whatever the reason.
+const AT_MOST: Duration = Duration::from_secs(300);
+
+/// Whether the share under this process gets on.
+struct Watch {
+    file: PathBuf,
+    said: String,
+    since: Instant,
+    looked: Instant,
+    /// How long of that a thread waited for the disk.
+    disk: Duration,
+    /// What each thread had by then.
+    had: BTreeMap<Pid, (Duration, Duration)>,
+}
+
+impl Watch {
+    fn new(file: PathBuf) -> Watch {
+        Watch {
+            file,
+            said: String::new(),
+            since: Instant::now(),
+            looked: Instant::now(),
+            disk: Duration::ZERO,
+            had: BTreeMap::new(),
+        }
+    }
+
+    /// The threads of every process under this one: how long each had a
+    /// processor, and how long it waited for one.
+    fn threads() -> BTreeMap<Pid, (Duration, Duration)> {
+        let all = tree(std::process::id().into());
+        let tasks = all[1..].iter().map(|p| format!("/proc/{p}/task"));
+        let tasks = tasks.flat_map(std::fs::read_dir).flatten().flatten();
+        let had = tasks.filter_map(|t| {
+            let s = std::fs::read_to_string(t.path().join("schedstat")).ok()?;
+            let mut n = s.split_whitespace().map(|n| n.parse().ok());
+            let (ran, waited) = (n.next()??, n.next()??);
+            let tid = t.file_name().to_str()?.parse().ok()?;
+            Some((
+                tid,
+                (Duration::from_nanos(ran), Duration::from_nanos(waited)),
+            ))
+        });
+        had.collect()
+    }
+
+    /// Whether a thread under this process waits for the disk.
+    fn on_disk() -> bool {
+        let all = tree(std::process::id().into());
+        let tasks = all[1..].iter().map(|p| format!("/proc/{p}/task"));
+        let mut tasks = tasks.flat_map(std::fs::read_dir).flatten().flatten();
+        tasks.any(|t| {
+            let stat = std::fs::read_to_string(t.path().join("stat")).unwrap_or_default();
+            stat.rsplit_once(") ").is_some_and(|s| s.1.starts_with('D'))
+        })
+    }
+
+    /// Why the share is stuck, if it is. A slow machine is no reason: what
+    /// counts is the time in which none of its threads waited for a
+    /// processor or for the disk, or the time they had a processor.
+    fn stuck(&mut self) -> Option<String> {
+        let (on_disk, now) = (Watch::on_disk(), Instant::now());
+        if on_disk {
+            self.disk += now - self.looked;
+        }
+        self.looked = now;
+        let said = std::fs::read_to_string(&self.file).unwrap_or_default();
+        if said != self.said {
+            (self.said, self.since, self.had) = (said, Instant::now(), Watch::threads());
+            self.disk = Duration::ZERO;
+            return None;
+        }
+        let still = self.since.elapsed();
+        if still < STILL {
+            return None;
+        }
+        let (mut ran, mut waited) = (Duration::ZERO, Duration::ZERO);
+        for (tid, now) in Watch::threads() {
+            let had = self.had.get(&tid).copied().unwrap_or_default();
+            ran += now.0.saturating_sub(had.0);
+            waited += now.1.saturating_sub(had.1);
+        }
+        let slow = waited + self.disk;
+        let stuck = ran >= STILL || still.saturating_sub(slow) >= STILL || still >= AT_MOST;
+        stuck.then(|| {
+            format!(
+                "it stands still for {still:.0?} (its threads ran for {ran:.1?}, and waited \
+                 {waited:.1?} for a processor and {:.1?} for the disk)\n{}{}",
+                self.disk,
+                self.said,
+                waits()
+            )
+        })
+    }
+}
+
+/// What each thread of every process under this one waits for.
+fn waits() -> String {
+    let mut out = String::new();
+    for p in &tree(std::process::id().into())[1..] {
+        let read = |f: &str| std::fs::read(format!("/proc/{p}/{f}")).unwrap_or_default();
+        let env = String::from_utf8_lossy(&read("environ")).into_owned();
+        let var = |k: &str| {
+            let mut all = env.split('\0').filter_map(|v| v.split_once('='));
+            all.find(|v| v.0 == k).map(|v| v.1.to_string())
+        };
+        let args = String::from_utf8_lossy(&read("cmdline")).replace('\0', " ");
+        let what = match var(AS_NODE).as_deref().and_then(|d| d.rsplit('/').next()) {
+            // An agent has the variables of its node.
+            Some(n) if args.contains("a_node_of_the_suite") => format!("node {n}"),
+            None if var(KEPT).is_some() => "the test and the server".into(),
+            _ => args,
+        };
+        out += &format!("process {p}, {what}:\n");
+        let tasks = std::fs::read_dir(format!("/proc/{p}/task"));
+        for t in tasks.into_iter().flatten().flatten() {
+            let read = |f: &str| std::fs::read_to_string(t.path().join(f)).unwrap_or_default();
+            let stat = read("stat");
+            let state = stat.rsplit_once(") ").and_then(|s| s.1.chars().next());
+            out += &format!(
+                "  {}: {} in {}, system call {}\n",
+                read("comm").trim(),
+                state.unwrap_or('?'),
+                read("wchan"),
+                read("syscall").split(' ').next().unwrap_or_default().trim(),
+            );
+        }
+    }
+    out
+}
+
 /// Runs this program again as the share, and ends as it does. An agent whose
 /// node is gone falls to this process: it takes in every one that ended, and
 /// leaves none behind, however the share ended and also when it is itself
-/// told to end, or its parent is gone.
+/// told to end, or its parent is gone. It ends a share that is stuck.
 fn keep() -> ! {
-    use std::sync::atomic::Ordering::SeqCst;
     let stop = Arc::new(AtomicBool::new(false));
     for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         signal(s, &stop);
@@ -1678,24 +1843,49 @@ fn keep() -> ! {
         assert_eq!(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
         assert_eq!(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM), 0);
     }
+    let at = std::env::temp_dir().join(format!("share-{}", std::process::id()));
     let mut c = Command::new(std::env::current_exe().unwrap());
     c.args([&own("a_share_of_the_suite"), "--exact", "--nocapture"]);
-    let share = dies_with_us(c.env(KEPT, "1")).spawn().unwrap().id();
+    let share = dies_with_us(c.env(KEPT, &at)).spawn().unwrap().id();
+    let mut watch = Watch::new(at);
     let mut code = None;
+    let (mut looks, mut late) = (0, 0);
     loop {
         let mut how = 0;
         // SAFETY: a place for a number. Nobody else here waits for a child.
         match unsafe { libc::waitpid(-1, &mut how, libc::WNOHANG) } {
             // None is left.
-            -1 => std::process::exit(code.unwrap_or(1)),
+            -1 => {
+                let _ = std::fs::remove_file(&watch.file);
+                std::process::exit(code.unwrap_or(1))
+            }
             0 => {
+                looks += 1;
+                // One that the kernel does not let go of.
+                let ends = code.is_some() || stop.load(SeqCst);
+                late += u32::from(ends);
+                if late > 12_000 {
+                    println!("still there:\n{}", waits());
+                    std::process::exit(1);
+                }
+                if !ends && looks % 200 == 0 {
+                    if let Some(why) = watch.stuck() {
+                        let share = std::env::var(SHARE).unwrap();
+                        let seed = share.split_once(' ').filter(|s| s.0.parse::<u64>().is_ok());
+                        match seed {
+                            Some((seed, _)) => println!("seed {seed}: {why}"),
+                            None => println!("{share}: {why}"),
+                        }
+                        code = Some(1);
+                    }
+                }
                 if code.is_some() || stop.load(SeqCst) {
                     let all = tree(std::process::id().into());
                     all[1..].iter().for_each(|p| kill(*p, libc::SIGKILL));
                 }
                 wait(5000);
             }
-            pid if pid as u32 == share => {
+            pid if pid as u32 == share && code.is_none() => {
                 code = Some(match libc::WIFEXITED(how) {
                     true => libc::WEXITSTATUS(how),
                     false => 1,
@@ -1819,6 +2009,7 @@ const STORIES: &[(&str, Story)] = &[
         stubborn_service_cut_off,
     ),
     ("told to stop after a long outage", stopped_after_an_outage),
+    ("a task that ran too often", ran_too_often),
     (
         "an update beside a step that must not be cut",
         update_and_protected,
@@ -2216,6 +2407,36 @@ fn stopped_after_an_outage(rig: &mut Rig) -> Result<(), String> {
     rig.step(&Do::Boot(n))?;
     rig.live(5)?;
     is!(rig.b.model.at[n].life == Life::On);
+    Ok(())
+}
+
+/// A task's runs fail and its owner has it run again, until it has had as
+/// many as it may: then it goes back to its owner without one. A run that
+/// ended well and put the task off does not count.
+fn ran_too_often(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now + 30), false))?;
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.live(3)?;
+    is!(rig.b.model.tasks[0].runs == 0);
+    rig.live(40)?;
+    for i in 1..=MAX_RUNS {
+        is!(rig.b.model.tasks[0].runs == i);
+        let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+        rig.step(&Do::End(n, t, End::Crash))?;
+        rig.live(3)?;
+        is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+        let now = rig.b.model.now;
+        rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+        rig.live(10)?;
+    }
+    is!(rig.runs(t).is_none());
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    is!(rig.b.model.hold[&t].node().is_none());
     Ok(())
 }
 
