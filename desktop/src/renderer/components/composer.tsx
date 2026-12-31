@@ -32,7 +32,7 @@
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { draftKey, type LinkModifiers, type SendKey, sendKeyFor } from "@axe-os/client-core";
+import { draftKey, gapBetween, type LinkModifiers, NO_SPEECH, type SendKey, sendKeyFor, VOICE_STATE } from "@axe-os/client-core";
 import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
@@ -69,7 +69,7 @@ import {
   titleOfPastedText,
 } from "./long-paste";
 import { ReplyChip } from "./reply-quote";
-import { FirstUsePicker, MicButton, ModelOffer, VOICE_STATE, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
+import { FirstUsePicker, MicButton, ModelOffer, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
 import { TourContext } from "./tour";
 
@@ -81,7 +81,6 @@ export const MODEL_READY = "The speech model is ready: click the microphone or h
 export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
 export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
 export const STOPS_SOON = "Voice input stops by itself in 30 seconds";
-export const NO_SPEECH = "No speech heard: nothing was added";
 /** Single-line editor host is ~29px (21px line-height + 8px padding; inline pills fit the line box);
  *  two lines is >= 48px. Observing past 38px avoids thrash and catches wrapped text cleanly. */
 const MULTILINE_HEIGHT_PX = 38;
@@ -790,7 +789,7 @@ export function Composer({
   const insertHeard = (heard: string) => {
     const cur = editor.current?.getSerialized().text ?? text;
     editor.current?.focusEnd();
-    editor.current?.insertPlainText((cur && !/\s$/.test(cur) ? " " : "") + heard);
+    editor.current?.insertPlainText(gapBetween(cur, heard) + heard);
   };
 
   /** Stops the recording and puts its text in the field, then sends the

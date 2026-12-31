@@ -63,11 +63,11 @@ export function Menu({ label, at, side, x, over, lit, onClose, children }: { lab
 /** How far its words grow: past this it would cover the row it belongs to. */
 const GROW = 1.9;
 
-export function MenuItem({ icon, label, note, danger = false, disabled = false, onPress }: { icon: Icon; label: string; /** A second line. */ note?: string; danger?: boolean; disabled?: boolean; onPress: () => void }) {
+export function MenuItem({ icon, label, note, danger = false, disabled = false, selected, onPress }: { icon: Icon; label: string; /** A second line. */ note?: string; danger?: boolean; disabled?: boolean; /** One of a choice. */ selected?: boolean; onPress: () => void }) {
   const pick = usePick();
   const color = disabled ? "textTertiary" : danger ? "statusDanger" : undefined;
   return (
-    <Pressable accessibilityRole="menuitem" accessibilityLabel={[label, note].filter(Boolean).join(", ")} accessibilityState={{ disabled }} disabled={disabled} onPress={() => pick(onPress)} style={({ pressed }) => [s.item, pressed && s.pressed]}>
+    <Pressable accessibilityRole="menuitem" accessibilityLabel={[label, note].filter(Boolean).join(", ")} accessibilityState={{ disabled, selected }} disabled={disabled} onPress={() => pick(onPress)} style={({ pressed }) => [s.item, pressed && s.pressed]}>
       <Glyph icon={icon} color={color ?? "textSecondary"} />
       <View style={s.label}>
         <T maxFontSizeMultiplier={GROW} color={color ?? "textPrimary"}>

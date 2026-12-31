@@ -12,12 +12,13 @@
  */
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { NO_SPEECH } from "@axe-os/client-core";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import { PARAKEET } from "../shared/stt";
 import { MIN_VOICE_MS } from "../shared/voice";
 import { MockApi, type FakeMic } from "../test/mock-api";
 import { COMMAND, SEED, composerValue, eventually, liveText, mountApp, setComposerValue, settle } from "../test/render";
-import { NO_SOUND, NO_SPEECH, TOO_SHORT } from "./components/composer";
+import { NO_SOUND, TOO_SHORT } from "./components/composer";
 import { reloadVoicePrefs } from "./voice-prefs";
 
 type Model = {
