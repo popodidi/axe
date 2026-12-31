@@ -821,8 +821,8 @@ impl Whole {
                 at.busy = true;
                 at.wrote = !matches!(ask, Ask::Key | Ask::Activity | Ask::Notice);
                 at.pending |= at.wrote;
-                // It asked before it looked; what it cuts, it looked for.
-                at.saw &= at.saw_at != now || ask == Ask::Cut;
+                // It asked before it looked; it cuts and claims after that.
+                at.saw &= at.saw_at != now || matches!(ask, Ask::Cut | Ask::Claim);
                 match ask {
                     Ask::Finish(_) => {
                         let m = run.and_then(|r| at.runs.get_mut(&r));
