@@ -1624,6 +1624,34 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("asks for the list again when an answer comes after a list that was asked for later", async () => {
+    let status: Chat["status"] = "queued";
+    const paired = deferred<Result<Chat>>();
+    const clock = new FakeClock();
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [makeChat(1, { status })] }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats, pairChat: () => paired.promise }), clock });
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        clock.advance(100);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    const shown = () => hub.snapshot({ kind: "chats.summary" }).chats[0]?.status;
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await run();
+    const pair = hub.action({ type: "pairChat", bot: "ada" });
+    status = "working";
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 1, context: "axe_chat:1" } as never);
+    await run();
+    expect(shown()).toBe("working");
+    paired.resolve({ ok: true, value: makeChat(1, { status: "queued" }) });
+    await pair;
+    await run();
+    expect(shown()).toBe("working");
+    expect(listChats).toHaveBeenCalledTimes(3);
+    hub.dispose();
+  });
+
   it("asks for the list again when a late update of a chat has no threads yet", async () => {
     const summary = (total: number) => makeChat(1, { thread_summary: { total, unread: 0, working: 0 } });
     const listChats = vi.fn(async () => ({ ok: true as const, value: [summary(1)] }));

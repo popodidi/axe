@@ -530,6 +530,8 @@ export class AxeDataHub {
   private goneChats = new Set<number>();
 
   // Collection indices
+  /** The live sequence at which the last list was taken. */
+  private listedAt = 0;
   private chatsList: ChatsListSlice = {
     ids: [],
     status: "idle",
@@ -2078,6 +2080,7 @@ export class AxeDataHub {
         }
       }
 
+      this.listedAt = ++this.liveSeq;
       slice.ids = nextIds;
       slice.status = "ready";
       slice.error = null;
@@ -2797,6 +2800,8 @@ export class AxeDataHub {
       liveRev: Math.max(existing?.liveRev ?? 0, liveRev),
     });
     this.countInParent(existing?.data, c, liveRev);
+    // A list that came first may have been newer than this answer.
+    if (existing && this.listedAt > asked) this.touch("chats", { force: true });
     return true;
   }
 
