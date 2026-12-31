@@ -1680,7 +1680,8 @@ describe("AxeDataHub", () => {
   it("shows no gap when the connection could not tell what was said before it", async () => {
     let all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`));
     const listMessages = vi.fn(async (_: number, q: { limit?: number }) => ({ ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) }));
-    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages }) });
+    const transport = makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages });
+    const hub = new AxeDataHub({ transport });
     hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
     await new Promise((r) => setImmediate(r));
     all = [...all, ...[5, 6, 7, 8].map((id) => makeMsg(id, 1, `m${id}`))];
@@ -1692,6 +1693,14 @@ describe("AxeDataHub", () => {
     hub.applyEvent({ type: "resync", gap: true });
     await new Promise((r) => setImmediate(r));
     expect(hub.getMessages(1).map((m) => m.id)).toEqual([7, 8, 9]);
+    // Not so with what they said meanwhile.
+    all = [...all, ...[10, 11, 12].map((id) => makeMsg(id, 1, `m${id}`))];
+    const sendMessage = async () => ({ ok: true as const, value: makeMsg(12, 1, "m12") });
+    Object.assign(transport, { sendMessage });
+    await hub.action({ type: "sendMessage", chatId: 1, text: "m12", attachments: [], idempotencyKey: "k" });
+    hub.applyEvent({ type: "resync", gap: true });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([11, 12]);
     hub.dispose();
   });
 

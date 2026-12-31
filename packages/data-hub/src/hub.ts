@@ -2175,7 +2175,8 @@ export class AxeDataHub {
       // pages loaded.
       const first = res.value[0]?.id ?? 0;
       const last = res.value.at(-1)?.id ?? 0;
-      const joined = slice.joins && res.value.some((m) => slice.apart.has(m.id));
+      // What they said themselves came without what was said before it.
+      const joined = slice.joins && res.value.some((m) => slice.apart.has(m.id) && this.messages.get(m.id)?.liveRev === 0);
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
         const live = rec !== undefined && rec.liveRev > startSeq;
