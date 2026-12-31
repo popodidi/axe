@@ -1,6 +1,6 @@
 import type { BotSummary, Chat } from "@axe-os/api-types";
 import { expect, test } from "vitest";
-import { botInitials, botsInOrder, chatRailItems, chatSubtitle, railBot, rankInlineThreads, withBots } from "./chat-list";
+import { botInitials, botsInOrder, chatRailItems, chatSubtitle, newChatBots, railBot, rankInlineThreads, withBots } from "./chat-list";
 
 const chat = (id: number, members: string[], updated_at: string, more: Partial<Chat> = {}) =>
   ({ id, kind: "direct", title: null, archived_at: null, members: members.map((principal) => ({ principal })), unread: 0, status: "idle", last_message: {}, updated_at, ...more }) as unknown as Chat;
@@ -56,4 +56,25 @@ test("a paused bot says so, an archived one is left out, and every list keeps th
   expect(withBots(chatRailItems([{ ...chats[3]!, unread: 2 }], "owner"), bots).map(railBot)).toEqual(["gone"]);
   expect(botsInOrder(bots, chats, "owner").map((b) => b.name)).toEqual(["mid", "new", "old", "fresh"]);
   expect(withBots(chatRailItems(chats, "owner", bots.slice(0, 1)), undefined)).toHaveLength(5);
+});
+
+test("New chat: bots without a chat first, then the chat list's order, narrowed by name", () => {
+  const chats = [
+    chat(1, ["owner", "bot:old"], "2026-01-01"),
+    chat(2, ["owner", "bot:new"], "2026-01-03"),
+    chat(3, ["owner", "bot:unread"], "2026-01-02", { unread: 1 }),
+    chat(4, ["bot:zed", "bot:old"], "2026-01-04"),
+    chat(5, ["owner", "bot:again"], "2026-01-05", { archived_at: "2026-01-05" }),
+  ];
+  const bot = (name: string, more: Partial<BotSummary> = {}) => ({ name, state: "active", archived: false, live_run: null, ...more }) as BotSummary;
+  const bots = [bot("old"), bot("zed", { state: "paused" }), bot("new"), bot("gone", { archived: true }), bot("again"), bot("unread")];
+  expect(newChatBots(bots, chats, "owner")).toEqual([
+    { name: "zed", chatId: null, paused: true },
+    { name: "again", chatId: null, paused: false },
+    { name: "unread", chatId: 3, paused: false },
+    { name: "new", chatId: 2, paused: false },
+    { name: "old", chatId: 1, paused: false },
+  ]);
+  expect(newChatBots(bots, chats, "owner", " E").map((b) => b.name)).toEqual(["zed", "unread", "new"]);
+  expect(newChatBots(bots, chats, "owner", "gone")).toEqual([]);
 });

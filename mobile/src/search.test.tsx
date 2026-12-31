@@ -92,7 +92,7 @@ test("each kind opens its place, and Back returns to the search with its words",
     ["r-task%3A418", "/open"],
     ["r-doc%3Aguides%2Fcalendar", "/open"],
     [`r-blob%3A${SAMPLE_SHA}`, "/open"],
-    ["bcalendar-sync", "/chat/60"],
+    ["bcalendar-sync", "/chat/new"],
   ]) {
     await pick(id);
     await waitFor(() => expect(path()).toBe(to));

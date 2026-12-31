@@ -274,7 +274,7 @@ const s = StyleSheet.create({
   icon: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   // The chevron, not its touch area, stands on the edge of the text.
   back: { marginLeft: -13 },
-  lead: { minWidth: 28, alignItems: "flex-start" },
+  lead: { minWidth: 28, paddingRight: 6, alignItems: "flex-start" },
   titles: { flex: 1 },
   titleLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10 },
   state: { flexDirection: "row", alignItems: "center", gap: 7 },

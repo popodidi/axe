@@ -353,6 +353,8 @@ export type BotsListSnapshot = {
   status: ViewStatus;
   bots: BotSummary[];
   error: string | null;
+  /** The server refused it: this key may not read the bots. */
+  refused?: boolean;
 };
 
 export type NodesListSnapshot = {
@@ -898,6 +900,8 @@ export type BotsListDiff = {
   kind: "bots.list";
   status: ViewStatus;
   error: string | null;
+  /** The server refused it: this key may not read the bots. */
+  refused?: boolean;
   upsert: BotSummary[];
   remove: string[];
   order: string[];

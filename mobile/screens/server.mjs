@@ -14,6 +14,7 @@ fake.chats.push(
   chat(6, ["mason"], 1500),
   chat(22, ["harbor"], 64, { kind: "thread", title: "Calendar sync bug", parent_chat_id: 2, root_message_id: 202, unread: 1 }),
 );
+fake.bots.push("quill", "mason");
 fake.messages = [
   message(101, 1, "owner", "How did December go?"),
   message(
@@ -77,6 +78,10 @@ const SCENES = {
     addTiles(fake);
     fake.touch("docs");
     fake.setPins(TILES);
+  },
+  bots: () => {
+    fake.bots.push("atlas", "cedar", "porter", "willow");
+    fake.touch("bots");
   },
   fuller: () => {
     const doc = fake.docs["widgets/storage/glance.json"];

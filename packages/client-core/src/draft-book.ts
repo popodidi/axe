@@ -16,8 +16,8 @@ import type { Timers } from "./server-link";
 export const DRAFT_DEBOUNCE_MS = 250;
 const VERSION = 2;
 
-/** `place`: the profile on Desktop, the server's address on a phone. */
-export const draftKey = (place: string, principal: string, chat: number) => `${place}\u0000${principal}\u0000${chat}`;
+/** `place`: the profile on Desktop, the server's address on a phone. `chat`: its id, or a name for what has no chat yet. */
+export const draftKey = (place: string, principal: string, chat: number | string) => `${place}\u0000${principal}\u0000${chat}`;
 
 export class DraftBook {
   private drafts = new Map<string, StoredDraftEntry>();

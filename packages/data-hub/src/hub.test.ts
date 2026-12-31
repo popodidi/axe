@@ -5,6 +5,7 @@ import {
   AxeDataHub,
   computePatch,
   DIFF_THRESHOLD,
+  type BotsListSnapshot,
   type AxeTransport,
   type HubClock,
   type ViewSnapshot,
@@ -514,6 +515,24 @@ describe("AxeDataHub", () => {
     expect(threadSnap?.kind === "chats.search" ? threadSnap.chats.map((c) => c.id) : null).toEqual([3]);
     expect(allSnap?.kind === "chats.search" ? allSnap.chats.map((c) => c.id) : null).toEqual([1, 3]);
     expect(pageChats).toHaveBeenLastCalledWith({ q: "ops", kind: "direct", cursor: "1@2026-12-17T00:00:00Z", limit: 10 });
+  });
+
+  it("says when this key may not read the bots, until it may, also through a patch", async () => {
+    let ok = false;
+    const listBots = vi.fn(async () =>
+      ok ? ({ ok: true as const, value: [{ name: "cos", agent: "claude-1", state: "active", archived: false, live_run: null }] }) : ({ ok: false as const, status: 403, error: "owner lacks bot.read" }),
+    );
+    const hub = new AxeDataHub({ transport: makeTransport({ listBots }) });
+    const views: BotsListSnapshot[] = [];
+    hub.subscribe({ kind: "bots.list" }, (v) => void views.push(v));
+    await vi.waitFor(() => expect(views.at(-1)).toMatchObject({ status: "error", refused: true, bots: [] }));
+    const before = { ...views.at(-1)!, status: "loading" as const, refused: undefined };
+    const patch = computePatch("s", 1, 2, before, views.at(-1)!);
+    expect(applyViewPatch(before, patch)).toMatchObject({ refused: true });
+    ok = true;
+    hub.touch("bots", { force: true });
+    await vi.waitFor(() => expect(views.at(-1)?.bots).toHaveLength(1));
+    expect(views.at(-1)?.refused).toBeUndefined();
   });
 
   it("refreshes bots on external create/rename/archive, enforces freshness+debounce, and keeps cache on error", async () => {
