@@ -375,14 +375,19 @@ fn a_node_operation_reaches_only_its_own_work() {
             json!({"task": task, "claim": "dispatch:y", "note": "from b"}),
         )
     };
+    let written = |t: i64| {
+        let log = r.srv.get(&format!("/api/tasks/{t}/events"));
+        log.to_string().contains("from b")
+    };
     for t in [r.xt, r.yt2] {
-        let (s, v) = note(t);
-        if s < 400 {
-            through.push(format!("note on {t}: {s} {}", brief(&v)));
+        note(t);
+        if written(t) {
+            through.push(format!("note on {t}"));
         }
     }
     let (s, v) = note(r.yt);
     assert_eq!(s, 200, "{v}");
+    assert!(written(r.yt));
     // The logs of x's runs are not listed for it, nor adopted.
     let me = json!({"id": "b", "generation": r.g, "runs": [r.xr]});
     let (s, v) = r.b("POST", "/api/dispatcher/log-catalog", me.clone());
@@ -600,9 +605,23 @@ fn a_node_serves_a_run_it_holds_after_the_bot_moved() {
         r.yt
     ));
     assert_eq!(refused(), reads);
-    let note = json!({"task": r.yt, "claim": "dispatch:y", "note": "late"});
-    let (s, v) = r.op("note", note);
-    assert!(s >= 400, "{v}");
+    // It changes nothing, and is no error (a node stops on one).
+    let late = json!({"task": r.yt, "claim": "dispatch:y", "note": "late", "wait": 1});
+    for (op, answer) in [
+        ("note", Value::Null),
+        ("release", json!(false)),
+        ("block", json!(false)),
+        ("pre_check_done", json!(false)),
+    ] {
+        let (s, v) = r.op(op, late.clone());
+        assert_eq!((s, &v), (200, &answer), "{op}");
+    }
+    let (log, task) = (
+        r.srv.get(&format!("/api/tasks/{}/events", r.yt)),
+        r.srv.get(&format!("/api/tasks/{}", r.yt)),
+    );
+    assert!(!log.to_string().contains("late"), "{log}");
+    assert_eq!(task["claimed_by"], "dispatch:other", "{task}");
 }
 
 /// A claim names one task, and an old version of a doc is not the node's.

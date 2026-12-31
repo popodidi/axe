@@ -174,9 +174,18 @@ fn first(principal: &str, target: &str) -> bool {
     let seen = seen.get_or_insert_default();
     seen.retain(|_, at| at.elapsed() < RECORD_EVERY);
     let key = (principal.to_string(), target.to_string());
-    if seen.contains_key(&key) || seen.keys().filter(|(p, _)| p == principal).count() >= RECORD_MOST
-    {
+    if seen.contains_key(&key) {
         return false;
+    }
+    let targets = seen.keys().filter(|(p, _)| p == principal).count();
+    if targets >= RECORD_MOST {
+        return false;
+    }
+    if targets + 1 == RECORD_MOST {
+        axe_core::warn!(
+            "axe server: {principal} reached for {RECORD_MOST} things that are not its work \
+             within an hour; more are not recorded"
+        );
     }
     seen.insert(key, Instant::now());
     true

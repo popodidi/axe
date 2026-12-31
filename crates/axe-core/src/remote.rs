@@ -467,11 +467,11 @@ pub fn operation_to(
         if !valid {
             bail!("claim does not belong to dispatcher");
         }
-        if !node_work::claim_of(&tx, task()?, claim()?)? {
-            bail!("claim is not one of task {}", task()?);
-        }
         Ok(())
     };
+    // Whether the claim is one of the task's. A word on another task changes
+    // nothing and is no error: a node may be late, its task claimed anew.
+    let claims_task = || node_work::claim_of(&tx, task()?, claim()?);
     let check_run = || -> Result<i64> {
         let run = number(b, "run")?;
         let valid: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM dispatch_runs WHERE run_id=?1 AND dispatcher=?2 AND generation=?3)",params![run,id,generation],|r|r.get(0))?;
@@ -646,14 +646,10 @@ pub fn operation_to(
             use crate::lease::{self, TASK};
             let t = task()?;
             let work = t.to_string();
-            // A claim names one task: `check_claim` goes by it.
-            let used: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM tasks WHERE claimed_by=?1 AND id!=?2)",
-                params![claim()?, t],
-                |r| r.get(0),
-            )?;
-            if used {
-                bail!("claim is another task's");
+            // The names nodes give their claims; any other may be one that
+            // `POST /api/claim` gave another task.
+            if scope.enforce && !claim()?.starts_with("dispatch:") {
+                bail!("a node's claim is dispatch:<id>");
             }
             let taken = lease::take(
                 &tx,
@@ -710,6 +706,13 @@ pub fn operation_to(
         },
         // The cost controls of the routine that created the task (`routine.rs`).
         "routine_profile" => json!(crate::routine::profile(&tx, task()?)?),
+        "note" | "release" | "block" | "pre_check_done" if !claims_task()? => {
+            check_claim()?;
+            match op {
+                "note" => Value::Null,
+                _ => json!(false),
+            }
+        }
         "note" => {
             check_claim()?;
             db::write_event(

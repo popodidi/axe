@@ -444,8 +444,9 @@ of `POST /api/dispatcher/operation` read only the node's own tasks and bots
 too. For a script on a node's host, mint a key of its own
 ([Credentials and permissions](#credentials-and-permissions)), or grant the node principal what it
 needs (`axe iam grant node:<id> --perm …`). `node_binding = "audit"` lets the
-calls in the table through for any work and records them; it opens no other
-call.
+calls in the table through for any work and opens no other call. It records the
+calls on another node's work, but not what the lists (`states`, `attachments`)
+and `lapsed` would leave out.
 
 ### Nodes
 
