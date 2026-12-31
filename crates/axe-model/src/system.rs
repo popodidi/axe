@@ -370,6 +370,9 @@ pub enum Step {
     Turn(usize, bool),
     Drain(Node, bool),
     Remove(Node, bool),
+    /// The bot that owns the services may use every node from now on
+    /// ([`System::alone_on`]).
+    Allow,
 }
 
 impl fmt::Display for Step {
@@ -423,6 +426,7 @@ impl fmt::Display for Step {
             Step::Drain(n, false) => write!(f, "the owner ends the drain of node {n}"),
             Step::Remove(n, false) => write!(f, "the owner removes node {n}"),
             Step::Remove(n, true) => write!(f, "the owner removes node {n} by force"),
+            Step::Allow => write!(f, "the owner lets bot 0 use every node"),
         }
     }
 }
@@ -455,6 +459,8 @@ pub struct System {
     /// The nodes are real programs: what they do is passed in
     /// (`node.rs`), and so is what the server's side of a link does.
     pub real: bool,
+    /// The only node bot 0, which owns the services, may use.
+    pub alone: Option<Node>,
     started: Secs,
     pub hold: BTreeMap<Work, Holder>,
     pub tasks: Vec<Task>,
@@ -533,6 +539,7 @@ impl System {
         };
         System {
             now: 0,
+            alone: None,
             real: false,
             started: 0,
             hold: works().map(|w| (w, Holder::new(w.0.policy()))).collect(),
@@ -619,7 +626,24 @@ impl System {
 
     /// The nodes the services' owner may use.
     fn several(&self) -> bool {
-        self.nodes.iter().filter(|n| !n.removed).count() > 1
+        self.alone.is_none() && self.nodes.iter().filter(|n| !n.removed).count() > 1
+    }
+
+    /// Whether the owner of `w` may use node `n`.
+    fn allowed(&self, w: Work, n: Node) -> bool {
+        let owner = match w.0 {
+            Kind::Task => QUEUES[w.1],
+            Kind::Bot => w.1,
+            Kind::Service => 0,
+        };
+        owner != 0 || self.alone.is_none_or(|a| a == n)
+    }
+
+    /// The bot that owns the services may use node `n` only, and they are
+    /// there: at the very start, before anything else.
+    pub fn alone_on(&mut self, n: Node) {
+        self.alone = Some(n);
+        self.services.iter_mut().for_each(|s| s.on_node = Some(n));
     }
 
     // --- The joins: what one model announces, and who reacts.
@@ -976,7 +1000,9 @@ impl System {
             let h = &self.hold[&Work(Kind::Service, i)];
             (v.on, v.on_node, h.number())
         };
-        self.services.iter().enumerate().map(of).collect()
+        let nodes = (self.alone.is_some(), self.alone, None);
+        let all = self.services.iter().enumerate().map(of);
+        all.chain([nodes]).collect()
     }
 
     /// Whether what `seen` shows of the services is what this system has.
@@ -1171,7 +1197,7 @@ impl System {
         // At the last moment, the server may have given an offer up.
         let last = |at: Secs| self.real && !sure && at + PATIENCE <= self.now;
         let asked = p.side.asked.get(&w).is_some_and(|(_, at)| !last(*at));
-        p.link.connected() && !p.void && room && !asked && its_own
+        p.link.connected() && !p.void && room && !asked && its_own && self.allowed(w, n)
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse
@@ -2221,6 +2247,10 @@ impl System {
                 self.bots.iter_mut().for_each(|b| b.woken |= on);
             }
             Step::Remove(n, force) => self.remove(n, force),
+            Step::Allow => {
+                self.alone = None;
+                self.look = true;
+            }
         }
         vec![]
     }
@@ -2402,7 +2432,11 @@ impl System {
             Step::Abort(t) => self.tasks[t].open.is_some_and(|o| !o.stopping),
             Step::Wake(b) => !self.bots[b].woken,
             Step::StopBot(b) => self.bots[b].open.is_some_and(|o| !o.stopping),
-            Step::Move(s, n) => self.services[s].on_node != Some(n) && !peer(n).removed,
+            Step::Move(s, n) => {
+                let w = Work(Kind::Service, s);
+                self.services[s].on_node != Some(n) && !peer(n).removed && self.allowed(w, n)
+            }
+            Step::Allow => self.alone.is_some(),
             Step::Turn(s, on) => self.services[s].on != on,
             Step::Drain(n, on) => {
                 let p = peer(n);

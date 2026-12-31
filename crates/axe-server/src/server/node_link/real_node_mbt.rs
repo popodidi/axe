@@ -15,6 +15,10 @@
 //!   step delivers it, loses it or breaks the connection;
 //! - the agents and services: a small script that does nothing until told.
 //!
+//! A machine that sleeps or is paused is its processes stopped (SIGSTOP), and
+//! its monotonic clock behind when it slept; what the server said meanwhile
+//! waits in its socket.
+//!
 //! What this cannot see: threads of one program that race each other within
 //! a step (whichever is first, it waits until all are done), the start of
 //! the program as `axe node` does it before it opens its store, macOS, and
@@ -77,7 +81,8 @@ fn a_node_of_the_suite() {
     let Some(dir) = std::env::var_os(AS_NODE).map(PathBuf::from) else {
         return;
     };
-    clock::join(&PathBuf::from(std::env::var_os(CLOCK).unwrap()));
+    let machine = NODE.iter().position(|n| dir.ends_with(n)).unwrap();
+    clock::join(&PathBuf::from(std::env::var_os(CLOCK).unwrap()), machine);
     let cfg = axe_core::config::Config::load(&dir.join("config.toml")).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     signal(libc::SIGTERM, &stop);
@@ -233,6 +238,9 @@ struct Machine {
     held: Vec<Held>,
     server: Option<ServerEnd>,
     node: Option<NodeEnd>,
+    /// Of a connection the server ended while this machine stood still: the
+    /// node's end, and what it has not read there.
+    unread: Option<(NodeEnd, VecDeque<Value>)>,
     /// Frames on their way to the server; they outlive the node's end.
     up: VecDeque<Value>,
     /// How many of them the model knows of.
@@ -349,6 +357,7 @@ impl Rig {
                 held: vec![],
                 server: None,
                 node: None,
+                unread: None,
                 up: VecDeque::new(),
                 told: 0,
                 made: BTreeMap::new(),
@@ -366,6 +375,17 @@ impl Rig {
         let sql = "UPDATE services SET api_token=0 WHERE name=?1";
         let done = self.b.write(|c| Ok(c.execute(sql, [SERVICE[s]])?));
         assert_eq!(done.unwrap(), 1);
+    }
+
+    /// The bot that owns the services may use node `n` only, and they are
+    /// there. Before anything else happens.
+    fn alone_on(&mut self, n: Node) {
+        self.b.model.sys.alone_on(n);
+        self.b.allow(&[NODE[n]]).unwrap();
+        let node = axe_core::node_bind::of_dispatcher(NODE[n]);
+        let sql = "UPDATE services SET node=?1";
+        let done = self.b.write(|c| Ok(c.execute(sql, [&node])?));
+        assert_eq!(done.unwrap(), SERVICES);
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -967,10 +987,16 @@ impl Rig {
     /// The server's end of the connection is over: the node hears of it if
     /// anything gets through.
     fn server_left(&mut self, n: Node) {
-        self.at[n].server = None;
+        let last = self.at[n].server.take().map(|e| e.down);
         self.at[n].nothing_up();
-        if !self.silent(n) && self.at[n].node.take().is_some() {
+        if self.silent(n) {
+            return;
+        }
+        if let Some(end) = self.at[n].node.take() {
             self.b.model.at[n].unlinked();
+            if self.b.model.at[n].frozen.is_some() {
+                self.at[n].unread = Some((end, last.unwrap_or_default()));
+            }
         }
     }
 
@@ -1009,7 +1035,8 @@ impl Rig {
     /// Answers one request the models do not know.
     fn pass_on(&mut self) -> Result<bool, String> {
         for n in 0..NODES {
-            if self.silent(n) || self.quiet == Some(n) {
+            let stands = self.b.model.at[n].frozen.is_some();
+            if self.silent(n) || self.quiet == Some(n) || stands {
                 continue;
             }
             let quiet =
@@ -1470,10 +1497,51 @@ impl Rig {
                 kill(self.at[n].child.as_ref().unwrap().id().into(), how);
                 self.nothing_new()
             }
+            Do::Freeze(n, _) => {
+                self.b.model.did(d);
+                self.signal(n, libc::SIGSTOP);
+                self.nothing_new()
+            }
+            Do::Thaw(n) => self.thaw(n),
         }
     }
 
+    /// The program of `n` and all it runs get signal `how`.
+    fn signal(&self, n: Node, how: libc::c_int) {
+        let c = self.at[n].child.as_ref().unwrap();
+        tree(c.id().into()).iter().for_each(|p| kill(*p, how));
+    }
+
+    /// Node `n` goes on, after so long that it may not take what waits in its
+    /// socket: that is there when it looks. What it may take, it gets
+    /// in steps of its own; of a connection that is over, the network lost it.
+    fn thaw(&mut self, n: Node) -> Result<(), String> {
+        let (since, asleep) = self.b.model.at[n].frozen.unwrap();
+        if asleep {
+            let slept = self.b.model.now - since;
+            self.clock.slept(n, slept as i64);
+        }
+        let deaf = self.b.model.deaf(n);
+        let silent = self.silent(n);
+        let m = &mut self.at[n];
+        let put = |end: &mut NodeEnd, all: &VecDeque<Value>| {
+            for f in all.iter().filter(|_| deaf) {
+                let _ = end.ws.send(Message::text(f.to_string()));
+            }
+        };
+        if let Some((mut end, all)) = m.unread.take() {
+            put(&mut end, &all);
+        }
+        if let (Some(s), Some(end), false) = (&m.server, &mut m.node, silent) {
+            put(end, &s.down);
+        }
+        self.b.model.did(&Do::Thaw(n));
+        self.signal(n, libc::SIGCONT);
+        self.nothing_new()
+    }
+
     fn kill(&mut self, n: Node) {
+        self.at[n].unread = None;
         if let Some(mut c) = self.at[n].child.take() {
             // Its program first, so it cannot say a last word.
             let all = tree(c.id().into());
@@ -1519,7 +1587,7 @@ impl Rig {
         let m = &self.b.model;
         let mut list = vec![];
         for (n, waits) in self.requests().into_iter().enumerate() {
-            list.push(Do::All(Step::Back(n)));
+            list.extend([Do::Thaw(n), Do::All(Step::Back(n))]);
             if !m.nodes[n].removed {
                 list.extend([Do::Reconcile(n), Do::Boot(n)]);
             }
@@ -1696,6 +1764,9 @@ fn a_share_of_the_suite() {
                 rig.b.model.goal = goals.next();
                 // One of the services, by the process.
                 rig.keyless(seed as usize % SERVICES);
+                if seed / 2 % 2 == 1 {
+                    rig.alone_on(0);
+                }
                 rig
             };
             let r = explore(config, new, |r: Rig| all.merge(&r.b.model.cov));
@@ -2043,6 +2114,16 @@ const STORIES: &[(&str, Story)] = &[
         "a service that starts beside one whose key does not come",
         started_beside_a_question,
     ),
+    (
+        "a list of services in the socket of a node that stood still",
+        list_in_the_socket,
+    ),
+    ("a node that wakes and hears nobody", wakes_cut_off),
+    (
+        "a service's first number, and its node stands still",
+        first_number_then_still,
+    ),
+    ("a node that sleeps for a moment", naps),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
     ("told to stop, its last answer lost", stopped_unanswered),
@@ -2802,6 +2883,154 @@ fn started_beside_a_question(rig: &mut Rig) -> Result<(), String> {
     is!(!runs(rig, 0) && !runs(rig, 1));
     rig.live(30)?;
     is!(runs(rig, 0) && runs(rig, 1));
+    Ok(())
+}
+
+impl Rig {
+    /// `secs` go by, with all that is done but on node `n`, which stands
+    /// still.
+    fn beside(&mut self, n: Node, secs: Secs) -> Result<(), String> {
+        is!(self.b.model.at[n].frozen.is_some());
+        self.live(secs)
+    }
+
+    fn serves(&self, n: Node, s: usize) -> bool {
+        self.b.model.at[n].services.contains_key(&s)
+    }
+
+    /// Both services run on node `n`.
+    fn both_on(&mut self, n: Node) -> Result<(), String> {
+        for s in 0..SERVICES {
+            if self.can(&Do::All(Step::Move(s, n))) {
+                self.all(Step::Move(s, n))?;
+            }
+        }
+        self.live(20)?;
+        is!(self.serves(n, 0) && self.serves(n, 1));
+        Ok(())
+    }
+}
+
+/// A service without a key crashed, and its node stands still before it runs
+/// again, with a new list on its way. The other node gets the service. The
+/// node goes on, and finds the list in its socket: its old number is void.
+fn list_in_the_socket(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.keyless(s);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.step(&Do::Fail(n, s))?;
+    rig.all(Step::Later(1))?;
+    rig.flow(|_, _| false)?;
+    is!(!rig.serves(n, s));
+    rig.step(&Do::Freeze(n, false))?;
+    rig.all(Step::Turn(1, false))?;
+    rig.all(Step::Pass)?;
+    let list = |m: &Whole| {
+        let mut down = m.nodes[n].link.down.iter();
+        down.any(|m| matches!(m.message, Msg::Services { .. }))
+    };
+    is!(list(&rig.b.model));
+    // The server gives the connection up, and only then the owner acts: the
+    // list there still names the service.
+    rig.beside(n, 25)?;
+    is!(!rig.b.model.nodes[n].link.connected());
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        is!(!rig.serves(n, s) && rig.serves(1 - n, s));
+    }
+    // Given back, it runs here again.
+    rig.live(20)?;
+    rig.all(Step::Move(s, n))?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && !rig.serves(1 - n, s));
+    Ok(())
+}
+
+/// A node falls asleep with a service that runs, and the other node gets that.
+/// It wakes where nothing gets through: nobody tells it, and it knows by its
+/// clock.
+fn wakes_cut_off(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    for b in 0..BOT.len() {
+        let b = Work(Kind::Bot, b);
+        if let Some((at, _)) = rig.runs(b) {
+            rig.step(&Do::End(at, b, End::Clean))?;
+        }
+    }
+    rig.live(3)?;
+    rig.step(&Do::Freeze(n, true))?;
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(n, s) && rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s) && !rig.serves(n, 1));
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    is!(!rig.serves(n, s) && rig.serves(n, 1) && rig.serves(1 - n, s));
+    Ok(())
+}
+
+/// A bot may use one node, and its owner lets it use another: a service that
+/// runs gets its first number, in one list with another service, whose key
+/// does not come. Then its node stands still, and the other one gets it.
+fn first_number_then_still(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && rig.b.model.at[n].services[&s].number.is_none());
+    rig.all(Step::Turn(1, false))?;
+    rig.live(20)?;
+    is!(!rig.serves(n, 1));
+    rig.all(Step::Turn(1, true))?;
+    rig.all(Step::Allow)?;
+    rig.all(Step::Pass)?;
+    rig.flow(key)?;
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    is!(rig.b.model.at[n].services[&s].number.is_some());
+    rig.step(&Do::Freeze(n, false))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s));
+    rig.live(30)?;
+    is!(rig.serves(1 - n, s) && rig.serves(n, 1));
+    Ok(())
+}
+
+/// A node that was asleep for less than its holds last goes on with all it
+/// runs.
+fn naps(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    let pids = |rig: &Rig| -> Vec<Pid> {
+        let all = rig.b.model.at[n].services.values();
+        all.map(|p| p.pid).collect()
+    };
+    let had = pids(rig);
+    for asleep in [true, false] {
+        rig.step(&Do::Freeze(n, asleep))?;
+        rig.beside(n, 30)?;
+        rig.step(&Do::Thaw(n))?;
+        rig.live(30)?;
+        is!(pids(rig) == had);
+    }
     Ok(())
 }
 
