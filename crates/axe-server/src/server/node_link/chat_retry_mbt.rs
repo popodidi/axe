@@ -33,14 +33,12 @@ use std::time::{Duration, Instant};
 
 use axe_core::db::{self, Actor};
 use axe_core::{bot, iam, node_bind, remote};
-use axe_model::chat::{
-    Given, Held, Id, Member, Message, Ms, Replies, Shown, Status, Who, BOTS, NAMES,
-};
+use axe_model::chat::{Given, Id, Ms, BOTS, NAMES};
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Failure, Subject};
-use axe_model::talk::{
-    self, Answer, Ask, Body, Frame, Key, Of, Step, Talk, CLIENTS, QUEUE, RELOAD,
-};
+use axe_model::json::Json;
+use axe_model::talk::{self, Answer, Ask, Body, Key, Step, Talk, CLIENTS, QUEUE, RELOAD};
+use axe_model::wire::{self, Version, Wire};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
@@ -217,123 +215,12 @@ fn http(
 
 // --- What the server says, as the model says it.
 
-fn who(s: &str) -> Who {
-    match s.strip_prefix("bot:") {
-        Some(b) => Who::Bot(NAMES.iter().position(|n| *n == b).unwrap()),
-        None => {
-            assert_eq!(s, "owner");
-            Who::Owner
-        }
-    }
-}
+/// How the models write what the server writes.
+const WIRE: Wire = Wire { begin: BEGIN };
 
-fn principal(w: Who) -> String {
-    match w {
-        Who::Owner => "owner".into(),
-        Who::Bot(b) => format!("bot:{}", NAMES[b]),
-    }
-}
-
-/// Milliseconds after the beginning.
-fn at(v: &Value) -> Ms {
-    let s = v.as_str().unwrap();
-    let t = time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339);
-    (t.unwrap().unix_timestamp_nanos() / 1_000_000) as Ms - BEGIN * 1000
-}
-
-fn second(v: &Value) -> Option<i64> {
-    v.as_str().map(|_| at(v) / 1000)
-}
-
-fn all_who(v: &Value) -> Vec<Who> {
-    let list = v.as_array().map(Vec::as_slice).unwrap_or_default();
-    list.iter().map(|w| who(w.as_str().unwrap())).collect()
-}
-
-fn pair(a: &Value, b: &Value) -> Option<(Id, Id)> {
-    Some((a.as_i64()?, b.as_i64()?))
-}
-
-fn message(v: &Value) -> Message {
-    let f = &v["flags"];
-    let press = f["press"].as_object().map(|p| {
-        let data = p["data"].as_str().unwrap().to_string();
-        assert_eq!(p["label"], data.to_uppercase());
-        (p["message"].as_i64().unwrap(), data)
-    });
-    assert_eq!(v["kind"], if press.is_some() { "button" } else { "text" });
-    let held = f["throttled"].as_str().map(|why| {
-        let why = match why {
-            "repetition" => Held::Repetition,
-            "no_reach" => Held::NoReach,
-            "pair_cooldown" => Held::PairMinute,
-            "pair_budget" => Held::PairHour,
-            other => panic!("held back for {other}"),
-        };
-        (why, all_who(&f["suppressed"]))
-    });
-    Message {
-        id: v["id"].as_i64().unwrap(),
-        chat: v["chat_id"].as_i64().unwrap(),
-        sender: who(v["sender"].as_str().unwrap()),
-        press,
-        text: v["text"].as_str().unwrap().into(),
-        reply: v["reply_to"].as_i64(),
-        cause: v["cause"].as_i64(),
-        hops: v["hops"].as_i64().unwrap(),
-        at: at(&v["at"]),
-        woke: all_who(&f["woke"]),
-        held,
-        capped: f["hop_capped"] == true,
-        run: f["run"].as_i64(),
-        key: f["idempotency_key"].as_str().map(Into::into),
-        edited: second(&f["edited_at"]),
-        deleted: second(&f["deleted_at"]).inspect(|_| assert_eq!(f["deleted"], true)),
-        buttons: f["buttons"].is_array(),
-        thread: v["thread"].as_object().map(|t| Replies {
-            chat: t["chat_id"].as_i64().unwrap(),
-            count: t["reply_count"].as_u64().unwrap() as usize,
-            unread: t["unread"].as_u64().unwrap() as usize,
-        }),
-    }
-}
-
-fn chat(v: &Value) -> Shown {
-    let of = pair(&v["parent_chat_id"], &v["root_message_id"]);
-    assert_eq!(v["kind"], if of.is_some() { "thread" } else { "direct" });
-    let members = v["members"].as_array().unwrap().iter().map(|m| Member {
-        who: who(m["principal"].as_str().unwrap()),
-        manages: m["role"] == "owner",
-        read: m["read_seq"].as_i64().unwrap(),
-    });
-    let mut members: Vec<Member> = members.collect();
-    members.sort_by_key(|m| m.who);
-    let status = match v["status"].as_str().unwrap() {
-        "idle" => Status::Idle,
-        "queued" => Status::Queued,
-        "working" => Status::Working,
-        "archived" => Status::Archived,
-        other => panic!("a chat is {other}"),
-    };
-    assert_eq!(v["archived_at"].is_string(), status == Status::Archived);
-    let count = |v: &Value| v.as_u64().unwrap() as usize;
-    Shown {
-        id: v["id"].as_i64().unwrap(),
-        of,
-        by: who(v["created_by"].as_str().unwrap()),
-        all: v["policy"]["bot_wake"] == "all",
-        members,
-        last: v["last_message"].as_i64(),
-        unread: count(&v["unread"]),
-        status,
-        threads: v["thread_summary"].as_object().map(|t| {
-            (
-                count(&t["total"]),
-                count(&t["unread"]),
-                count(&t["working"]),
-            )
-        }),
-    }
+/// What the server wrote, for the models.
+fn raw(v: &Value) -> Json {
+    Json::parse(&v.to_string()).unwrap()
 }
 
 fn given(wakes: &Value) -> Vec<Given> {
@@ -351,36 +238,13 @@ fn given(wakes: &Value) -> Vec<Given> {
 }
 
 /// A frame; `None`: of something the models leave out.
-fn frame(v: &Value) -> Option<Frame> {
-    let id = |k: &str| v[k].as_i64().unwrap();
-    let of = || -> Of {
-        let of = pair(&v["parent_chat_id"], &v["root_message_id"]);
-        (id("chat_id"), of)
-    };
-    Some(match v["type"].as_str().unwrap() {
-        "hello" => Frame::Hello(id("last")),
-        "ready" => Frame::Ready(id("last")),
-        "message" => Frame::Message(of(), message(&v["message"])),
-        "message_updated" => Frame::Updated(of(), message(&v["message"])),
-        "message_deleted" => Frame::Deleted(of(), message(&v["message"])),
-        "chat_changed" => Frame::Changed(of(), chat(&v["chat"])),
-        "chat_removed" => Frame::Removed(id("chat_id")),
-        "thread_created" => Frame::Threaded {
-            chat: id("chat_id"),
-            root: id("root_message_id"),
-            thread: chat(&v["thread"]),
-        },
-        "read_cursor_updated" => {
-            Frame::Read(of(), who(v["principal"].as_str().unwrap()), id("seq"))
-        }
-        "context_state_changed" => {
-            let bot = NAMES.iter().position(|n| v["bot"] == *n).unwrap();
-            assert_eq!(v["context"], format!("axe_chat:{}", id("chat_id")));
-            Frame::Context(of(), bot)
-        }
-        "notification" | "notification_read" => return None,
-        other => panic!("an unexpected frame {other}"),
-    })
+fn frame(v: &Value) -> Option<Json> {
+    match v["type"].as_str().unwrap() {
+        "notification" | "notification_read" => None,
+        // The owner's notifications are left out too.
+        "hello" => Some(raw(v).without("notifications")),
+        _ => Some(raw(v)),
+    }
 }
 
 // --- Clients.
@@ -478,7 +342,7 @@ impl AsyncWrite for Reader {
 
 /// One connection. The server's side of it runs on `rt` alone, so it
 /// stands still while the test does not wait for something here.
-struct Wire {
+struct Line {
     ws: WebSocketStream<Reader>,
     gate: Arc<Gate>,
     _stop: watch::Sender<bool>,
@@ -514,7 +378,7 @@ async fn soon<T>(f: impl std::future::Future<Output = T>) -> T {
     }
 }
 
-impl Wire {
+impl Line {
     /// Connects as a client does; the status of a refusal.
     fn dial(
         st: &Arc<State>,
@@ -522,7 +386,7 @@ impl Wire {
         key: &str,
         after: Option<Id>,
         held: bool,
-    ) -> Result<Wire, u16> {
+    ) -> Result<Line, u16> {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .max_blocking_threads(1)
@@ -576,7 +440,7 @@ impl Wire {
             Role::Client,
             None,
         ));
-        Ok(Wire {
+        Ok(Line {
             ws,
             gate,
             _stop: stop_tx,
@@ -585,7 +449,7 @@ impl Wire {
     }
 
     /// Lets the server's side run until it wrote all it had, or closed.
-    fn serve(&mut self, st: &State, number: i64) -> (Vec<Frame>, Option<u16>) {
+    fn serve(&mut self, st: &State, number: i64) -> (Vec<Json>, Option<u16>) {
         // A sign of the test's own in the quiet chat, after all the rest.
         let mark = CoreEvent::ReadCursorUpdated {
             chat: talk::QUIET_CHAT,
@@ -627,11 +491,12 @@ impl Wire {
 
 struct Rig {
     model: Talk,
+    version: Version,
     /// `None` only while it restarts.
     st: Option<Arc<State>>,
     dir: tempfile::TempDir,
     clock: Clock,
-    wires: Vec<Option<Wire>>,
+    wires: Vec<Option<Line>>,
     node: Option<(Link, mpsc::Receiver<super::Job>)>,
     /// What a node answers an offer with.
     offers: BTreeMap<(usize, Id), (i64, super::Job)>,
@@ -682,10 +547,22 @@ fn same<T: PartialEq + std::fmt::Debug>(what: &str, got: &T, want: &T) -> Result
     Err(out)
 }
 
-fn answered(got: &Answer, want: &Answer) -> Result<(), String> {
-    match want.is(got) {
-        true => Ok(()),
-        false => same("the answer", got, want),
+/// What the server answered: its status and body.
+fn answered(got: &(u16, Value), want: &Answer) -> Result<(), String> {
+    same("the answer's status", &got.0, &want.status)?;
+    let v = &got.1;
+    match &want.body {
+        Body::No | Body::Wait(..) if !v["error"].is_string() => {
+            Err(format!("a refusal says why in \"error\": {v}"))
+        }
+        Body::No => Ok(()),
+        Body::Wait(least, most) => match v["retry_after"].as_i64() {
+            Some(s) if (*least..=*most).contains(&s) => Ok(()),
+            _ => Err(format!("wait {least} to {most} seconds, not {v}")),
+        },
+        Body::Reach(changed) => same("the answer", &(v["changed"] == true), changed),
+        Body::Given(g) => same("the answer", &given(&v["wakes"]), g),
+        _ => same("the answer", &raw(v), &WIRE.answer(want).unwrap()),
     }
 }
 
@@ -697,6 +574,7 @@ impl Rig {
         std::fs::copy(t.dir.path().join("axe.db"), dir.path().join("axe.db")).unwrap();
         let mut rig = Rig {
             model: Talk::new(),
+            version: version(),
             st: Some(server(&dir.path().join("axe.db"))),
             dir,
             clock,
@@ -816,53 +694,9 @@ impl Rig {
 
     // --- Requests.
 
-    fn send(&self, key: Key, ask: &Ask, own: Option<&String>, id: Option<u64>) -> Answer {
-        let one = |c: &Id| format!("/api/chats/{c}");
-        let of = |c: &Id, m: &Id| format!("/api/chats/{c}/messages/{m}");
+    fn send(&self, key: Key, ask: &Ask, own: Option<&String>, id: Option<u64>) -> (u16, Value) {
         let reach = |to: usize| format!("/api/bots/{}/access", NAMES[to]);
-        let (method, path, mut body) = match ask {
-            Ask::Post {
-                chat,
-                text,
-                reply,
-                buttons,
-            } => {
-                let mut b = json!({ "text": text });
-                if let Some(r) = reply {
-                    b["reply_to"] = json!(r);
-                }
-                if *buttons {
-                    b["buttons"] = json!([["YES", "yes"], ["NO", "no"]]);
-                }
-                ("POST", one(chat) + "/messages", b)
-            }
-            Ask::Press { chat, id, data } => {
-                ("POST", of(chat, id) + "/press", json!({ "data": data }))
-            }
-            Ask::Start { chat, text } => ("POST", one(chat) + "/threads", json!({ "text": text })),
-            Ask::Open { chat, id } => ("POST", of(chat, id) + "/thread", json!({})),
-            Ask::Edit { chat, id, text } => ("PATCH", of(chat, id), json!({ "text": text })),
-            Ask::Delete { chat, id } => ("PATCH", of(chat, id), json!({"delete": true})),
-            Ask::Archive { chat, on } => ("PATCH", one(chat), json!({ "archived": on })),
-            Ask::Wake { chat, all } => {
-                let wake = if *all { "all" } else { "mention" };
-                ("PATCH", one(chat), json!({ "bot_wake": wake }))
-            }
-            Ask::Add { chat, who } => (
-                "POST",
-                one(chat) + "/members",
-                json!({"member": principal(*who)}),
-            ),
-            Ask::Remove { chat, who } => {
-                let path = format!("{}/members/{}", one(chat), principal(*who));
-                ("DELETE", path, json!({}))
-            }
-            Ask::Read { chat, seq } => ("POST", one(chat) + "/read", json!({ "seq": seq })),
-            Ask::New(with) => {
-                let with: Vec<String> = with.iter().map(|w| principal(*w)).collect();
-                ("POST", "/api/chats".into(), json!({ "with": with }))
-            }
-            Ask::Pair(b) => ("POST", "/api/chats/pair".into(), json!({"with": NAMES[*b]})),
+        let (method, path, body) = match ask {
             Ask::Reach { from, to, on } => (
                 if *on { "POST" } else { "DELETE" },
                 reach(*to),
@@ -878,15 +712,14 @@ impl Rig {
                     json!({"run": run, "take": true, "hook": hook}),
                 )
             }
+            _ => {
+                let r = wire::request(ask, own, &self.model.program).unwrap();
+                let body = serde_json::from_str(&r.body.to_string()).unwrap();
+                (r.method, r.path, body)
+            }
         };
-        if ask.keyed() {
-            body["client"] = json!("test");
-        }
-        if let Some(own) = own {
-            body["idempotency_key"] = json!(own);
-        }
         let id = id.map(|n| format!("r{n}"));
-        let (status, v) = http(
+        let got = http(
             self.st(),
             self.key(key),
             id.as_deref(),
@@ -896,32 +729,16 @@ impl Rig {
         );
         // Sent again, it has its first answer to the letter, unless the key
         // does not work any more.
-        if let Some(id) = id.as_ref().filter(|_| status != 401) {
+        if let Some(id) = id.as_ref().filter(|_| got.0 != 401) {
             let sent = (id.clone(), path, body.to_string());
-            let first = (status, v.clone());
             let mut answers = self.answers.borrow_mut();
-            let kept = answers.entry(sent).or_insert_with(|| first.clone());
-            assert_eq!(*kept, first, "the answer to a request sent again");
+            let kept = answers.entry(sent).or_insert_with(|| got.clone());
+            assert_eq!(*kept, got, "the answer to a request sent again");
         }
-        let body = match (status, ask) {
-            (429, _) => {
-                let s = v["retry_after"].as_i64().unwrap();
-                Body::Wait(s, s)
-            }
-            (300.., _) => {
-                self.refused.replace(v["error"].to_string());
-                Body::No
-            }
-            (_, Ask::Post { .. } | Ask::Press { .. } | Ask::Edit { .. } | Ask::Delete { .. }) => {
-                Body::Message(message(&v))
-            }
-            (_, Ask::Start { .. }) => Body::Started(message(&v["message"]), chat(&v["thread"])),
-            (_, Ask::Read { .. }) => Body::Read(v["read_seq"].as_i64().unwrap()),
-            (_, Ask::Reach { .. }) => Body::Reach(v["changed"] == true),
-            (_, Ask::Take { .. }) => Body::Given(given(&v["wakes"])),
-            _ => Body::Chat(chat(&v)),
-        };
-        Answer { status, body }
+        if got.0 >= 300 {
+            self.refused.replace(got.1["error"].to_string());
+        }
+        got
     }
 
     fn ask(&mut self, key: Key, a: &Ask) -> Result<(), String> {
@@ -951,7 +768,7 @@ impl Rig {
 
     fn dial(&mut self, i: usize, held: bool) -> Result<(), String> {
         let c = &self.model.clients[i];
-        let wire = Wire::dial(self.st(), self.clock, self.key(c.key), c.had, held);
+        let wire = Line::dial(self.st(), self.clock, self.key(c.key), c.had, held);
         let let_in = self.model.dial(i);
         same("whether it may connect", &wire.is_ok(), &let_in)?;
         match wire {
@@ -972,7 +789,14 @@ impl Rig {
         if closed.is_some() {
             self.wires[i] = None;
         }
-        self.model.serve(i, closed, &frames)?;
+        let to = self.model.who(self.model.clients[i].key);
+        let want = self.model.serve(i, closed)?;
+        let mut want: Vec<Json> = want.iter().map(|f| WIRE.frame(&self.version, to, f)).collect();
+        if closed == Some(RELOAD) {
+            // It may have been closed before all of the greeting was out.
+            want.truncate(frames.len());
+        }
+        same(&format!("what client {i} was told"), &frames, &want)?;
         // Closed for that alone: it says so and no more.
         assert!(closed != Some(RELOAD) || !self.model.connected(i));
         Ok(())
@@ -1046,40 +870,51 @@ impl Rig {
         http(self.st(), self.key(key), None, "GET", path, &json!(null))
     }
 
-    /// Every chat a reader sees, in the order it is shown them.
-    fn compare_list(&self, key: Key) -> Result<(), String> {
+    /// What the server answers to a read, beside the models' answer.
+    fn read(&self, key: Key, path: &str) -> Result<(), String> {
         let reader = self.model.who(key);
-        let (_, v) = self.get(key, "/api/chats?archived=1");
-        let list: Vec<Shown> = v["chats"].as_array().unwrap().iter().map(chat).collect();
-        let want = self.model.chats.list(reader);
-        same(&format!("the list for {reader}"), &list, &want)
+        let (status, v) = self.get(key, path);
+        let (want, body) = WIRE.read(&self.model.chats, reader, path).unwrap();
+        let what = format!("GET {path} for {reader}");
+        same(&what, &status, &want)?;
+        match status {
+            200 => same(&what, &raw(&v), &body),
+            _ => same(&what, &v["error"].is_string(), &true),
+        }
     }
 
-    /// One chat and its messages.
-    fn compare(&self, key: Key, id: Id) -> Result<(), String> {
-        let c = &self.model.chats;
+    /// Every chat a reader sees, in the order it is shown them, and as the
+    /// pages of a client.
+    fn compare_list(&self, key: Key) -> Result<(), String> {
+        self.read(key, "/api/chats?archived=1")?;
+        self.read(key, "/api/chats")?;
         let reader = self.model.who(key);
-        let sees = if c.sees(reader, id) { 200 } else { 404 };
-        let (status, v) = self.get(key, &format!("/api/chats/{id}"));
-        same("whether it may see the chat", &status, &sees)?;
-        let (status, log) = self.get(key, &format!("/api/chats/{id}/messages?limit=500"));
-        same("whether it may read the chat", &status, &sees)?;
-        if sees == 404 {
-            return Ok(());
+        let parents = self.model.chats.ids().find(|c| {
+            let threads = self.model.chats.ids().map(|t| self.model.chats.thread_of(t));
+            threads.flatten().filter(|(p, _)| p == c).count() > 1
+        });
+        let mut pages = vec!["kind=direct".into(), "kind=thread&archived=true".into()];
+        pages.extend(parents.map(|p| format!("kind=thread&parent_chat_id={p}")));
+        for q in pages {
+            // The second page goes on where the first ended.
+            let first = format!("/api/chats?{q}&limit=1");
+            self.read(key, &first)?;
+            let next = WIRE.read(&self.model.chats, reader, &first).unwrap().1;
+            if let Some(c) = next["next"].str() {
+                let c = c.replace(':', "%3A").replace('@', "%40");
+                self.read(key, &format!("{first}&cursor={c}"))?;
+            }
         }
-        same(
-            &format!("the chat for {reader}"),
-            &chat(&v),
-            &c.show(reader, id),
-        )?;
-        let got = log["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(message)
-            .collect();
-        let what = format!("chat {id} for {reader}");
-        same(&what, &got, &c.read_log(reader, id))
+        Ok(())
+    }
+
+    /// One chat and its messages, some of them too.
+    fn compare(&self, key: Key, id: Id) -> Result<(), String> {
+        self.read(key, &format!("/api/chats/{id}"))?;
+        let log = format!("/api/chats/{id}/messages?limit=");
+        self.read(key, &format!("{log}500"))?;
+        self.read(key, &format!("{log}2&before={}", self.model.chats.newest()))?;
+        self.read(key, &format!("{log}2&after={}", self.model.chats.newest() / 2))
     }
 
     fn checked(&mut self, step: &Step) -> Result<(), String> {
@@ -1185,6 +1020,13 @@ impl Subject for Rig {
     }
 }
 
+/// The server's own words for its build; the rest is the models'.
+fn version() -> Version {
+    let v = crate::version::server_version(0, 1 << 30);
+    let b = v.build.expect("this server says what it is");
+    Version::now(&b.artifact, b.commit.as_deref(), &v.version)
+}
+
 fn number(var: &str) -> Option<u64> {
     std::env::var(var).ok().and_then(|v| v.parse().ok())
 }
@@ -1272,6 +1114,33 @@ fn another_chat_seed_agrees_too() {
     if let Some(seed) = seed.filter(|s| *s != SEED) {
         report(seed, &run(seed, cases()));
     }
+}
+
+/// What a client learns before it connects.
+#[test]
+fn a_client_is_told_the_version() {
+    let clock: Clock = Box::leak(Box::default());
+    set(clock, 0);
+    clock::follow(Some(clock));
+    let t = template();
+    let st = server(&t.dir.path().join("axe.db"));
+    let get = |key: &str, path: &str| http(&st, key, None, "GET", path, &json!(null));
+    let (status, v) = get(&t.keys[0], "/api/version");
+    // A release says which apps it works with too; this build is none.
+    assert_eq!((status, raw(&v)), (200, version().json()));
+    for path in ["/api/version", "/api/chats"] {
+        let (status, v) = get("none", path);
+        assert_eq!((status, v["error"].is_string()), (401, true), "{path}");
+    }
+    // One that refuses this client says from which protocol on it serves.
+    let (min, have) = (crate::version::PROTOCOL + 1, crate::version::PROTOCOL);
+    let mut req = request("GET", "/api/chats", &json!(null));
+    let level = have.to_string();
+    req.headers.insert("x-axe-protocol".into(), level);
+    let r = crate::server::protocol_gate(min, &req).unwrap();
+    let v = parsed(&r);
+    let want = wire::too_old(i64::from(min));
+    assert_eq!((r.status, v["min_protocol"].as_i64()), (want.0, want.1["min_protocol"].num()));
 }
 
 /// The limits the model counts by are the server's.

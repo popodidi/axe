@@ -1,0 +1,2193 @@
+//! An app of the owner's or of a bot's: what it was told, what it is still
+//! sending, the last update it has seen, and whether it is connected.
+//!
+//! | | |
+//! |---|---|
+//! | States | A connection: off; on its way; on; turned away. A thing to say: said; told how it went |
+//! | Actions | look at a chat, say something, read, look further back, try again, wake up, go to another server, leave; and all that the network and the servers do |
+//! | Announces | nothing: it is the last to hear |
+//! | Reacts to | everything [`crate::talk`] tells a client, late, lost or cut off |
+//! | Rules | What it shows was once so on this server: it may be old, it is never made up. What it was told live it shows at once, and never shows what was so before that again. Once all has arrived it shows what is so. What it says is said once, and it learns how that went. It talks to one server at a time, with that one's key, and asks for the messages after the last one it had. It says it is connected when it is, and when it may not connect it says why and stops asking. |
+//! | Leaves out | Search, files, notifications, everything that is no chat; how far others have read (nothing shows it); how much of a thread is unread, on the message it hangs from (the app has that right only when it loads the message) |
+//!
+//! There are two servers, each a [`Talk`] of its own whose time began on
+//! another day, so what belongs to one can be told from the other's. The app
+//! is the owner's phone on the first and a bot's program on the second: the
+//! owner never loses sight of a chat, a bot does.
+//!
+//! The test runs the real app. It does what [`App::next`] says (deliver this
+//! answer, move the clock) and hands back what the app did and shows
+//! ([`App::saw`]).
+use crate::chat::*;
+use crate::coverage::{Coverage, Declared};
+use crate::explore::Rng;
+use crate::json::{list, map, Json};
+use crate::talk::{self, Answer, Ask, Body, Frame, Key, Talk, GONE, RELOAD};
+use crate::wire::{self, Version, Wire};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+
+/// The app's name for itself, and its version.
+pub const PROGRAM: (&str, &str) = ("axe_desktop_app", "0.19.0");
+/// It hears nothing for this long: the connection is dead.
+const DEAD: Ms = 45_000;
+/// The same after it woke up.
+const DEAD_AWAKE: Ms = 5_000;
+/// How often it sends what it says, before it gives up.
+const TRIES: usize = 3;
+/// What it loads of a chat at once, and of its threads.
+const LOG: usize = 4;
+const PAGE: usize = 2;
+/// The second server's time began so many days after the first one's.
+const APART: i64 = 100;
+
+/// What a server is, seen from this app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Build {
+    Same,
+    /// It serves no client as old as this one.
+    Newer,
+    /// It does not speak this app's protocol yet.
+    Older,
+    /// A release, with the protocol of that time.
+    Release,
+    /// It works with older versions of the app only.
+    Strict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    // The network.
+    /// A request on its way reaches the server.
+    Arrive(usize),
+    /// An answer on its way reaches the app.
+    Reply(usize),
+    /// Something between them answers for the server, with an error.
+    Spoil(usize),
+    /// A request, or the answer to it, is lost, and the app is told.
+    Drop(usize),
+    /// The connection the app asked for is made, or not.
+    Accept(bool),
+    /// The server writes what waits for the app, and the app hears so much.
+    Serve,
+    Hear(usize),
+    /// The connection is over: the app is told, or not.
+    Cut(bool),
+    /// All that is on its way arrives, up to so many things.
+    Flow(usize),
+    /// All arrives, and nothing more happens for a while.
+    Rest,
+    // The servers.
+    /// What others do on server `.0`.
+    Other(usize, talk::Step),
+    Down(usize),
+    Up(usize),
+    /// It starts again, as another build.
+    Become(usize, Build),
+    /// The app's key is taken back.
+    Revoke(usize),
+    Later(Ms),
+    // Whoever uses the app.
+    Look(Id),
+    Leave(Id),
+    /// Has it in front of them, and so reads it.
+    Watch(Option<Id>),
+    Say(Ask),
+    /// Older messages of a chat; more of its threads.
+    Further(Id),
+    More(Id),
+    Again,
+    Wake,
+    /// To a server, with a key that works.
+    Go(usize),
+    Quit,
+}
+
+const BUILDS: [Build; 5] = [
+    Build::Same,
+    Build::Newer,
+    Build::Older,
+    Build::Release,
+    Build::Strict,
+];
+
+impl Build {
+    fn version(self) -> Version {
+        let v = Version::now("sha-1", Some("1"), "0.19.0 (1)");
+        let release = |v: Version| Version {
+            artifact: "v0.10.0".into(),
+            ..v
+        };
+        match self {
+            Build::Same => v,
+            Build::Newer => Version { min: 99, ..v },
+            Build::Older => Version { protocol: 1, ..v },
+            Build::Release => release(Version { protocol: 5, ..v }),
+            Build::Strict => {
+                let apps = Some(["0.10.0", "0.15.0", "0.14.0"].map(String::from));
+                release(Version { apps, ..v })
+            }
+        }
+    }
+}
+
+impl fmt::Display for Step {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl Step {
+    fn kind(&self) -> String {
+        match self {
+            Step::Other(_, s) => format!("other: {}", s.kind()),
+            Step::Say(a) => format!("say: {}", a.kind()),
+            other => {
+                let s = format!("{other:?}").to_lowercase();
+                s.split('(').next().unwrap().to_string()
+            }
+        }
+    }
+}
+
+/// A chat, a message, or the thread that hangs from a message: whoever is
+/// told of a message is not told of that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Thing {
+    Chat(Id),
+    Said(Id),
+    Replies(Id),
+}
+
+/// What was so, in the order it came to be: from which moment, and what a
+/// reader could see of it (`None`: nothing).
+type Was = Vec<(u64, Option<Json>)>;
+
+struct World {
+    talk: Talk,
+    /// The app's key here.
+    key: Key,
+    build: Build,
+    up: bool,
+    wire: Wire,
+    was: BTreeMap<Thing, Was>,
+    /// The moment from which the app knows of it: told live.
+    told: BTreeMap<Thing, u64>,
+    /// Messages it must show in a chat it looks at.
+    must: BTreeSet<(Id, Id)>,
+    /// What it was told counts replies that it is yet to be told of. It
+    /// cannot know that, and may count them again, until it reads them anew.
+    unsure: BTreeSet<Thing>,
+    /// Messages, and threads of messages, it was given since it connected.
+    /// What it had before and does not load again, further back than one
+    /// page, may stay old.
+    fresh: BTreeSet<Thing>,
+    /// Those it read before it was told of them.
+    early: BTreeSet<Id>,
+    /// Threads the server told it of that it may not see: it does that when
+    /// one was begun before a bot was let into the chat.
+    beyond: BTreeSet<Id>,
+}
+
+impl World {
+    fn client(&self) -> usize {
+        let mine = |k: &Key| *k == self.key;
+        talk::CLIENTS.iter().position(mine).unwrap()
+    }
+
+    fn who(&self) -> Who {
+        self.talk.who(self.key)
+    }
+
+    /// The state is as of `at` now, as far as this reader can see.
+    fn note(&mut self, at: u64) {
+        let who = self.who();
+        let chats = &self.talk.chats;
+        let mut now = BTreeMap::new();
+        for id in chats.ids().filter(|c| chats.sees(who, *c)) {
+            now.insert(Thing::Chat(id), self.wire.chat(&chats.show(who, id)));
+            for m in chats.read_log(who, id) {
+                now.insert(Thing::Said(m.id), self.wire.message(&m));
+            }
+        }
+        for (thing, was) in &mut self.was {
+            if !now.contains_key(thing) && was.last().is_some_and(|(_, j)| j.is_some()) {
+                was.push((at, None));
+            }
+        }
+        for (thing, j) in now {
+            let was = self.was.entry(thing).or_default();
+            if was.last().is_none_or(|(_, w)| w.as_ref() != Some(&j)) {
+                was.push((at, Some(j)));
+            }
+        }
+    }
+
+    /// The app is told live how `thing` was at that moment.
+    fn tell(&mut self, thing: Thing, at: u64) {
+        let t = self.told.entry(thing).or_default();
+        *t = at.max(*t);
+    }
+
+    fn told_later(&self, thing: Thing, at: u64) -> bool {
+        self.told.get(&thing).is_some_and(|t| *t > at)
+    }
+
+    /// The app has `thing` as it was at that moment, and has heard of the
+    /// messages up to `had`.
+    fn counted(&mut self, thing: Thing, at: u64, had: Option<Id>) {
+        let c = &self.talk.chats;
+        let below = |t: &Id| match (thing, c.thread_of(*t)) {
+            (Thing::Chat(p), Some((parent, _))) => p == parent,
+            (Thing::Said(m), Some((_, root))) => m == root,
+            _ => false,
+        };
+        let mut replies = c.ids().filter(below).flat_map(|t| c.log(t));
+        let was = |id: &Id| self.was.get(&Thing::Said(*id)).is_some_and(|w| w[0].0 <= at);
+        let new = |id: &Id| Some(*id) > had && was(id);
+        match replies.any(|id| new(&id)) {
+            true => self.unsure.insert(thing),
+            false => self.unsure.remove(&thing),
+        };
+    }
+
+    /// A field of what the app shows, without what it cannot know until it
+    /// is at rest.
+    fn known(&self, thing: Thing, field: &str, v: Json) -> Json {
+        let v = self.seen(thing, field, v);
+        match field {
+            _ if !self.unsure.contains(&thing) || v.is_null() => v,
+            "thread_summary" => map([]),
+            "thread" => v.without("reply_count").without("unread"),
+            _ => v,
+        }
+    }
+
+    /// The same, without what nobody sees.
+    fn seen(&self, thing: Thing, field: &str, v: Json) -> Json {
+        // In a chat that it only looks on, nothing is unread to anyone.
+        if let (Thing::Chat(c), "unread") = (thing, field) {
+            if !self.talk.chats.is_member(c, self.who()) {
+                return Json::Null;
+            }
+        }
+        // Of a thread that it does not see it is told nothing; or it sees that
+        // and not the message.
+        let c = &self.talk.chats;
+        let on = |m: Id| c.message(m).is_some_and(|m| c.sees(self.who(), m.chat));
+        let unseen = match (thing, field) {
+            (Thing::Said(m), "thread") => !on(m),
+            (Thing::Chat(chat), "thread_summary") => !c.sees(self.who(), chat),
+            _ => false,
+        };
+        if unseen {
+            return Json::Null;
+        }
+        let mut threads = c.ids().filter(|t| !c.sees(self.who(), *t));
+        if let (Thing::Said(m), "thread") = (thing, field) {
+            if threads.any(|t| c.thread_of(t).is_some_and(|(_, root)| root == m)) {
+                return Json::Null;
+            }
+        }
+        v
+    }
+
+    fn said_then(&self, thing: Thing, at: &Json) -> bool {
+        let Thing::Chat(chat) = thing else { return false };
+        let of = self.talk.chats.log(chat).into_iter().map(|m| self.was.get(&Thing::Said(m)));
+        let mut said = of.flatten().filter_map(|w| w[0].1.as_ref());
+        said.any(|m| plain("updated_at", &m["at"]) == *at)
+    }
+
+    /// It is a message further back than one page.
+    fn is_far(&self, thing: Thing) -> bool {
+        let Thing::Said(id) = thing else { return false };
+        let c = &self.talk.chats;
+        let log = c.message(id).map(|m| c.log(m.chat)).unwrap_or_default();
+        !log.iter().rev().take(LOG).any(|m| *m == id)
+    }
+
+    fn old_thread(&self, thing: Thing) -> bool {
+        matches!(thing, Thing::Said(m) if !self.fresh.contains(&Thing::Replies(m)))
+    }
+
+    /// How much others said in a chat and its threads.
+    fn others(&self, thing: Thing) -> i64 {
+        let c = &self.talk.chats;
+        let me = self.who();
+        let of = |id: &Id| match thing {
+            Thing::Chat(chat) => *id == chat || c.thread_of(*id).is_some_and(|t| t.0 == chat),
+            Thing::Said(m) | Thing::Replies(m) => c.thread_of(*id).is_some_and(|t| t.1 == m),
+        };
+        let said = c.ids().filter(of).flat_map(|t| c.log(t));
+        said.filter(|m| c.message(*m).unwrap().sender != me).count() as i64
+    }
+
+    fn messages_of(&self, chat: Id) -> Vec<Id> {
+        self.talk.chats.log(chat)
+    }
+}
+
+/// A request of the app's.
+#[derive(Debug, Clone)]
+struct Call {
+    /// The test's number for it.
+    n: i64,
+    world: usize,
+    token: String,
+    method: String,
+    path: String,
+    body: Json,
+    /// What was said with it.
+    act: Option<i64>,
+    /// The connection the app had when it asked.
+    epoch: u32,
+    /// What the app had heard by then, at least.
+    heard: u64,
+    /// The answer, and the moment it was so.
+    got: Option<(u16, Json, u64)>,
+}
+
+impl Call {
+    /// What shows the answer to this read from its start, if anything does.
+    fn view(&self) -> Option<String> {
+        let read = self.method == "GET" && self.path.starts_with("/api/chats");
+        let further = ["before=", "cursor="].iter().any(|p| self.path.contains(p));
+        let of = |c: &str| match self.path.split_once("parent_chat_id=") {
+            Some((_, id)) => format!("threads {}", id.split('&').next().unwrap()),
+            None => c.split(['/', '?']).nth(3).map_or("chats".into(), |id| format!("log {id}")),
+        };
+        (read && !further).then(|| of(&self.path))
+    }
+}
+
+/// The app's end of its connection.
+#[derive(Debug, Clone)]
+struct Socket {
+    n: i64,
+    after: Option<Id>,
+    /// It was made, and the server said hello.
+    made: bool,
+    hello: bool,
+    /// Nothing comes through any more.
+    dead: bool,
+    /// When the app last heard anything on it, and by when it must have.
+    heard: Ms,
+    due: Ms,
+    /// From which moment each frame on its way is.
+    written: VecDeque<u64>,
+}
+
+/// Something the person did that has an outcome.
+#[derive(Debug, Clone)]
+struct Act {
+    n: i64,
+    ask: Option<Ask>,
+    own: Option<String>,
+    world: usize,
+    config: u32,
+    sent: Vec<String>,
+    /// How the last try went: the status, or 0.
+    last: Option<u16>,
+    waits: bool,
+    done: bool,
+}
+
+/// Where a longer step stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Going {
+    No,
+    Flow(usize),
+    /// Until nothing happens; so often it was tried, and whether it was
+    /// quiet since the last time.
+    Rest(usize, bool),
+}
+
+/// How the app thinks of its connection.
+const REFUSED: [&str; 4] = [
+    "unauthorized",
+    "client_too_old",
+    "server_too_old",
+    "use_stable",
+];
+
+pub struct App {
+    /// The app that follows releases of its own (or not: any server of its
+    /// protocol, but for one that wants other versions).
+    edge: bool,
+    now: Ms,
+    /// Goes up with each thing that happens.
+    moment: u64,
+    worlds: Vec<World>,
+    /// Whose server and which key it is set to.
+    at: usize,
+    token: String,
+    keys: u32,
+    /// How often it was set to a server, and began anew.
+    config: u32,
+    epoch: u32,
+    quit: bool,
+    /// Why it may not connect: the status it must show.
+    fate: Option<&'static str>,
+    /// The last message it had of this server.
+    had: Option<Id>,
+    /// How much it heard, of whatever kind; and before this step.
+    heard: u64,
+    heard_before: u64,
+    calls: Vec<Call>,
+    socket: Option<Socket>,
+    /// What it could not load since it connected, by what shows it: it says
+    /// so, until it tries again.
+    failed: BTreeSet<String>,
+    acts: Vec<Act>,
+    numbers: i64,
+    looks: BTreeSet<Id>,
+    watch: Option<Id>,
+    read: BTreeMap<Id, Id>,
+    status: String,
+    principal: String,
+    shown: Json,
+    going: Going,
+    /// Compare with what is so, after this step; and that was done.
+    settled: bool,
+    rested: bool,
+    calm: usize,
+    /// What the test does in this step.
+    todo: Vec<Json>,
+    pub cov: Coverage,
+}
+
+fn token(world: usize, n: u32) -> String {
+    format!("key-{world}-{n}")
+}
+
+fn host(world: usize) -> String {
+    format!("s{world}.test")
+}
+
+/// The members without how far they have read: nothing shows it. A message
+/// without how much of its thread is unread: the app does not follow that.
+fn plain(field: &str, v: &Json) -> Json {
+    match (field, v) {
+        // Of a message it is told live, it is the message's time.
+        ("updated_at", Json::Str(s)) => {
+            Json::Str(s.split(['.', 'Z']).next().unwrap().to_string() + "Z")
+        }
+        ("thread", Json::Map(_)) => v.clone().without("unread"),
+        ("members", Json::List(l)) => list(l.iter().map(|m| m.clone().without("read_seq"))),
+        _ => v.clone(),
+    }
+}
+
+fn fields(v: &Json) -> Vec<(&String, &Json)> {
+    match v {
+        Json::Map(m) => m.iter().collect(),
+        _ => vec![],
+    }
+}
+
+impl App {
+    pub fn new(edge: bool) -> App {
+        let world = |i: usize| World {
+            talk: {
+                let mut t = Talk::new();
+                t.program = (PROGRAM.0.into(), PROGRAM.1.into());
+                t
+            },
+            key: [Key::Phone, Key::Bot(0)][i],
+            build: Build::Same,
+            up: true,
+            wire: Wire {
+                begin: 1_900_000_000 + i as i64 * APART * 86_400,
+            },
+            was: BTreeMap::new(),
+            told: BTreeMap::new(),
+            must: BTreeSet::new(),
+            unsure: BTreeSet::new(),
+            fresh: BTreeSet::new(),
+            early: BTreeSet::new(),
+            beyond: BTreeSet::new(),
+        };
+        let mut app = App {
+            edge,
+            now: 0,
+            moment: 1,
+            worlds: vec![world(0), world(1)],
+            at: 0,
+            token: token(0, 0),
+            keys: 0,
+            config: 0,
+            epoch: 0,
+            quit: true,
+            fate: None,
+            had: None,
+            heard: 0,
+            heard_before: 0,
+            calls: vec![],
+            socket: None,
+            failed: BTreeSet::new(),
+            acts: vec![],
+            numbers: 0,
+            looks: BTreeSet::new(),
+            watch: None,
+            read: BTreeMap::new(),
+            status: String::new(),
+            principal: String::new(),
+            shown: Json::Null,
+            going: Going::No,
+            settled: false,
+            rested: false,
+            calm: 0,
+            todo: vec![],
+            cov: Coverage::default(),
+        };
+        app.worlds.iter_mut().for_each(|w| w.note(1));
+        app
+    }
+
+    fn w(&mut self) -> &mut World {
+        &mut self.worlds[self.at]
+    }
+
+    fn act(&mut self, what: &str, more: Json) {
+        self.todo.push(more.with("do", what));
+    }
+
+    fn number(&mut self) -> i64 {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    // --- What the test does next.
+
+    /// The next thing to do on its own, before the next step.
+    pub fn follow(&mut self) -> Option<Step> {
+        if let Some(ask) = self.reads() {
+            return Some(Step::Say(ask));
+        }
+        match self.going {
+            Going::No => None,
+            Going::Flow(0) => {
+                self.going = Going::No;
+                None
+            }
+            Going::Flow(n) => {
+                let s = self.oldest();
+                self.going = s.as_ref().map_or(Going::No, |_| Going::Flow(n - 1));
+                s
+            }
+            Going::Rest(n, quiet) => {
+                if let Some(s) = self.oldest() {
+                    self.going = Going::Rest(n, false);
+                    return Some(s);
+                }
+                let there = self.reachable();
+                let dead = self.socket.as_ref().is_some_and(|s| s.dead);
+                if n == 0 || !there || (quiet && self.connected() && !dead) {
+                    self.going = Going::No;
+                    self.settled = there;
+                    return None;
+                }
+                self.going = Going::Rest(n - 1, true);
+                Some(Step::Later(2000))
+            }
+        }
+    }
+
+    /// Everything that keeps the app from its server is over; `None`: it is
+    /// at rest.
+    pub fn calm(&mut self) -> Result<Option<Step>, String> {
+        self.calm += 1;
+        if self.calm > 20 {
+            return Err("it does not come to rest".into());
+        }
+        Ok(self.recover())
+    }
+
+    fn recover(&self) -> Option<Step> {
+        let (at, w) = (self.at, &self.worlds[self.at]);
+        if !w.up {
+            return Some(Step::Up(at));
+        }
+        if self.refusal(w.build).is_some() {
+            return Some(Step::Become(at, Build::Same));
+        }
+        if self.quit || !self.key_works() {
+            return Some(Step::Go(at));
+        }
+        // What it may not see it cannot load.
+        let could = |v: &String| {
+            let chat = v.split(' ').nth(1).map(|c| c.parse().unwrap());
+            chat.is_none_or(|c| w.talk.chats.sees(w.who(), c))
+        };
+        if self.fate.is_some() || self.failed.iter().any(could) {
+            return Some(Step::Again);
+        }
+        (!self.rested).then_some(Step::Rest)
+    }
+
+    /// Everything it waits for has come: look whether it shows what is so.
+    pub fn looks_settled(&self) -> bool {
+        self.settled && !self.rested
+    }
+
+    /// What a person who watches a chat has read by that.
+    fn reads(&mut self) -> Option<Ask> {
+        let chat = self.watch.filter(|_| self.connected())?;
+        let log = self.log(chat)?;
+        let last = log["messages"].list().last()?;
+        let (id, sender) = (last["id"].num()?, last["sender"].str()?);
+        let new = self.read.get(&chat).is_none_or(|r| *r < id);
+        if !new || sender == self.worlds[self.at].who().principal() || self.knows_gone(chat) {
+            return None;
+        }
+        self.read.insert(chat, id);
+        Some(Ask::Read { chat, seq: id })
+    }
+
+    fn knows_gone(&self, chat: Id) -> bool {
+        let w = &self.worlds[self.at];
+        !w.talk.chats.sees(w.who(), chat)
+    }
+
+    fn oldest(&self) -> Option<Step> {
+        if let Some(c) = self.calls.first() {
+            return Some(match c.got {
+                None => Step::Arrive(0),
+                Some(_) => Step::Reply(0),
+            });
+        }
+        let s = self.socket.as_ref().filter(|s| !s.dead)?;
+        if !s.made {
+            return Some(Step::Accept(true));
+        }
+        if !s.written.is_empty() {
+            return Some(Step::Hear(usize::MAX));
+        }
+        let w = &self.worlds[self.at];
+        w.talk.waits(w.client()).then_some(Step::Serve)
+    }
+
+    fn connected(&self) -> bool {
+        self.socket.as_ref().is_some_and(|s| s.hello) && self.fate.is_none()
+    }
+
+    fn key_works(&self) -> bool {
+        self.worlds[self.at].talk.works(self.worlds[self.at].key)
+            && self.token == self.good_token()
+    }
+
+    fn good_token(&self) -> String {
+        token(self.at, self.keys)
+    }
+
+    /// Whether it gets through to its server, if one only waits.
+    fn reachable(&self) -> bool {
+        let w = &self.worlds[self.at];
+        let fits = self.refusal(w.build).is_none();
+        !self.quit && self.fate.is_none() && w.up && self.key_works() && fits
+    }
+
+    /// What this app says to such a server.
+    fn refusal(&self, b: Build) -> Option<&'static str> {
+        match b {
+            Build::Same => None,
+            Build::Newer => Some("client_too_old"),
+            Build::Older => Some("server_too_old"),
+            Build::Release => self.edge.then_some("use_stable"),
+            Build::Strict => (!self.edge).then_some("server_too_old"),
+        }
+    }
+
+    // --- Which step comes next.
+
+    /// A step that can be taken now.
+    pub fn choose(&self, rng: &mut Rng) -> Step {
+        // An answer waits: something else overtakes it.
+        let held = self.calls.iter().any(|c| c.got.is_some()) && self.connected();
+        let asked = self.calls.iter().any(|c| c.got.is_none()) && self.connected();
+        loop {
+            let all = match rng.below(100) {
+                0..=39 if held => {
+                    let mut all = vec![(10, Step::Serve), (20, Step::Hear(99))];
+                    let near = self.others(false).into_iter().map(|(n, s)| (n.min(1), s));
+                    all.extend(near.take(30));
+                    all
+                }
+                0..=29 if asked => (0..3).map(|i| (1, Step::Arrive(i))).collect(),
+                0..=39 => self.network(),
+                40..=64 => self.others(rng.below(10) == 0),
+                65..=89 => self.person(),
+                _ => self.world_changes(),
+            };
+            let all: Vec<(u64, Step)> = all.into_iter().filter(|(_, s)| self.can(s)).collect();
+            let total: u64 = all.iter().map(|(w, _)| w).sum();
+            if total == 0 {
+                continue;
+            }
+            let mut at = rng.below(total);
+            for (w, s) in all {
+                if at < w {
+                    return s;
+                }
+                at -= w;
+            }
+        }
+    }
+
+    fn network(&self) -> Vec<(u64, Step)> {
+        let mut out = vec![
+            (10, Step::Accept(true)),
+            (1, Step::Accept(false)),
+            (10, Step::Serve),
+            (6, Step::Hear(1)),
+            (6, Step::Hear(99)),
+            (2, Step::Cut(true)),
+            (1, Step::Cut(false)),
+            (5, Step::Flow(4)),
+            (8, Step::Flow(30)),
+            (9, Step::Rest),
+        ];
+        for i in 0..3 {
+            out.push((6, Step::Arrive(i)));
+            out.push((6, Step::Reply(i)));
+            out.push((1, Step::Spoil(i)));
+            out.push((1, Step::Drop(i)));
+        }
+        out
+    }
+
+    fn others(&self, elsewhere: bool) -> Vec<(u64, Step)> {
+        let i = if elsewhere { 1 - self.at } else { self.at };
+        let w = &self.worlds[i];
+        let mut out = vec![];
+        // As they come, but for what is too long or about other clients.
+        for (n, s) in w.talk.steps() {
+            let fits = match s {
+                talk::Step::Do(..) | talk::Step::Pass => true,
+                talk::Step::Claim(..) | talk::Step::End(..) => true,
+                talk::Step::Burst(_, _, _, n, gap) => n <= 4 && gap == 0,
+                _ => false,
+            };
+            if fits {
+                out.push((n, Step::Other(i, s)));
+            }
+        }
+        let total: u64 = out.iter().map(|(n, _)| n).sum();
+        // As often: something in a chat the app looks at.
+        let mut near = vec![];
+        let me = w.who();
+        let c = &w.talk.chats;
+        for chat in self.looks.iter().copied().filter(|_| !elsewhere) {
+            let text = w.talk.text(false);
+            let threads: Vec<Id> = c
+                .ids()
+                .filter(|t| c.thread_of(*t).is_some_and(|(p, _)| p == chat))
+                .collect();
+            for (who, key) in [
+                (Who::Owner, Key::Desk),
+                (Who::Bot(0), Key::Bot(0)),
+                (Who::Bot(1), Key::Bot(1)),
+            ] {
+                let mut add = |n: u64, a: Ask| near.push((n, talk::Step::Do(key, a)));
+                if c.is_member(chat, who) {
+                    let (reply, buttons) = (None, false);
+                    let text = text.clone();
+                    add(
+                        6,
+                        Ask::Post {
+                            chat,
+                            text,
+                            reply,
+                            buttons,
+                        },
+                    );
+                }
+                for id in c.log(chat).into_iter().rev().take(3) {
+                    if c.message(id).unwrap().sender == who {
+                        let text = text.clone();
+                        add(3, Ask::Edit { chat, id, text });
+                        add(1, Ask::Delete { chat, id });
+                    }
+                }
+                for t in threads.iter().copied() {
+                    let (reply, buttons, text) = (None, false, text.clone());
+                    let post = Ask::Post {
+                        chat: t,
+                        text,
+                        reply,
+                        buttons,
+                    };
+                    add(4, post);
+                    let on = !c.is_archived(t);
+                    add(2, Ask::Archive { chat: t, on });
+                }
+            }
+            if me != Who::Owner {
+                let ask = match c.is_member(chat, me) {
+                    true => Ask::Remove { chat, who: me },
+                    false => Ask::Add { chat, who: me },
+                };
+                near.push((12, talk::Step::Do(Key::Desk, ask)));
+            }
+        }
+        // Whoever took the app out of a chat lets it in again.
+        if me != Who::Owner && !elsewhere {
+            for chat in c.ids().filter(|x| !c.is_member(*x, me)) {
+                near.push((4, talk::Step::Do(Key::Desk, Ask::Add { chat, who: me })));
+            }
+        }
+        let some: u64 = near.iter().map(|(n, _)| n).sum();
+        let scale = (total / some.max(1)).max(1);
+        let near = near.into_iter().map(|(n, s)| (n * scale, Step::Other(i, s)));
+        out.extend(near);
+        out
+    }
+
+    fn person(&self) -> Vec<(u64, Step)> {
+        let w = &self.worlds[self.at];
+        let (c, me) = (&w.talk.chats, w.who());
+        let mut out = vec![(3, Step::Wake), (3, Step::Again), (1, Step::Quit)];
+        let stuck = self.quit || self.fate.is_some();
+        for i in 0..2 {
+            let n = if stuck { 40 } else { 3 };
+            out.push((if i == self.at { n } else { n / 2 }, Step::Go(i)));
+        }
+        out.push((if stuck { 30 } else { 1 }, Step::Again));
+        // What it can see, it can use.
+        let known = self.shown["chats"]["chats"].list().iter();
+        let known: Vec<Id> = known.filter_map(|c| c["id"].num()).collect();
+        out.push((3, Step::Watch(None)));
+        for chat in known {
+            let few = self.looks.len() < 3;
+            let busy = c.log(chat).len() as u64;
+            out.push((if few { 4 + busy.min(8) } else { 0 }, Step::Look(chat)));
+            if !self.looks.contains(&chat) {
+                continue;
+            }
+            out.push((2, Step::Leave(chat)));
+            out.push((4, Step::Watch(Some(chat))));
+            out.push((30, Step::Further(chat)));
+            out.push((30, Step::More(chat)));
+            let text = || w.talk.text(false);
+            let mut say = |n: u64, a: Ask| out.push((n, Step::Say(a)));
+            let (reply, buttons) = (None, false);
+            say(
+                14,
+                Ask::Post {
+                    chat,
+                    text: text(),
+                    reply,
+                    buttons,
+                },
+            );
+            say(5, Ask::Start { chat, text: text() });
+            say(2, Ask::Archive { chat, on: !c.is_archived(chat) });
+            let Some(log) = self.log(chat) else { continue };
+            for m in log["messages"].list().iter().rev().take(3) {
+                let id = m["id"].num().unwrap();
+                say(3, Ask::Open { chat, id });
+                if m["sender"].str() == Some(&me.principal()) {
+                    say(4, Ask::Edit { chat, id, text: text() });
+                    say(2, Ask::Delete { chat, id });
+                }
+                if !m["flags"]["buttons"].is_null() {
+                    let data = "yes".into();
+                    say(8, Ask::Press { chat, id, data });
+                }
+                say(1, Ask::Read { chat, seq: id });
+            }
+        }
+        out.push((2, Step::Say(Ask::Pair(1))));
+        out
+    }
+
+    fn world_changes(&self) -> Vec<(u64, Step)> {
+        let mut out = vec![
+            (20, Step::Later(200)),
+            (20, Step::Later(700)),
+            (10, Step::Later(2000)),
+            (10, Step::Later(16_000)),
+            (8, Step::Later(46_000)),
+            (1, Step::Later(300_000)),
+        ];
+        for i in 0..2 {
+            let here = if i == self.at { 3 } else { 1 };
+            out.push((here, Step::Down(i)));
+            out.push((8 * here, Step::Up(i)));
+            for b in BUILDS {
+                let n = if b == Build::Same { 8 } else { 1 };
+                out.push((here * n, Step::Become(i, b)));
+            }
+            out.push((here, Step::Revoke(i)));
+            let again = Step::Other(i, talk::Step::Restart);
+            out.push((here, again));
+        }
+        out
+    }
+
+    // --- Steps.
+
+    /// What does not happen without the other: the first step.
+    pub fn begin(&mut self) -> Vec<Json> {
+        self.take(&Step::Go(0)).expect("the first step")
+    }
+
+    /// Takes a step: what the test must do for it.
+    pub fn take(&mut self, step: &Step) -> Result<Vec<Json>, String> {
+        self.todo.clear();
+        (self.settled, self.rested) = (false, false);
+        self.moment += 1;
+        self.heard_before = self.heard;
+        let before = self.shape();
+        self.do_it(step)?;
+        let changed = !self.todo.is_empty() || before != self.shape();
+        self.cov.step(&step.kind(), changed);
+        Ok(std::mem::take(&mut self.todo))
+    }
+
+    fn shape(&self) -> String {
+        let w = |w: &World| (w.up, w.build, w.talk.chats.newest(), w.talk.chats.now);
+        let worlds: Vec<_> = self.worlds.iter().map(w).collect();
+        let moves: Vec<usize> = self
+            .worlds
+            .iter()
+            .map(|w| w.was.values().map(Vec::len).sum())
+            .collect();
+        let calls: Vec<_> = self.calls.iter().map(|c| c.got.is_some()).collect();
+        let written = self
+            .socket
+            .as_ref()
+            .map(|s| (s.written.len(), s.dead, s.made));
+        format!("{worlds:?} {moves:?} {calls:?} {written:?} {:?}", self.going)
+    }
+
+    fn nth(&self, i: usize, answered: bool) -> Option<usize> {
+        let mut all = self.calls.iter().enumerate();
+        all.by_ref()
+            .filter(|(_, c)| c.got.is_some() == answered)
+            .nth(i)
+            .map(|(at, _)| at)
+    }
+
+    pub fn can(&self, step: &Step) -> bool {
+        let w = &self.worlds[self.at];
+        // Nobody uses what they are not shown.
+        let shown = |c: Id| {
+            let threads = self.shown["threads"].list().iter();
+            let all = threads.flat_map(|t| t["view"]["chats"].list());
+            let mut all = all.chain(self.shown["chats"]["chats"].list());
+            all.any(|x| x["id"].num() == Some(c))
+        };
+        let there = |c: Id| w.talk.chats.sees(w.who(), c) && shown(c);
+        let live = self.socket.as_ref().filter(|s| !s.dead);
+        let open = !self.quit && self.going == Going::No;
+        match step {
+            Step::Arrive(i) => self.nth(*i, false).is_some(),
+            Step::Reply(i) | Step::Spoil(i) => self.nth(*i, true).is_some(),
+            Step::Drop(i) => *i < self.calls.len(),
+            Step::Accept(_) => live.is_some_and(|s| !s.made),
+            Step::Serve => live.is_some_and(|s| s.made) && w.talk.waits(w.client()),
+            Step::Hear(_) => live.is_some_and(|s| !s.written.is_empty()),
+            Step::Cut(_) => live.is_some_and(|s| s.made),
+            Step::Flow(_) => self.oldest().is_some(),
+            Step::Rest => self.reachable(),
+            Step::Other(i, s) => self.worlds[*i].up && self.worlds[*i].talk.can(s),
+            Step::Down(i) => self.worlds[*i].up,
+            Step::Up(i) => !self.worlds[*i].up,
+            Step::Become(i, b) => self.worlds[*i].up && self.worlds[*i].build != *b,
+            Step::Revoke(i) => {
+                let w = &self.worlds[*i];
+                w.key == Key::Phone && w.talk.works(Key::Phone)
+            }
+            Step::Later(_) => true,
+            Step::Look(c) => open && there(*c) && !self.looks.contains(c),
+            Step::Leave(c) => self.looks.contains(c),
+            Step::Watch(None) => self.watch.is_some(),
+            Step::Watch(Some(c)) => self.looks.contains(c) && self.watch != Some(*c),
+            Step::Say(a) => {
+                let few = self.acts.iter().filter(|a| !a.done).count() < 4;
+                let about = match a {
+                    Ask::Edit { chat, id, .. } | Ask::Delete { chat, id } => Some((chat, id)),
+                    Ask::Open { chat, id } | Ask::Press { chat, id, .. } => Some((chat, id)),
+                    Ask::Read { chat, seq } => Some((chat, seq)),
+                    _ => None,
+                };
+                let there_too = about.is_none_or(|(chat, id)| {
+                    let log = self.log(*chat).map_or(&[][..], |l| l["messages"].list());
+                    log.iter().any(|m| m["id"].num() == Some(*id))
+                });
+                open && few && a.chat().is_none_or(there) && there_too
+            }
+            Step::Further(c) => self.log(*c).is_some_and(|l| l["hasMore"] == true.into()),
+            Step::More(c) => self.threads(*c).is_some_and(|t| !t["next"].is_null()),
+            Step::Again | Step::Wake | Step::Quit => !self.quit,
+            Step::Go(_) => true,
+        }
+    }
+
+    fn do_it(&mut self, step: &Step) -> Result<(), String> {
+        match step {
+            Step::Arrive(i) => self.arrive(self.nth(*i, false).unwrap())?,
+            Step::Reply(i) => self.reply(self.nth(*i, true).unwrap(), false),
+            Step::Spoil(i) => self.reply(self.nth(*i, true).unwrap(), true),
+            Step::Drop(i) => self.lose(*i),
+            Step::Accept(ok) => self.accept(*ok),
+            Step::Serve => self.serve()?,
+            Step::Hear(n) => self.hear(*n)?,
+            Step::Cut(told) => self.cut(*told),
+            Step::Flow(n) => self.going = Going::Flow(*n),
+            Step::Rest => self.going = Going::Rest(40, false),
+            Step::Other(i, s) => self.other(*i, s)?,
+            Step::Down(i) => {
+                self.worlds[*i].up = false;
+                self.cov.fault("the server is down");
+                self.gone(*i);
+            }
+            Step::Up(i) => self.worlds[*i].up = true,
+            Step::Become(i, b) => {
+                self.cov.fault(format!("the server is {b:?}"));
+                self.worlds[*i].build = *b;
+                self.gone(*i);
+            }
+            Step::Revoke(i) => {
+                let w = &mut self.worlds[*i];
+                w.talk.take(&talk::Step::Revoke)?;
+                w.talk.settle();
+                self.cov.fault("the key is taken back");
+            }
+            Step::Later(ms) => self.later(*ms)?,
+            Step::Look(c) => {
+                self.looks.insert(*c);
+                self.act("look", map([("chat", (*c).into()), ("on", true.into())]));
+            }
+            Step::Leave(c) => {
+                self.looks.remove(c);
+                self.failed.retain(|v| v == "chats" || !v.ends_with(&format!(" {c}")));
+                self.w().must.retain(|(chat, _)| chat != c);
+                self.act("look", map([("chat", (*c).into()), ("on", false.into())]));
+                if self.watch == Some(*c) {
+                    self.watched(None);
+                }
+            }
+            Step::Watch(c) => self.watched(*c),
+            Step::Say(a) => self.say(a),
+            Step::Further(c) => self.more("loadOlderMessages", "chatId", *c, LOG),
+            Step::More(c) => self.more("loadMoreThreads", "parentChatId", *c, PAGE),
+            Step::Again => {
+                self.drop_socket();
+                self.anew();
+                self.act("retry", map([]));
+            }
+            Step::Wake => {
+                if let Some(s) = &mut self.socket {
+                    s.due = s.due.min(self.now + DEAD_AWAKE);
+                    if s.dead {
+                        self.cov.fault("it wakes up with a dead connection");
+                    }
+                }
+                self.act("wake", map([]));
+            }
+            Step::Go(i) => self.go(*i),
+            Step::Quit => {
+                self.drop_socket();
+                self.anew();
+                (self.quit, self.config) = (true, self.config + 1);
+                self.looks_over();
+                self.act("stop", map([]));
+            }
+        }
+        Ok(())
+    }
+
+    /// It begins to connect anew: what is on its way does not count.
+    fn anew(&mut self) {
+        self.epoch += 1;
+        self.fate = None;
+        self.failed.clear();
+        if self.acts.iter().any(|a| !a.done) {
+            self.cov.fault("it connects anew while it says something");
+        }
+    }
+
+    fn turned_away(&mut self, status: &'static str) {
+        self.epoch += 1;
+        self.fate = Some(status);
+        self.cov.join(format!("the app is told: {status}"));
+        self.cov.moved("connection", self.name(), "refuse", "refused");
+        self.drop_socket();
+    }
+
+    fn name(&self) -> &'static str {
+        match &self.socket {
+            _ if self.fate.is_some() => "refused",
+            Some(s) if s.hello => "connected",
+            Some(_) => "connecting",
+            None => "down",
+        }
+    }
+
+    fn go(&mut self, i: usize) {
+        if self.calls.iter().any(|c| c.world != i) {
+            self.cov
+                .fault("it goes to another server and an answer of the old one comes");
+        }
+        self.drop_socket();
+        self.anew();
+        (self.config, self.quit, self.had) = (self.config + 1, false, None);
+        self.at = i;
+        self.keys += 1;
+        self.token = self.good_token();
+        let w = &mut self.worlds[i];
+        if !w.talk.works(w.key) {
+            // The owner made another one.
+            w.key = Key::Desk;
+        }
+        // What it knew it has forgotten.
+        w.told.clear();
+        w.unsure.clear();
+        w.early.clear();
+        w.beyond.clear();
+        self.looks_over();
+        let v = [
+            ("url", format!("http://{}", host(i)).into()),
+            ("key", self.token.as_str().into()),
+        ];
+        self.act("go", map(v));
+    }
+
+    /// Whoever used the app does not look at anything of the server before.
+    fn looks_over(&mut self) {
+        for w in &mut self.worlds {
+            w.must.clear();
+        }
+        for c in std::mem::take(&mut self.looks) {
+            self.act("look", map([("chat", c.into()), ("on", false.into())]));
+        }
+        self.watched(None);
+        self.read.clear();
+    }
+
+    fn watched(&mut self, c: Option<Id>) {
+        self.watch = c;
+        self.act("watch", map([("chat", c.into())]));
+    }
+
+    // --- The servers.
+
+    fn other(&mut self, i: usize, s: &talk::Step) -> Result<(), String> {
+        let at = self.moment;
+        let w = &mut self.worlds[i];
+        let mut t = &mut w.talk;
+        t.take(&talk::Step::Later(1))?;
+        match s {
+            talk::Step::Do(k, a) => _ = t.ask(*k, a, None, None),
+            talk::Step::Burst(k, chat, same, n, _) => {
+                for _ in 0..*n {
+                    let ask = Ask::Post {
+                        chat: *chat,
+                        text: t.text(*same),
+                        reply: None,
+                        buttons: false,
+                    };
+                    t.ask(*k, &ask, None, None);
+                    t.settle();
+                    w.note(at);
+                    t = &mut w.talk;
+                }
+            }
+            talk::Step::Pass => _ = t.offer(),
+            talk::Step::Claim(b, c) => _ = t.claim(*b, *c),
+            _ => {}
+        }
+        if *s == talk::Step::Restart {
+            self.cov.fault("the server starts again");
+            self.gone(i);
+        }
+        let t = &mut self.worlds[i].talk;
+        t.take(s)?;
+        t.settle();
+        self.worlds[i].note(at);
+        Ok(())
+    }
+
+    /// The server is not there for a moment, or for longer.
+    fn gone(&mut self, i: usize) {
+        if i == self.at && self.socket.as_ref().is_some_and(|s| s.made && !s.dead) {
+            self.close(1006);
+        }
+    }
+
+    fn arrive(&mut self, at: usize) -> Result<(), String> {
+        let c = self.calls[at].clone();
+        let i = c.world;
+        if !self.worlds[i].up {
+            self.lose(at);
+            return Ok(());
+        }
+        let w = &mut self.worlds[i];
+        let works = w.talk.works(w.key) && c.token == token(i, self.keys);
+        let (status, body) = match c.path.as_str() {
+            "/healthz" => (200, map([("ok", true.into())])),
+            path if path != "/api/version" && w.build == Build::Newer => wire::too_old(99),
+            _ if !works => (401, map([("error", "refused".into())])),
+            "/api/version" => (200, w.build.version().json()),
+            path if c.method == "GET" => w
+                .wire
+                .read(&w.talk.chats, w.who(), path)
+                .ok_or_else(|| format!("the app asks for {path}, which no server knows"))?,
+            path => {
+                let (ask, own, _) = wire::asked(&c.method, path, &c.body)
+                    .ok_or_else(|| format!("the app asks for {} {path} {}", c.method, c.body))?;
+                w.talk.take(&talk::Step::Later(1))?;
+                let a: Answer = w.talk.ask(w.key, &ask, own.as_ref(), None);
+                w.talk.settle();
+                w.note(self.moment);
+                let body = match &a.body {
+                    Body::Wait(s, _) => {
+                        map([("error", "refused".into()), ("retry_after", (*s).into())])
+                    }
+                    _ => w.wire.answer(&a).expect("an answer to an app"),
+                };
+                (a.status, body)
+            }
+        };
+        self.calls[at].got = Some((status, body, self.moment));
+        // Behind those that were answered before.
+        let c = self.calls.remove(at);
+        self.calls.push(c);
+        Ok(())
+    }
+
+    /// How a read of what the app shows went.
+    fn loaded(&mut self, c: &Call, ok: bool) {
+        if let Some(view) = c.view().filter(|_| c.epoch == self.epoch) {
+            match ok {
+                true => self.failed.remove(&view),
+                false => self.failed.insert(view),
+            };
+        }
+    }
+
+    /// What an answer that reaches the app says of the one who asked.
+    fn outcome(&mut self, c: &Call, status: u16) {
+        let mine = c.epoch == self.epoch;
+        let act = self.acts.iter_mut().find(|a| Some(a.n) == c.act);
+        if let Some(a) = act {
+            a.waits = false;
+            a.last = Some(if mine { status } else { 0 });
+        }
+    }
+
+    fn reply(&mut self, at: usize, spoilt: bool) {
+        let c = self.calls.remove(at);
+        let (mut status, mut body, was) = c.got.clone().unwrap();
+        if spoilt {
+            self.cov.fault("an error in place of the answer");
+            (status, body) = (502, map([("error", "bad gateway".into())]));
+        }
+        self.outcome(&c, status);
+        self.loaded(&c, status < 300);
+        let v = [
+            ("call", c.n.into()),
+            ("status", i64::from(status).into()),
+            ("body", body.to_string().into()),
+        ];
+        self.act("reply", map(v));
+        if c.epoch != self.epoch || c.world != self.at {
+            return;
+        }
+        match status {
+            401 => return self.turned_away("unauthorized"),
+            426 => return self.turned_away("client_too_old"),
+            _ if status >= 300 => return,
+            _ => {}
+        }
+        if c.path == "/api/version" {
+            // As it was when it answered.
+            let same = |b: &Build| b.version().json() == body;
+            let b = BUILDS.into_iter().find(same).unwrap();
+            if let Some(no) = self.refusal(b) {
+                self.turned_away(no);
+            }
+            return;
+        }
+        let w = &mut self.worlds[self.at];
+        let mut late = false;
+        let mut removed = false;
+        for m in body["messages"].list() {
+            late |= w.told_later(Thing::Said(m["id"].num().unwrap()), was);
+            let chat = Thing::Chat(m["chat_id"].num().unwrap());
+            let last = w.was[&chat].last().unwrap();
+            removed |= w.told_later(chat, was) && last.1.is_none();
+        }
+        for c in body["chats"].list() {
+            late |= w.told_later(Thing::Chat(c["id"].num().unwrap()), was);
+        }
+        // It keeps what it knows, if it heard anything since it asked.
+        let had = self.had;
+        let whole = body["messages"].list().iter().map(|m| Thing::Said(m["id"].num().unwrap()));
+        let chats = body["chats"].list().iter().map(|c| Thing::Chat(c["id"].num().unwrap()));
+        for thing in whole.chain(chats) {
+            if let Thing::Said(id) = thing {
+                w.fresh.extend([thing, Thing::Replies(id)]);
+                if Some(id) > had && c.act.is_none() {
+                    w.early.insert(id);
+                }
+            }
+            let before = w.unsure.contains(&thing);
+            w.counted(thing, was, had);
+            if before && c.heard != self.heard {
+                w.unsure.insert(thing);
+            }
+        }
+        if removed {
+            self.cov
+                .join("the messages of a chat arrive after it was taken away");
+        }
+        if late {
+            self.cov.fault("an answer comes after a newer update");
+        }
+        if c.act.is_none() {
+            return;
+        }
+        self.heard += 1;
+        if !body["members"].is_null() {
+            w.unsure.insert(Thing::Chat(body["id"].num().unwrap()));
+        }
+        // So with a thread that has replies: older frames may still come.
+        let thread = match body["thread"].is_null() {
+            true => &body,
+            false => &body["thread"],
+        };
+        if !thread["last_message"].is_null() {
+            if let Some(parent) = thread["parent_chat_id"].num() {
+                w.unsure.insert(Thing::Chat(parent));
+                w.unsure.insert(Thing::Said(thread["root_message_id"].num().unwrap()));
+            }
+        }
+        // Its own words it shows at once.
+        let said = match body["message"].is_null() {
+            true => &body,
+            false => &body["message"],
+        };
+        if let (Some(chat), Some(id)) = (said["chat_id"].num(), said["id"].num()) {
+            if w.told_later(Thing::Said(id), was) {
+                self.cov
+                    .fault("the answer to what it did comes after a newer update");
+            }
+            // What was said before it, and is told later, may be counted or not.
+            let before = w.messages_of(chat).into_iter().any(|m| Some(m) > had && m < id);
+            if let Some((_, root)) = w.talk.chats.thread_of(chat).filter(|_| before) {
+                w.unsure.insert(Thing::Said(root));
+            }
+            if !w.told_later(Thing::Chat(chat), was) || w.talk.chats.sees(w.who(), chat) {
+                self.expect(chat, id);
+            }
+        }
+    }
+
+    /// The app must show that message, if it shows the chat.
+    fn expect(&mut self, chat: Id, id: Id) {
+        if self.looks.contains(&chat) {
+            self.w().must.insert((chat, id));
+        }
+    }
+
+    fn lose(&mut self, at: usize) {
+        let c = self.calls.remove(at);
+        self.cov.fault(match (&c.got, c.act) {
+            (Some(_), Some(_)) => "the answer to what it said is lost",
+            (Some(_), None) => "an answer is lost",
+            _ => "a request is lost",
+        });
+        self.outcome(&c, 0);
+        self.loaded(&c, false);
+        self.act("fail", map([("call", c.n.into())]));
+    }
+
+    // --- The connection.
+
+    fn accept(&mut self, ok: bool) {
+        let s = self.socket.clone().unwrap();
+        let w = &mut self.worlds[self.at];
+        let i = w.client();
+        w.talk.clients[i].had = s.after;
+        let works = w.talk.works(w.key) && self.token == token(self.at, self.keys);
+        let let_in = ok && w.up && works && w.build != Build::Newer;
+        if !let_in {
+            self.cov.fault("the connection is not made");
+            return self.close(1006);
+        }
+        w.talk.dial(i);
+        self.cov
+            .moved("connection", "down", "connect", "connecting");
+        let s = self.socket.as_mut().unwrap();
+        (s.made, s.heard) = (true, self.now);
+        let n = s.n;
+        self.act("open", map([("socket", n.into())]));
+    }
+
+    /// The server's or the network's end: the app is told.
+    fn close(&mut self, code: u16) {
+        let s = self.socket.as_ref().unwrap();
+        let v = map([("socket", s.n.into()), ("code", i64::from(code).into())]);
+        self.act("close", v);
+        self.drop_socket();
+    }
+
+    fn drop_socket(&mut self) {
+        if self.socket.as_ref().is_some_and(|s| s.hello) {
+            self.cov.moved("connection", "connected", "drop", "down");
+            if self.acts.iter().any(|a| !a.done) {
+                self.cov
+                    .fault("the connection is lost while it says something");
+            }
+        }
+        if self.socket.take().is_some_and(|s| s.made) {
+            let w = &mut self.worlds[self.at];
+            let i = w.client();
+            if w.talk.connected(i) {
+                w.talk.take(&talk::Step::Cut(i)).unwrap();
+            }
+        }
+    }
+
+    fn cut(&mut self, told: bool) {
+        if told {
+            return self.close(1006);
+        }
+        self.cov.fault("the connection dies and nobody is told");
+        let s = self.socket.as_mut().unwrap();
+        s.dead = true;
+        let n = s.n;
+        self.act("silence", map([("socket", n.into())]));
+    }
+
+    fn serve(&mut self) -> Result<(), String> {
+        let moment = self.moment;
+        let w = self.w();
+        let i = w.client();
+        let closed = match w.talk.works(w.key) {
+            false => Some(GONE),
+            true => w.talk.behind(i).0.then_some(RELOAD),
+        };
+        let frames = w.talk.serve(i, closed)?;
+        if let Some(code) = closed {
+            self.cov.fault(match code {
+                GONE => "the connection is closed: the key is gone",
+                _ => "the connection is closed: it fell behind",
+            });
+            self.close(code);
+            if code == GONE {
+                self.turned_away("unauthorized");
+            }
+            return Ok(());
+        }
+        let s = self.socket.as_mut().unwrap();
+        s.written.extend(frames.iter().map(|_| moment));
+        Ok(())
+    }
+
+    fn hear(&mut self, n: usize) -> Result<(), String> {
+        for _ in 0..n {
+            let Some(s) = &mut self.socket else { break };
+            let Some(at) = s.written.pop_front() else {
+                break;
+            };
+            (s.heard, s.due) = (self.now, self.now + DEAD);
+            let socket = s.n;
+            let w = &mut self.worlds[self.at];
+            let i = w.client();
+            let f = w.talk.read(i).expect("a frame for each moment");
+            let (who, version) = (w.who(), w.build.version());
+            let text = w.wire.frame(&version, who, &f).to_string();
+            self.act(
+                "frame",
+                map([("socket", socket.into()), ("text", text.into())]),
+            );
+            self.heard += 1;
+            self.told(&f, at, version.protocol)?;
+            let had = self.had;
+            let w = self.w();
+            if let Frame::Message(_, m) | Frame::Updated(_, m) | Frame::Deleted(_, m) = &f {
+                w.fresh.insert(Thing::Said(m.id));
+                // Of one that was there before, or was and is no more, it is not
+                // told with the message.
+                let mut was = w.was[&Thing::Said(m.id)].iter().filter(|(t, _)| *t <= at);
+                let none = |j: &Option<Json>| j.as_ref().is_none_or(|j| j["thread"].is_null());
+                if m.thread.is_some() || was.all(|(_, j)| none(j)) {
+                    w.fresh.insert(Thing::Replies(m.id));
+                }
+            }
+            if let Frame::Threaded { root, .. } = &f {
+                w.fresh.insert(Thing::Replies(*root));
+            }
+            if let Frame::Message((_, Some((_, root))), m) = &f {
+                // Whether that thread's count has it already, too. It goes by
+                // the time of the last one, which two may share.
+                let c = &w.talk.chats;
+                let same = |id: &Id| *id != m.id && c.message(*id).is_some_and(|x| x.at == m.at);
+                if w.early.contains(&m.id) || c.log(m.chat).iter().any(same) {
+                    w.unsure.insert(Thing::Said(*root));
+                }
+            }
+            match &f {
+                Frame::Message(_, m) | Frame::Updated(_, m) | Frame::Deleted(_, m)
+                    if m.thread.is_some() =>
+                {
+                    w.counted(Thing::Said(m.id), at, had)
+                }
+                // It comes in any order with what is said of its threads.
+                Frame::Changed(_, c) => _ = w.unsure.insert(Thing::Chat(c.id)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn told(&mut self, f: &Frame, at: u64, protocol: i64) -> Result<(), String> {
+        let w = &mut self.worlds[self.at];
+        match f {
+            Frame::Hello(_) if protocol < 2 => self.turned_away("server_too_old"),
+            Frame::Hello(last) => {
+                self.had = Some(self.had.unwrap_or(*last));
+                w.fresh.clear();
+                self.socket.as_mut().unwrap().hello = true;
+                self.cov
+                    .moved("connection", "connecting", "hello", "connected");
+            }
+            Frame::Ready(last) => self.had = self.had.max(Some(*last)),
+            Frame::Message(_, m) => {
+                if self.had >= Some(m.id) {
+                    return Err(format!("message {} is told twice", m.id));
+                }
+                self.had = Some(m.id);
+                w.tell(Thing::Said(m.id), at);
+                self.expect(m.chat, m.id);
+            }
+            Frame::Updated(_, m) | Frame::Deleted(_, m) => {
+                w.tell(Thing::Said(m.id), at);
+                if m.thread.is_some() {
+                    w.tell(Thing::Replies(m.id), at);
+                }
+            }
+            Frame::Changed((_, of), c) => {
+                w.tell(Thing::Chat(c.id), at);
+                if let Some((_, root)) = of.filter(|_| c.archived.is_some()) {
+                    w.tell(Thing::Replies(root), at);
+                }
+            }
+            Frame::Threaded { root, thread, .. } => {
+                if !w.talk.chats.sees(w.who(), thread.id) {
+                    w.beyond.insert(thread.id);
+                }
+                w.tell(Thing::Chat(thread.id), at);
+                // That there is one, and not how many replies it has.
+                let was = w.was.get(&Thing::Said(*root)).into_iter().flatten();
+                let there = |j: &Option<Json>| j.as_ref().is_some_and(|j| !j["thread"].is_null());
+                let since = was.filter(|(t, j)| *t <= at && there(j)).map(|(t, _)| *t).next();
+                w.tell(Thing::Replies(*root), since.unwrap_or(0));
+            }
+            Frame::Removed(chat) => {
+                w.tell(Thing::Chat(*chat), at);
+                for id in w.messages_of(*chat) {
+                    w.tell(Thing::Said(id), at);
+                }
+                w.must.retain(|(c, _)| c != chat);
+                self.cov.join("a chat is taken away from the app");
+            }
+            Frame::Read(..) | Frame::Context(..) => {}
+        }
+        Ok(())
+    }
+
+    fn later(&mut self, ms: Ms) -> Result<(), String> {
+        self.now += ms;
+        for i in 0..self.worlds.len() {
+            let w = &mut self.worlds[i];
+            w.talk.take(&talk::Step::Later(ms))?;
+            w.talk.settle();
+            // The server gave a client up that was not served for so long.
+            let lost = self
+                .socket
+                .as_ref()
+                .is_some_and(|s| i == self.at && s.made && !s.dead)
+                && !w.talk.connected(w.client());
+            if lost {
+                self.close(1006);
+            }
+        }
+        self.act("later", map([("ms", ms.into())]));
+        Ok(())
+    }
+
+    // --- The person.
+
+    fn say(&mut self, a: &Ask) {
+        let n = self.number();
+        let own = a.keyed().then(|| format!("own-{n}"));
+        let chat = a.chat().unwrap_or_default();
+        let key = own.as_deref().unwrap_or_default();
+        let v = |kind: &str, more: Json| more.with("type", kind).with("chatId", chat);
+        let body = |b: Json| map([("body", b)]);
+        let words = |text: &str| {
+            map([
+                ("text", text.into()),
+                ("attachments", Json::List(vec![])),
+                ("idempotencyKey", key.into()),
+            ])
+        };
+        let action = match a {
+            Ask::Post { text, reply, .. } => match reply {
+                Some(r) => v("sendMessage", words(text).with("replyTo", *r)),
+                None => v("sendMessage", words(text)),
+            },
+            Ask::Start { text, .. } => v("startThread", words(text)),
+            Ask::Press { id, data, .. } => v(
+                "pressButton",
+                map([
+                    ("msgId", (*id).into()),
+                    ("data", data.as_str().into()),
+                    ("idempotencyKey", key.into()),
+                ]),
+            ),
+            Ask::Open { id, .. } => v("openThread", map([("msgId", (*id).into())])),
+            Ask::Edit { id, text, .. } => {
+                let b = body(map([("text", text.as_str().into())]));
+                v("editMessage", b.with("msgId", *id))
+            }
+            Ask::Delete { id, .. } => {
+                let b = body(map([("delete", true.into())]));
+                v("editMessage", b.with("msgId", *id))
+            }
+            Ask::Archive { on, .. } => v("updateChat", body(map([("archived", (*on).into())]))),
+            Ask::Read { seq, .. } => v("markRead", map([("seq", (*seq).into())])),
+            Ask::Pair(b) => map([("type", "pairChat".into()), ("bot", NAMES[*b].into())]),
+            other => panic!("no app says {other:?}"),
+        };
+        self.acts.push(Act {
+            n,
+            ask: Some(a.clone()),
+            own,
+            world: self.at,
+            config: self.config,
+            sent: vec![],
+            last: None,
+            waits: false,
+            done: false,
+        });
+        self.act("say", map([("n", n.into()), ("action", action)]));
+    }
+
+    fn more(&mut self, kind: &str, chat: &str, c: Id, limit: usize) {
+        let n = self.number();
+        let v = [("type", kind.into()), (chat, c.into()), ("limit", limit.into())];
+        self.acts.push(Act {
+            n,
+            ask: None,
+            own: None,
+            world: self.at,
+            config: self.config,
+            sent: vec![],
+            last: None,
+            waits: false,
+            done: false,
+        });
+        self.act("say", map([("n", n.into()), ("action", map(v))]));
+    }
+
+    // --- What the app did and shows.
+
+    /// What the app did by itself, in that order, and what it shows after
+    /// that (null: what it showed before).
+    pub fn saw(&mut self, events: &[Json], shown: &Json) -> Result<(), String> {
+        for e in events {
+            self.did(e).map_err(|why| format!("{why} ({e})"))?;
+        }
+        if !shown.is_null() {
+            self.shown = shown.clone();
+        }
+        self.state()?;
+        self.judge()?;
+        if self.looks_settled() {
+            self.at_rest()?;
+            self.rested = true;
+        }
+        Ok(())
+    }
+
+    fn did(&mut self, e: &Json) -> Result<(), String> {
+        let n = e["n"].num().unwrap_or_default();
+        let at = e["at"].num().unwrap_or(self.now);
+        match e["did"].str().unwrap_or_default() {
+            "call" => self.called(n, e),
+            "open" => self.opened(n, at, e),
+            "shut" => self.shut(n, at),
+            "ping" => {
+                if let Some(s) = self.socket.as_mut().filter(|s| s.n == n && s.made && !s.dead) {
+                    (s.heard, s.due) = (at, at + DEAD);
+                }
+                Ok(())
+            }
+            // It does not wait for that answer any more.
+            "left" => {
+                if let Some(i) = self.calls.iter().position(|c| c.n == n) {
+                    let c = self.calls.remove(i);
+                    if c.act.is_some() {
+                        self.cov.fault("the answer takes too long");
+                    }
+                    self.outcome(&c, 0);
+                    self.loaded(&c, false);
+                    if c.got.is_none() {
+                        // It may still arrive.
+                        self.calls.push(Call { act: None, ..c });
+                        self.calls.last_mut().unwrap().epoch = u32::MAX;
+                    }
+                }
+                Ok(())
+            }
+            "told" => self.learned(n, e),
+            "state" => {
+                self.status = e["status"].str().unwrap_or_default().into();
+                self.principal = e["principal"].str().unwrap_or_default().into();
+                Ok(())
+            }
+            other => Err(format!("the test says {other}")),
+        }
+    }
+
+    fn called(&mut self, n: i64, e: &Json) -> Result<(), String> {
+        let word = |k: &str| e[k].str().unwrap_or_default().to_string();
+        let (url, method, token) = (word("url"), word("method"), word("key"));
+        let here = format!("http://{}", host(self.at));
+        // What it reads because of what the person did is not that.
+        let said = |n: &i64| self.acts.iter().any(|a| a.n == *n && a.ask.is_some());
+        let act = e["act"].num().filter(|n| method != "GET" || !said(n));
+        let Some(path) = url.strip_prefix(&here) else {
+            return Err("it asks a server it was not set to".into());
+        };
+        if token != self.token {
+            return Err("it asks with another key".into());
+        }
+        if e["protocol"].str() != Some("2") {
+            return Err("it does not say which protocol it speaks".into());
+        }
+        if act.is_none() && (self.fate.is_some() || self.quit) {
+            return Err("it asks a server that turned it away, or that it left".into());
+        }
+        if let Some(a) = self.acts.iter_mut().find(|a| Some(a.n) == act) {
+            if a.config != self.config && !(self.quit && a.world == self.at) {
+                return Err("it says to this server what was meant for another".into());
+            }
+            let said = format!("{method} {path} {}", e["body"]);
+            if a.sent.first().is_some_and(|s| *s != said) {
+                return Err(format!("the first time it said {}", a.sent[0]));
+            }
+            if a.sent.is_empty() {
+                if let Some(ask) = &a.ask {
+                    let client = (PROGRAM.0.to_string(), PROGRAM.1.to_string());
+                    let want = wire::asked(&method, path, &e["body"]);
+                    let own = a.own.clone();
+                    let client = if ask.keyed() { client } else { Default::default() };
+                    if want != Some((ask.clone(), own, client)) {
+                        return Err(format!("the person said {ask:?}"));
+                    }
+                }
+            } else {
+                self.cov.fault("it says something again");
+            }
+            a.sent.push(said);
+            a.waits = true;
+            let most = if a.own.is_some() { TRIES } else { 1 };
+            if a.sent.len() > most {
+                return Err(format!("it tries that more than {most} times"));
+            }
+        }
+        let c = Call {
+            n,
+            world: self.at,
+            token,
+            method,
+            path: path.into(),
+            body: e["body"].clone(),
+            act,
+            epoch: self.epoch,
+            heard: self.heard_before,
+            got: None,
+        };
+        if let Some(view) = c.view() {
+            self.failed.remove(&view);
+        }
+        self.calls.push(c);
+        Ok(())
+    }
+
+    fn opened(&mut self, n: i64, at: Ms, e: &Json) -> Result<(), String> {
+        if self.socket.is_some() {
+            return Err("it has a connection already".into());
+        }
+        if self.quit || self.fate.is_some() {
+            return Err("it connects to a server that turned it away, or that it left".into());
+        }
+        let url = e["url"].str().unwrap_or_default();
+        let here = format!("ws://{}/api/chat/ws?", host(self.at));
+        let Some(query) = url.strip_prefix(&here) else {
+            return Err("it connects to a server it was not set to".into());
+        };
+        if e["key"].str() != Some(&self.token) || e["protocol"].str() != Some("2") {
+            return Err("it connects without its key or its protocol".into());
+        }
+        let after = query.split('&').find_map(|p| p.strip_prefix("after="));
+        let after: Option<Id> = after.and_then(|a| a.parse().ok());
+        if after != self.had {
+            return Err(format!("the last message it had is {:?}", self.had));
+        }
+        if after.is_some() {
+            self.cov.join("it asks for what it missed");
+        }
+        self.socket = Some(Socket {
+            n,
+            after,
+            made: false,
+            hello: false,
+            dead: false,
+            heard: at,
+            due: at + DEAD,
+            written: VecDeque::new(),
+        });
+        Ok(())
+    }
+
+    /// The app ended the connection.
+    fn shut(&mut self, n: i64, at: Ms) -> Result<(), String> {
+        let Some(s) = self.socket.as_ref().filter(|s| s.n == n) else {
+            return Ok(());
+        };
+        if at < s.due {
+            return Err("it ends a connection that may still work".into());
+        }
+        if s.dead {
+            self.cov.join("it finds out that a connection is dead");
+        }
+        self.drop_socket();
+        Ok(())
+    }
+
+    fn learned(&mut self, n: i64, e: &Json) -> Result<(), String> {
+        let config = self.config;
+        let a = self.acts.iter_mut().find(|a| a.n == n).unwrap();
+        if a.done {
+            return Err("it says twice how that went".into());
+        }
+        a.done = true;
+        let ok = e["ok"] == true.into();
+        if a.ask.is_none() {
+            return Ok(());
+        }
+        if a.waits {
+            return Err("it says how that went before it knows".into());
+        }
+        let went = a.last.map(|s| (200..300).contains(&s));
+        match (went, ok) {
+            // It knew the thread already.
+            (None, true) if matches!(a.ask, Some(Ask::Open { .. })) => Ok(()),
+            (None, _) => Err("it never tried".into()),
+            (Some(was), said) if was != said => {
+                Err(format!("the last try had the answer {:?}", a.last))
+            }
+            (Some(false), _) => {
+                let again = a.last.is_some_and(|s| s == 0 || s >= 500);
+                let less = a.own.is_some() && a.sent.len() < TRIES;
+                match again && less && a.config == config {
+                    true => Err("it gave up too early".into()),
+                    false => Ok(()),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// What it says of its connection.
+    fn state(&mut self) -> Result<(), String> {
+        if self.quit {
+            return Ok(());
+        }
+        let say = |want: &str| {
+            Err(format!(
+                "it says it is {:?}, and it is {want}",
+                self.status
+            ))
+        };
+        let connected = self.connected();
+        match self.fate {
+            Some(f) if self.status != f => return say(f),
+            Some(_) => {}
+            None if REFUSED.contains(&self.status.as_str()) => return say("not turned away"),
+            None if connected != (self.status == "connected") => {
+                return say(if connected { "connected" } else { "not connected" })
+            }
+            None => {}
+        }
+        if connected && self.principal != self.worlds[self.at].who().principal() {
+            return Err(format!("it thinks it is {}", self.principal));
+        }
+        if let Some(s) = self.socket.as_ref().filter(|s| s.due < self.now) {
+            return Err(format!(
+                "it heard nothing since {} and keeps the connection",
+                s.heard
+            ));
+        }
+        Ok(())
+    }
+
+    fn view<'a>(&'a self, kind: &str, chat: Id) -> Option<&'a Json> {
+        let mut all = self.shown[kind].list().iter();
+        all.find(|v| v["chat"].num() == Some(chat)).map(|v| &v["view"])
+    }
+
+    fn log(&self, chat: Id) -> Option<&Json> {
+        self.view("logs", chat).filter(|v| v["status"].str() == Some("ready"))
+    }
+
+    fn threads(&self, chat: Id) -> Option<&Json> {
+        let ready = |v: &&Json| v["status"].str() == Some("ready");
+        self.view("threads", chat).filter(ready)
+    }
+
+    /// Everything it shows was once so, and not before what it was told.
+    fn judge(&self) -> Result<(), String> {
+        let mut chats: Vec<&Json> = self.shown["chats"]["chats"].list().iter().collect();
+        for t in self.shown["threads"].list() {
+            chats.extend(t["view"]["chats"].list());
+        }
+        for c in chats {
+            self.was_so(Thing::Chat(c["id"].num().unwrap_or(0)), c)?;
+        }
+        for l in self.shown["logs"].list() {
+            let mut last = 0;
+            for m in l["view"]["messages"].list() {
+                let id = m["id"].num().unwrap_or(0);
+                if id <= last || m["chat_id"] != l["chat"] {
+                    return Err(format!("message {id} is not in its place"));
+                }
+                last = id;
+                self.was_so(Thing::Said(id), m)?;
+            }
+        }
+        for (chat, id) in &self.worlds[self.at].must {
+            let Some(log) = self.log(*chat) else { continue };
+            if !log["messages"].list().iter().any(|m| m["id"].num() == Some(*id)) {
+                return Err(format!("it was told of message {id} and does not show it"));
+            }
+        }
+        Ok(())
+    }
+
+    fn was_so(&self, thing: Thing, shown: &Json) -> Result<(), String> {
+        let w = &self.worlds[self.at];
+        if matches!(thing, Thing::Chat(c) if w.beyond.contains(&c)) {
+            return Ok(());
+        }
+        let Some(was) = w.was.get(&thing) else {
+            return Err(format!("there never was {thing:?}: {shown}"));
+        };
+        let since = |thing: Thing| -> Vec<&Json> {
+            let from = w.told.get(&thing).copied().unwrap_or_default();
+            let first = was.iter().rposition(|(at, _)| *at <= from).unwrap_or(0);
+            was[first..].iter().filter_map(|(_, j)| j.as_ref()).collect()
+        };
+        let all = since(thing);
+        if all.is_empty() {
+            return Err(format!("it was told that {thing:?} is gone, and shows it"));
+        }
+        for (field, v) in fields(shown) {
+            let since = match (thing, field.as_str()) {
+                (Thing::Said(id), "thread") => since(Thing::Replies(id)),
+                _ => vec![],
+            };
+            let since = if since.is_empty() { all.clone() } else { since };
+            // It is told what was said and what was read one after the other,
+            // and counts what it knows: exact is that only at rest.
+            let seen = |v: &Json| match (field.as_str(), w.known(thing, field, plain(field, v))) {
+                ("unread", _) => Json::Null,
+                ("thread_summary", _) => Json::Null,
+                (_, v) => v,
+            };
+            let sure = w.known(thing, field, v.clone());
+            let count = sure["unread"].num().or(sure.num().filter(|_| field == "unread"));
+            if count.is_some_and(|n| !(0..=w.others(thing)).contains(&n)) {
+                return Err(format!("{thing:?} has {v} unread, and not even that much was said"));
+            }
+            let threads = w.talk.chats.ids().filter(|t| w.talk.chats.thread_of(*t).is_some());
+            let threads = threads.count() as i64;
+            let most = ["total", "working"].map(|k| sure[k].num().unwrap_or(0));
+            if field == "thread_summary" && most.iter().any(|n| !(0..=threads).contains(n)) {
+                return Err(format!("{thing:?} has {v}, and there are {threads} threads"));
+            }
+            let v = seen(v);
+            // One update changes one number of several.
+            let one = |v: &Json, k: &str| if v.is_null() { Json::Null } else { v[k].clone() };
+            let so = match &v {
+                Json::Map(m) if field.starts_with("thread") => {
+                    m.keys().all(|k| since.iter().any(|j| one(&seen(&j[field]), k) == m[k]))
+                }
+                // A chat moves with what is said in it, seen or not.
+                _ if field == "updated_at" && w.said_then(thing, &v) => true,
+                _ => since.iter().any(|j| seen(&j[field]) == v),
+            };
+            if !so {
+                let real: Vec<String> = since.iter().map(|j| j[field].to_string()).collect();
+                let real = real.join(", ");
+                return Err(format!("{field} of {thing:?} is not {v}, since it was told only {real}"));
+            }
+        }
+        for (field, _) in fields(all[all.len() - 1]) {
+            let always = all.iter().all(|j| !j[field].is_null());
+            // A message is told before its thread is.
+            if shown[field].is_null() && always && field != "thread" {
+                return Err(format!("{thing:?} is shown without {field}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// All has arrived: it shows what is so.
+    fn at_rest(&mut self) -> Result<(), String> {
+        if !self.connected() {
+            return Err("nothing keeps it from its server, and it does not connect".into());
+        }
+        self.cov.join("the app comes to rest");
+        let w = &self.worlds[self.at];
+        let (who, all) = (w.who(), &w.talk.chats);
+        // Whether it has what is so: not, if it says that it could not load it.
+        let ready = |view: String, v: &Json| match (self.failed.contains(&view), v["status"].str()) {
+            (false, Some("ready")) => Ok(true),
+            (true, Some("error")) => Ok(false),
+            (true, _) => Err(format!("it could not load {view}, and says {}", v["status"])),
+            _ => Err(format!("{view} never loads: {} {}", v["status"], v["error"])),
+        };
+        let loaded = ready("chats".into(), &self.shown["chats"])?;
+        let chats = self.shown["chats"]["chats"].list();
+        let chats = if loaded { chats } else { &[] };
+        for id in all.ids().filter(|c| all.sees(who, *c)) {
+            let shown = chats.iter().find(|c| c["id"].num() == Some(id));
+            match shown {
+                _ if !loaded => {}
+                Some(c) => self.is_so(Thing::Chat(id), c)?,
+                None if all.is_archived(id) => {}
+                None => return Err(format!("it does not show chat {id}")),
+            }
+        }
+        for c in chats {
+            let id = c["id"].num().unwrap();
+            if !all.sees(who, id) && !w.beyond.contains(&id) {
+                return Err(format!("it still shows chat {id}"));
+            }
+        }
+        let mut old = vec![];
+        for l in self.shown["logs"].list() {
+            let (chat, v) = (l["chat"].num().unwrap(), &l["view"]);
+            if !all.sees(who, chat) {
+                // What it had before it may keep, and says that it is old.
+                match v["messages"].list().is_empty() || v["status"].str() == Some("error") {
+                    true => continue,
+                    false => return Err(format!("it still shows what chat {chat} says")),
+                }
+            }
+            if !ready(format!("log {chat}"), v)? {
+                continue;
+            }
+            if v["loadingOlder"] == true.into() {
+                return Err(format!("chat {chat} never stops loading older messages"));
+            }
+            let mut fresh = true;
+            let log = all.log(chat);
+            let ids: Vec<Id> = v["messages"].list().iter().filter_map(|m| m["id"].num()).collect();
+            let least = log.len().min(LOG);
+            if ids.len() < least || !log.ends_with(&ids) {
+                return Err(format!("chat {chat} says {log:?}, it shows {ids:?}"));
+            }
+            if v["hasMore"] == false.into() && ids.len() < log.len() {
+                return Err(format!("it says that chat {chat} begins with {ids:?}"));
+            }
+            for m in v["messages"].list() {
+                let id = m["id"].num().unwrap();
+                match w.fresh.contains(&Thing::Said(id)) {
+                    true => self.is_so(Thing::Said(id), m)?,
+                    false => fresh = false,
+                }
+            }
+            if !fresh {
+                old.push(chat);
+            }
+        }
+        for t in self.shown["threads"].list() {
+            let (chat, v) = (t["chat"].num().unwrap(), &t["view"]);
+            if !all.sees(who, chat) {
+                continue;
+            }
+            if !ready(format!("threads {chat}"), v)? {
+                continue;
+            }
+            if v["loadingMore"] == true.into() {
+                return Err(format!("chat {chat} never stops loading threads"));
+            }
+            let mine = |c: &Id| all.thread_of(*c).is_some_and(|(p, _)| p == chat);
+            let open = |c: &Id| mine(c) && all.sees(who, *c) && !all.is_archived(*c);
+            let want: BTreeSet<Id> = all.ids().filter(open).collect();
+            let got = v["chats"].list().iter().filter_map(|c| c["id"].num());
+            let got: BTreeSet<Id> = got.collect();
+            if !got.is_subset(&want) || (v["next"].is_null() && got != want) {
+                return Err(format!("chat {chat} has the threads {want:?}, not {got:?}"));
+            }
+        }
+        if !old.is_empty() {
+            self.cov.join("messages further back stay as they were");
+        }
+        for a in self.acts.iter().filter(|a| !a.done) {
+            return Err(format!("it never says how that went: {:?}", a.ask));
+        }
+        Ok(())
+    }
+
+    fn is_so(&self, thing: Thing, shown: &Json) -> Result<(), String> {
+        let w = &self.worlds[self.at];
+        let now = w.was[&thing].last().and_then(|(_, j)| j.as_ref());
+        let now = now.ok_or_else(|| format!("{thing:?} is gone"))?;
+        // A bot is not told how far its own runs have read.
+        let blind = |thing: Thing| {
+            let c = self.watch.filter(|c| self.log(*c).is_none());
+            let parent = c.and_then(|c| w.talk.chats.thread_of(c)).map(|(p, _)| p);
+            matches!(thing, Thing::Chat(id) if Some(id) == c || Some(id) == parent)
+        };
+        let mask = |field: &str, v: Json| match (w.who(), field) {
+            (_, "thread") if w.old_thread(thing) => Json::Null,
+            // It reads one page anew, and what it is unsure of may be before that.
+            (_, "thread") if w.unsure.contains(&thing) && w.is_far(thing) && !v.is_null() => {
+                v.without("reply_count").without("unread")
+            }
+            // It is in front of someone who does not see what was said.
+            (_, "unread" | "thread_summary") if blind(thing) => Json::Null,
+            (Who::Bot(_), "unread") => Json::Null,
+            (Who::Bot(_), "thread_summary" | "thread") if !v.is_null() => v.with("unread", 0i64),
+            _ => v,
+        };
+        for (field, v) in fields(now) {
+            let want = w.seen(thing, field, mask(field, plain(field, v)));
+            let got = w.seen(thing, field, mask(field, plain(field, &shown[field])));
+            if want != got {
+                return Err(format!("{field} of {thing:?} is {want}, it shows {got}"));
+            }
+        }
+        if now["thread"].is_null() && !shown["thread"].is_null() && !w.old_thread(thing) {
+            return Err(format!("{thing:?} has no thread, it shows {}", shown["thread"]));
+        }
+        Ok(())
+    }
+}
+
+/// What the sequences must reach.
+pub fn declared() -> Declared {
+    Declared::default()
+}
