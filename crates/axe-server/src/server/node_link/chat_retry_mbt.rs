@@ -293,6 +293,7 @@ fn message(v: &Value) -> Message {
         thread: v["thread"].as_object().map(|t| Replies {
             chat: t["chat_id"].as_i64().unwrap(),
             count: t["reply_count"].as_u64().unwrap() as usize,
+            last: t["last_at"].as_str().map(|_| at(&t["last_at"])),
             unread: t["unread"].as_u64().unwrap() as usize,
         }),
     }
