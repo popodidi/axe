@@ -40,6 +40,10 @@ pub trait Subject {
 pub struct Config {
     pub seed: u64,
     pub cases: u64,
+    /// Which of them run here: `(n, of)`, every `of`th from the `n`th on. So
+    /// threads share the sequences of one seed, and a failed one has the same
+    /// number in any case.
+    pub part: (u64, u64),
     /// The most steps of one sequence.
     pub steps: u64,
     /// A failed sequence is cut down with at most so many tries.
@@ -142,7 +146,7 @@ pub fn explore<S: Subject>(
     mut new: impl FnMut() -> S,
     mut done: impl FnMut(S),
 ) -> Result<(), Failure<S::Step>> {
-    for case in 0..config.cases {
+    for case in (config.part.0..config.cases).step_by(config.part.1 as usize) {
         let mut rng = Rng(config.seed.wrapping_mul(1_000_003).wrapping_add(case));
         let mut subject = new();
         let mut took: Vec<S::Step> = Vec::new();

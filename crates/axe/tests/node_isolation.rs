@@ -2616,7 +2616,7 @@ impl Rng {
     }
 }
 
-/// Test 10 (model-based, in the style of `chat_mbt.rs`): random sequences
+/// Test 10 (model-based): random sequences
 /// of operations by the human (add tasks, wake and move bots, drain and
 /// undrain nodes), bots x and y (create tasks for anyone, change, note on
 /// and abort any task) and nodes a and b (list, claim and finish tasks and

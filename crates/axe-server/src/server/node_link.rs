@@ -743,6 +743,11 @@ fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 #[path = "node_link/holder_link_mbt.rs"]
 mod holder_link_mbt;
 
+/// Chat and Retry beside the server. A child of this module for the node it
+/// connects.
+#[cfg(all(test, target_os = "linux"))]
+mod chat_retry_mbt;
+
 /// The clock the suites move, and the server they share.
 #[cfg(all(test, target_os = "linux"))]
 mod server_beside;

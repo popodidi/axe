@@ -5,6 +5,8 @@
 //! program:
 //!
 //! - [`set`]: the clock of one thread, for a sequence that runs on it alone;
+//! - [`follow`]: one clock for the threads that take it up, moved by one of
+//!   them. They wait as they always do;
 //! - [`Shared`]: one clock for whole processes. A wait with a time limit
 //!   lasts until that time comes on the shared clock, so while the clock
 //!   stands still a process that waits really sleeps, and [`Shared::quiet`]
@@ -39,6 +41,7 @@ const SLOTS: usize = 64;
 
 thread_local! {
     static OWN: Cell<Option<i64>> = const { Cell::new(None) };
+    static FOLLOWS: Cell<Option<&'static AtomicI64>> = const { Cell::new(None) };
     /// This thread does not wait by the shared clock: it moves it.
     static REAL: Cell<bool> = const { Cell::new(false) };
 }
@@ -46,6 +49,21 @@ thread_local! {
 /// Sets this thread's own clock (seconds since 1970); `None`: the real one.
 pub fn set(to: Option<i64>) {
     OWN.set(to.map(|s| s * SECOND));
+}
+
+/// This thread reads `clock` (nanoseconds since 1970) from now on; `None`:
+/// the real one.
+pub fn follow(clock: Option<&'static AtomicI64>) {
+    FOLLOWS.set(clock);
+}
+
+/// Its own time, set or followed.
+fn own() -> Option<i64> {
+    let follows = || FOLLOWS.try_with(Cell::get).ok().flatten();
+    OWN.try_with(Cell::get)
+        .ok()
+        .flatten()
+        .or_else(|| follows().map(|c| c.load(SeqCst)))
 }
 
 /// What the processes on one clock share: a mapped file.
@@ -70,17 +88,11 @@ fn page() -> Option<&'static Page> {
 
 /// The shared clock, when this thread waits by it.
 fn shared() -> Option<&'static Page> {
-    page().filter(|_| {
-        !REAL.try_with(Cell::get).unwrap_or(true)
-            && OWN.try_with(Cell::get).ok().flatten().is_none()
-    })
+    page().filter(|_| !REAL.try_with(Cell::get).unwrap_or(true) && own().is_none())
 }
 
 fn now() -> Option<i64> {
-    OWN.try_with(Cell::get)
-        .ok()
-        .flatten()
-        .or_else(|| page().map(|p| p.now.load(SeqCst)))
+    own().or_else(|| page().map(|p| p.now.load(SeqCst)))
 }
 
 /// Whoever moves the shared clock.
