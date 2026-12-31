@@ -12,8 +12,9 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
 
 CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`,
 `desktop` and `electron-e2e` jobs when `scripts/ci_scope.py` says the dashboard
-or Axe Desktop is affected (`electron-e2e`, Desktop against a real `axe`, also
-runs when the crates change), and the `mobile` and `mobile-engine` jobs for the
+or Axe Desktop is affected (`electron-e2e`, Desktop and the phone app's
+connection against a real `axe`, also runs when the crates or that part of the
+phone app change), and the `mobile` and `mobile-engine` jobs for the
 phone app (its builds for both phones run after the merge, in `mobile.yml`);
 the release gate first builds the dashboard (`web/out`),
 so the same checks run on the embedded dashboard. A pull request runs only the
