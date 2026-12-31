@@ -10,8 +10,10 @@ import { refusals } from "@axe-os/client-core/writes";
 import { AxeDataHub, type HubAction, type HubEvent } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
-import { AppState, type AppStateStatus } from "react-native";
+import { Alert, AppState, type AppStateStatus } from "react-native";
+import { speech } from "../modules/dictation";
 import { version } from "../package.json";
+import { Dictation } from "./dictation";
 import { forgetFiles } from "./files-kept";
 import { Pins } from "./pins";
 import { Presses } from "./presses";
@@ -57,6 +59,26 @@ const HUB_EVENTS = new Set<string>([
   "context_state_changed",
 ] satisfies HubEvent["type"][]);
 
+/** Android asks for the microphone without a reason. */
+const explain = () =>
+  new Promise<boolean>((done) =>
+    Alert.alert(
+      "Dictate messages",
+      "Axe needs the microphone to write down what you say. Your phone turns the speech into text itself: no recording leaves it.",
+      [
+        { text: "Not now", style: "cancel", onPress: () => done(false) },
+        { text: "Continue", onPress: () => done(true) },
+      ],
+      { cancelable: true, onDismiss: () => done(false) },
+    ),
+  );
+
+/** The system's question hides the app; it is back a moment after the answer. */
+async function inFront() {
+  for (let i = 0; i < 20 && AppState.currentState === "background"; i++) await new Promise((r) => setTimeout(r, 50));
+  return AppState.currentState !== "background";
+}
+
 export function readServer(text: string | null): Server | null {
   if (!text) return null;
   try {
@@ -71,6 +93,7 @@ export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
   readonly writing: Writing;
+  readonly dictation: Dictation;
   readonly presses: Presses;
   readonly pins: Pins;
   /** What the server refused for good: the actions that are off, or not shown. */
@@ -96,6 +119,7 @@ export class Session {
       (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
       (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments: [], idempotencyKey, replyTo }),
     );
+    this.dictation = new Dictation({ speech, writing: this.writing, store, explain, inFront });
     this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
     this.pins = new Pins(async (c) => {
       const r = await this.hub.action(
@@ -174,6 +198,7 @@ export class Session {
 
   /** Forgets the server, its key, what was written for it and the files opened from it. */
   async disconnect() {
+    this.dictation.leave();
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
     forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
@@ -200,6 +225,7 @@ export class Session {
   retry = () => void this.link.retry();
 
   onAppState(s: AppStateStatus) {
+    if (s === "background") this.dictation.leave();
     if (s !== "active") this.writing.flush();
     // `inactive` is a glance at the app switcher or a system prompt: the socket stays.
     if (s === "background" && !this.away) {

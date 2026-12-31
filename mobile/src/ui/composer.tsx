@@ -1,13 +1,16 @@
 /** The message box: it grows with the text, and the draft is saved as it is typed. Above the text, that it starts a new thread, and the message a reply is to. */
-import { parseLeadingSlashCommand, replyingTo, THREAD_COMMAND, THREAD_PLACEHOLDER } from "@axe-os/client-core";
+import { parseLeadingSlashCommand, replyingTo, THREAD_COMMAND, THREAD_PLACEHOLDER, VOICE_STATE } from "@axe-os/client-core";
 import type { ChatMessage } from "@axe-os/api-types";
 import { actionIcons, controlHeight, headerIcons } from "@axe-os/tokens";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { AppState, Platform, Pressable, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
-import { useDraft, useReply, useThreadMode } from "../hooks";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { AppState, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import type { Voice } from "../dictation";
+import { useDictation, useDraft, useReply, useThreadMode } from "../hooks";
 import { session } from "../session";
 import { useTheme } from "../theme";
 import type { Box as At } from "../writing";
+import { Microphone, VoiceLine, VoiceNote } from "./dictation";
 import { Glyph, sendIcon, useScale } from "./glyphs";
 import { T } from "./text";
 
@@ -21,14 +24,17 @@ const CHIP = 1.6;
 type Chip = { id: string; title: string; text?: string; close: string; onClose: () => void };
 /** The button at the left; pressed on, it opens the keyboard. */
 type Lead = { on: boolean; onPress: () => void };
-type BoxProps = { label: string; placeholder?: string; button: string; text: string; onText: (t: string) => void; busy: boolean; onSend: () => void; chips?: Chip[]; lead?: Lead; /** The keyboard opens when this changes to something. */ focus?: number; /** The keyboard opens with the box. */ open?: boolean };
+/** The microphone, while it listens its state; `cursor`: where the words went, once. */
+type Mic = { voice: Voice | null; onStart: (cursor: number | undefined) => void; cursor: () => number | undefined };
+type BoxProps = { label: string; placeholder?: string; button: string; text: string; onText: (t: string) => void; busy: boolean; onSend: () => void; chips?: Chip[]; lead?: Lead; mic?: Mic; /** The keyboard opens when this changes to something. */ focus?: number; /** The keyboard opens with the box. */ open?: boolean };
 
-function Box({ label, placeholder = label, button, text, onText, busy, onSend, chips = [], lead, focus, open = false }: BoxProps) {
+function Box({ label, placeholder = label, button, text, onText, busy, onSend, chips = [], lead, mic, focus, open = false }: BoxProps) {
   const theme = useTheme();
   const scale = useScale(3);
   const size = SEND * useScale(1.4);
   const { fontScale } = useWindowDimensions();
-  const under = !!lead && fontScale >= UNDER;
+  const voice = mic?.voice ?? null;
+  const under = (!!lead || !!mic) && fontScale >= UNDER;
   const ready = !!text.trim() && !busy;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const focused = useRef(open ? undefined : focus);
@@ -46,21 +52,58 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
       back?.remove();
     };
   }, [focus, open]);
+  // Where the cursor is, as far as the person put it there: text that came from elsewhere leaves it at the end.
+  const cursor = useRef<{ text: string; at: number } | null>(null);
+  const latest = useRef(text);
+  latest.current = text;
+  const change = (t: string) => {
+    latest.current = t;
+    if (cursor.current) cursor.current.text = t;
+    onText(t);
+  };
+  // An iPhone keeps a text without the cursor where it was scrolled to: this brings the newest words into sight.
+  const follow = (at: number) => Platform.OS === "ios" && input.current?.setSelection(at, at);
+  const heard = voice?.words.end;
+  useEffect(() => {
+    if (heard !== undefined && !input.current?.isFocused()) follow(heard);
+  }, [heard, text]);
+  const spoken = useRef(false);
+  useEffect(() => {
+    if (voice) return void (spoken.current = true);
+    if (!spoken.current) return;
+    spoken.current = false;
+    const at = mic?.cursor();
+    if (at === undefined) return;
+    cursor.current = { text, at };
+    if (input.current?.isFocused()) input.current.setSelection(at, at);
+    else follow(at);
+  }, [voice, mic, text]);
+  const words = voice && voice.words.end > voice.words.start ? voice.words : null;
   const field = (
     <TextInput
+      key="field"
       ref={input}
       accessibilityLabel={label}
-      placeholder={placeholder}
+      placeholder={voice ? VOICE_STATE[voice.phase] : placeholder}
       placeholderTextColor={theme.textTertiary}
       selectionColor={theme.accentBlue}
       multiline
-      value={text}
-      onChangeText={onText}
+      {...(words ? {} : { value: text })}
+      onChangeText={change}
+      onSelectionChange={(e) => (cursor.current = { text: latest.current, at: e.nativeEvent.selection.end })}
       style={[s.input, under ? { flexShrink: 1, minHeight: LINE * scale + 22 } : s.fill, { color: theme.textPrimary, maxHeight: 6 * LINE * scale + 22 }]}
-    />
+    >
+      {words && (
+        <Text>
+          {text.slice(0, words.start)}
+          <Text style={{ color: theme.textSecondary, fontStyle: "italic" }}>{text.slice(words.start, words.end)}</Text>
+          {text.slice(words.end)}
+        </Text>
+      )}
+    </TextInput>
   );
   return (
-    <View style={[s.box, { backgroundColor: theme.surface1, borderColor: theme.borderColor }]}>
+    <View style={[s.box, { backgroundColor: theme.surface1, borderColor: voice?.phase === "recording" ? theme.statusDanger : theme.borderColor }]}>
       {chips.map((chip) => (
         <View key={chip.id} style={s.chip} testID={chip.id}>
           <View style={s.fill} accessible accessibilityLabel={chip.text === undefined ? chip.title : `${chip.title}: ${chip.text}`} accessibilityLiveRegion="polite">
@@ -79,39 +122,48 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
         </View>
       ))}
       {under && field}
-      <View testID="box-buttons" style={[s.line, under && s.apart]}>
-        {lead && (
-          <Pressable
-            testID="thread-button"
-            accessibilityRole="button"
-            accessibilityLabel="New thread"
-            accessibilityState={{ selected: lead.on, disabled: busy }}
-            disabled={busy}
-            onPress={() => {
-              if (!lead.on) input.current?.focus();
-              lead.onPress();
-            }}
-            style={({ pressed }) => [s.lead, { width: size + 12, height: size + 12 }, pressed && s.pressed]}
-          >
-            {/* A view of its own from the start: Android draws one that comes with its colour without round corners. */}
-            <View collapsable={false} style={[s.round, { width: size, height: size, backgroundColor: lead.on ? theme.accentBlueBg : "transparent" }]}>
-              <Glyph icon={actionIcons.thread} size={20} color={lead.on ? "accentBlue" : "textTertiary"} />
+      {/* While it listens the text has the width, and the line for that is under it. The field stays where it is, with its keyboard. */}
+      {!(under && voice) && (
+        <View testID="box-buttons" style={[s.line, under && s.apart]}>
+          {lead && !voice && (
+            <Pressable
+              testID="thread-button"
+              accessibilityRole="button"
+              accessibilityLabel="New thread"
+              accessibilityState={{ selected: lead.on, disabled: busy }}
+              disabled={busy}
+              onPress={() => {
+                if (!lead.on) input.current?.focus();
+                lead.onPress();
+              }}
+              style={({ pressed }) => [s.lead, { width: size + 12, height: size + 12 }, pressed && s.pressed]}
+            >
+              {/* A view of its own from the start: Android draws one that comes with its colour without round corners. */}
+              <View collapsable={false} style={[s.round, { width: size, height: size, backgroundColor: lead.on ? theme.accentBlueBg : "transparent" }]}>
+                <Glyph icon={actionIcons.thread} size={20} color={lead.on ? "accentBlue" : "textTertiary"} />
+              </View>
+            </Pressable>
+          )}
+          {!under && field}
+          {!voice && (
+            <View style={s.right}>
+              {mic && <Microphone disabled={busy} onPress={() => mic.onStart(cursor.current?.text === text ? cursor.current.at : undefined)} />}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={button}
+                accessibilityState={{ disabled: !ready, busy }}
+                disabled={!ready}
+                hitSlop={8}
+                onPress={onSend}
+                style={({ pressed }) => [s.round, { width: size, height: size, backgroundColor: ready ? theme.actionBg : theme.surface3 }, pressed && s.pressed]}
+              >
+                <Glyph icon={sendIcon} size={18} color={ready ? "actionFg" : "textTertiary"} />
+              </Pressable>
             </View>
-          </Pressable>
-        )}
-        {!under && field}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={button}
-          accessibilityState={{ disabled: !ready, busy }}
-          disabled={!ready}
-          hitSlop={8}
-          onPress={onSend}
-          style={({ pressed }) => [s.round, s.send, { width: size, height: size, backgroundColor: ready ? theme.actionBg : theme.surface3 }, pressed && s.pressed]}
-        >
-          <Glyph icon={sendIcon} size={18} color={ready ? "actionFg" : "textTertiary"} />
-        </Pressable>
-      </View>
+          )}
+        </View>
+      )}
+      {voice && <VoiceLine voice={voice} onSend={onSend} />}
     </View>
   );
 }
@@ -133,7 +185,12 @@ export function Composer({ chat, me, label, sending, open = false, threads = fal
   const reply = useReply(chat);
   const thread = useThreadMode(chat) && threads;
   const setThread = (on: boolean) => session.writing.setThread(chat, on);
+  const { dictation } = session;
+  const { voice, note } = useDictation(chat);
+  // Whoever leaves the chat, or opens something over it, stops talking to it.
+  useFocusEffect(useCallback(() => () => dictation.leave(chat), [dictation, chat]));
   const type = (t: string) => {
+    if (dictation.typed(chat, t)) return;
     const typed = threads ? parseLeadingSlashCommand(t) : null;
     const starts = typed?.name === THREAD_COMMAND && typed.hasSeparator;
     session.writing.setDraft(chat, starts ? typed.args : t);
@@ -141,29 +198,36 @@ export function Composer({ chat, me, label, sending, open = false, threads = fal
   };
   // As Desktop: the command alone waits for a message.
   const send = () => {
-    const typed = threads ? parseLeadingSlashCommand(text) : null;
+    const typed = threads ? parseLeadingSlashCommand(session.writing.draft(chat)) : null;
     if (typed?.name !== THREAD_COMMAND) return onSend();
     session.writing.setDraft(chat, typed.args);
     setThread(true);
     if (typed.args.trim()) onSend();
   };
+  const latest = useRef(send);
+  latest.current = send;
+  const sendWords = () => void dictation.stop(true).then((go) => go && latest.current());
   const chips: Chip[] = [];
   if (thread) chips.push({ id: "thread-chip", title: "New thread", close: "Cancel new thread", onClose: () => setThread(false) });
   if (reply) chips.push({ id: "chip", title: `Replying to ${replyingTo(reply.sender, me)}`, text: reply.text, close: "Cancel reply", onClose: () => session.writing.setReply(chat, null) });
   return (
-    <Box
-      label={thread ? `${label}, in a new thread` : label}
-      placeholder={thread ? THREAD_PLACEHOLDER : label}
-      button="Send"
-      text={text}
-      onText={type}
-      busy={sending}
-      onSend={send}
-      focus={reply?.id}
-      open={open}
-      chips={chips}
-      lead={threads ? { on: thread, onPress: () => setThread(!thread) } : undefined}
-    />
+    <>
+      {note && <VoiceNote note={note} />}
+      <Box
+        label={thread ? `${label}, in a new thread` : label}
+        placeholder={thread ? THREAD_PLACEHOLDER : label}
+        button="Send"
+        text={text}
+        onText={type}
+        busy={sending}
+        onSend={voice ? sendWords : send}
+        mic={{ voice, onStart: (at) => void dictation.start(chat, at), cursor: () => dictation.takeCursor(chat) }}
+        focus={reply?.id}
+        open={open}
+        chips={chips}
+        lead={threads ? { on: thread, onPress: () => setThread(!thread) } : undefined}
+      />
+    </>
   );
 }
 
@@ -182,7 +246,7 @@ const s = StyleSheet.create({
   close: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center", marginRight: -4 },
   input: { fontSize: 17, lineHeight: LINE, paddingTop: 13, paddingBottom: 13, textAlignVertical: "center" },
   round: { borderRadius: 2 * SEND, alignItems: "center", justifyContent: "center" },
-  send: { marginBottom: 6 },
+  right: { flexDirection: "row", alignItems: "center", gap: 4, marginBottom: 6, marginLeft: "auto" },
   // Its left edge is the box's, so that the text starts close to it.
   lead: { marginLeft: -20, marginRight: -6, alignItems: "center", justifyContent: "center" },
   apart: { justifyContent: "space-between" },

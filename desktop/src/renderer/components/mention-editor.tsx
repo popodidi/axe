@@ -40,6 +40,7 @@ import {
   CLIPBOARD_MIME,
   decodeDraftWire,
   encodeDraftWire,
+  gapBetween,
   isValidMentionRef,
   type LinkModifiers,
   matchesStoreWidget,
@@ -704,7 +705,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
             span.setAttribute("data-live-text", "");
             // The state is announced (VoiceStrip), not every changing word.
             span.setAttribute("aria-hidden", "true");
-            span.textContent = (typed && !/\s$/.test(typed) ? " " : "") + words;
+            span.textContent = gapBetween(typed, words) + words;
             return DecorationSet.create(state.doc, [Decoration.widget(state.doc.content.size - 1, span, { side: 1, ignoreSelection: true })]);
           },
         },

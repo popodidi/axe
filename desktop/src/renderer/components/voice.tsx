@@ -10,6 +10,7 @@
  */
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { VOICE_STATE } from "@axe-os/client-core";
 import { actionIcons } from "@axe-os/tokens";
 import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
 import { englishOnly, megabytes, modelFor, modelLabel, type LocalStt } from "../../shared/stt";
@@ -170,8 +171,6 @@ function Meter({ level }: { level: () => number }) {
 
 /** `transcribing`: the recording is over and its final text on its way; `send`: the message goes out with it. */
 export type VoicePhase = { phase: "starting" } | { phase: "recording"; started: number; level: () => number } | { phase: "transcribing"; send: boolean };
-/** The state in words: in an empty field, and to screen readers. */
-export const VOICE_STATE: Record<VoicePhase["phase"], string> = { starting: "Starting…", recording: "Listening…", transcribing: "Transcribing…" };
 
 const silent = () => 0;
 

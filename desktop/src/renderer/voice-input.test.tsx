@@ -9,11 +9,12 @@
  * and used. With Parakeet the words show while the user speaks and are not
  * part of the draft until they are final.
  */
+import { NO_SPEECH } from "@axe-os/client-core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { composerValue, eventually, liveText, mountApp, setComposerValue, settle } from "../test/render";
-import { NO_SOUND, NO_SPEECH, STOPS_SOON, TOO_SHORT } from "./components/composer";
+import { NO_SOUND, STOPS_SOON, TOO_SHORT } from "./components/composer";
 import { reloadVoicePrefs, VOICE_PREFS_KEY } from "./voice-prefs";
 import { PARAKEET } from "../shared/stt";
 import { AUTO_STOP_MS, MAX_VOICE_MS } from "../shared/voice";
