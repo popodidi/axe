@@ -1430,6 +1430,8 @@ export class AxeDataHub {
         const back = prev !== undefined && joined(prev) !== joined(e.chat);
         if (this.goneChats.delete(e.chat.id) || back) {
           if (e.chat.parent_chat_id != null) this.recount(e.chat.parent_chat_id, e.chat.root_message_id ?? undefined);
+          // Its parent's count is from while it was out, or from before.
+          if (e.chat.parent_chat_id != null && back) this.touch("chats", { force: true });
           for (const slice of this.chatThreads.values()) {
             if (slice.parentChatId !== e.chat.id) continue;
             this.markStale(slice);
