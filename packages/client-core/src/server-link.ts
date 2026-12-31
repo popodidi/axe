@@ -221,7 +221,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** The live socket's heartbeat and deadline timers. */
   protected beat: unknown = null;
   protected deadline: unknown = null;
-  /** It was asked for an answer on waking up, and the deadline waits for that. */
+  /** `wake()` pinged the socket and the short deadline runs: another wake does not extend it. */
   protected probing = false;
   protected attempt = 0;
   protected dropped = false;

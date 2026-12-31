@@ -37,6 +37,8 @@ const DEAD_AWAKE: Ms = 5_000;
 /// a request takes.
 const LINGER: Ms = 30_000;
 const PATIENT: Ms = 15_000;
+/// So often it may be told the same while nothing happens.
+const OFTEN: u32 = 8;
 /// How often it sends what it says, before it gives up.
 const TRIES: usize = 3;
 /// What it loads of a chat at once, and of its threads.
@@ -88,6 +90,8 @@ pub enum Step {
     Flow(usize),
     /// All arrives, and nothing more happens for a while.
     Rest,
+    /// The same, but the newest answer always comes first.
+    Newest,
     // The servers.
     /// What others do on server `.0`.
     Other(usize, talk::Step),
@@ -549,6 +553,9 @@ pub struct App {
     can_do: Json,
     shown: Json,
     going: Going,
+    newest: bool,
+    /// How often it read each thing since something happened.
+    reads: BTreeMap<String, u32>,
     /// What follows that, the last one first.
     then: Vec<Step>,
     /// Compare with what is so, after this step; and that was done.
@@ -657,6 +664,8 @@ impl App {
             shown: Json::Null,
             going: Going::No,
             then: vec![],
+            newest: false,
+            reads: BTreeMap::new(),
             settled: false,
             rested: false,
             calm: 0,
@@ -757,7 +766,7 @@ impl App {
                 let there = self.reachable();
                 let dead = self.socket.as_ref().is_some_and(|s| s.dead);
                 if n == 0 || !there || (quiet && self.connected() && !dead) {
-                    self.going = Going::No;
+                    (self.going, self.newest) = (Going::No, false);
                     self.settled = there;
                     return None;
                 }
@@ -824,6 +833,13 @@ impl App {
     }
 
     fn oldest(&self) -> Option<Step> {
+        if self.newest && !self.calls.is_empty() {
+            let left = self.calls.iter().any(|c| c.got.is_none());
+            return Some(match left {
+                true => Step::Arrive(0),
+                false => Step::Reply(self.calls.len() - 1),
+            });
+        }
         if let Some(c) = self.calls.first() {
             return Some(match c.got {
                 None => Step::Arrive(0),
@@ -920,7 +936,8 @@ impl App {
             (20, Step::Ghost),
             (5, Step::Flow(4)),
             (8, Step::Flow(30)),
-            (9, Step::Rest),
+            (6, Step::Rest),
+            (5, Step::Newest),
         ];
         // The first it hears of a key that is gone can be an answer.
         let n = if self.connected() && !self.key_works() {
@@ -1012,6 +1029,9 @@ impl App {
                             buttons,
                         },
                     );
+                }
+                if let Some(seq) = c.log(chat).into_iter().next_back().filter(|_| who != me) {
+                    add(4, Ask::Read { chat, seq });
                 }
                 for id in c.log(chat).into_iter().rev().take(3) {
                     if c.message(id).unwrap().sender == who {
@@ -1180,6 +1200,10 @@ impl App {
         self.heard_before = self.heard;
         (self.began, self.has_read, self.counts_told) = (None, None, false);
         let before = self.shape();
+        let carried = [Step::Arrive(0), Step::Reply(0), Step::Rest].map(|s| s.kind());
+        if !carried.contains(&step.kind()) && *step != Step::Later(2000) {
+            self.reads.clear();
+        }
         self.do_it(step)?;
         let changed = !self.todo.is_empty() || before != self.shape();
         self.cov.step(&step.kind(), changed);
@@ -1240,7 +1264,7 @@ impl App {
             Step::Twice => live.is_some_and(|s| s.hello) && self.last.is_some(),
             Step::Ghost => self.ghost.is_some(),
             Step::Flow(_) => self.oldest().is_some(),
-            Step::Rest => self.reachable(),
+            Step::Rest | Step::Newest => self.reachable(),
             Step::Other(..) => self.fits(step),
             Step::Overtake(s) => {
                 let quiet = self.going == Going::No && self.connected() && live.is_some();
@@ -1326,7 +1350,10 @@ impl App {
                 self.act("frame", frame);
             }
             Step::Flow(n) => self.going = Going::Flow(*n),
-            Step::Rest => self.going = Going::Rest(40, false),
+            Step::Rest | Step::Newest => {
+                self.newest = *step == Step::Newest;
+                self.going = Going::Rest(40, false);
+            }
             Step::Other(i, s) => self.other(*i, s)?,
             Step::Overtake(s) => self.going = Going::Overtake(Some(s.clone())),
             Step::Down(i) => {
@@ -1623,6 +1650,9 @@ impl App {
         }
         self.outcome(&c, status);
         self.loaded(&c, status < 300);
+        if c.view().is_some() && c.epoch == self.epoch {
+            *self.reads.entry(c.path.clone()).or_default() += 1;
+        }
         let v = [
             ("call", c.n.into()),
             ("status", i64::from(status).into()),
@@ -2262,6 +2292,9 @@ impl App {
             if a.sent.len() > most {
                 return Err(format!("it tries that more than {most} times"));
             }
+        }
+        if self.reads.get(path).is_some_and(|n| *n > OFTEN) {
+            return Err(format!("it reads {path} without end"));
         }
         let c = Call {
             n,
