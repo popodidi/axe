@@ -505,6 +505,8 @@ struct Act {
     last: Option<u16>,
     /// What came for it from further back.
     further: Vec<(Id, Id)>,
+    /// That was all there is.
+    first: bool,
     /// It was asked while what it goes back from was to be read again.
     apart: bool,
     waits: bool,
@@ -580,6 +582,8 @@ pub struct App {
     /// A thread that it was just told it began.
     began: Option<Began>,
     changed: Option<Changed>,
+    /// A chat it just loaded back to its first message.
+    begins: Option<Id>,
     /// What it was just told it has read: a chat, up to that message.
     has_read: Option<(Id, Id)>,
     /// The server told it how much is unread, in this step.
@@ -708,6 +712,7 @@ impl App {
             looks: BTreeSet::new(),
             began: None,
             changed: None,
+            begins: None,
             has_read: None,
             counts_told: false,
             left: None,
@@ -1384,7 +1389,7 @@ impl App {
         self.no_news.clear();
         self.moment += 1;
         self.heard_before = self.heard;
-        (self.began, self.changed) = (None, None);
+        (self.began, self.changed, self.begins) = (None, None, None);
         (self.has_read, self.counts_told) = (None, false);
         let before = self.shape();
         let carried = [Step::Arrive(0), Step::Reply(0), Step::Rest].map(|s| s.kind());
@@ -2064,6 +2069,7 @@ impl App {
         // unless the chat was let in again meanwhile.
         let further = c.act.filter(|_| c.path.contains("before="));
         if let Some(a) = self.acts.iter_mut().find(|a| Some(a.n) == further) {
+            a.first = body["messages"].list().len() < LOG;
             for m in body["messages"].list() {
                 let (chat, id) = (m["chat_id"].num().unwrap(), m["id"].num().unwrap());
                 let since = |m: &BTreeMap<Id, u64>| m.get(&chat).is_some_and(|at| *at >= c.heard);
@@ -2561,6 +2567,7 @@ impl App {
         };
         self.acts.push(Act {
             further: vec![],
+            first: false,
             apart: false,
             n,
             ask: Some(a.clone()),
@@ -2588,6 +2595,7 @@ impl App {
         ];
         self.acts.push(Act {
             further: vec![],
+            first: false,
             apart,
             n,
             ask: None,
@@ -2631,6 +2639,12 @@ impl App {
         }
         if let Some(c) = self.changed.take() {
             self.shows_change(c)?;
+        }
+        if let Some(chat) = self.begins.take() {
+            let more = |l: &Json| l["hasMore"] == true.into();
+            if self.log(chat).is_some_and(more) {
+                return Err(format!("it has all of chat {chat}, and says there is more"));
+            }
         }
         if self.looks_settled() {
             self.at_rest()?;
@@ -2840,8 +2854,10 @@ impl App {
         let ok = e["ok"] == true.into();
         if a.ask.is_none() {
             let further = std::mem::take(&mut a.further);
+            let first = a.first;
             for (chat, id) in further.into_iter().filter(|_| ok) {
                 self.expect(chat, id);
+                self.begins = self.begins.or(Some(chat).filter(|_| first));
             }
             return Ok(());
         }
