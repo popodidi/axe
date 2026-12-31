@@ -202,6 +202,8 @@ type MessagesSlice = {
   apart: Set<number>;
   /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
+  /** Messages to read again: if that fails, with the next page that comes. */
+  unsure: Set<number>;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -289,6 +291,9 @@ type NodeSttSlice = {
   refCount: number;
   lastUnobservedAt: number | null;
 };
+
+/** One message to read again. */
+type OneMessage = { kind: "message"; chatId: number; id: number };
 
 export type CanvasResourceSpec = Extract<
   ViewSpec,
@@ -573,7 +578,7 @@ export class AxeDataHub {
   private subs = new Map<number, SubscriptionRecord>();
 
   // Timers
-  private touchTimers = new Map<string, { handle: unknown; force: boolean; scope: TouchScope }>();
+  private touchTimers = new Map<string, { handle: unknown; force: boolean; scope: TouchScope | OneMessage }>();
   /** Topic reads waiting for their pace, and when each kind last ran. */
   private follows = new Map<ViewSpec["kind"], unknown>();
   private followedAt = new Map<ViewSpec["kind"], number>();
@@ -840,6 +845,7 @@ export class AxeDataHub {
           loadingOlder: false,
           apart: new Set(),
           replied: new Set(),
+          unsure: new Set(),
           updatedAt: 0,
           rev: 0,
           inFlight: null,
@@ -1065,7 +1071,7 @@ export class AxeDataHub {
    * Skips if fresh (unless `force: true`), coalesces bursts over `coalesceMs`,
    * and joins in-flight requests.
    */
-  touch(scope: TouchScope, opts: { force?: boolean; immediate?: boolean } = {}): void {
+  touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean } = {}): void {
     if (this.disposed || !this.connected) return;
     const force = opts.force === true;
     if (opts.immediate || this.coalesceMs <= 0) {
@@ -1092,7 +1098,11 @@ export class AxeDataHub {
     this.touchTimers.set(key, entry);
   }
 
-  private executeTouch(scope: TouchScope, force: boolean): void {
+  private executeTouch(scope: TouchScope | OneMessage, force: boolean): void {
+    if (typeof scope === "object" && scope.kind === "message") {
+      void this.rereadMessage(scope.chatId, scope.id);
+      return;
+    }
     if (scope === "subscribed") {
       this.refreshSubscribed(force);
       return;
@@ -1531,10 +1541,14 @@ export class AxeDataHub {
     const hadInSlice = slice ? slice.ids.includes(m.id) : false;
 
     this.upsertMessage(m, seq, asked);
-    if (slice && !hadInSlice) {
+    // Told live, and so is all that follows it.
+    if (asked === undefined && this.connected) slice?.apart.delete(m.id);
+    // The answer to one sent again may be from further back than what is loaded.
+    const isFar = asked !== undefined && slice?.status === "ready" && slice.hasMore && m.id < (slice.ids[0] ?? 0);
+    if (slice && !hadInSlice && !isFar) {
       slice.ids = insertSortedUnique(slice.ids, m.id);
       slice.rev++;
-      if (!this.connected && slice.status !== "ready") slice.apart.add(m.id);
+      if ((asked !== undefined || !this.connected) && slice.status !== "ready") slice.apart.add(m.id);
     }
 
     let parentTouched: number | null = null;
@@ -1690,9 +1704,11 @@ export class AxeDataHub {
           const seq = ++this.liveSeq;
           this.upsertChat(thread, seq, asked);
           this.addChatToList(thread.id);
-          this.syncThreadSlicesForChat(thread);
+          // It may be archived since, or not theirs any more.
+          const known = this.chats.get(thread.id)?.data;
+          if (known) this.syncThreadSlicesForChat(known);
           this.hangThread(message.id, thread, seq);
-          if ((this.chats.get(thread.id)?.data ?? thread).last_message == null) this.ensureEmptyThreadSlice(thread.id);
+          if ((known ?? thread).last_message == null) this.ensureEmptyThreadSlice(thread.id);
           this.notifyChatsAndSearches();
           this.notifyMessages(a.chatId);
         }
@@ -1969,6 +1985,7 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
+          unsure: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2139,6 +2156,9 @@ export class AxeDataHub {
         if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
       slice.apart.clear();
+      const unsure = [...slice.unsure].filter((id) => idSet.has(id) && id < first && !this.rereads.has(id));
+      slice.unsure.clear();
+      for (const id of unsure) void this.rereadMessage(chatId, id, true);
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2192,6 +2212,11 @@ export class AxeDataHub {
     if (this.removedAfter(chatId, startSeq)) {
       this.notifyMessages(chatId);
       return { ok: true, value: { loaded: 0, hasMore: false } };
+    }
+    // Let in again meanwhile: what this page came before is gone, or will be.
+    if (slice.apart.has(before) || !slice.ids.includes(before)) {
+      this.notifyMessages(chatId);
+      return { ok: true, value: { loaded: 0, hasMore: slice.hasMore } };
     }
     if (!res.ok) {
       this.notifyMessages(chatId);
@@ -2834,11 +2859,9 @@ export class AxeDataHub {
       rev: ++this.entityRev,
       liveRev: existing?.liveRev ?? 0,
     });
-    if (existing && this.joinedAt(existing.data) !== this.joinedAt(c)) {
-      this.letInAgain(c, true);
-      return true;
-    }
-    if (withParent) return true;
+    const back = existing !== undefined && this.joinedAt(existing.data) !== this.joinedAt(c);
+    if (this.goneChats.delete(c.id) || back) this.letInAgain(c, back);
+    if (withParent || back) return true;
     // Whether its parent counts one that is new here only the list tells.
     if (existing) this.countInParent(existing.data, c, ++this.liveSeq, false);
     else if (this.countOf(c).total > 0) void this.fetchChatsList(true);
@@ -2925,6 +2948,8 @@ export class AxeDataHub {
       },
       liveRev,
     );
+    const again = { kind: "message", chatId: parentChatId, id: rootMessageId } as const;
+    if (this.touchTimers.has(touchKey(again))) this.touch(again);
   }
 
   // ---- Slice Lifecycle & Observer-Aware LRU Eviction ---------------------
@@ -2942,6 +2967,7 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
+          unsure: new Set(),
         updatedAt: 0,
         rev: 0,
         inFlight: null,
@@ -3216,8 +3242,13 @@ export class AxeDataHub {
     if (slice.refCount > 0) void this.fetchMessages(chatId, slice.limit, true);
   }
 
-  /** Reads one message again, and once more if it changed meanwhile. */
-  private async rereadMessage(chatId: number, id: number): Promise<void> {
+  /**
+   * Reads one message again, and once more if it changed meanwhile, when
+   * nothing more is said in its thread for a moment. When that
+   * fails, the chat is loaded, which tries it `last`.
+   */
+  private async rereadMessage(chatId: number, id: number, last = false): Promise<void> {
+    this.messagesByChat.get(chatId)?.unsure.add(id);
     if (!this.connected || this.disposed) return;
     if (this.rereads.has(id)) return void this.rereads.set(id, true);
     const reqEpoch = this.epoch;
@@ -3232,11 +3263,17 @@ export class AxeDataHub {
     if (this.disposed || reqEpoch !== this.epoch) return;
     let again = this.rereads.get(id) === true;
     this.rereads.delete(id);
+    const slice = this.messagesByChat.get(chatId);
+    if (!res.ok && slice) {
+      this.markStale(slice);
+      if (slice.refCount > 0 && !last) void this.fetchMessages(chatId, slice.limit, true);
+    }
     const m = res.ok ? res.value.find((x) => x.id === id) : undefined;
     if (!m || !this.messages.has(id) || this.removedAfter(chatId, startSeq)) return;
     if (!this.mergeRestMessage(m, startSeq)) again = true;
     this.notifyMessages(chatId);
-    if (again) void this.rereadMessage(chatId, id);
+    if (again) this.touch({ kind: "message", chatId, id });
+    else slice?.unsure.delete(id);
   }
 
   private syncRootMessageThreadArchived(
@@ -5435,8 +5472,9 @@ function canvasKey(spec: CanvasResourceSpec): string {
   return spec.kind === "tasks.list" ? tasksListFetchKey(spec) : viewKey(spec);
 }
 
-function touchKey(scope: TouchScope): string {
+function touchKey(scope: TouchScope | OneMessage): string {
   if (typeof scope === "string") return scope;
+  if (scope.kind === "message") return `message:${scope.id}`;
   if (scope.kind === "chat.messages") return `chat.messages:${scope.chatId}`;
   if (scope.kind === "form.detail") return `form.detail:${scope.formId}`;
   if (scope.kind === "node.stt") return `node.stt:${scope.node}`;

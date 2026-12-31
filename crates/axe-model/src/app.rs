@@ -1957,9 +1957,17 @@ impl App {
             if let Some((_, root)) = w.talk.chats.thread_of(chat).filter(|_| before) {
                 w.unsure.insert(Thing::Said(root));
             }
-            if kept(chat) {
+            // One sent again may be from further back than what is loaded, and
+            // nothing says that all that follows it is told.
+            let log = self.log(chat);
+            let loaded = log.is_some();
+            let far = log.is_some_and(|l| {
+                let first = l["messages"].list().first();
+                l["hasMore"] == true.into() && first.is_some_and(|m| m["id"].num() > Some(id))
+            });
+            if kept(chat) && !far {
                 self.expect(chat, id);
-                if !self.connected() {
+                if !self.connected() || !loaded {
                     self.w().apart.insert(chat);
                 }
             }
