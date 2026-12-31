@@ -2,6 +2,7 @@
 use crate::db::{self, Actor, Changes};
 use crate::live::{self, LEASE_SECS};
 use crate::messaging::{self, EventSink, NoopSink};
+use crate::node_work::{self, NodeWork};
 use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -141,10 +142,24 @@ pub fn lease(conn: &Connection) -> Result<Option<(String, i64)>> {
     Ok(leases(conn)?.into_iter().next())
 }
 
-/// Node `id` (at `generation`) adopts the logs of finished runs `runs`.
+/// Whether node `id` may adopt the log of a run no node is known to have
+/// run: one of a bot allowed on it, or of work no bot owns.
+pub fn may_adopt(conn: &Connection, id: &str, task: i64) -> Result<bool> {
+    NodeWork::of(&crate::node_bind::of_dispatcher(id)).task_state(conn, task)
+}
+
+/// Node `id` (at `generation`) adopts the logs of finished runs `runs`; a
+/// run it may not adopt ([`may_adopt`]) is left out.
 pub fn adopt_logs(conn: &Connection, id: &str, generation: &str, runs: &[i64]) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
     for run in runs {
+        let task: Option<i64> = tx
+            .query_row("SELECT task_id FROM runs WHERE id=?1", [run], |r| r.get(0))
+            .optional()?;
+        match task {
+            Some(t) if may_adopt(&tx, id, t)? => {}
+            _ => continue,
+        }
         tx.execute("INSERT OR IGNORE INTO dispatch_runs SELECT id,?2,?3,'finished' FROM runs WHERE id=?1 AND ended_at IS NOT NULL",params![run,id,generation])?;
     }
     tx.commit()?;
@@ -340,6 +355,40 @@ pub fn pending_aborts(conn: &Connection, id: &str, generation: &str) -> Result<V
     Ok(rows)
 }
 
+/// Why `scope`'s node may not read what `op` asks for: a task that is not
+/// its own ([`NodeWork::task`]), or the config of a bot not allowed on it.
+/// `None`: it may, `op` is no such read, or there is no such task.
+fn read_refusal(
+    conn: &Connection,
+    op: &str,
+    b: &Value,
+    scope: &crate::node_bind::Scope,
+) -> Result<Option<String>> {
+    use crate::node_bind;
+    let (target, nodes) = match (op, b["bot"].as_str(), b["task"].as_i64()) {
+        ("runtime_layers", Some(bot), _) => {
+            if NodeWork::of(&scope.node).bot(conn, bot)? {
+                return Ok(None);
+            }
+            (format!("bot:{bot}"), node_bind::allowed(conn, bot)?)
+        }
+        ("events" | "task" | "session" | "routine_profile" | "runtime_layers", _, Some(task)) => {
+            let known: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1)",
+                [task],
+                |r| r.get(0),
+            )?;
+            if !known || NodeWork::of(&scope.node).task(conn, task)? {
+                return Ok(None);
+            }
+            (format!("task:{task}"), node_bind::task_nodes(conn, task)?)
+        }
+        _ => return Ok(None),
+    };
+    Ok((!scope.allows(conn, &nodes, &target, op)?)
+        .then(|| format!("{target} is not {}'s work", scope.node)))
+}
+
 /// One operation and its replay result commit together.
 pub fn operation(conn: &Connection, v: &Value) -> Result<Value> {
     let scope = crate::node_bind::Scope::unbound(field(v, "dispatcher")?);
@@ -418,6 +467,9 @@ pub fn operation_to(
         if !valid {
             bail!("claim does not belong to dispatcher");
         }
+        if !node_work::claim_of(&tx, task()?, claim()?)? {
+            bail!("claim is not one of task {}", task()?);
+        }
         Ok(())
     };
     let check_run = || -> Result<i64> {
@@ -457,6 +509,11 @@ pub fn operation_to(
             let work = work.map(|w| w.to_string()).unwrap_or_default();
             lease::check(&tx, kind, &work, id, f)?;
         }
+    }
+    // What a node reads of a task or a bot is its own work's.
+    if let Some(why) = read_refusal(&tx, op, b, scope)? {
+        tx.commit()?;
+        return Err(db::Forbidden(why).into());
     }
     let mut events = Vec::new();
     let result = match op {
@@ -589,6 +646,15 @@ pub fn operation_to(
             use crate::lease::{self, TASK};
             let t = task()?;
             let work = t.to_string();
+            // A claim names one task: `check_claim` goes by it.
+            let used: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tasks WHERE claimed_by=?1 AND id!=?2)",
+                params![claim()?, t],
+                |r| r.get(0),
+            )?;
+            if used {
+                bail!("claim is another task's");
+            }
             let taken = lease::take(
                 &tx,
                 TASK,
@@ -718,7 +784,7 @@ pub fn operation_to(
                 },
             )?;
             // The runtime a stored rule picked, as a task label for stats and cost.
-            if let Some(label) = b["label"].as_str() {
+            if let Some(label) = b["label"].as_str().filter(|l| l.starts_with("runtime:")) {
                 let add = Changes {
                     add_labels: vec![label.to_string()],
                     ..Default::default()

@@ -197,7 +197,7 @@ A skill attached to several scopes needs the permission on each. Other docs
 stay writable by every bot, attached or not. The refusal is a 403
 `{"error", "missing_perm": "doc.attach", "blocked_by": "<scope>"}` whose
 error has the owner's grant command, and an `iam_events` row of kind `deny`.
-The owner, nodes and a server without sign-in are not checked. The checks are
+The owner and a server without sign-in are not checked; a node writes no doc. The checks are
 `need_scopes` in `crates/axe-service/src/doc_ops.rs`.
 
 ### Owned work
@@ -227,7 +227,7 @@ itself; naming another bot in `goal.join`, `goal.leave` or a new goal's `bots`
 needs `bot.control` on that bot, on the caller's own goal too. A new service with no owner gets the calling bot's (a task run's
 task owner). `[server] owned_work = "enforce"` (default) refuses them and
 records an `iam_events` row of kind `deny` (target, owner, route);
-`"audit"` lets them through and records `would_deny` instead. Owner, node and ops credentials are not checked.
+`"audit"` lets them through and records `would_deny` instead. Owner and ops credentials are not checked; a node key changes no work at all ([What a node key may do](#what-a-node-key-may-do)).
 
 Subscriptions, notifications and delivery subscribers
 (`/api/subscriptions`, `/api/notifications`, `/api/notification-sinks`) are
@@ -270,7 +270,7 @@ On top of the route table (`check_bot_exec_fields` in
 Each refusal at this extra security check is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).
 
-A node key changes no bot's name or retro settings either (403).
+A node key changes no bot at all (403, [What a node key may do](#what-a-node-key-may-do)).
 
 `PATCH /api/bots/{name}` accepts `retro.delivery` (`desktop`, `telegram` or
 `both`) alongside the other retro settings. Omitting it keeps the current
@@ -394,7 +394,7 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `claim` and `bot_claim` operations (each at the fence of the server's offer),
-`POST /api/claim` with a node key, the services it is handed over its link
+the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -416,6 +416,36 @@ the request names (`node_bind.rs` in `crates/axe-core/src`).
 refuses it (a claim takes nothing, a node route answers 403) and records an
 `iam_events` `deny` row; `"audit"` (the way back) lets it through and
 records `would_deny`.
+
+#### What a node key may do
+
+A node key is limited to the work of its own node. `roles/node.default` holds
+the node routes (`/api/dispatcher/*`, `POST /api/telemetry`) and `meta.read`,
+nothing else. The few other calls a node makes are named one by one
+(`NODE_OPS` in `crates/axe-service/src/node_access.rs`) and reach only its own
+work: bots allowed on the node or still running there, their tasks, and tasks
+that ran there
+(`crates/axe-core/src/node_work.rs`).
+
+| Call | Reaches |
+|---|---|
+| `GET /api/tasks/{id}`, `/api/tasks/{id}/events` | its own tasks |
+| `GET /api/tasks/states` | its own tasks and tasks no bot owns; others are in `missing` |
+| `GET /api/sessions` | session ids |
+| `GET /api/docs/attachments`, `/api/docs/file` | docs attached to `global`, or to a bot, label or repo of its work |
+| `GET /api/repos/{name}` | repos of its bots and their open tasks |
+| `GET /api/bots/{name}/tg/file/…`, `/api/bots/{name}/wakes/{id}/voice` | files of its own bots' messages |
+| `POST /api/bots/{name}/wakes` | the disk alert of `[housekeeping.alert]` only, to the bot it names, in the server's words and at most once an hour |
+| `POST /api/admission/lapsed` | who set the hold on this node; else its own task and bot |
+
+Everything else is a 403: a node key creates, edits, approves and claims no
+task, controls no bot and lists no tasks, bots, runs or nodes. The operations
+of `POST /api/dispatcher/operation` read only the node's own tasks and bots
+too. For a script on a node's host, mint a key of its own
+([Credentials and permissions](#credentials-and-permissions)), or grant the node principal what it
+needs (`axe iam grant node:<id> --perm …`). `node_binding = "audit"` lets the
+calls in the table through for any work and records them; it opens no other
+call.
 
 ### Nodes
 

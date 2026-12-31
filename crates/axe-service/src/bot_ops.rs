@@ -120,8 +120,8 @@ fn check_rename(
     }))
 }
 
-/// A node holds `bot.control` to run every bot, not to change what the owner
-/// decides about one (its name, its retro settings).
+/// What the owner decides about a bot (its name, its retro settings) is no
+/// node's to change, also with `bot.control` granted to it.
 fn not_a_node(c: &Call, what: &str) -> Result<(), ServiceError> {
     if c.caller.node {
         return Err(ServiceError::forbidden(format!(
@@ -1817,7 +1817,13 @@ fn wake(c: &Call) -> Result<Reply, ServiceError> {
     let b: Body = c.req.json()?;
     let now = remote::epoch();
     let actor = c.caller.writer(b.who.actor, b.who.session);
-    let (id, due_at) = bot::request_wake(&mut c.host.conn(false), &actor, name, &b.wake, now)?;
+    let alert = crate::node_access::disk_alert_wake(c, name, now)?;
+    let mut conn = c.host.conn(false);
+    let (id, due_at) = match alert {
+        Some((key, note)) => bot::add_wake(&mut conn, &actor, name, now, &note, Some(&key), now)?,
+        None => bot::request_wake(&mut conn, &actor, name, &b.wake, now)?,
+    };
+    drop(conn);
     c.host
         .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
     let mut reply = json!({"wake": id, "due_at": due_at});

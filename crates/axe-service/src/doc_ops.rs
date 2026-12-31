@@ -424,7 +424,12 @@ fn with_policy(
 
 fn attachments(call: &Call) -> Result<Reply, ServiceError> {
     let scope = call.req.query("scope").map(doc::Scope::parse).transpose()?;
-    Reply::ok(call.host.docs().attachments(scope.as_ref())?)
+    let mut found = call.host.docs().attachments(scope.as_ref())?;
+    if let Some(w) = crate::node_access::limits(call, PERM)? {
+        let own = w.scopes(&call.host.conn(true))?;
+        found.retain(|a| own.contains(&a.scope));
+    }
+    Reply::ok(found)
 }
 
 fn set(call: &Call) -> Result<Reply, ServiceError> {
