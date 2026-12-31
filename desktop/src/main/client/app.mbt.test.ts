@@ -24,7 +24,7 @@ import { Model, ModelStopped } from "../../test/axe-model";
  * first why that no longer happens; then raise its weight in `app.rs`. */
 const PINNED = 7;
 const STEPS = 80;
-const CASES = Number(process.env.AXE_MBT_CASES) || 200;
+const CASES = Number(process.env.AXE_MBT_CASES) || 400;
 const SEED = Number(process.env.AXE_MBT_SEED) || PINNED;
 /** What the model takes for this app's version and its page sizes. */
 const VERSION = "0.19.0";

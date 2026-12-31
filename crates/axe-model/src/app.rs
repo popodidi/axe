@@ -33,6 +33,10 @@ pub const PROGRAM: (&str, &str) = ("axe_desktop_app", "0.19.0");
 const DEAD: Ms = 45_000;
 /// The same after it woke up.
 const DEAD_AWAKE: Ms = 5_000;
+/// So long after it was last looked at the app forgets a chat; and the most
+/// a request takes.
+const LINGER: Ms = 30_000;
+const PATIENT: Ms = 15_000;
 /// How often it sends what it says, before it gives up.
 const TRIES: usize = 3;
 /// What it loads of a chat at once, and of its threads.
@@ -197,6 +201,11 @@ struct World {
     fresh: BTreeSet<Thing>,
     /// Those it read before it was told of them.
     early: BTreeSet<Id>,
+    /// The moment of the last answer that had a chat (or thread), and of the
+    /// last word that it was taken away. The server says that only of those it
+    /// spoke of on the connection, and not of one that came with an answer.
+    got: BTreeMap<Id, u64>,
+    gone: BTreeMap<Id, u64>,
     /// Chats whose status changed because a message that waited for a bot was
     /// deleted, and since when: the server tells that only of the message.
     hushed: BTreeMap<Id, u64>,
@@ -298,6 +307,12 @@ impl World {
         };
     }
 
+    /// It was not told that this chat was taken away.
+    fn untold(&self, chat: Id) -> bool {
+        let sees = self.talk.chats.sees(self.who(), chat);
+        !sees && self.got.get(&chat) > self.gone.get(&chat)
+    }
+
     /// A field of what the app shows, without what it cannot know until it
     /// is at rest.
     fn known(&self, thing: Thing, field: &str, v: Json) -> Json {
@@ -319,11 +334,15 @@ impl World {
             }
         }
         // It may see a thread and not the message that hangs from.
+        let of = |t: &Id| self.talk.chats.thread_of(*t);
+        let mut untold = self.got.keys().filter(|t| self.untold(**t)).filter_map(of);
         let c = &self.talk.chats;
         let on = |m: Id| c.message(m).is_some_and(|m| c.sees(self.who(), m.chat));
         let unseen = match (thing, field) {
-            (Thing::Said(m), "thread") => !on(m),
-            (Thing::Chat(chat), "thread_summary") => !c.sees(self.who(), chat),
+            (Thing::Said(m), "thread") => !on(m) || untold.any(|(_, root)| root == m),
+            (Thing::Chat(chat), "thread_summary") => {
+                !c.sees(self.who(), chat) || untold.any(|(parent, _)| parent == chat)
+            }
             _ => false,
         };
         if unseen {
@@ -445,6 +464,10 @@ struct Act {
     done: bool,
 }
 
+/// A thread it began, with its first message or on one: its chat, that
+/// message and itself.
+type Began = (bool, Id, Id, Id);
+
 /// Where a longer step stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Going {
@@ -493,9 +516,23 @@ pub struct App {
     /// What it could not load since it connected, by what shows it: it says
     /// so, until it tries again.
     failed: BTreeSet<String>,
+    /// What may say that it could not be loaded, until it is.
+    broken: BTreeSet<String>,
+    /// The server told it to begin anew, and it does so at once.
+    at_once: bool,
     acts: Vec<Act>,
     numbers: i64,
     looks: BTreeSet<Id>,
+    /// A thread that it was just told it began.
+    began: Option<Began>,
+    /// What it was just told it has read: a chat, up to that message.
+    has_read: Option<(Id, Id)>,
+    /// The server told it how much is unread, in this step.
+    counts_told: bool,
+    /// When it last left a chat.
+    left: Option<Ms>,
+    /// From which epoch on it is set to this server.
+    first_epoch: u32,
     watch: Option<Id>,
     read: BTreeMap<Id, Id>,
     status: String,
@@ -570,6 +607,8 @@ impl App {
             early: BTreeSet::new(),
             taken: BTreeMap::new(),
             hushed: BTreeMap::new(),
+            got: BTreeMap::new(),
+            gone: BTreeMap::new(),
         };
         let mut app = App {
             edge,
@@ -589,9 +628,16 @@ impl App {
             calls: vec![],
             socket: None,
             failed: BTreeSet::new(),
+            broken: BTreeSet::new(),
+            at_once: false,
             acts: vec![],
             numbers: 0,
             looks: BTreeSet::new(),
+            began: None,
+            has_read: None,
+            counts_told: false,
+            left: None,
+            first_epoch: 0,
             watch: None,
             read: BTreeMap::new(),
             status: String::new(),
@@ -839,6 +885,10 @@ impl App {
         } else {
             6
         };
+        // It forgets one chat while it waits for another.
+        if let Some(ms) = self.forgets_in().filter(|_| !self.calls.is_empty()) {
+            out.push((if ms < PATIENT { 60 } else { 0 }, Step::Later(ms)));
+        }
         for i in 0..3 {
             out.push((n, Step::Arrive(i)));
             out.push((n, Step::Reply(i)));
@@ -846,6 +896,13 @@ impl App {
             out.push((1, Step::Drop(i)));
         }
         out
+    }
+
+    /// How long until it forgets the chat it left last.
+    fn forgets_in(&self) -> Option<Ms> {
+        self.left
+            .map(|t| t + LINGER - self.now)
+            .filter(|ms| *ms > 0)
     }
 
     fn others(&self, elsewhere: bool) -> Vec<(u64, Step)> {
@@ -962,7 +1019,10 @@ impl App {
         for chat in known {
             let few = self.looks.len() < 3;
             let busy = c.log(chat).len() as u64;
-            out.push((if few { 4 + busy.min(8) } else { 0 }, Step::Look(chat)));
+            let soon = self.forgets_in().is_some_and(|ms| ms < PATIENT);
+            let n = if soon { 5 } else { 1 };
+            let n = if few { n * (4 + busy.min(8)) } else { 0 };
+            out.push((n, Step::Look(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
@@ -1025,6 +1085,9 @@ impl App {
             (8, Step::Later(46_000)),
             (1, Step::Later(300_000)),
         ];
+        if let Some(ms) = self.forgets_in().filter(|ms| *ms > PATIENT) {
+            out.push((60, Step::Later(ms - PATIENT + 1000)));
+        }
         for i in 0..2 {
             let here = if i == self.at { 3 } else { 1 };
             out.push((here, Step::Down(i)));
@@ -1053,6 +1116,7 @@ impl App {
         (self.settled, self.rested) = (false, false);
         self.moment += 1;
         self.heard_before = self.heard;
+        (self.began, self.has_read, self.counts_told) = (None, None, false);
         let before = self.shape();
         self.do_it(step)?;
         let changed = !self.todo.is_empty() || before != self.shape();
@@ -1216,6 +1280,7 @@ impl App {
             }
             Step::Leave(c) => {
                 self.looks.remove(c);
+                self.left = Some(self.now);
                 self.failed
                     .retain(|v| v == "chats" || !v.ends_with(&format!(" {c}")));
                 self.w().must.retain(|(chat, _)| chat != c);
@@ -1267,7 +1332,7 @@ impl App {
 
     /// It begins to connect anew: what is on its way does not count.
     fn anew(&mut self) {
-        self.epoch += 1;
+        self.new_epoch();
         self.fate = None;
         self.failed.clear();
         if self.acts.iter().any(|a| !a.done) {
@@ -1275,8 +1340,14 @@ impl App {
         }
     }
 
-    fn turned_away(&mut self, status: &'static str) {
+    fn new_epoch(&mut self) {
         self.epoch += 1;
+        self.at_once = false;
+        self.broken.extend(self.calls.iter().filter_map(Call::view));
+    }
+
+    fn turned_away(&mut self, status: &'static str) {
+        self.new_epoch();
         self.cov.join(format!("the app is told: {status}"));
         self.cov
             .moved("connection", self.name(), "refuse", "refused");
@@ -1301,6 +1372,8 @@ impl App {
         self.haunt();
         self.anew();
         (self.config, self.quit, self.had) = (self.config + 1, false, None);
+        (self.first_epoch, self.left) = (self.epoch, None);
+        self.broken.clear();
         self.at = i;
         self.keys += 1;
         self.token = self.good_token();
@@ -1311,6 +1384,7 @@ impl App {
         }
         // What it knew it has forgotten.
         w.told.clear();
+        w.got.clear();
         w.unsure.clear();
         w.early.clear();
         self.looks_over();
@@ -1429,6 +1503,16 @@ impl App {
 
     /// How a read of what the app shows went.
     fn loaded(&mut self, c: &Call, ok: bool) {
+        if let Some(view) = c.view().filter(|_| c.epoch >= self.first_epoch) {
+            // Of a chat that was taken away it takes nothing.
+            let w = &self.worlds[self.at];
+            let gone = |(chat, at): (&Id, &u64)| view == format!("log {chat}") && *at > c.heard;
+            let gone = w.taken.iter().any(gone);
+            match ok && c.epoch == self.epoch && !gone {
+                true => self.broken.remove(&view),
+                false => self.broken.insert(view),
+            };
+        }
         if let Some(view) = c.view().filter(|_| c.epoch == self.epoch) {
             match ok {
                 true => self.failed.remove(&view),
@@ -1481,6 +1565,17 @@ impl App {
             return;
         }
         let w = &mut self.worlds[self.at];
+        let marks = body["messages"]
+            .list()
+            .iter()
+            .map(|m| &m["thread"]["chat_id"]);
+        let ids = body["chats"].list().iter().map(|c| &c["id"]).chain(marks);
+        let own = [&body["thread"]["id"], &body["thread"]["chat_id"]];
+        let own = own
+            .into_iter()
+            .chain((!body["members"].is_null()).then_some(&body["id"]));
+        w.got
+            .extend(ids.chain(own).filter_map(|id| Some((id.num()?, was))));
         let mut late = false;
         let mut removed = false;
         for m in body["messages"].list() {
@@ -1492,6 +1587,7 @@ impl App {
         if !body["chats"].is_null() {
             w.hushed.retain(|_, at| *at > was);
         }
+        self.counts_told |= !body["chats"].is_null() || !body["unread"].is_null();
         for c in body["chats"].list() {
             late |= w.told_later(Thing::Chat(c["id"].num().unwrap()), was);
         }
@@ -1556,6 +1652,24 @@ impl App {
                     .insert(Thing::Said(thread["root_message_id"].num().unwrap()));
             }
         }
+        // A thread it began is there at once. What it said or began may have
+        // gone with the chat, or came after that.
+        let act = self.acts.iter().find(|a| Some(a.n) == c.act);
+        let (heard, ask) = (act.map(|a| a.heard), act.and_then(|a| a.ask.clone()));
+        let taken = w.taken.clone();
+        let kept = |c: Id| taken.get(&c).copied() <= heard;
+        if let Some(Ask::Read { chat, seq }) = &ask {
+            self.has_read = Some((*chat, *seq));
+        }
+        let begins = matches!(ask, Some(Ask::Start { .. } | Ask::Open { .. }));
+        if begins && thread["archived_at"].is_null() {
+            let n = |k: &str| thread[k].num().unwrap();
+            let (parent, root, id) = (n("parent_chat_id"), n("root_message_id"), n("id"));
+            if kept(id) && kept(parent) && !w.told_later(Thing::Chat(id), was) {
+                let started = matches!(ask, Some(Ask::Start { .. }));
+                self.began = Some((started, parent, root, id));
+            }
+        }
         // Its own words it shows at once.
         let said = match body["message"].is_null() {
             true => &body,
@@ -1574,13 +1688,7 @@ impl App {
             if let Some((_, root)) = w.talk.chats.thread_of(chat).filter(|_| before) {
                 w.unsure.insert(Thing::Said(root));
             }
-            // What it said may have gone with the chat, or came after that.
-            let before = self
-                .acts
-                .iter()
-                .find(|a| Some(a.n) == c.act)
-                .map(|a| a.heard);
-            if w.taken.get(&chat).copied() <= before {
+            if kept(chat) {
                 self.expect(chat, id);
                 if !self.connected() {
                     self.w().apart.insert(chat);
@@ -1698,8 +1806,9 @@ impl App {
                 _ => "the connection is closed: it fell behind",
             });
             self.close(code);
-            if code == GONE {
-                self.turned_away("unauthorized");
+            match code {
+                GONE => self.turned_away("unauthorized"),
+                _ => self.at_once = true,
             }
             return Ok(());
         }
@@ -1762,7 +1871,11 @@ impl App {
                     w.counted(Thing::Said(m.id), at, had)
                 }
                 // It comes in any order with what is said of its threads.
-                Frame::Changed(_, c) => _ = w.unsure.insert(Thing::Chat(c.id)),
+                Frame::Changed(_, c) => {
+                    w.unsure.insert(Thing::Chat(c.id));
+                    self.counts_told = true;
+                }
+                Frame::Threaded { .. } => self.counts_told = true,
                 _ => {}
             }
         }
@@ -1823,6 +1936,7 @@ impl App {
                 }
                 w.must.retain(|(c, _)| c != chat);
                 w.taken.insert(*chat, self.heard);
+                w.gone.insert(*chat, at);
                 self.cov.join("a chat is taken away from the app");
             }
             Frame::Read(..) | Frame::Context(..) => {}
@@ -1939,14 +2053,23 @@ impl App {
         for e in events {
             self.did(e).map_err(|why| format!("{why} ({e})"))?;
         }
+        let asks = |e: &Json| e["url"].str().is_some_and(|u| u.ends_with("/healthz"));
+        if std::mem::take(&mut self.at_once) && !events.iter().any(asks) {
+            return Err("it was told to connect anew, and waits".into());
+        }
         if let Some(id) = self.told.pop_front() {
             return Err(format!("it does not pass on message {id}"));
         }
+        let watched = self.watch.and_then(|c| self.unread(c));
         if !shown.is_null() {
             self.shown = shown.clone();
         }
         self.state()?;
         self.judge()?;
+        self.read_is_read(watched)?;
+        if let Some(b) = self.began.take() {
+            self.shows_thread(b)?;
+        }
         if self.looks_settled() {
             self.at_rest()?;
             self.rested = true;
@@ -2212,6 +2335,24 @@ impl App {
 
     /// Everything it shows was once so, and not before what it was told.
     fn judge(&self) -> Result<(), String> {
+        let all = |list: &str, kind: &'static str| {
+            let one = move |v: &Json| {
+                let view = format!("{kind} {}", v["chat"]);
+                (view, v["view"]["status"].clone())
+            };
+            self.shown[list].list().iter().map(one)
+        };
+        let list = ("chats".to_string(), self.shown["chats"]["status"].clone());
+        for (view, status) in std::iter::once(list)
+            .chain(all("logs", "log"))
+            .chain(all("threads", "threads"))
+        {
+            if status.str() == Some("error") && !self.broken.contains(&view) {
+                return Err(format!(
+                    "it says that it could not load {view}, and nothing kept it from that"
+                ));
+            }
+        }
         let mut chats: Vec<&Json> = self.shown["chats"]["chats"].list().iter().collect();
         for t in self.shown["threads"].list() {
             chats.extend(t["view"]["chats"].list());
@@ -2239,6 +2380,51 @@ impl App {
             {
                 return Err(format!("it was told of message {id} and does not show it"));
             }
+        }
+        Ok(())
+    }
+
+    fn unread(&self, chat: Id) -> Option<i64> {
+        self.shown_chat(chat)?["unread"].num()
+    }
+
+    fn shown_chat(&self, chat: Id) -> Option<&Json> {
+        let mut all = self.shown["chats"]["chats"].list().iter();
+        all.find(|c| c["id"].num() == Some(chat))
+    }
+
+    /// What is read is not unread: what comes in front of the person (who
+    /// had `before` unread there), and what they read to the end.
+    fn read_is_read(&self, before: Option<i64>) -> Result<(), String> {
+        let now = self.watch.and_then(|c| self.unread(c));
+        if before.is_some() && now > before && !self.counts_told {
+            let c = self.watch.unwrap();
+            return Err(format!("chat {c} is in front of them, and more is unread"));
+        }
+        if let Some((chat, seq)) = self.has_read {
+            let to = self.shown_chat(chat).and_then(|c| c["last_message"].num());
+            if to <= Some(seq) && self.unread(chat).is_some_and(|n| n > 0) {
+                return Err(format!("chat {chat} was read to the end, and is unread"));
+            }
+        }
+        Ok(())
+    }
+
+    fn shows_thread(&self, (started, parent, root, id): Began) -> Result<(), String> {
+        let is = |c: &Json| c["id"].num() == Some(id);
+        let no = |at: &str| Err(format!("it began thread {id} and does not show it {at}"));
+        if !self.shown["chats"]["chats"].list().iter().any(is) {
+            return no("among the chats");
+        }
+        // One it opened on a message comes there as soon as it is told of it.
+        let mut threads = self.threads(parent).into_iter().filter(|_| started);
+        if threads.any(|v| !v["chats"].list().iter().any(is)) {
+            return no("among the threads");
+        }
+        let log = self.log(parent).into_iter();
+        let mut said = log.flat_map(|v| v["messages"].list());
+        if said.any(|m| m["id"].num() == Some(root) && m["thread"]["chat_id"].num() != Some(id)) {
+            return no("on its message");
         }
         Ok(())
     }
@@ -2365,7 +2551,7 @@ impl App {
         }
         for c in chats {
             let id = c["id"].num().unwrap();
-            if !all.sees(who, id) {
+            if !all.sees(who, id) && !w.untold(id) {
                 return Err(format!("it still shows chat {id}"));
             }
         }
@@ -2430,7 +2616,7 @@ impl App {
             let open = |c: &Id| mine(c) && all.sees(who, *c) && !all.is_archived(*c);
             let want: BTreeSet<Id> = all.ids().filter(open).collect();
             let got = v["chats"].list().iter().filter_map(|c| c["id"].num());
-            let got: BTreeSet<Id> = got.collect();
+            let got: BTreeSet<Id> = got.filter(|c| !w.untold(*c)).collect();
             if !got.is_subset(&want) || (v["next"].is_null() && got != want) {
                 return Err(format!("chat {chat} has the threads {want:?}, not {got:?}"));
             }
@@ -2471,7 +2657,8 @@ impl App {
                 return Err(format!("{field} of {thing:?} is {want}, it shows {got}"));
             }
         }
-        if now["thread"].is_null() && !shown["thread"].is_null() && !w.old_thread(thing) {
+        let known = !w.seen(thing, "thread", shown["thread"].clone()).is_null();
+        if now["thread"].is_null() && known && !w.old_thread(thing) {
             return Err(format!(
                 "{thing:?} has no thread, it shows {}",
                 shown["thread"]
