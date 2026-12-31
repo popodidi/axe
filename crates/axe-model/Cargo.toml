@@ -1,6 +1,6 @@
 [package]
 name = "axe-model"
-version = "0.18.1"
+version = "0.19.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "Models of how axe's parts talk, for its tests only"
