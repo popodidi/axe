@@ -1319,7 +1319,7 @@ impl App {
                 let n = if b == Build::Same { 8 } else { 1 };
                 out.push((here * n, Step::Become(i, b)));
             }
-            out.push((here, Step::Revoke(i)));
+            out.push((here * 6, Step::Revoke(i)));
             let again = Step::Other(i, talk::Step::Restart);
             out.push((here, again));
         }
