@@ -106,7 +106,8 @@ describe("the status line", () => {
   it("two bots at work in one chat have a line each, and each opens its own run", async () => {
     const api = new MockApi();
     api.chats[0] = chatOf(1, ["owner", "bot:cos", "bot:ops"], { kind: "group", title: "Team", status: "working" });
-    api.botRuns = [runOf(12, { bot: "ops", current_activity: "Checking the disks" }), runOf(11)];
+    // The newest start comes first, so each run has its own.
+    api.botRuns = [runOf(12, { bot: "ops", started_at: at(60_000), current_activity: "Checking the disks" }), runOf(11)];
     const { hud } = mountApp(api);
     await eventually(() => expect(screen.getAllByTestId("bot-status")).toHaveLength(2));
     const [ops, cos] = screen.getAllByTestId("bot-status");
