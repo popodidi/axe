@@ -56,7 +56,7 @@ export type BridgeEvent =
       | { type: "rc_unwatch" }
       | { type: "rc_error" }
     >
-  | { type: "resync" }
+  | { type: "resync"; gap?: boolean }
   | { type: "notifications_sync"; cursor: NotifCursor };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

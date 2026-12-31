@@ -1624,6 +1624,19 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("shows no gap when the connection could not tell what was said before it", async () => {
+    let all = [1, 2, 3, 4].map((id) => makeMsg(id, 1, `m${id}`));
+    const listMessages = vi.fn(async (_: number, q: { limit?: number }) => ({ ok: true as const, value: structuredClone(all.slice(-(q.limit ?? 100))) }));
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1)] }), listMessages }) });
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 2 }, () => {});
+    await new Promise((r) => setImmediate(r));
+    all = [...all, ...[5, 6, 7, 8].map((id) => makeMsg(id, 1, `m${id}`))];
+    hub.applyEvent({ type: "resync", gap: true });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getMessages(1).map((m) => m.id)).toEqual([7, 8]);
+    hub.dispose();
+  });
+
   it("asks for the list again when an answer comes after a list that was asked for later", async () => {
     let status: Chat["status"] = "queued";
     const paired = deferred<Result<Chat>>();

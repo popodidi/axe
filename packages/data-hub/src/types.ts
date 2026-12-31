@@ -174,7 +174,8 @@ export type HubEvent =
   | (Tagged & { type: "read_cursor_updated"; principal: string; seq: number })
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
   | { type: "topics_changed"; seq: number; topics: string[] }
-  | { type: "resync" };
+  /** `gap`: messages said before it are not told: the connection had no place to go on from. */
+  | { type: "resync"; gap?: boolean };
 
 /** Which list of runs an id is from: task runs and bot runs are numbered separately. */
 export type RunSource = "task" | "bot";

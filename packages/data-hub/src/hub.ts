@@ -1409,6 +1409,7 @@ export class AxeDataHub {
         this.countedReplies.clear();
         this.abortAllInFlight();
         this.rereadFailed();
+        if (e.gap) for (const s of this.messagesByChat.values()) s.apart = new Set(s.ids);
         if (this.connected) {
           this.refreshSubscribed(true);
         }
