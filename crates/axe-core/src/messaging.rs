@@ -650,6 +650,30 @@ pub(crate) fn run_left_chat(conn: &Connection, run: i64) -> Result<bool> {
     }
 }
 
+/// How far the bot of run `run` has read by now in each chat whose messages
+/// woke it (`wakes`: only by those), for clients to follow: a run moves its
+/// bot's cursors as it takes messages ([`advance_reads`]).
+pub fn run_reads(conn: &Connection, run: i64, wakes: Option<&[i64]>) -> Result<Vec<CoreEvent>> {
+    Ok(conn
+        .prepare(
+            "SELECT DISTINCT cm.chat_id, cm.principal, cm.read_seq
+               FROM bot_wakes w JOIN chat_messages m ON m.id=w.chat_message_ref
+               JOIN bots b ON b.id=w.bot_id
+               JOIN chat_members cm ON cm.chat_id=m.chat_id AND cm.principal='bot:'||b.name
+              WHERE w.run_id=?1 AND cm.left_at IS NULL
+                AND (?2 IS NULL OR w.id IN (SELECT value FROM json_each(?2)))
+              ORDER BY cm.chat_id",
+        )?
+        .query_map(params![run, wakes.map(|w| json!(w).to_string())], |r| {
+            Ok(CoreEvent::ReadCursorUpdated {
+                chat: r.get(0)?,
+                principal: r.get(1)?,
+                seq: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// The chat of a context key `axe_chat:<id>`.
 pub fn chat_of_key(key: &str) -> Option<i64> {
     key.strip_prefix(CHANNEL)?.strip_prefix(':')?.parse().ok()
@@ -884,6 +908,12 @@ pub fn is_member(conn: &Connection, chat: i64, who: &str) -> Result<bool> {
         params![chat, who],
         |r| r.get(0),
     )?)
+}
+
+/// [`is_member`] of bot `bot` (its id).
+pub(crate) fn bot_is_member(conn: &Connection, chat: i64, bot: i64) -> Result<bool> {
+    let name: String = conn.query_row("SELECT name FROM bots WHERE id=?1", [bot], |r| r.get(0))?;
+    is_member(conn, chat, &format!("bot:{name}"))
 }
 
 /// Chat `id`, when `who` may see it: the owner sees every chat, anyone
@@ -1417,9 +1447,64 @@ pub fn add_member(
     Ok(c)
 }
 
-/// Removes member `member` from chat `id` (its history stays). A member
-/// may leave on its own; removing another needs [`check_manage`]. The
-/// owner cannot leave.
+/// Empties context `ctx` (a chat its bot is not in any more) of queued
+/// wakes: the chat's messages wake it no more, and what else was to wake it
+/// there does so in `background`.
+pub(crate) fn clear_context(conn: &Connection, ctx: i64) -> Result<()> {
+    conn.execute(
+        "DELETE FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL
+           AND chat_message_ref IS NOT NULL",
+        [ctx],
+    )?;
+    let others: Option<i64> = conn
+        .query_row(
+            "SELECT bot_id FROM bot_wakes WHERE context_id=?1 AND run_id IS NULL LIMIT 1",
+            [ctx],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(bot) = others {
+        let background = bot_context::ensure(conn, bot, bot_context::BACKGROUND)?;
+        conn.execute(
+            "UPDATE bot_wakes SET context_id=?2 WHERE context_id=?1 AND run_id IS NULL",
+            params![ctx, background],
+        )?;
+    }
+    Ok(())
+}
+
+/// Before a member that left a chat left its threads too, it stayed in them,
+/// and wakes bound to a chat still came there: the server ends what is left
+/// of both once it has started. Who was added to a thread after leaving its chat
+/// stays. Returns how many memberships ended.
+pub fn end_left_threads(conn: &mut Connection, now: i64) -> Result<usize> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let ended = tx.execute(
+        "UPDATE chat_members AS m SET left_at=?1 WHERE m.left_at IS NULL AND m.principal<>'owner'
+           AND EXISTS (SELECT 1 FROM chats t JOIN chat_members p ON p.chat_id=t.parent_chat_id
+             WHERE t.id=m.chat_id AND p.principal=m.principal AND p.left_at>m.joined_at)",
+        [ts(now)],
+    )?;
+    let left: Vec<i64> = tx
+        .prepare(
+            "SELECT DISTINCT x.id FROM bot_wakes w JOIN bot_contexts x ON x.id=w.context_id
+               JOIN bots b ON b.id=x.bot_id
+              WHERE w.run_id IS NULL AND x.channel='axe_chat'
+                AND NOT EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=x.chat_id
+                  AND m.principal='bot:'||b.name AND m.left_at IS NULL)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for ctx in left {
+        clear_context(&tx, ctx)?;
+    }
+    tx.commit()?;
+    Ok(ended)
+}
+
+/// Removes member `member` from chat `id` and from its threads (their
+/// history stays). A member may leave on its own; removing another needs
+/// [`check_manage`]. The owner cannot leave.
 pub fn remove_member(
     conn: &mut Connection,
     sink: &dyn EventSink,
@@ -1444,19 +1529,37 @@ pub fn remove_member(
     if n == 0 {
         bail!("{p} is not a member of chat {id}");
     }
-    // Its queued wakes in this chat go with it.
-    if let Some(name) = bot_name(&p) {
-        if let Some(bot) = bot::id_of(&tx, name)? {
-            tx.execute(
-                "DELETE FROM bot_wakes WHERE bot_id=?1 AND run_id IS NULL AND context_id IN
-                   (SELECT id FROM bot_contexts WHERE bot_id=?1 AND context_key=?2)",
-                params![bot, context_key(id)],
-            )?;
+    let mut left = vec![id];
+    let mut threads: Vec<i64> = tx
+        .prepare(
+            "UPDATE chat_members SET left_at=?3 WHERE principal=?2 AND left_at IS NULL
+               AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id=?1) RETURNING chat_id",
+        )?
+        .query_map(params![id, p, ts(now)], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    threads.sort_unstable();
+    left.extend(threads);
+    // Its queued wakes there go with it ([`clear_context`]).
+    let bot = match bot_name(&p) {
+        Some(name) => bot::id_of(&tx, name)?,
+        None => None,
+    };
+    for chat in &left {
+        if let Some(bot) = bot {
+            let contexts: Vec<i64> = tx
+                .prepare("SELECT id FROM bot_contexts WHERE bot_id=?1 AND chat_id=?2")?
+                .query_map([bot, *chat], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for ctx in contexts {
+                clear_context(&tx, ctx)?;
+            }
         }
     }
     let c = load(&tx, who, id)?;
     tx.commit()?;
-    sink.emit(CoreEvent::ChatChanged { chat: id });
+    for chat in left {
+        sink.emit(CoreEvent::ChatChanged { chat });
+    }
     Ok(c)
 }
 
@@ -1504,7 +1607,7 @@ pub fn message(conn: &Connection, who: &str, chat: i64, id: i64) -> Result<ChatM
 }
 
 /// Sets [`ChatMessage::thread`] on the messages of chat `chat` that have
-/// a thread, as `who` sees them.
+/// a thread `who` sees.
 fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessage]) -> Result<()> {
     let (Some(lo), Some(hi)) = (msgs.first().map(|m| m.id), msgs.last().map(|m| m.id)) else {
         return Ok(());
@@ -1520,7 +1623,9 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
              FROM chats c
              WHERE c.parent_chat_id=?1
                AND c.root_message_id BETWEEN ?2 AND ?3
-               AND c.archived_at IS NULL",
+               AND c.archived_at IS NULL
+               AND (?4='owner' OR EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id=c.id
+                 AND m.principal=?4 AND m.left_at IS NULL))",
         )?
         .query_map(params![chat, lo.min(hi), lo.max(hi), who], |r| {
             Ok((
@@ -1546,8 +1651,8 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
 /// harvis/docs/decisions/axe-desktop-app.md §3.2.2): the existing one, or a
 /// new `thread` chat of the parent's members that wakes its bots on every
 /// message, in its own `axe_chat:<thread>` context. One layer: the parent
-/// must be a `direct` chat. Anyone who sees the parent gets an existing
-/// thread; opening one is a write (members only). The second value is
+/// must be a `direct` chat. Who is in an existing thread gets it (and the
+/// owner); opening one is a write (members only). The second value is
 /// whether it is new.
 pub fn thread(
     conn: &mut Connection,
@@ -1651,7 +1756,7 @@ pub fn thread_with_title(
         )
         .optional()?;
     if let Some(id) = existing {
-        let c = load(&tx, who, id)?;
+        let c = visible(&tx, who, id)?;
         if c.archived_at.is_some() {
             bail!("thread {id} is archived: unarchive it to post");
         }
@@ -2241,7 +2346,7 @@ pub fn post_and_thread_from(
                 )
                 .optional()?;
             if let Some(tid) = thread_id {
-                let thread = load(&tx, who, tid)?;
+                let thread = visible(&tx, who, tid)?;
                 if thread.archived_at.is_some() {
                     bail!("thread {tid} is archived: unarchive it to post");
                 }
@@ -2860,6 +2965,8 @@ impl Feed {
                 f["message"] = json!(message(conn, &self.who, chat, *id)?);
                 vec![f]
             }
+            // The reader may be out of the thread by now, or it may be gone.
+            CoreEvent::ThreadCreated { thread, .. } if !self.sees(conn, *thread)? => Vec::new(),
             CoreEvent::ThreadCreated { thread, root, .. } => {
                 let mut f = json!({"type": "thread_created", "chat_id": chat,
                     "root_message_id": root});

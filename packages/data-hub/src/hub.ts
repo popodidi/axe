@@ -1413,6 +1413,7 @@ export class AxeDataHub {
         this.syncChatSearchSlicesForChat(e.chat);
         // Let in again: what it said went with it, and its threads may be others.
         if (this.goneChats.delete(e.chat.id)) {
+          if (e.chat.parent_chat_id != null) this.recount(e.chat.parent_chat_id);
           for (const slice of this.chatThreads.values()) {
             if (slice.parentChatId !== e.chat.id) continue;
             this.markStale(slice);
@@ -1439,6 +1440,10 @@ export class AxeDataHub {
         const gone = this.chats.get(e.chat_id)?.data;
         this.chats.delete(e.chat_id);
         if (gone) this.countInParent(gone, undefined, seq);
+        // Its mark is only for those who are in it.
+        if (gone?.parent_chat_id != null && gone.root_message_id != null) {
+          this.syncRootMessageThreadArchived(gone.parent_chat_id, gone.root_message_id, gone, true, seq);
+        }
         this.chatsList.ids = this.chatsList.ids.filter((id) => id !== e.chat_id);
         this.chatsList.rev++;
         for (const slice of this.chatSearches.values()) {

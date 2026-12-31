@@ -195,9 +195,6 @@ struct World {
     fresh: BTreeSet<Thing>,
     /// Those it read before it was told of them.
     early: BTreeSet<Id>,
-    /// Threads the server told it of that it may not see: it does that with
-    /// those begun before a bot was let into the chat.
-    beyond: BTreeSet<Id>,
     /// Chats whose status changed because a message that waited for a bot was
     /// deleted, and since when: the server tells that only of the message.
     hushed: BTreeMap<Id, u64>,
@@ -315,26 +312,16 @@ impl World {
                 return Json::Null;
             }
         }
-        // Of a thread that it does not see it is told nothing; or it sees that
-        // and not the message.
+        // It may see a thread and not the message that hangs from.
         let c = &self.talk.chats;
         let on = |m: Id| c.message(m).is_some_and(|m| c.sees(self.who(), m.chat));
         let unseen = match (thing, field) {
             (Thing::Said(m), "thread") => !on(m),
-            (Thing::Chat(chat), "thread_summary") => {
-                let its = |t: &Id| c.thread_of(*t).is_some_and(|(p, _)| p == chat);
-                !c.sees(self.who(), chat) || self.beyond.iter().any(its)
-            }
+            (Thing::Chat(chat), "thread_summary") => !c.sees(self.who(), chat),
             _ => false,
         };
         if unseen {
             return Json::Null;
-        }
-        let mut threads = c.ids().filter(|t| !c.sees(self.who(), *t));
-        if let (Thing::Said(m), "thread") = (thing, field) {
-            if threads.any(|t| c.thread_of(t).is_some_and(|(_, root)| root == m)) {
-                return Json::Null;
-            }
         }
         v
     }
@@ -565,7 +552,6 @@ impl App {
             unsure: BTreeSet::new(),
             fresh: BTreeSet::new(),
             early: BTreeSet::new(),
-            beyond: BTreeSet::new(),
             taken: BTreeMap::new(),
             hushed: BTreeMap::new(),
         };
@@ -1263,7 +1249,6 @@ impl App {
         w.told.clear();
         w.unsure.clear();
         w.early.clear();
-        w.beyond.clear();
         self.looks_over();
         let v = [
             ("url", format!("http://{}", host(i)).into()),
@@ -1494,11 +1479,6 @@ impl App {
             true => &body,
             false => &body["thread"],
         };
-        if let Some(id) = thread["id"].num().filter(|_| !thread["parent_chat_id"].is_null()) {
-            if !w.talk.chats.sees(w.who(), id) {
-                w.beyond.insert(id);
-            }
-        }
         if !thread["last_message"].is_null() {
             if let Some(parent) = thread["parent_chat_id"].num() {
                 w.unsure.insert(Thing::Chat(parent));
@@ -1744,9 +1724,6 @@ impl App {
                 }
             }
             Frame::Threaded { root, thread, .. } => {
-                if !w.talk.chats.sees(w.who(), thread.id) {
-                    w.beyond.insert(thread.id);
-                }
                 w.tell(Thing::Chat(thread.id), at);
                 // That there is one, and not how many replies it has.
                 let was = w.was.get(&Thing::Said(*root)).into_iter().flatten();
@@ -2166,9 +2143,6 @@ impl App {
 
     fn was_so(&self, thing: Thing, shown: &Json) -> Result<(), String> {
         let w = &self.worlds[self.at];
-        if matches!(thing, Thing::Chat(c) if w.beyond.contains(&c)) {
-            return Ok(());
-        }
         let Some(was) = w.was.get(&thing) else {
             return Err(format!("there never was {thing:?}: {shown}"));
         };
@@ -2261,7 +2235,7 @@ impl App {
         }
         for c in chats {
             let id = c["id"].num().unwrap();
-            if !all.sees(who, id) && !w.beyond.contains(&id) {
+            if !all.sees(who, id) {
                 return Err(format!("it still shows chat {id}"));
             }
         }
@@ -2322,7 +2296,7 @@ impl App {
             let open = |c: &Id| mine(c) && all.sees(who, *c) && !all.is_archived(*c);
             let want: BTreeSet<Id> = all.ids().filter(open).collect();
             let got = v["chats"].list().iter().filter_map(|c| c["id"].num());
-            let got: BTreeSet<Id> = got.filter(|c| all.sees(who, *c) || !w.beyond.contains(c)).collect();
+            let got: BTreeSet<Id> = got.collect();
             if !got.is_subset(&want) || (v["next"].is_null() && got != want) {
                 return Err(format!("chat {chat} has the threads {want:?}, not {got:?}"));
             }
@@ -2340,25 +2314,22 @@ impl App {
         let w = &self.worlds[self.at];
         let now = w.was[&thing].last().and_then(|(_, j)| j.as_ref());
         let now = now.ok_or_else(|| format!("{thing:?} is gone"))?;
-        // A bot is not told how far its own runs have read.
         let blind = |thing: Thing| {
             let c = self.watch.filter(|c| self.log(*c).is_none());
             let parent = c.and_then(|c| w.talk.chats.thread_of(c)).map(|(p, _)| p);
             matches!(thing, Thing::Chat(id) if Some(id) == c || Some(id) == parent)
         };
-        let mask = |field: &str, v: Json| match (w.who(), field) {
-            (_, "thread") if w.old_thread(thing) => Json::Null,
+        let mask = |field: &str, v: Json| match field {
+            "thread" if w.old_thread(thing) => Json::Null,
             // It reads one page anew, and what it is unsure of may be before that.
-            (_, "thread") if w.unsure.contains(&thing) && w.is_far(thing) && !v.is_null() => {
+            "thread" if w.unsure.contains(&thing) && w.is_far(thing) && !v.is_null() => {
                 v.without("reply_count").without("unread")
             }
             // It is in front of someone who does not see what was said.
-            (_, "unread" | "thread_summary") if blind(thing) => Json::Null,
-            (_, "status") if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => {
+            "unread" | "thread_summary" if blind(thing) => Json::Null,
+            "status" if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => {
                 Json::Null
             }
-            (Who::Bot(_), "unread") => Json::Null,
-            (Who::Bot(_), "thread_summary" | "thread") if !v.is_null() => v.with("unread", 0i64),
             _ => v,
         };
         for (field, v) in fields(now) {

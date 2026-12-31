@@ -332,6 +332,192 @@ fn a_cut_off_run_gives_no_messages_back_in_a_chat_its_bot_left() {
     }
 }
 
+/// A bot that leaves a chat leaves its threads: it reads neither, no message
+/// there wakes it, and its queued messages go. What else was bound to them
+/// (its own note, a schedule, a watch) runs in `background` until it is back.
+#[test]
+fn leaving_a_chat_ends_its_threads_and_moves_what_was_bound_to_it() {
+    use axe::{schedule, subscription};
+    let (_d, mut c) = rig();
+    let me = Actor::new("bot:b");
+    let id = new_chat(&mut c, "owner", &["b"], None).id;
+    let root = post(&mut c, "bot:b", id, "a topic", T0 * 1000);
+    let (th, _) = chat::thread(&mut c, &chat::NoopSink, "owner", id, root, T0).unwrap();
+    for (n, chat) in [("in the chat", id), ("in the thread", th.id)] {
+        let own = chat::context_key(chat);
+        post(&mut c, "owner", chat, "hello", T0 * 1000);
+        bot::add_wake_in(&mut c, &me, "b", T0, n, None, None, Some(&own), T0).unwrap();
+    }
+    // The id written another way is the same context.
+    let odd = format!("axe_chat:+{}", th.id);
+    bot::add_wake_in(&mut c, &me, "b", T0, "odd", None, None, Some(&odd), T0).unwrap();
+    let own = chat::context_key(th.id);
+    assert!(queued(&c, "b").contains(&(own.clone(), 3)));
+    let daily = schedule::NewSchedule {
+        name: "daily".into(),
+        cron: "0 9 * * *".into(),
+        timezone: "UTC".into(),
+        objective: "look".into(),
+        uses: None,
+    };
+    schedule::add_in(&mut c, &me, "b", &daily, None, Some(&own), "test", T0).unwrap();
+    let task = db::NewTask {
+        agent: None,
+        title: "watched",
+        detail: "d",
+        state: "pending",
+    };
+    let human = Actor::new("human");
+    let f = db::Fields {
+        owner: Some("bot:a".into()),
+        ..Default::default()
+    };
+    let task = common::add_task_full(&mut c, &human, &task, &[], None, None, &f).unwrap();
+    let watch = subscription::Change {
+        task: Some(task),
+        wake: Some(vec!["escalated".into()]),
+        context: Some(own.clone()),
+        ..subscription::Change::default()
+    };
+    subscription::subscribe(&mut c, &me, "b", &watch, "test", T0).unwrap();
+
+    let sink = Collector::default();
+    chat::remove_member(&mut c, &sink, "owner", id, "bot:b", T0 + 2).unwrap();
+    let told = [id, th.id].map(|chat| CoreEvent::ChatChanged { chat });
+    assert_eq!(sink.take(), told);
+    for chat in [id, th.id] {
+        assert!(chat::read(&c, "bot:b", chat, None, None, 10).is_err());
+    }
+    let at = |n| [("background".to_string(), n)];
+    assert_eq!(queued(&c, "b"), at(3), "the notes, no message");
+    post(&mut c, "owner", th.id, "anyone?", (T0 + 3) * 1000);
+    assert_eq!(queued(&c, "b"), at(3), "a message in the thread");
+    assert_eq!(schedule::tick(&mut c, T0 + 86_400).unwrap(), 1);
+    assert_eq!(queued(&c, "b"), at(4), "the schedule");
+    let bound = schedule::list(&c, "b").unwrap().remove(0);
+    assert_eq!((bound.context.as_ref(), bound.enabled), (Some(&own), true));
+    let note = |c: &mut Connection, n: &str| {
+        bot::add_wake_in(c, &me, "b", T0, n, None, None, Some(&own), T0).unwrap()
+    };
+    note(&mut c, "later");
+    assert_eq!(queued(&c, "b"), at(5), "a new wake for the thread");
+    db::escalate(
+        &mut c,
+        &human,
+        task,
+        "a call",
+        "owner: decide",
+        "decided",
+        "decision",
+    )
+    .unwrap();
+    assert_eq!(queued(&c, "b"), at(6), "the watch");
+
+    // Back in the chat alone, it does not get the old thread, nor its marker.
+    chat::add_member(&mut c, &chat::NoopSink, "owner", id, "bot:b", T0 + 8).unwrap();
+    let thread_on_root = |c: &Connection, who: &str| {
+        let page = chat::read(c, who, id, None, None, 10).unwrap();
+        let m = page.into_iter().find(|m| m.id == root).unwrap();
+        m.thread.map(|t| t.chat_id)
+    };
+    assert_eq!(thread_on_root(&c, "bot:b"), None);
+    assert_eq!(thread_on_root(&c, "owner"), Some(th.id));
+    let e = chat::thread(&mut c, &chat::NoopSink, "bot:b", id, root, T0 + 8).unwrap_err();
+    assert!(format!("{e:#}").contains("not found"), "{e:#}");
+
+    // Back in the thread, what is bound to it comes there again.
+    chat::add_member(&mut c, &chat::NoopSink, "owner", th.id, "bot:b", T0 + 9).unwrap();
+    note(&mut c, "back");
+    assert!(queued(&c, "b").contains(&(own, 1)));
+}
+
+/// A run cut off after its bot left gives its own note back in `background`,
+/// and a message deleted during the run is not given back at all.
+#[test]
+fn a_cut_off_run_gives_back_only_what_can_still_be_read() {
+    let (_d, mut c) = rig();
+    let id = new_chat(&mut c, "owner", &["b"], None).id;
+    let key = chat::context_key(id);
+    let me = Actor::new("bot:b");
+    let gone = post(&mut c, "owner", id, "never mind", T0 * 1000);
+    let delete = MessageEdit {
+        delete: true,
+        ..MessageEdit::default()
+    };
+    let run = claim(&mut c, "b", &key, (T0 + 1) * 1000).unwrap().run;
+    chat::change(&mut c, &chat::NoopSink, "owner", id, gone, &delete, T0 + 1).unwrap();
+    bot::finish(&c, run, None, "dispatcher_stopped", None, None, T0 + 2).unwrap();
+    assert!(queued(&c, "b").is_empty(), "only the deleted message");
+
+    // With another message the run comes again, for that one alone.
+    let gone = post(&mut c, "owner", id, "never mind", (T0 + 3) * 1000);
+    let kept = post(&mut c, "owner", id, "this one", (T0 + 3) * 1000);
+    let run = claim(&mut c, "b", &key, (T0 + 5) * 1000).unwrap().run;
+    chat::change(&mut c, &chat::NoopSink, "owner", id, gone, &delete, T0 + 5).unwrap();
+    bot::finish(&c, run, None, "dispatcher_stopped", None, None, T0 + 6).unwrap();
+    let again = claim(&mut c, "b", &key, (T0 + 7) * 1000).unwrap();
+    let ids: Vec<i64> = again
+        .wakes
+        .iter()
+        .map(|w| w.message.as_ref().unwrap().id)
+        .collect();
+    assert_eq!(ids, [kept]);
+    end(&c, again.run, T0 + 8);
+
+    let own = Some(key.as_str());
+    bot::add_wake_in(&mut c, &me, "b", T0, "look again", None, None, own, T0).unwrap();
+    let run = claim(&mut c, "b", &key, (T0 + 9) * 1000).unwrap().run;
+    chat::remove_member(&mut c, &chat::NoopSink, "owner", id, "bot:b", T0 + 10).unwrap();
+    bot::finish(&c, run, None, "dispatcher_stopped", None, None, T0 + 11).unwrap();
+    assert_eq!(queued(&c, "b"), [("background".to_string(), 1)]);
+}
+
+/// A database from before: a bot that left a chat is still in its thread, and
+/// a wake waits there. The server ends both as it starts; who was added to
+/// the thread itself later stays in it.
+#[test]
+fn a_server_ends_old_thread_memberships_as_it_starts() {
+    let (_d, mut c) = rig();
+    let id = new_chat(&mut c, "owner", &["b"], None).id;
+    let threads = ["one", "two"].map(|t| {
+        let root = post(&mut c, "bot:b", id, t, T0 * 1000);
+        let (th, _) = chat::thread(&mut c, &chat::NoopSink, "owner", id, root, T0).unwrap();
+        post(&mut c, "owner", th.id, "hello", T0 * 1000);
+        th.id
+    });
+    let own = chat::context_key(threads[0]);
+    let me = Actor::new("bot:b");
+    bot::add_wake_in(&mut c, &me, "b", T0, "note", None, None, Some(&own), T0).unwrap();
+    c.execute(
+        "UPDATE chat_members SET left_at=?2 WHERE chat_id=?1 AND principal='bot:b'",
+        params![id, bot::ts(T0 + 5)],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE chat_members SET joined_at=?2 WHERE chat_id=?1 AND principal='bot:b'",
+        params![threads[1], bot::ts(T0 + 9)],
+    )
+    .unwrap();
+    assert_eq!(chat::end_left_threads(&mut c, T0 + 10).unwrap(), 1);
+    assert!(!chat::is_member(&c, threads[0], "bot:b").unwrap());
+    assert!(chat::is_member(&c, threads[1], "bot:b").unwrap());
+    let two = chat::context_key(threads[1]);
+    assert_eq!(queued(&c, "b"), [(two, 1), ("background".to_string(), 1)]);
+    // A wake for a chat the bot never was in goes to `background` too.
+    let other = new_chat(&mut c, "owner", &["a"], None).id;
+    let wake = bot::add_wake_in(&mut c, &me, "b", T0, "far", None, None, None, T0).unwrap();
+    let b = bot::id_of(&c, "b").unwrap().unwrap();
+    let ctx = axe::bot_context::ensure(&c, b, &chat::context_key(other)).unwrap();
+    c.execute(
+        "UPDATE bot_wakes SET context_id=?2 WHERE id=?1",
+        params![wake.0, ctx],
+    )
+    .unwrap();
+    chat::end_left_threads(&mut c, T0 + 11).unwrap();
+    assert!(queued(&c, "b").contains(&("background".to_string(), 2)));
+    assert_eq!(chat::end_left_threads(&mut c, T0 + 11).unwrap(), 0);
+}
+
 /// Membership is the authorization unit: a bot sees and posts only in its
 /// chats, adds a bot only with `bot.reach` on it, and edits or deletes only
 /// its own messages; the owner sees every chat. Every change reaches the
@@ -4131,9 +4317,13 @@ fn bot_manages_titles_and_archives_in_own_owner_chats_only() {
         )
         .is_err());
 
-        // Removed from parent direct chat while still active in thread: thread
-        // is no longer rooted in bot:a's active owner direct chat -> Forbidden.
+        // Removed from the parent direct chat, it is out of its threads too.
         chat::remove_member(&mut c, &sink, "owner", direct.id, "bot:a", T0 + 15).unwrap();
+        assert!(chat::get(&c, "bot:a", owner_th.id).is_err());
+
+        // Added to the thread alone: the thread is not rooted in bot:a's
+        // active owner direct chat -> Forbidden.
+        chat::add_member(&mut c, &sink, "owner", owner_th.id, "bot:a", T0 + 15).unwrap();
         let err = chat::set(
             &mut c,
             &sink,

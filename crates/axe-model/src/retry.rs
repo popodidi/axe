@@ -6,7 +6,7 @@
 //! | Actions | send, arrive, lose, stop waiting, send again |
 //! | Announces | it happened ([`Request::arrived`] says when that broke a rule) |
 //! | Reacts to | nothing |
-//! | Rules | A key acts once, however many copies arrive and however late. The same key gets the same answer, also after the server started again. A key stands for one request: another one under it is refused. |
+//! | Rules | A key acts once, however many copies arrive and however late. The same key gets the same answer, also after the server started again. A key stands for one request of one sender: another one under it, or another sender, is refused. |
 //! | Leaves out | How long a key is remembered; a server that stops in the middle of the action |
 use std::collections::BTreeMap;
 
@@ -114,6 +114,10 @@ impl<K: Ord, Q: PartialEq, A: Clone> Memory<K, Q, A> {
             Some((q, a)) if q == ask => Known::Same(a.clone()),
             Some(_) => Known::Other,
         }
+    }
+
+    pub fn knows(&self, key: &K) -> bool {
+        self.0.contains_key(key)
     }
 
     pub fn keep(&mut self, key: K, ask: Q, answer: A) {

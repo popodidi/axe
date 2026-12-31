@@ -458,16 +458,25 @@ impl Ready {
 /// ([`ready_bots`]), then the tasks in admission order (`db::ready_tasks`).
 pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
     let mut out = ready_bots(conn, now_ms)?;
+    let mut taken = std::collections::HashMap::new();
+    out.retain(|(r, free)| {
+        let n: &mut i64 = taken.entry(r.subject.clone()).or_default();
+        *n += 1;
+        *n <= *free
+    });
+    let mut out: Vec<Ready> = out.into_iter().map(|(r, _)| r).collect();
     for r in crate::db::ready_tasks(conn)? {
         out.push(Ready::task(&r, crate::placement::for_task(conn, r.id)?));
     }
     Ok(out)
 }
 
-/// The bot contexts ready to push at `now_ms` and not leased, each bot only
-/// up to its free `max_concurrent_runs` (live runs and its outstanding
-/// leases count).
-pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
+/// The bot contexts ready to push at `now_ms` and not leased, the first to
+/// go first, each with how many of its bot's may go: its free
+/// `max_concurrent_runs` (live runs and its outstanding leases count). There
+/// can be more than that, as one that no node takes now is not to keep the
+/// next one waiting.
+pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<(Ready, i64)>> {
     let mut out = Vec::new();
     for name in crate::bot::ready_ms(conn, now_ms)? {
         let (max, busy): (i64, i64) = conn.query_row(
@@ -484,7 +493,7 @@ pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
             [&name],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let mut free = max - busy;
+        let free = max - busy;
         if free <= 0 {
             continue;
         }
@@ -492,16 +501,12 @@ pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
         let mut plans: std::collections::BTreeMap<Option<&str>, crate::placement::Plan> =
             std::collections::BTreeMap::new();
         for key in crate::bot::ready_contexts_ms(conn, &name, now_ms)? {
-            if free <= 0 {
-                break;
-            }
             let Some(ctx) = context_id(conn, &name, &key)? else {
                 continue;
             };
             if get(conn, BOT, &ctx.to_string())?.is_some() {
                 continue;
             }
-            free -= 1;
             let channel = crate::bot_context::channel_of(&key);
             let plan = match plans.get(&channel) {
                 Some(p) => p.clone(),
@@ -511,13 +516,14 @@ pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
                     p
                 }
             };
-            out.push(Ready {
+            let ready = Ready {
                 kind: BOT,
                 work: ctx.to_string(),
                 plan: crate::placement::for_context(conn, plan, ctx, now_ms)?,
                 subject: name.clone(),
                 body: json!({"bot": name, "context": key}),
-            });
+            };
+            out.push((ready, free));
         }
     }
     Ok(out)

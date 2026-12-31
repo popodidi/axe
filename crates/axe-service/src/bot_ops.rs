@@ -2,8 +2,8 @@
 //! wakes & runs, schedules, subscriptions, board, channels, and Telegram
 //! actions.
 use axe_core::{
-    board, bot, bot_archive, bot_context, channel, channels, db, harness, iam, node_bind, remote,
-    schedule, subscription, Connection,
+    board, bot, bot_archive, bot_context, channel, channels, db, harness, iam, messaging,
+    node_bind, remote, schedule, subscription, Connection,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -169,9 +169,12 @@ pub fn redact_wakes(mut wakes: Vec<bot::Wake>) -> Vec<bot::Wake> {
             if m.kind != "button" {
                 m.text = String::new();
             }
+            // What it answers was said in the same chat.
+            m.reply_text = None;
             m.attachments = json!([]);
             if let Some(f) = m.flags.as_object_mut() {
                 f.remove("transcript");
+                f.remove("reply_quote");
             }
         }
     }
@@ -1774,6 +1777,16 @@ fn inbox(c: &Call) -> Result<Reply, ServiceError> {
     if take {
         c.host
             .changed_on(&axe_core::topic::Topics::of([axe_core::topic::Topic::Bots]));
+    }
+    if let Some(run) = b.run.filter(|_| take && !out.wakes.is_empty()) {
+        let taken: Vec<i64> = out.wakes.iter().map(|w| w.id).collect();
+        let reads = messaging::run_reads(&c.host.conn(false), run, Some(&taken));
+        let sink = c.host.chat_sink();
+        // The wakes are the run's by now: it must hear of them all the same.
+        match reads {
+            Ok(reads) => reads.into_iter().for_each(|ev| sink.emit(ev)),
+            Err(e) => axe_core::warn!("bot run {run}: read positions not announced: {e:#}"),
+        }
     }
     Reply::ok(out)
 }

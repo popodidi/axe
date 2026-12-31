@@ -4090,6 +4090,8 @@ fn fnv1a(parts: &[&[u8]]) -> String {
 /// the write runs and the response is stored after it, so a retry after a lost
 /// reply returns the original response instead of applying the write again
 /// (or, when that response showed a secret, the error of [`shown_once`]).
+/// The response is only for the credential that made the request: another one
+/// with the same id is refused.
 /// A retry while the reservation has no response (still running, or the server
 /// stopped mid-write) gets a 503 and never re-runs the write.
 fn replayable(st: &State, req: &Request, id: &str) -> Response {
@@ -4103,14 +4105,21 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
     let query = serde_json::to_vec(&query).unwrap_or_default();
     let path = req.path.join("/");
     let fingerprint = fnv1a(&[req.method.as_bytes(), path.as_bytes(), &query, &req.body]);
+    let sender = access::sender(st, req);
     let reserved = (|| -> Result<Option<Response>> {
-        let request = json!({"at": remote::epoch(), "fingerprint": fingerprint}).to_string();
+        let request = json!({"at": remote::epoch(), "fingerprint": fingerprint, "sender": sender})
+            .to_string();
         let prior = remote::cli_reserve(&st.conn(), &key, &request)?;
         let Some((request, response)) = prior else {
             return Ok(None);
         };
         let request: serde_json::Value = serde_json::from_str(&request)?;
-        if request["fingerprint"] != fingerprint.as_str() {
+        // One kept by a server from before `sender` has none, for the hour
+        // after the upgrade: its client may be waiting for it.
+        let other = |s: &str| s != sender;
+        if request["fingerprint"] != fingerprint.as_str()
+            || request["sender"].as_str().is_some_and(other)
+        {
             return Ok(Some(error(
                 409,
                 "request id reused with a different request",
@@ -6249,6 +6258,7 @@ fn prune_node_metrics(st: &State) {
 }
 
 fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
+    let mut left_threads = true;
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
     let mut last_prune: Option<Instant> = None;
@@ -6264,6 +6274,19 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                     Ok(_) => left_over = None,
                     // Tried again on the next pass.
                     Err(e) => axe_core::warn!("tunnel sessions left open: {e:#}"),
+                }
+            }
+            if left_threads {
+                match axe_core::messaging::end_left_threads(&mut st.conn(), remote::epoch()) {
+                    Ok(n) => {
+                        left_threads = false;
+                        if n > 0 {
+                            axe_core::info!("axe server: ended {n} old thread memberships");
+                            st.changes.bump(&Topics::of([Topic::Chats]));
+                        }
+                    }
+                    // Tried again on the next pass.
+                    Err(e) => axe_core::warn!("old thread memberships: {e:#}"),
                 }
             }
             match routine::tick(&mut st.conn(), routine::now()) {
@@ -7110,9 +7133,9 @@ mod tests {
                 "actor": actor, "run_id": null, "delivered_via": null, "redelivered": false,
                 "client": client,
                 "message": msg.map(|(k, t)| serde_json::json!({
-                    "id": 2, "kind": k, "text": t, "reply_to": null, "reply_text": null,
+                    "id": 2, "kind": k, "text": t, "reply_to": 1, "reply_text": "quoted",
                     "edit_of": null, "attachments": [{"name": "a.jpg"}],
-                    "flags": {"transcript": "secret"}, "at": "",
+                    "flags": {"transcript": "secret", "reply_quote": "quoted"}, "at": "",
                 })),
             }))
             .unwrap()
@@ -7129,7 +7152,7 @@ mod tests {
         let m = out[3].message.as_ref().unwrap();
         assert_eq!(m.text, "");
         assert_eq!(m.attachments, serde_json::json!([]));
-        assert!(m.flags.get("transcript").is_none());
+        assert_eq!((&m.reply_text, &m.flags), (&None, &serde_json::json!({})));
         let b = out[4].message.as_ref().unwrap();
         assert_eq!(b.text, "t1_a");
         assert_eq!(b.attachments, serde_json::json!([]));

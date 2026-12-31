@@ -59,7 +59,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`Talk::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 916;
+const SEED: u64 = 3027;
 const STEPS: u64 = 200;
 const THREADS: u64 = 4;
 const NODE: &str = "na";
@@ -509,8 +509,8 @@ struct Rig {
     answers: RefCell<BTreeMap<Asked, (u16, Value)>>,
 }
 
-/// A request's number, path and body.
-type Asked = (String, String, String);
+/// A request's sender, number, path and body.
+type Asked = (String, String, String, String);
 
 impl Drop for Rig {
     fn drop(&mut self) {
@@ -730,7 +730,7 @@ impl Rig {
         // Sent again, it has its first answer to the letter, unless the key
         // does not work any more.
         if let Some(id) = id.as_ref().filter(|_| got.0 != 401) {
-            let sent = (id.clone(), path, body.to_string());
+            let sent = (format!("{key:?}"), id.clone(), path, body.to_string());
             let mut answers = self.answers.borrow_mut();
             let kept = answers.entry(sent).or_insert_with(|| got.clone());
             assert_eq!(*kept, got, "the answer to a request sent again");
@@ -762,6 +762,13 @@ impl Rig {
         };
         let got = self.send(key, &other, None, Some(id));
         answered(&got, &self.model.ask(key, &other, None, Some(id)))
+    }
+
+    /// Request `i` once more, from another key.
+    fn borrow(&mut self, i: usize, key: Key) -> Result<(), String> {
+        let s = &self.model.requests[i];
+        let got = self.send(key, &s.ask, s.own.as_ref(), Some(s.number()));
+        answered(&got, &self.model.borrow(i, key))
     }
 
     // --- Clients.
@@ -837,8 +844,21 @@ impl Rig {
                     }
                 }
             }
+            Step::Each(bot) => {
+                for chat in self.model.with(*bot) {
+                    let a = Ask::Post {
+                        chat,
+                        text: self.model.text(false),
+                        reply: None,
+                        buttons: false,
+                    };
+                    self.ask(Key::Desk, &a)?;
+                }
+                self.take(&Step::Later(axe_model::chat::QUIET))?;
+            }
             Step::Arrive(i, heard) => self.arrive(*i, *heard)?,
             Step::Reuse(i) => self.reuse(*i)?,
+            Step::Borrow(i, key) => self.borrow(*i, *key)?,
             Step::Pass => self.pass()?,
             Step::Claim(b, c) => self.claim(*b, *c)?,
             Step::End(run, clean) => self.end_run(*run, *clean),
