@@ -1578,7 +1578,7 @@ impl App {
                 // And what it asks for then gets lost with the connection.
                 all.extend(own);
                 all.extend([Step::Serve, Step::Hear(usize::MAX), Step::Arrive(0)]);
-                all.extend([Step::Drop(0), Step::Cut(true), Step::Rest]);
+                all.extend([Step::Drop(0), Step::Again, Step::Rest]);
                 self.plan(all);
             }
             Step::Glance(c) => {
@@ -2086,9 +2086,10 @@ impl App {
                 let first = l["messages"].list().first();
                 l["hasMore"] == true.into() && first.is_some_and(|m| m["id"].num() > Some(id))
             });
-            if kept(chat) && !far {
+            // While it loads, that is for the page and what is told live.
+            if kept(chat) && !far && (loaded || !self.connected()) {
                 self.expect(chat, id);
-                if !self.connected() || !loaded {
+                if !self.connected() {
                     self.w().apart.insert(chat);
                 }
             }
