@@ -41,6 +41,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "thread-button" }, timeout: 10000 }
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
+- scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
 - tapOn: "Search"
 # The keyboard comes up under the field: a tap on the way hits a key.
 - waitForAnimationToEnd: { timeout: 5000 }

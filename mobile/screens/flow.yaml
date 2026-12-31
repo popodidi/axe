@@ -74,7 +74,7 @@ appId: io.axeos.mobile.edge
 # By its id: Android's keyboard has a Back of its own.
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
-- scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP }
+- scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
 - longPressOn: { id: "pin-widget:axe.fleet" }
 - extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
 - takeScreenshot: 11-pin-menu-${MODE}
