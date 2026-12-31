@@ -202,8 +202,6 @@ type MessagesSlice = {
   apart: Set<number>;
   /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
-  /** Messages to read again: if that fails, with the next page that comes. */
-  unsure: Set<number>;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -845,7 +843,6 @@ export class AxeDataHub {
           loadingOlder: false,
           apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
           updatedAt: 0,
           rev: 0,
           inFlight: null,
@@ -1072,7 +1069,9 @@ export class AxeDataHub {
    * and joins in-flight requests.
    */
   touch(scope: TouchScope | OneMessage, opts: { force?: boolean; immediate?: boolean; after?: number } = {}): void {
-    if (this.disposed || !this.connected) return;
+    // One message waits for the connection too: nothing else reads it again.
+    const waits = typeof scope === "object" && scope.kind === "message";
+    if (this.disposed || (!this.connected && !waits)) return;
     const force = opts.force === true;
     if (opts.immediate || (this.coalesceMs <= 0 && !opts.after)) {
       this.executeTouch(scope, force);
@@ -1091,7 +1090,7 @@ export class AxeDataHub {
     };
     entry.handle = this.clock.setTimeout(() => {
       this.touchTimers.delete(key);
-      if (!this.disposed && this.connected) {
+      if (!this.disposed && (this.connected || waits)) {
         this.executeTouch(entry.scope, entry.force);
       }
     }, opts.after ?? this.coalesceMs);
@@ -1985,7 +1984,6 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2156,11 +2154,6 @@ export class AxeDataHub {
         if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
       slice.apart.clear();
-      for (const id of slice.unsure) {
-        if (this.rereads.has(id)) continue;
-        if (idSet.has(id) && id < first) this.touch({ kind: "message", chatId, id });
-        else slice.unsure.delete(id);
-      }
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2969,7 +2962,6 @@ export class AxeDataHub {
         loadingOlder: false,
         apart: new Set(),
           replied: new Set(),
-          unsure: new Set(),
         updatedAt: 0,
         rev: 0,
         inFlight: null,
@@ -3246,28 +3238,28 @@ export class AxeDataHub {
 
   /**
    * Reads one message again, and once more if it changed meanwhile, when
-   * nothing more is said in its thread for a moment. After `failed` tries it
-   * waits longer, and in the end for the next page.
+   * nothing more is said in its thread for a moment. It waits longer after
+   * `failed` tries, and no page would tell: the message may be further back.
    */
   private async rereadMessage(chatId: number, id: number, failed = 0): Promise<void> {
-    this.messagesByChat.get(chatId)?.unsure.add(id);
-    if (!this.connected || this.disposed) return;
+    if (this.disposed) return;
     if (this.rereads.has(id)) return void this.rereads.set(id, true);
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
     this.rereads.set(id, false);
     let res: Result<ChatMessage[]>;
     try {
-      res = await this.transport.listMessages(chatId, { before: id + 1, limit: 1 });
+      res = this.connected ? await this.transport.listMessages(chatId, { before: id + 1, limit: 1 }) : { ok: false, status: 0, error: "not connected" };
     } catch (e) {
       res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
     }
     if (this.disposed || reqEpoch !== this.epoch) return;
     let again = this.rereads.get(id) === true;
     this.rereads.delete(id);
-    const slice = this.messagesByChat.get(chatId);
     if (!res.ok) {
-      if (slice && failed < 6) this.touch({ kind: "message", chatId, id, failed: failed + 1 }, { after: 1_000 * 2 ** failed });
+      const after = Math.min(1_000 * 2 ** failed, 60_000);
+      const gone = res.status === 403 || res.status === 404 || !this.messagesByChat.has(chatId) || !this.messages.has(id);
+      if (!gone) this.touch({ kind: "message", chatId, id, failed: failed + 1 }, { after });
       return;
     }
     const m = res.value.find((x) => x.id === id);
@@ -3275,7 +3267,6 @@ export class AxeDataHub {
     else if (!this.mergeRestMessage(m, startSeq)) again = true;
     this.notifyMessages(chatId);
     if (again) this.touch({ kind: "message", chatId, id });
-    else slice?.unsure.delete(id);
   }
 
   private syncRootMessageThreadArchived(
