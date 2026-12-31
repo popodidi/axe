@@ -1020,6 +1020,17 @@ impl Rig {
                     }
                 }
             }
+            Step::Each(bot) => {
+                for chat in self.model.with(*bot) {
+                    let a = Ask::Post {
+                        chat,
+                        text: self.model.text(false),
+                        reply: None,
+                        buttons: false,
+                    };
+                    self.ask(Key::Desk, &a)?;
+                }
+            }
             Step::Arrive(i, heard) => self.arrive(*i, *heard)?,
             Step::Reuse(i) => self.reuse(*i)?,
             Step::Borrow(i, key) => self.borrow(*i, *key)?,

@@ -288,6 +288,8 @@ pub enum Step {
     /// So many messages, with so much time between them; `same`: that all
     /// say the same.
     Burst(Key, Id, bool, usize, Ms),
+    /// The owner says something in each chat with that bot.
+    Each(usize),
     /// Sent, with or without a key of its own.
     Send(Key, Ask, bool),
     /// The oldest copy on its way arrives; its answer comes back or not.
@@ -1033,6 +1035,16 @@ impl Talk {
         !c.runs.iter().any(|r| r.open) && !c.wakes.iter().any(|w| w.taken.is_none())
     }
 
+    /// The open chats of the owner and `bot`.
+    pub fn with(&self, bot: usize) -> Vec<Id> {
+        let c = &self.chats;
+        let both = |id: &Id| {
+            let all = [Who::Owner, Who::Bot(bot)];
+            all.iter().all(|w| c.is_member(*id, *w)) && !c.is_archived(*id)
+        };
+        c.ids().filter(both).collect()
+    }
+
     fn key_can(&self, key: Key) -> bool {
         match key {
             Key::Run(r) => r as usize <= self.chats.runs.len(),
@@ -1069,6 +1081,7 @@ impl Talk {
                 let there = *c != QUIET_CHAT && self.chats.ids().any(|x| x == *c);
                 there && self.key_can(*k) && self.can(&Step::Later(*n as Ms * gap))
             }
+            Step::Each(b) => !self.with(*b).is_empty(),
             Step::Arrive(i, _) | Step::Lose(i) => request(i).is_some_and(|r| !r.copies.is_empty()),
             Step::GiveUp(i) => request(i).is_some_and(|r| r.request.state == State::Sent),
             Step::Again(i, anew) => request(i)
@@ -1325,14 +1338,12 @@ impl Talk {
             .chain(self.held.keys().map(|o| o.1))
             .collect();
         // The bot has more to do than it may at once, there and elsewhere.
-        let bots = turned.map(|(o, _)| o.0);
-        let bots: BTreeSet<usize> = bots.chain(self.held.keys().map(|o| o.0)).collect();
-        let home = |c: &Id| bots.iter().any(|b| self.chats.is_member(*c, Who::Bot(*b)));
-        let mut busy = held.clone();
-        if !held.is_empty() {
-            busy.extend(c.ids().filter(|c| *c != QUIET_CHAT && home(c)));
+        for bot in 0..BOTS {
+            let mut refused = self.held.keys().chain(turned.clone().map(|(o, _)| o));
+            let full = refused.any(|o| o.0 == bot);
+            out.push((scale(if full { 1200 } else { 20 }), Step::Each(bot)));
         }
-        for chat in busy {
+        for chat in held {
             let text = self.text(false);
             let (reply, buttons) = (None, false);
             let ask = Ask::Post {
@@ -1366,7 +1377,7 @@ impl Talk {
             for e in client.feed.iter().flat_map(|f| &f.waiting) {
                 if let Event::Threaded { thread: chat, .. } = *e {
                     if c.is_member(chat, who) {
-                        out.push((scale(400), Step::Do(Key::Desk, Ask::Remove { chat, who })));
+                        out.push((scale(1500), Step::Do(Key::Desk, Ask::Remove { chat, who })));
                     }
                 }
             }

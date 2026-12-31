@@ -1049,10 +1049,11 @@ impl Chats {
         let free = RUNS.saturating_sub(busy);
         if !all.is_empty() {
             let waits = |(_, _, c): &(Ms, usize, Id)| held.contains(c);
-            let (ready, first) = (all.len(), all.iter().take(free).any(waits));
+            let ready = all.len();
+            let first = all.iter().take(free).filter(|x| !waits(x)).count();
             all.retain(|x| !waits(x));
             self.cov.guard("a refused offer waits", all.len() == ready);
-            if first && ready > free && !all.is_empty() {
+            if all.len().min(free) > first {
                 self.cov
                     .join("a chat goes ahead of one whose offer was refused");
             }
