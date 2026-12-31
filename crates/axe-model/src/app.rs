@@ -111,6 +111,9 @@ pub enum Step {
     /// Opens it just before it forgets what it left, and the last message there
     /// changes meanwhile.
     Forget(Id),
+    /// Opens it when a message with a thread is too far up to be shown, and
+    /// there is a reply.
+    Bury(Id),
     /// Has it in front of them, and so reads it.
     Watch(Option<Id>),
     Say(Ask),
@@ -968,6 +971,27 @@ impl App {
             .filter(|ms| *ms > 0)
     }
 
+    fn posts(&self, chat: Id) -> talk::Step {
+        let text = self.worlds[self.at].talk.text(false);
+        let (reply, buttons) = (None, false);
+        let post = Ask::Post {
+            chat,
+            text,
+            reply,
+            buttons,
+        };
+        talk::Step::Do(Key::Desk, post)
+    }
+
+    /// One more reply in a thread of that chat.
+    fn buries(&self, chat: Id) -> Option<talk::Step> {
+        let c = &self.worlds[self.at].talk.chats;
+        let below = |t: &Id| c.thread_of(*t).is_some_and(|(p, _)| p == chat);
+        let mut all = c.ids().filter(below);
+        all.find(|t| !c.is_archived(*t) && !c.log(*t).is_empty())
+            .map(|t| self.posts(t))
+    }
+
     /// Whoever said the last thing in a chat says it differently.
     fn changes(&self, chat: Id) -> Option<talk::Step> {
         let (c, text) = (
@@ -1108,6 +1132,7 @@ impl App {
             let n = if few { n * (4 + busy.min(8)) } else { 0 };
             out.push((n, Step::Look(chat)));
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
+            out.push((if few { 6 } else { 0 }, Step::Bury(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
@@ -1288,6 +1313,9 @@ impl App {
                 let soon = self.forgets_in().is_some_and(|ms| ms > 1000);
                 soon && self.connected() && self.can(&Step::Look(*c)) && self.changes(*c).is_some()
             }
+            Step::Bury(c) => {
+                self.connected() && self.can(&Step::Look(*c)) && self.buries(*c).is_some()
+            }
             Step::Watch(None) => self.watch.is_some(),
             Step::Watch(Some(c)) => self.looks.contains(c) && self.watch != Some(*c),
             Step::Say(a) => {
@@ -1400,6 +1428,13 @@ impl App {
                 let change = Step::Overtake(self.changes(*c).unwrap());
                 self.then = vec![Step::Flow(30), Step::Later(1000), change, Step::Look(*c)];
                 self.later(ms)?;
+            }
+            Step::Bury(c) => {
+                let reply = self.buries(*c).unwrap();
+                self.then = vec![Step::Other(self.at, reply), Step::Rest, Step::Look(*c)];
+                for _ in 0..LOG {
+                    self.then.push(Step::Other(self.at, self.posts(*c)));
+                }
             }
             Step::Watch(c) => self.watched(*c),
             Step::Say(a) => self.say(a),
