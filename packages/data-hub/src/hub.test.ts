@@ -1007,9 +1007,6 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
-    hub.dispose();
-  });
-
   it("counts a thread once when a search finds it and its chat", async () => {
     let status = "idle";
     const rows = () => [

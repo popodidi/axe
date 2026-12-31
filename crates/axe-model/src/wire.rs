@@ -446,6 +446,8 @@ impl Wire {
 pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Request> {
     let one = |c: &Id| format!("/api/chats/{c}");
     let of = |c: &Id, m: &Id| format!("/api/chats/{c}/messages/{m}");
+    // As the apps write it.
+    let said = |text: &str| map([("text", text.into()), ("attachments", list::<Json>([]))]);
     let (method, path, mut body) = match ask {
         Ask::Post {
             chat,
@@ -453,7 +455,7 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
             reply,
             buttons,
         } => {
-            let mut b = map([("text", text.as_str().into())]);
+            let mut b = said(text);
             if let Some(r) = reply {
                 b.put("reply_to", *r);
             }
@@ -467,10 +469,7 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
             let b = map([("data", data.as_str().into())]);
             ("POST", of(chat, id) + "/press", b)
         }
-        Ask::Start { chat, text } => {
-            let b = map([("text", text.as_str().into())]);
-            ("POST", one(chat) + "/threads", b)
-        }
+        Ask::Start { chat, text } => ("POST", one(chat) + "/threads", said(text)),
         Ask::Open { chat, id } => ("POST", of(chat, id) + "/thread", map([])),
         Ask::Edit { chat, id, text } => {
             let b = map([("text", text.as_str().into())]);
@@ -515,7 +514,8 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
 }
 
 /// What a request asks for, the key that goes with it and the program it is
-/// from: the way back of [`request`].
+/// from: the way back of [`request`]. None with anything in it that the server
+/// was not asked in its own test.
 pub fn asked(method: &str, path: &str, body: &Json) -> Option<(Ask, Option<String>, Client)> {
     let parts: Vec<&str> = path
         .strip_prefix("/api/chats")?
@@ -591,6 +591,27 @@ pub fn asked(method: &str, path: &str, body: &Json) -> Option<(Ask, Option<Strin
         },
         _ => return None,
     };
+    let mut known: Vec<&str> = match &ask {
+        Ask::Post { .. } => vec!["text", "attachments", "reply_to", "buttons"],
+        Ask::Start { .. } => vec!["text", "attachments"],
+        Ask::Edit { .. } => vec!["text"],
+        Ask::Delete { .. } => vec!["delete"],
+        Ask::Press { .. } => vec!["data"],
+        Ask::Archive { .. } => vec!["archived"],
+        Ask::Wake { .. } => vec!["bot_wake"],
+        Ask::Read { .. } => vec!["seq"],
+        Ask::Add { .. } => vec!["member"],
+        Ask::New(_) | Ask::Pair(_) => vec!["with"],
+        _ => vec![],
+    };
+    if ask.keyed() {
+        known.extend(["client", "client_version", "idempotency_key"]);
+    }
+    let strange = |k: &String| !known.contains(&k.as_str());
+    let any = matches!(body, Json::Map(m) if m.keys().any(strange));
+    if any || !body["attachments"].list().is_empty() {
+        return None;
+    }
     let word = |k: &str| body[k].str().unwrap_or_default().to_string();
     let own = body["idempotency_key"].str().map(String::from);
     Some((ask, own, (word("client"), word("client_version"))))

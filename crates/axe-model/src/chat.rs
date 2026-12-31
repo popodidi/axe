@@ -7,7 +7,7 @@
 //! | Announces | [`Event`]: posted, updated, deleted, read, changed, threaded, a bot's state |
 //! | Reacts to | a run ended (Bot); a bot may no longer reach another (Access) |
 //! | Rules | A message wakes each bot of its chat once, or a limit says why not. The owner's messages have no limit. A message deleted, or a bot taken out, before a run took it wakes nobody, and a run that is cut off does not give such a one back. Who leaves a chat leaves its threads. A chat has two members, a thread is one layer deep, a message has one thread. A read position never moves back. Every change in what a reader is shown is announced. |
-//! | Leaves out | A chat's title that somebody gave it, search, paging, attachments, references, voice, forms, reactions, notifications; a wake that is not a message; who may not see which run wrote a message |
+//! | Leaves out | A chat's title that somebody gave it, search, attachments, references, voice, forms, reactions, notifications; a wake that is not a message; who may not see which run wrote a message |
 use crate::coverage::Coverage;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
