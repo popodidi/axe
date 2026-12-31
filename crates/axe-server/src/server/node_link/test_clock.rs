@@ -258,12 +258,14 @@ fn map(file: &Path) -> &'static Page {
 }
 
 /// Waits until `fd` has something (`true`) or `limit` passed on the shared
-/// clock; a `short` wait ends at the next nudge too.
+/// clock; a `short` wait ends at the next nudge too. As the kernel's timers,
+/// it does not count the time its machine is asleep.
 fn wait(p: &Page, fd: Option<RawFd>, limit: i64, short: bool) -> bool {
-    let end = p.now.load(SeqCst).saturating_add(limit);
+    let awake = || p.now.load(SeqCst) - lag(libc::CLOCK_MONOTONIC);
+    let end = awake().saturating_add(limit);
     loop {
         let turn = p.turn.load(SeqCst);
-        if p.now.load(SeqCst) >= end {
+        if awake() >= end {
             return false;
         }
         let woken = p.pipes[((turn + 1) % 2) as usize][0].load(SeqCst) as RawFd;

@@ -86,8 +86,10 @@ after the old one stopped it; the old node's late status reports, notices
 and token requests are refused. A node that cannot reach the server for
 45 seconds kills such services, before the server may hand them to
 another node, and starts none of them until it is back in touch and the
-server has told it again what to run. A service of a bot on one node keeps
-running while the server is away, as before.
+server has told it again what to run. Time in which the node's machine was
+asleep counts too: one that wakes after 45 seconds or more kills such
+services within a second, one that wakes sooner keeps them. A service of a
+bot on one node keeps running while the server is away, as before.
 
 ## Restart policy
 

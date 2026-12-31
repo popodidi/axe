@@ -1854,7 +1854,7 @@ impl Whole {
                 (busy, Do::Halt(n)),
                 (busy.div_ceil(2), Do::Freeze(n, false)),
                 (busy.div_ceil(2), Do::Freeze(n, true)),
-                (6, Do::Thaw(n)),
+                (2, Do::Thaw(n)),
                 all(busy, Step::Silent(n)),
                 all(5, Step::Back(n)),
                 all(busy.div_ceil(2), Step::Drain(n, true)),

@@ -2119,8 +2119,8 @@ const STORIES: &[(&str, Story)] = &[
     ),
     ("a node that wakes and hears nobody", wakes_cut_off),
     (
-        "a service's first number, and its node stands still",
-        first_number_then_still,
+        "a service's first number, and its node falls asleep",
+        first_number_then_asleep,
     ),
     ("a node that sleeps for a moment", naps),
     ("told to stop after a long outage", stopped_after_an_outage),
@@ -2982,8 +2982,9 @@ fn wakes_cut_off(rig: &mut Rig) -> Result<(), String> {
 
 /// A bot may use one node, and its owner lets it use another: a service that
 /// runs gets its first number, in one list with another service, whose key
-/// does not come. Then its node stands still, and the other one gets it.
-fn first_number_then_still(rig: &mut Rig) -> Result<(), String> {
+/// does not come. Then its node falls asleep, and the other one gets it. When
+/// it wakes its loop still waits for that key, and the service ends at once.
+fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     let (n, s) = (0, 0);
     let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
     rig.alone_on(n);
@@ -2999,7 +3000,7 @@ fn first_number_then_still(rig: &mut Rig) -> Result<(), String> {
     rig.flow(key)?;
     is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
     is!(rig.b.model.at[n].services[&s].number.is_some());
-    rig.step(&Do::Freeze(n, false))?;
+    rig.step(&Do::Freeze(n, true))?;
     rig.all(Step::Move(s, 1 - n))?;
     rig.beside(n, 80)?;
     is!(rig.serves(1 - n, s));
