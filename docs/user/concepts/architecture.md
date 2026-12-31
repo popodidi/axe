@@ -61,10 +61,23 @@ restart, leases are not expired for 60 s while nodes reconnect and report
 their live runs (`reattach_runs`); on every reconnect, and every 5 minutes
 on a live link, the server ends the node's open task runs it no longer
 reports (`reconciled`), so a run end the server never took heals without a
-node restart. A node from before v0.17 that asks for work instead gets
-HTTP 426 `upgrade_required` and pauses (`server/node_gate.rs`): it finishes
-its runs, gets no new work, and work with another allowed node goes there
-([Upgrade to v0.17](../getting-started/upgrade-to-v0.17.md)).
+node restart. A run the server made, or whose agent got its token, less than
+2 minutes ago is kept, because the report may be older than it. An older one
+the node had not started yet ends, and its agent never starts. A node from
+before v0.17 that asks for work instead gets HTTP 426 `upgrade_required` and
+pauses (`server/node_gate.rs`): it finishes its runs, gets no new work, and
+work with another allowed node goes there ([Upgrade to
+v0.17](../getting-started/upgrade-to-v0.17.md)).
+
+**Few writes when idle.** A connected node renews its own lease every few
+seconds and sends a CPU and memory sample every 15 s, and each request uses a
+token. The server keeps these in memory (`live.rs`), answers from there, and
+stores them together every 2.5 min and when it stops, so an idle server
+writes its database about once in that time. A node's connect, its disconnect
+and the end of its lease are stored at once. A server that is killed loses at
+most the last 2.5 min of node samples and tokens' last use. Its nodes keep
+their leases: one that was connected has 60 s from the server's next start to
+be heard again, and one that had gone stays expired.
 
 **Services and voice over the link.** The server pushes the rest of a node's work the same way: its services
 (`services`, the whole numbered list, when a declaration, a binding, a
@@ -270,7 +283,7 @@ host's default-route interfaces on Linux (`/proc/net/route`, `/proc/net/dev`: th
 whole host's traffic, not only axe's), and its running runs by kind (task runs per task owner, bot
 runs per bot, services and scheduled service runs per bot) and sends them
 with its admission report; the server keeps raw samples and 5-minute rollups
-per node, pruned hourly (`[node_metrics]`, `node_metrics.rs`); `?node=<id>`
+per node, stored every 2.5 min and pruned hourly (`[node_metrics]`, `node_metrics.rs`); charts also show the samples not stored yet; `?node=<id>`
 picks a node on `GET /api/node/metrics` (else the primary node) and
 `GET /api/node/tunnels` (else every node). Sampling is always on;
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab

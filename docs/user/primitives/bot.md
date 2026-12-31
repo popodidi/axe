@@ -366,8 +366,8 @@ does. See [Remote control](../guides/desktop.md#5e-remote-control).
 
 ## Voice notes
 
-A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with
-an audio attachment, reaches the bot as a local transcript marked
+A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with a
+recorded voice note attached, reaches the bot as a local transcript marked
 `[voice message, auto-transcribed, may contain errors]`; the audio stays the
 message's attachment. On Telegram the server replies "Transcribing…" at once
 and edits that reply into the transcript. The bot's node transcribes it with
@@ -377,8 +377,7 @@ that node's speech model (`sensevoice-small` unless one is set:
 installed model on a file on your machine (`--model ID`, default
 `sensevoice-small`; `axe stt install ID --local` installs one;
 `--language zh|en|ja|ko|yue`, default auto; `--json` for the language and
-length too); Axe Desktop's voice input
-uses it to put dictated text in the composer before you send it.
+length too).
 
 ## Example
 

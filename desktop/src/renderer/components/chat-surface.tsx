@@ -60,8 +60,8 @@ import { actionIcons } from "@axe-os/tokens";
 import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { flushSync } from "react-dom";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { botsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, startWith, type Decision } from "@axe-os/client-core";
+import { botsOf, isReadOnly, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
+import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, startWith, takesThreads, type Decision } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -981,7 +981,7 @@ export function ChatSurface({
   const api = useAxe();
   const [error, setError] = useState("");
   const readOnly = isReadOnly(chat, me);
-  const canThread = capabilities.includes(CAP.threads) && !isThread(chat);
+  const canThread = takesThreads(chat, capabilities);
   const title = chatTitle(chat, me);
   const open: Pane | null = thread
     ? { key: String(thread.id), chat: thread.parent_chat_id ?? chat.id, thread, root: thread.root_message_id ?? null }

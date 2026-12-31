@@ -61,18 +61,49 @@ appId: io.axeos.mobile.edge
 - inputText: "atlas"
 - takeScreenshot: 38-new-bot-${MODE}
 - tapOn: "Close"
-# The dark walk meets the same bots: nothing is sent, so no chat is made.
-- tapOn: "New chat"
-- extendedWaitUntil: { visible: { id: "bot-mason" }, timeout: 10000 }
-- assertVisible: "front-desk, New"
-- takeScreenshot: 27-new-chat-${MODE}
-- tapOn: { id: "bot-front-desk" }
+# A thread from the message box, first with a reply, then sent.
+- tapOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
+- longPressOn: ".*Three invoices are late.*"
+- tapOn: "Reply"
+- extendedWaitUntil: { visible: "Replying to ledger.*", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "thread-button" }
+- extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 30-new-thread-reply-${MODE}
+- tapOn: "Cancel reply"
+- tapOn: "Cancel new thread"
+- extendedWaitUntil: { notVisible: { id: "thread-chip" }, timeout: 10000 }
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }
+- scrollUntilVisible: { element: { id: "chat-c5" }, centerElement: true }
+- tapOn: { id: "chat-c5" }
+- tapOn: { id: "thread-button" }
+- extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- inputText: "Plan the spring term"
+- takeScreenshot: 27-new-thread-${MODE}
+- tapOn: "Send"
+- extendedWaitUntil: { visible: "No replies yet", timeout: 10000 }
+- assertVisible: ".*Plan the spring term.*"
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 31-thread-started-${MODE}
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: { id: "thread-button" }, timeout: 10000 }
+- assertNotVisible: { id: "thread-chip" }
+- tapOn: { id: "back" }
+# A bot without a chat. The dark walk meets it again: nothing is sent, so none is made.
+- scrollUntilVisible: { element: { id: "chat-bfront-desk" }, centerElement: true }
+- tapOn: { id: "chat-bfront-desk" }
 - extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
+- assertNotVisible: { id: "thread-button" }
 - takeScreenshot: 28-empty-chat-${MODE}
 # By its id: Android's keyboard has a Back of its own.
 - tapOn: { id: "back" }
-- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }
+- scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
 - longPressOn: { id: "pin-widget:axe.fleet" }
 - extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
 - takeScreenshot: 11-pin-menu-${MODE}

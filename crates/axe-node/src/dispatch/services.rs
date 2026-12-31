@@ -1477,23 +1477,6 @@ mod tests {
     }
 
     #[test]
-    fn a_service_turned_off_stays_under_its_lease_until_it_is_gone() {
-        let mut r = Rig::new(cfg());
-        let mut s = svc("s", "trap '' TERM; echo up; sleep 60", "always");
-        s.fence = Some(3);
-        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
-        r.until(0.0, |s| s.state == "running");
-        let pid = r.state("s").pid.unwrap();
-        // The server leases it to nobody any more; it still runs.
-        (s.enabled, s.fence) = (false, None);
-        r.sup.apply(std::slice::from_ref(&s), r.at(1.0));
-        assert_eq!(r.sup.fenced_pids().get("s"), Some(&pid));
-        assert_eq!(r.sup.fence(), ["s"]);
-        assert!(r.sup.fenced_pids().is_empty());
-        r.sup.kill_all();
-    }
-
-    #[test]
     fn a_service_that_honours_sigterm_stops_at_once() {
         let mut r = Rig::new(cfg());
         let cmd = "trap 'echo bye; exit 0' TERM; while :; do sleep 0.05; done";

@@ -166,6 +166,10 @@ export const useDraft = (chat: Box): string => useSyncExternalStore(session.writ
 /** What the text in a chat's message box replies to. */
 export const useReply = (chat: Box): Quoted | undefined => useSyncExternalStore(session.writing.subscribe, () => session.writing.replyIn(chat));
 
+/** Whether the text in a chat's message box starts a new thread, and whether it does so right now. */
+export const useThreadMode = (chat: Box): boolean => useSyncExternalStore(session.writing.subscribe, () => session.writing.threadIn(chat));
+export const useStarting = (chat: Box): boolean => useSyncExternalStore(session.writing.subscribe, () => session.writing.startingIn(chat));
+
 /** The press made on this phone of a message's buttons. */
 export const usePress = (m: ChatMessage): Press | undefined => useSyncExternalStore(session.presses.subscribe, () => session.presses.of(m));
 

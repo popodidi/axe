@@ -47,10 +47,12 @@
 //! apart from scheduled (cron) service runs. A run waiting for resource
 //! admission has no process and is not counted.
 //!
-//! Server side: [`record`] stores each sample in `node_samples` (the server's
+//! Server side: [`record`] takes each sample; the server's next flush
+//! ([`crate::live`]), every 2.5 min, stores it in `node_samples` (the server's
 //! receive time, so node clock skew cannot reorder history) and recomputes its
-//! `rollup_seconds` bucket in `node_rollups` (avg/max) from the raw rows, so a
-//! rollup is current as soon as its samples arrive (network in
+//! `rollup_seconds` bucket in `node_rollups` (avg/max) from the raw rows;
+//! [`latest`] and [`query`] add the samples not stored yet, so a
+//! chart is current as soon as they arrive (network in
 //! `node_net_rollups`, so an older binary's `node_rollups` insert still fits). [`prune`] drops raw rows
 //! past `raw_retention_hours` and rollups past `rollup_retention_days`; the
 //! server's housekeeping loop runs it every `prune_seconds`. [`query`] serves
@@ -776,8 +778,9 @@ fn finite(v: Option<f64>) -> Option<f64> {
     v.filter(|v| v.is_finite() && *v >= 0.0)
 }
 
-/// Stores `s` from node `node` at server time `at` and recomputes its
-/// rollup bucket.
+/// Takes `s` from node `node` at server time `at`: a running server keeps it
+/// in memory until its next flush ([`crate::live`]), else it is stored and
+/// its rollup bucket recomputed at once.
 pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> Result<()> {
     let cpu_cores = finite(s.cpu_cores).filter(|c| *c > 0.0 && *c <= 65536.0);
     let mut s = Sample {
@@ -804,16 +807,30 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
             .find(|i| s.disk_path.is_char_boundary(*i))
             .unwrap_or(0),
     );
+    if let Some(live) = crate::live::of(conn) {
+        live.sample(node, s);
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    store(&tx, node, &s)?;
+    let width = cfg.rollup_seconds.max(1) as i64;
+    rollup(&tx, node, at.div_euclid(width) * width, width)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Stores the normalized sample `s` of node `node`; its bucket's [`rollup`]
+/// is the caller's.
+pub(crate) fn store(conn: &Connection, node: &str, s: &Sample) -> Result<()> {
     let [task, bot, service, scheduled] = s.runs.totals();
     let i = |v: Option<u64>| v.map(|v| v.min(i64::MAX as u64) as i64);
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
+    conn.execute(
         "INSERT OR REPLACE INTO node_samples (at, node, cpu, mem_used, mem_total, load1, load5,
          load15, disk_free, disk_total, runs_task, runs_bot, runs_service, runs_scheduled, sample,
          net_rx, net_tx)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
         params![
-            at,
+            s.at,
             node,
             s.cpu_percent,
             i(s.mem_used_bytes),
@@ -827,14 +844,11 @@ pub fn record(conn: &Connection, node: &str, at: i64, s: Sample, cfg: &Cfg) -> R
             bot,
             service,
             scheduled,
-            serde_json::to_string(&s)?,
+            serde_json::to_string(s)?,
             s.net_rx_bytes_per_second,
             s.net_tx_bytes_per_second,
         ],
     )?;
-    let width = cfg.rollup_seconds.max(1) as i64;
-    rollup(&tx, node, at.div_euclid(width) * width, width)?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -861,6 +875,9 @@ pub fn rollup(conn: &Connection, node: &str, start: i64, width: i64) -> Result<(
 
 /// Drops every sample and rollup of node `node` (`axe node rm`).
 pub fn forget(conn: &Connection, node: &str) -> Result<usize> {
+    if let Some(live) = crate::live::of(conn) {
+        live.forget_samples(node);
+    }
     let n = conn.execute("DELETE FROM node_samples WHERE node=?1", [node])?;
     conn.execute("DELETE FROM node_rollups WHERE node=?1", [node])?;
     conn.execute("DELETE FROM node_net_rollups WHERE node=?1", [node])?;
@@ -906,8 +923,12 @@ fn prune_sql(table: &str, time: &str) -> String {
     )
 }
 
-/// The newest stored sample of node `node`.
+/// The newest sample of node `node`.
 pub fn latest(conn: &Connection, node: &str) -> Result<Option<Sample>> {
+    let newest = crate::live::of(conn).and_then(|live| live.samples(node).pop());
+    if newest.is_some() {
+        return Ok(newest);
+    }
     let row: Option<String> = conn
         .query_row(
             "SELECT sample FROM node_samples WHERE node=?1 ORDER BY at DESC LIMIT 1",
@@ -1026,6 +1047,50 @@ pub fn grid(range: &str, now: i64, cfg: &Cfg) -> Result<Grid> {
     })
 }
 
+/// SQL (CTEs) of [`query`]: `raw`, node ?4's samples from ?6 to ?2: the
+/// stored ones and those of ?5 ([`as_rows`]) not stored yet.
+const RAW: &str = "newer AS (SELECT value AS s FROM json_each(?5)),
+ raw AS (
+  SELECT at, cpu, mem_used, mem_total, load1, disk_free, runs_task, runs_bot, runs_service,
+   runs_scheduled, net_rx, net_tx
+  FROM node_samples WHERE node = ?4 AND at >= ?6 AND at < ?2
+  UNION ALL
+  SELECT s ->> 0, s ->> 1, s ->> 2, s ->> 3, s ->> 4, s ->> 5, s ->> 6, s ->> 7, s ->> 8,
+   s ->> 9, s ->> 10, s ->> 11
+  FROM newer WHERE NOT EXISTS (
+   SELECT 1 FROM node_samples o WHERE o.node = ?4 AND o.at = s ->> 0))";
+
+/// SQL: the values of a [`Point`] (after its time) over samples.
+const AGGREGATES: &str = "count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used),
+ max(mem_total), avg(load1), max(load1), min(disk_free), avg(runs_task), max(runs_task),
+ avg(runs_bot), max(runs_bot), avg(runs_service), max(runs_service), avg(runs_scheduled),
+ max(runs_scheduled), avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)";
+
+/// `samples` as the JSON rows [`RAW`] reads.
+fn as_rows(samples: &[Sample]) -> String {
+    let rows: Vec<serde_json::Value> = samples
+        .iter()
+        .map(|s| {
+            let [task, bot, service, scheduled] = s.runs.totals();
+            serde_json::json!([
+                s.at,
+                s.cpu_percent,
+                s.mem_used_bytes,
+                s.mem_total_bytes,
+                s.load1,
+                s.disk_free_bytes,
+                task,
+                bot,
+                service,
+                scheduled,
+                s.net_rx_bytes_per_second,
+                s.net_tx_bytes_per_second,
+            ])
+        })
+        .collect();
+    serde_json::Value::Array(rows).to_string()
+}
+
 /// Node `node`'s points of `range` (one of [`RANGES`]) ending at `now`.
 pub fn query(conn: &Connection, node: &str, range: &str, now: i64, cfg: &Cfg) -> Result<Series> {
     let Grid {
@@ -1035,18 +1100,40 @@ pub fn query(conn: &Connection, node: &str, range: &str, now: i64, cfg: &Cfg) ->
         from,
         to,
     } = grid(range, now, cfg)?;
+    // Before the stored ones ([`crate::live::Live::samples`]).
+    let newer = crate::live::of(conn).map_or_else(Vec::new, |live| live.samples(node));
+    let width = cfg.rollup_seconds.max(1) as i64;
+    // Rollups need the raw samples of the buckets `newer` falls in alone.
+    let raw_from = match source {
+        Source::Raw => from,
+        Source::Rollup => newer
+            .first()
+            .map_or(i64::MAX, |s| s.at.div_euclid(width) * width),
+    };
     let sql = match source {
-        Source::Raw => {
-            "SELECT (at / ?3) * ?3 AS b, count(*), avg(cpu), max(cpu), avg(mem_used), max(mem_used),
-              max(mem_total), avg(load1), max(load1), min(disk_free),
-              avg(runs_task), max(runs_task), avg(runs_bot), max(runs_bot),
-              avg(runs_service), max(runs_service), avg(runs_scheduled), max(runs_scheduled),
-              avg(net_rx), max(net_rx), avg(net_tx), max(net_tx)
-             FROM node_samples WHERE node = ?4 AND at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
-        }
-        // Averages weighted by each bucket's sample count.
-        Source::Rollup => {
-            "SELECT (bucket / ?3) * ?3 AS b, sum(n),
+        Source::Raw => format!(
+            "WITH {RAW} SELECT (at / ?3) * ?3 AS b, {AGGREGATES}
+             FROM raw WHERE at >= ?1 AND at < ?2 GROUP BY b ORDER BY b"
+        ),
+        // Averages weighted by each bucket's sample count. A bucket with
+        // samples not stored yet is computed from its raw ones, as the flush
+        // that stores them will.
+        Source::Rollup => format!(
+            "WITH {RAW},
+             fresh AS (SELECT DISTINCT (s ->> 0) / {width} * {width} AS bucket FROM newer),
+             rolled AS (
+              SELECT bucket, n, cpu_avg, cpu_max, mem_used_avg, mem_used_max, mem_total,
+               load1_avg, load1_max, disk_free_min, task_avg, task_max, bot_avg, bot_max,
+               service_avg, service_max, scheduled_avg, scheduled_max,
+               rx_avg, rx_max, tx_avg, tx_max
+              FROM node_rollups LEFT JOIN node_net_rollups USING (node, bucket)
+              WHERE node = ?4 AND bucket >= ?1 AND bucket < ?2
+               AND bucket NOT IN (SELECT bucket FROM fresh)
+              UNION ALL
+              SELECT f.bucket, {AGGREGATES}
+              FROM fresh f JOIN raw ON at >= f.bucket AND at < f.bucket + {width}
+              WHERE f.bucket >= ?1 AND f.bucket < ?2 GROUP BY f.bucket)
+             SELECT (bucket / ?3) * ?3 AS b, sum(n),
               sum(cpu_avg * n) / sum(CASE WHEN cpu_avg IS NOT NULL THEN n END), max(cpu_max),
               sum(mem_used_avg * n) / sum(CASE WHEN mem_used_avg IS NOT NULL THEN n END),
               max(mem_used_max), max(mem_total),
@@ -1057,38 +1144,40 @@ pub fn query(conn: &Connection, node: &str, range: &str, now: i64, cfg: &Cfg) ->
               sum(scheduled_avg * n) / sum(n), max(scheduled_max),
               sum(rx_avg * n) / sum(CASE WHEN rx_avg IS NOT NULL THEN n END), max(rx_max),
               sum(tx_avg * n) / sum(CASE WHEN tx_avg IS NOT NULL THEN n END), max(tx_max)
-             FROM node_rollups LEFT JOIN node_net_rollups USING (node, bucket)
-             WHERE node = ?4 AND bucket >= ?1 AND bucket < ?2 GROUP BY b ORDER BY b"
-        }
+             FROM rolled GROUP BY b ORDER BY b"
+        ),
     };
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(&sql)?;
     let points = stmt
-        .query_map(params![from, to, step, node], |r| {
-            Ok(Point {
-                t: r.get(0)?,
-                n: r.get(1)?,
-                cpu_avg: r.get(2)?,
-                cpu_max: r.get(3)?,
-                mem_used_avg: r.get(4)?,
-                mem_used_max: r.get(5)?,
-                mem_total: r.get(6)?,
-                load1_avg: r.get(7)?,
-                load1_max: r.get(8)?,
-                disk_free_min: r.get(9)?,
-                task_avg: r.get(10)?,
-                task_max: r.get(11)?,
-                bot_avg: r.get(12)?,
-                bot_max: r.get(13)?,
-                service_avg: r.get(14)?,
-                service_max: r.get(15)?,
-                scheduled_avg: r.get(16)?,
-                scheduled_max: r.get(17)?,
-                net_rx_avg: r.get(18)?,
-                net_rx_max: r.get(19)?,
-                net_tx_avg: r.get(20)?,
-                net_tx_max: r.get(21)?,
-            })
-        })?
+        .query_map(
+            params![from, to, step, node, as_rows(&newer), raw_from],
+            |r| {
+                Ok(Point {
+                    t: r.get(0)?,
+                    n: r.get(1)?,
+                    cpu_avg: r.get(2)?,
+                    cpu_max: r.get(3)?,
+                    mem_used_avg: r.get(4)?,
+                    mem_used_max: r.get(5)?,
+                    mem_total: r.get(6)?,
+                    load1_avg: r.get(7)?,
+                    load1_max: r.get(8)?,
+                    disk_free_min: r.get(9)?,
+                    task_avg: r.get(10)?,
+                    task_max: r.get(11)?,
+                    bot_avg: r.get(12)?,
+                    bot_max: r.get(13)?,
+                    service_avg: r.get(14)?,
+                    service_max: r.get(15)?,
+                    scheduled_avg: r.get(16)?,
+                    scheduled_max: r.get(17)?,
+                    net_rx_avg: r.get(18)?,
+                    net_rx_max: r.get(19)?,
+                    net_tx_avg: r.get(20)?,
+                    net_tx_max: r.get(21)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(Series {
         node: node.to_string(),

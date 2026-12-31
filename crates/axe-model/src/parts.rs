@@ -110,6 +110,8 @@ pub struct Open {
     pub node: Node,
     pub number: i64,
     pub since: Secs,
+    /// When its node last got a key for it: it starts no process before.
+    pub keyed: Option<Secs>,
     /// The owner asked for its end.
     pub stopping: bool,
     /// It is in a step that must not be cut.
@@ -189,14 +191,26 @@ pub struct Bot {
     /// Something waits for it.
     pub woken: bool,
     pub open: Option<Open>,
+    /// How many of its runs failed in a row.
+    pub failed: u32,
 }
 
 impl Bot {
     /// Its open run ended with `end`: what it had been woken for waits
-    /// again when the run was lost.
+    /// again when the run was lost or failed.
     pub fn ended(&mut self, end: End) {
         self.open = None;
-        self.woken |= end == End::NodeStopped;
+        self.woken |= matches!(end, End::NodeStopped | End::Crash);
+        match end {
+            End::Clean => self.failed = 0,
+            End::Crash => self.failed += 1,
+            _ => {}
+        }
+    }
+
+    /// It may run: it waits for its owner after three failures.
+    pub fn ready(&self) -> bool {
+        self.woken && self.open.is_none() && self.failed < 3
     }
 }
 

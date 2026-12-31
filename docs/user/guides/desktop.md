@@ -221,8 +221,8 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   (the name does not resolve on this Mac).
 - With bots but no chat, Axe opens the chat (one bot) or shows a bot picker
   (`desktop/src/renderer/components/hud.tsx`).
-- Pi, added later in the Control Plane, needs [Node.js](https://nodejs.org) on
-  its node, which macOS does not come with.
+- Pi, added later under [Settings → Runtimes](#runtimes), needs
+  [Node.js](https://nodejs.org) on its node, which macOS does not come with.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
@@ -616,8 +616,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - **Read-only overviews**, opened
     from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
     **Services**, **Fleet**, **Goals**, **Pulse**) or
-    with `workspace.pane.open`,
-    with no action buttons (chat stays where you change things):
+    with `workspace.pane.open`:
     - `axe.tasks` is the task board: counts of in-progress, escalated,
       waiting (including blocked) and pending tasks, a filter row (**Active**,
       **Escalated**, **Done**, **All**, owner, label, a search over `#id`,
@@ -949,7 +948,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**); **Bots** (applied at once; see [Bots](#bots)); **Nodes** (this Mac's own node first; applied at once; see [Nodes](#nodes)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Routing** (applied at once; see [Routing](#routing)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection with **Discard** / **Save** or **Save & Reconnect**; the others at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); **Open web links in**, see [the click rule](#open-an-item-the-click-rule); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -1421,13 +1420,8 @@ uses, and **Remove** deletes one not in use
 then a model that already is. It does not follow a node's model. Models live in `~/.cache/axe/stt`, shared
 with a node on this Mac, so nothing downloads twice.
 
-**Settings** → **Nodes** → a node → **Speech-to-text** sets the model a node transcribes
-its bots' voice messages with, on the active profile's server: it lists
-only what that node reported, picking one it lacks downloads it there
-(progress, **Cancel**), and picking SenseVoice-Small, the default, clears the setting. **Follow the default** does the same where the
-default was set by name
-(`nodes-settings.tsx`; the API is
-[Speech-to-text models](../reference/api.md#speech-to-text-models)).
+The model a node reads its bots' voice messages with is set under
+[Settings → Nodes](#nodes).
 
 ## 5d. Notifications
 
@@ -1521,7 +1515,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
 | `settings.appIcon` | `light`, `dark`, `auto` | the Dock icon on this Mac (`settings`) |
-| `settings.open` (action) | `section`: `connection`, `bots`, `nodes`, `runtimes`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates`; `node` and `speech` still open this Mac's page in `nodes` and its speech-to-text model | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
+| `settings.open` (action) | `section`: `connection`, `bots`, `nodes`, `runtimes`, `routing`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates`; `node` and `speech` still open this Mac's page in `nodes` and its speech-to-text model | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
 | `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
@@ -1711,7 +1705,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     listed in `blockedEvents` as `link`.
   - **Quiet styles:** the sandbox page loads
     `axe-widget://sandbox/tokens.css`, Desktop's own Quiet tokens
-    (`desktop/src/main/widget-sandbox-tokens.ts`) keyed on
+    (`SANDBOX_TOKENS_CSS` in `packages/tokens`) keyed on
     `<html data-theme>`, so a widget styled with `var(--surface-2)`,
     `var(--text-primary)`, `var(--text-secondary)`, `var(--border-color)`,
     `var(--radius-md)`, `var(--space-1)` or `var(--accent-teal)` matches the
@@ -1748,10 +1742,13 @@ paths and actions above. These it cannot:
 | Download or install an update, install the `axe` command | installing software |
 | Make a bot or change one: pause, stop, reset, move, rename or archive it, its runtime, texts, labels, repos and Telegram | it changes who works for you; a bot has its own `axe` commands for that, with its own rights |
 | Add, install, log in, check, retry, upgrade, rename or remove a runtime, move its bots | a runtime carries your logins, and every bot on it depends on it |
+| Add, drain, change or remove a node; add, change or remove a routing rule | it changes where and on what your bots work |
+| Start a shell in a **Terminal** pane, choose where it runs | a shell acts as you |
+| Choose where web links open | it opens links outside Axe |
 | Switch, add or delete a profile; server address, keys, the local node, first run | who and what this Mac connects to |
 | Record with the microphone, copy to the clipboard, let macOS show notifications | they reach past the window |
 | Open something in another app, or the Portal signed in as you | they leave Axe |
-| Rename or archive a chat, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
+| Rename or archive a chat, start a chat with a bot | it changes the server; a bot has its own `axe` commands for that, with its own rights |
 | Close the window | it is where you see what a bot does |
 
 ### Many steps in one command

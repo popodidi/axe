@@ -210,7 +210,7 @@ owner bot; a bot's home project no longer routes it.
 One path serves voice input on every channel, keyed on the wake
 (store doc `harvis/docs/decisions/axe-stt-options.md` rev 4, task 3329;
 `crates/axe-core/src/voice.rs`). A wake is voice when its Telegram message
-is `kind = 'voice'` or its `axe_chat` message has an `audio/*` attachment
+is `kind = 'voice'` or its `axe_chat` message has a voice note attached
 (`voice::is_voice`, no new message kind). The node fetches the audio with
 `GET /api/bots/<bot>/wakes/<wake>/voice` (a Telegram file through the
 gateway, or the blob), transcribes it locally (`transcribe.rs`), and stores
@@ -269,10 +269,7 @@ commands. `/node` is one node's latest sample
 budget-style bars, runs by kind, one versions line; no quote block). Which bot runs and its services
 and schedules stay in that bot's `/status`, so the two never repeat.
 `/web` replies in the owner's private chat with a one-time web login link, only when `[server] domain` is set (`Gateway::web_reply` in `telegram.rs`); the same gates every other portal link Telegram shows.
-A status line next to `typing` is the only waking/working UX (task 2528,
-store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
-since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
-reaction are gone). What it shows is in
+A status line next to `typing` is the only waking/working UX. What it shows is in
 [Bots](../user/primitives/bot.md); the code is `thinking_pass` in
 `crates/axe-telegram/src/telegram.rs`. It is a silent message edited in place,
 one spinner frame per second at most (`SPIN_INTERVAL`; 0.5 s drew live 429s

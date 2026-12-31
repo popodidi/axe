@@ -10,10 +10,11 @@
 //! - a native `axe_chat` message or button press from the authenticated owner
 //!   (`chat_messages`, `sender = 'owner'`, excluding `client = 'telegram'`
 //!   mirrors, `system`/`edit` rows and form cards): `message` (text or
-//!   non-audio attachments), `voice` (`text` carrying an `audio/*`
-//!   attachment) or `press` (`button`). In-place edits and idempotent retries
-//!   do not add rows; native chat reactions are stored only as current state
-//!   without timestamps and are not counted as time-series events;
+//!   other attachments), `voice` (`text` carrying a voice note,
+//!   [`crate::voice::is_voice_note`]) or `press` (`button`). In-place edits
+//!   and idempotent retries do not add rows; native chat reactions are stored
+//!   only as current state without timestamps and are not counted as
+//!   time-series events;
 //! - an `approval` a person gave outside chat (portal or CLI). A bot's
 //!   `axe task approve` on the owner's message is that message, already
 //!   counted, so approvals by `bot:` actors are left out.

@@ -34,7 +34,8 @@ pub const PATIENCE: Secs = 10;
 pub const SELF_FENCE: Secs = 45;
 /// The server takes nothing away this soon after its own start.
 pub const GRACE: Secs = 60;
-/// A run younger than this may be missing from what a node says it runs.
+/// A run younger than this, or whose node got a key for it later than this
+/// ago, may be missing from what the node says it runs.
 pub const UNREPORTED: Secs = 120;
 /// A node may be kept from work it refused for this long.
 const REFUSED: Secs = 121;
@@ -75,8 +76,7 @@ pub struct Process {
     pub process: u64,
     pub number: Option<i64>,
     pub stopping: bool,
-    /// It lost its hold in a way its node cannot know yet: the node slept,
-    /// or was only now told of the run.
+    /// It lost its hold in a way its node cannot know yet: the node slept.
     pub unaware: bool,
 }
 
@@ -113,8 +113,15 @@ pub enum Msg {
         work: Work,
         number: i64,
         yes: bool,
+        /// Whether it takes no more tasks, and no more bots; one that stops
+        /// may not say.
+        full: Option<(bool, bool)>,
     },
     Room,
+    /// It takes no task any more; `bots`: but bots.
+    Full {
+        bots: bool,
+    },
     Runs(Vec<Listed>, Vec<Run>),
     Report(Report),
 }
@@ -142,7 +149,7 @@ impl Msg {
                 let all = r.runs.keys().chain(r.stopped.keys());
                 all.map(|s| Work(Kind::Service, *s)).collect()
             }
-            Msg::Beat | Msg::Read | Msg::Room => vec![],
+            Msg::Beat | Msg::Read | Msg::Room | Msg::Full { .. } => vec![],
         }
     }
 }
@@ -163,6 +170,8 @@ pub enum Ask {
     Finish(End),
     /// It has nothing to run the task it claimed with.
     GiveBack,
+    /// It cannot start the task it claimed: its owner has to look.
+    Block,
     /// Its bot should know of a service.
     Notice,
 }
@@ -223,8 +232,7 @@ pub struct Proc {
     pub number: i64,
     pub run: Option<Run>,
     pub stage: Stage,
-    /// It lost its hold in a way its node cannot know yet: the node slept,
-    /// or was only now told of the run.
+    /// It lost its hold in a way its node cannot know yet: the node slept.
     pub unaware: bool,
 }
 
@@ -232,6 +240,11 @@ pub struct Proc {
 #[derive(Debug, Clone, Default)]
 struct Side {
     room: bool,
+    /// It takes no task, or no bot, although it has room.
+    full: (bool, bool),
+    /// What it said of its room in the instant the server stopped waiting:
+    /// the server may go by any of these too.
+    maybe: Vec<(bool, (bool, bool))>,
     report: Option<Report>,
     /// It said something of its services since they were last looked at.
     news: bool,
@@ -262,6 +275,13 @@ pub struct Peer {
     woke: bool,
     /// The server takes its requests until then, at the least and at most.
     known: (Secs, Secs),
+    /// Its owner settled what it ran: it has to dial before it gets work.
+    void: bool,
+    /// Its connection is older than that, or than its new sign-on: what it
+    /// says of its services does not count.
+    stale: bool,
+    /// Or until then: the server crashed, and one it knew gets 60 s.
+    spared: Secs,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -422,11 +442,17 @@ pub struct Passed {
     pub services: [Option<(Node, i64, Secs)>; SERVICES],
     /// What it now takes each service to do.
     pub known: [Option<Seen>; SERVICES],
+    /// `services` was read when the messages had gone out, which makes the
+    /// holds of their nodes last longer.
+    pub after: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct System {
     pub now: Secs,
+    /// The nodes are real programs: what they do is passed in
+    /// (`node.rs`), and so is what the server's side of a link does.
+    pub real: bool,
     started: Secs,
     pub hold: BTreeMap<Work, Holder>,
     pub tasks: Vec<Task>,
@@ -435,6 +461,8 @@ pub struct System {
     pub nodes: Vec<Peer>,
     /// The highest number given out.
     pub last: i64,
+    /// What it was when this pass looked at the services.
+    floor: i64,
     ids: u64,
     /// Something changed that the next pass must look at, and what it may
     /// have seen when it last looked.
@@ -443,7 +471,7 @@ pub struct System {
     /// How often the owner changed a service of each node.
     changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
-    said: Vec<(Node, u64, Work, i64, bool)>,
+    said: Vec<(Node, u64, Work, i64, bool, bool)>,
     /// What was known of connections that ended, for the next pass.
     ended: Vec<(Node, Side)>,
     /// The node that last held each work it does not hold any more, and
@@ -487,6 +515,9 @@ impl System {
             asleep: None,
             woke: false,
             known: (0, 0),
+            void: false,
+            stale: false,
+            spared: 0,
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -500,6 +531,7 @@ impl System {
         };
         System {
             now: 0,
+            real: false,
             started: 0,
             hold: works().map(|w| (w, Holder::new(w.0.policy()))).collect(),
             tasks: QUEUES
@@ -515,7 +547,8 @@ impl System {
             bots: vec![
                 Bot {
                     woken: true,
-                    open: None
+                    open: None,
+                    failed: 0,
                 };
                 BOTS
             ],
@@ -529,6 +562,7 @@ impl System {
                 .collect(),
             nodes: vec![peer; NODES],
             last: 0,
+            floor: 0,
             ids: 0,
             look: true,
             looked: vec![],
@@ -542,6 +576,14 @@ impl System {
                 sequences: 1,
                 ..Coverage::default()
             },
+        }
+    }
+
+    /// One whose nodes are real programs (`node.rs`).
+    pub fn of_real_nodes() -> System {
+        System {
+            real: true,
+            ..System::new()
         }
     }
 
@@ -563,7 +605,9 @@ impl System {
     pub fn shape(&self) -> String {
         let mut nodes = self.nodes.clone();
         // How long the server knows a node is no change by itself.
-        nodes.iter_mut().for_each(|p| p.known = (0, 0));
+        nodes
+            .iter_mut()
+            .for_each(|p| (p.known, p.spared) = ((0, 0), 0));
         format!(
             "{:?}{:?}{:?}{:?}{:?}",
             self.hold, self.tasks, self.bots, self.services, nodes
@@ -668,26 +712,21 @@ impl System {
         let now = self.now;
         let mut out = vec![Tick::Second];
         for node in 0..NODES {
-            if self.nodes[node].link.state == Conn::Connecting
+            if !self.real
+                && self.nodes[node].link.state == Conn::Connecting
                 && self.nodes[node].dialled + PATIENCE <= now
             {
                 self.cut(node, "gives up");
+            }
+            if self.real {
+                self.unanswered(node, 1);
+                continue;
             }
             if self.nodes[node].link.overdue(now) {
                 self.cut(node, "no answer");
                 out.push(Tick::Cut { node });
             }
-            let due: Vec<(Work, i64)> = self.nodes[node]
-                .side
-                .asked
-                .iter()
-                .filter(|(_, (_, at))| at + PATIENCE <= now)
-                .map(|(w, (number, _))| (*w, *number))
-                .collect();
-            for (work, number) in due {
-                self.nodes[node].side.asked.remove(&work);
-                let conn = self.nodes[node].conn;
-                self.said.push((node, conn, work, number, false));
+            for (work, number) in self.unanswered(node, 0) {
                 out.push(Tick::Unanswered { node, work, number });
             }
             if self.nodes[node].link.quiet(now) {
@@ -709,6 +748,23 @@ impl System {
             }
         }
         out
+    }
+
+    /// Offers `n` did not answer in time (and `more` seconds) count as a no.
+    fn unanswered(&mut self, n: Node, more: Secs) -> Vec<(Work, i64)> {
+        let (now, conn) = (self.now, self.nodes[n].conn);
+        let asked = &mut self.nodes[n].side.asked;
+        let due = |at: &Secs| at + PATIENCE + more <= now;
+        let late: Vec<(Work, i64)> = asked
+            .iter()
+            .filter(|(_, (_, at))| due(at))
+            .map(|(w, (number, _))| (*w, *number))
+            .collect();
+        for (work, number) in &late {
+            asked.remove(work);
+            self.said.push((n, conn, *work, *number, false, true));
+        }
+        late
     }
 
     /// The node heard nothing for too long: it stops what may be taken.
@@ -737,7 +793,7 @@ impl System {
     /// The answers to offers count, each by its number.
     fn answers(&mut self) {
         let now = self.now;
-        for (n, conn, w, number, yes) in std::mem::take(&mut self.said) {
+        for (n, conn, w, number, yes, sure) in std::mem::take(&mut self.said) {
             if yes {
                 self.holder(w, "the node says yes", |h| h.accept(number, now));
             } else {
@@ -746,7 +802,7 @@ impl System {
             }
             let p = &mut self.nodes[n];
             if p.conn == conn {
-                match yes {
+                match yes && sure {
                     true => p.side.refused.remove(&w),
                     false => p.side.refused.insert(w, now),
                 };
@@ -785,6 +841,12 @@ impl System {
             self.announced(w, e);
         }
         self.sync(seen, &mut must)?;
+        let held = seen.services.iter().flatten().map(|s| s.1);
+        let new: Vec<i64> = held.filter(|f| *f > self.floor).collect();
+        need!(
+            new.iter().collect::<BTreeSet<_>>().len() == new.len(),
+            "two services got the same number: {new:?}"
+        );
         for (n, must) in must.iter_mut().enumerate() {
             must.extend(self.cancels(n));
         }
@@ -839,6 +901,7 @@ impl System {
     /// at once when the node or the owner said something new, and now and
     /// then by itself: either may be seen.
     fn sync(&mut self, seen: &Passed, must: &mut [Vec<Msg>; NODES]) -> Res {
+        self.floor = self.last;
         let gone = self.ended.len();
         let cov = std::mem::take(&mut self.cov);
         let mut wrong = String::new();
@@ -916,7 +979,10 @@ impl System {
     /// Whether what `seen` shows of the services is what this system has.
     fn synced(&self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
         for (i, got) in seen.services.iter().enumerate() {
-            let h = &self.hold[&Work(Kind::Service, i)];
+            let mut h = self.hold[&Work(Kind::Service, i)].clone();
+            if let Some(n) = h.node().filter(|n| seen.after && !seen.sent[*n].is_empty()) {
+                h.heard(n, self.now);
+            }
             let want = match h.state {
                 Hold::Held {
                     node,
@@ -952,7 +1018,8 @@ impl System {
     fn sync_node(&mut self, n: Node, side: &Side, seen: &Passed) -> Option<Vec<Told>> {
         let now = self.now;
         let report = side.report.clone()?;
-        if self.nodes[n].removed {
+        // Nothing said under a sign-on that is void counts.
+        if self.nodes[n].removed || self.nodes[n].stale {
             return None;
         }
         let settled = side.sent.is_some() && report.seq == side.seq;
@@ -1030,8 +1097,8 @@ impl System {
                     // Which number is the server's to choose, above all before.
                     let number = seen.services[i]
                         .map(|(_, f, _)| f)
-                        .filter(|f| *f > self.last)?;
-                    self.last = number;
+                        .filter(|f| *f > self.floor)?;
+                    self.last = self.last.max(number);
                     self.cov.guard("a service goes to its node", true);
                     let e = self.holder(w, "is taken", |h| h.take(n, number, now));
                     self.announced(w, e);
@@ -1070,26 +1137,51 @@ impl System {
         self.hold[&w].free()
             && match w.0 {
                 Kind::Task => self.tasks[w.1].ready(self.now),
-                Kind::Bot => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+                Kind::Bot => self.bots[w.1].ready(),
                 Kind::Service => false,
             }
     }
 
-    /// Whether `w` may go to `n` now.
-    fn may_go(&self, w: Work, n: Node) -> bool {
+    /// `n` said what room it has: the server knows it for `sure`, or may
+    /// not have looked.
+    fn room(&mut self, n: Node, full: (bool, bool), sure: bool) {
+        let side = &mut self.nodes[n].side;
+        match sure {
+            true => side.maybe.clear(),
+            false => side.maybe.push((side.room, side.full)),
+        }
+        (side.room, side.full) = (true, full);
+    }
+
+    /// Whether `w` may (`sure`: must be able to) go to `n` now.
+    fn may_go(&self, w: Work, n: Node, sure: bool) -> bool {
         let p = &self.nodes[n];
         let its_own =
             w.0 != Kind::Task || (!p.draining && self.tasks[w.1].pinned.is_none_or(|to| to == n));
-        p.link.connected() && p.side.room && !p.side.asked.contains_key(&w) && its_own
+        let has = |(room, full): &(bool, (bool, bool))| match w.0 {
+            Kind::Task => *room && !full.0,
+            _ => *room && !full.1,
+        };
+        let last = (p.side.room, p.side.full);
+        let mut said = p.side.maybe.iter().chain([&last]);
+        let room = if sure { said.all(has) } else { said.any(has) };
+        // At the last moment, the server may have given an offer up.
+        let last = |at: Secs| self.real && !sure && at + PATIENCE <= self.now;
+        let asked = p.side.asked.get(&w).is_some_and(|(_, at)| !last(*at));
+        p.link.connected() && !p.void && room && !asked && its_own
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse
     /// it lately.
     fn must_go(&self, w: Work) -> bool {
-        (0..NODES).any(|n| {
-            let refused = self.nodes[n].side.refused.get(&w);
-            self.may_go(w, n) && refused.is_none_or(|at| at + REFUSED <= self.now)
-        })
+        // One whose owner said it starts anew, on a connection the server
+        // still takes for good: it may be chosen, and gets nothing.
+        let gone = |p: &Peer| p.void && p.link.connected();
+        !self.nodes.iter().any(gone)
+            && (0..NODES).any(|n| {
+                let refused = self.nodes[n].side.refused.get(&w);
+                self.may_go(w, n, true) && refused.is_none_or(|at| at + REFUSED <= self.now)
+            })
     }
 
     /// The offers of a pass: only what waits, only to a node that may have
@@ -1144,7 +1236,7 @@ impl System {
                 self.hold[&w].name()
             );
             need!(
-                self.may_go(w, n),
+                self.may_go(w, n, false),
                 "{w} was offered to node {n}, which may not have it"
             );
             need!(
@@ -1238,6 +1330,9 @@ impl System {
         };
         self.arrived(n, &got);
         (self.nodes[n].heard, self.nodes[n].woke) = (now, false);
+        if self.real {
+            return;
+        }
         match got.message {
             Msg::Beat => {}
             Msg::Offer { work, number } => {
@@ -1253,7 +1348,16 @@ impl System {
                     self.call(n, work, Some(number), None, Ask::Claim);
                 } else {
                     let yes = false;
-                    p.link.say(Msg::Answer { work, number, yes }, now, false);
+                    p.link.say(
+                        Msg::Answer {
+                            work,
+                            number,
+                            yes,
+                            full: Some((false, false)),
+                        },
+                        now,
+                        false,
+                    );
                 }
                 return;
             }
@@ -1353,21 +1457,27 @@ impl System {
         let mut out = vec![];
         match m {
             Msg::Read if !old => self.nodes[n].known = (now + 60, now + 60),
-            Msg::Answer { work, number, yes } if !old => {
-                if self.nodes[n]
-                    .side
-                    .asked
-                    .get(&work)
-                    .is_some_and(|a| a.0 == number)
-                {
+            Msg::Answer {
+                work,
+                number,
+                yes,
+                full,
+            } if !old => {
+                let asked = self.nodes[n].side.asked.get(&work);
+                if let Some((_, at)) = asked.filter(|a| a.0 == number) {
+                    // At the last moment, the server may have given it up.
+                    let sure = !self.real || now < at + PATIENCE;
                     self.nodes[n].side.asked.remove(&work);
-                    self.nodes[n].side.room = true;
+                    if let Some(full) = full {
+                        self.room(n, full, sure);
+                    }
                     self.nodes[n].known = (now + 60, now + 60);
                     let conn = self.nodes[n].conn;
-                    self.said.push((n, conn, work, number, yes));
+                    self.said.push((n, conn, work, number, yes, sure));
                 }
             }
-            Msg::Room if !old => self.nodes[n].side.room = true,
+            Msg::Room if !old => self.room(n, (false, false), true),
+            Msg::Full { bots } if !old => self.room(n, (true, !bots), true),
             Msg::Report(r) if !old => {
                 let side = &mut self.nodes[n].side;
                 if r.seq == 0 {
@@ -1402,15 +1512,15 @@ impl System {
                     if open.contains(&o.run) {
                         continue;
                     }
-                    let gone = o.since + UNREPORTED <= now;
+                    let gone = o.keyed.unwrap_or(o.since) + UNREPORTED <= now;
                     self.cov
                         .guard("a run its node does not know ends: task", gone);
                     if gone {
                         let w = Work(Kind::Task, t);
-                        let mine = self.nodes[n].runs.get_mut(&w);
-                        if let Some(p) = mine.filter(|p| p.run == Some(o.run)) {
-                            // It was told of the run after it made this list.
-                            p.unaware = true;
+                        let mine = self.nodes[n].runs.get(&w);
+                        if mine.is_some_and(|p| p.run == Some(o.run)) {
+                            // It was told of the run after it made this list,
+                            // and gets no key for it.
                             self.cov.join("told of the run too late, it is ended: task");
                         }
                         self.tasks[t].lost();
@@ -1448,6 +1558,12 @@ impl System {
         }
     }
 
+    /// The server took something of `n` that says nothing but that it is
+    /// there.
+    pub fn is_there(&mut self, n: Node) {
+        self.nodes[n].known = (self.now + 60, self.now + 60);
+    }
+
     /// Request `id` of `n` arrives. What must be answered. `unknown`: the
     /// server said it had not heard of the node for too long.
     pub fn arrive(&mut self, n: Node, id: u64, lost: bool, unknown: bool) -> Res<Reply> {
@@ -1465,9 +1581,11 @@ impl System {
             return Ok(Reply::Unknown);
         }
         // A notice does not say who it is from; the hold decides.
-        let checked = !matches!(call.ask, Ask::Notice) && call.work.0 != Kind::Service;
+        let checked = !matches!(call.ask, Ask::Notice)
+            && call.work.0 != Kind::Service
+            && !self.nodes[n].removed;
         need!(
-            !checked || now < max,
+            !checked || now < max.max(self.nodes[n].spared),
             "node {n} was not heard for 60 s, and its request was taken"
         );
         let about = [call.work];
@@ -1480,6 +1598,7 @@ impl System {
         self.how(&about, now - call.at, &against);
         let k = call.work.0.name();
         let reply = match call.answered.filter(|r| call.ask.kept(*r)) {
+            _ if self.nodes[n].removed && call.work.0 != Kind::Service => Reply::Stale,
             Some(r) => r,
             None => self.answer(n, &call),
         };
@@ -1492,7 +1611,9 @@ impl System {
             return Ok(reply);
         }
         self.nodes[n].calls.remove(at);
-        self.replied(n, &call, reply);
+        if !self.real {
+            self.replied(n, &call, reply);
+        }
         Ok(reply)
     }
 
@@ -1510,7 +1631,7 @@ impl System {
         if call.ask == Ask::Claim {
             let may = match w.0 {
                 Kind::Task => self.tasks[w.1].ready(now) && !self.nodes[n].draining,
-                _ => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+                _ => self.bots[w.1].ready(),
             };
             if !counts {
                 return Reply::NotClaimed;
@@ -1546,7 +1667,13 @@ impl System {
                 }
                 Reply::Started(self.begin(w, n, number))
             }
-            Ask::Key | Ask::Activity => Reply::Done,
+            Ask::Key => {
+                if let Some(o) = self.tasks.get_mut(w.1).filter(|_| w.0 == Kind::Task) {
+                    o.open.iter_mut().for_each(|o| o.keyed = Some(now));
+                }
+                Reply::Done
+            }
+            Ask::Activity => Reply::Done,
             Ask::Cut => {
                 let o = self.open(w);
                 let may = o.is_some_and(|o| !o.stopping && !o.protected);
@@ -1604,6 +1731,14 @@ impl System {
                 self.settle(w, n, number);
                 Reply::Said(had)
             }
+            Ask::Block => {
+                let had = self.tasks[w.1].claim == Some((n, number));
+                if had {
+                    self.tasks[w.1].put(TaskState::Escalated);
+                }
+                self.settle(w, n, number);
+                Reply::Said(had)
+            }
             Ask::Claim | Ask::Notice => unreachable!("answered above"),
         }
     }
@@ -1648,6 +1783,7 @@ impl System {
             node,
             number,
             since: self.now,
+            keyed: None,
             stopping: false,
             protected: false,
             cut: false,
@@ -1676,7 +1812,16 @@ impl System {
                 if p.stage == Stage::Asked && peer.conn == call.conn && peer.link.connected() {
                     let number = p.number;
                     let work = w;
-                    peer.link.say(Msg::Answer { work, number, yes }, now, false);
+                    peer.link.say(
+                        Msg::Answer {
+                            work,
+                            number,
+                            yes,
+                            full: Some((false, false)),
+                        },
+                        now,
+                        false,
+                    );
                 }
                 match r {
                     Reply::Claimed(run) => {
@@ -1721,6 +1866,123 @@ impl System {
         }
     }
 
+    // --- What real nodes and the server's real loops were seen to do.
+
+    /// `n` says `m` on its connection.
+    pub fn says(&mut self, n: Node, m: Msg) {
+        let answer = m == Msg::Read;
+        self.nodes[n].link.say(m, self.now, answer);
+    }
+
+    /// `n` makes a request; its number here.
+    pub fn asks(
+        &mut self,
+        n: Node,
+        work: Work,
+        number: Option<i64>,
+        run: Option<Run>,
+        ask: Ask,
+    ) -> u64 {
+        self.call(n, work, number, run, ask);
+        self.ids
+    }
+
+    /// `n` does not make request `id` again.
+    pub fn drops(&mut self, n: Node, id: u64) {
+        self.nodes[n].calls.retain(|c| c.id != id);
+    }
+
+    /// Notice `id` of `n` tells of a trouble that another node told of, by the
+    /// same name: it wakes nobody again.
+    pub fn told_before(&mut self, n: Node, id: u64) {
+        let mut calls = self.nodes[n].calls.iter_mut();
+        if let Some(c) = calls.find(|c| c.id == id) {
+            c.answered = Some(Reply::Done);
+        }
+    }
+
+    /// The server sent `n` a sign of life by itself: only to a quiet link.
+    pub fn beats(&mut self, n: Node) -> Res {
+        let now = self.now;
+        // It may come within the second that is not over yet.
+        need!(
+            self.nodes[n].link.quiet(now + 1),
+            "node {n} got a sign of life, {} s after the last word to it",
+            now - self.nodes[n].link.spoke
+        );
+        self.nodes[n].link.tell(Msg::Beat, now, true);
+        self.spoke(n);
+        Ok(())
+    }
+
+    /// The server ended the connection of `n` by itself: only one that owes
+    /// it an answer for too long, or of a node it does not know any more.
+    pub fn hangs_up(&mut self, n: Node) -> Res {
+        need!(
+            self.nodes[n].link.overdue(self.now + 1) || self.nodes[n].removed,
+            "the server ended the connection of node {n}, which owed it no answer"
+        );
+        self.cut(n, "no answer");
+        Ok(())
+    }
+
+    /// The server's side of a link, whatever its loop does: it is never
+    /// quiet for long, and does not wait for an answer for long. Its loop
+    /// may need up to `slack` seconds more.
+    pub fn attends(&self, slack: Secs) -> Res {
+        for (n, p) in self.nodes.iter().enumerate() {
+            let late = self.now.saturating_sub(slack + 1);
+            need!(
+                !p.link.overdue(late),
+                "the server still waits for an answer of node {n}"
+            );
+            need!(
+                !p.link.quiet(late) || p.link.overdue(self.now),
+                "the server does not speak to node {n} any more"
+            );
+        }
+        Ok(())
+    }
+
+    /// The connection of `n` broke, and both sides know.
+    pub fn broken(&mut self, n: Node) {
+        self.cut(n, "breaks");
+    }
+
+    /// The owner said that nothing of what `n` ran is alive: all it held is
+    /// free, its tasks wait for the owner.
+    pub fn reconciled(&mut self, n: Node) {
+        for w in works() {
+            if self.hold[&w].node() != Some(n) {
+                continue;
+            }
+            // The key of a service stays good until it starts again.
+            let key = self.services.get(w.1).and_then(|s| s.key);
+            let e = self.holder(w, "its node starts anew", |h| h.removed(n));
+            if e.is_some() {
+                self.cov
+                    .join(format!("node starts anew, taken away: {}", w.0.name()));
+            }
+            self.announced(w, e);
+            if w.0 == Kind::Service {
+                self.services[w.1].key = key;
+            }
+        }
+        for t in &mut self.tasks {
+            if t.claim.is_some_and(|c| c.0 == n) || t.open.is_some_and(|o| o.node == n) {
+                t.lost();
+            }
+        }
+        self.nodes[n].calls.clear();
+        (self.nodes[n].known, self.nodes[n].void) = ((0, 0), true);
+        self.nodes[n].stale = true;
+        // What it said of its services last may not be looked at any more.
+        for (_, side) in self.ended.iter_mut().filter(|(m, _)| *m == n) {
+            side.news = false;
+        }
+        self.look = true;
+    }
+
     // --- The steps.
 
     /// Takes any step but a pass, an arrival and time going by (their own
@@ -1731,6 +1993,12 @@ impl System {
             Step::Pass | Step::Later(_) | Step::Arrive(..) => unreachable!("has its own method"),
             Step::Restart => {
                 for n in 0..NODES {
+                    // It stopped without a word, so when it last heard a node
+                    // it still knew is lost. Another crash adds nothing.
+                    let p = &mut self.nodes[n];
+                    if now < p.known.1 {
+                        (p.known.1, p.spared) = (now, now + 60);
+                    }
                     if self.nodes[n].link.connected()
                         || self.nodes[n].link.state == Conn::Connecting
                     {
@@ -1758,7 +2026,7 @@ impl System {
                     return vec![];
                 }
                 p.dialled = now;
-                p.known = (now + 60, now + 60);
+                (p.known, p.void) = ((now + 60, now + 60), false);
                 if !p.link.connected() {
                     p.link.state = Conn::Connecting;
                     self.cov.moved("link", from, "dials", "connecting");
@@ -1770,6 +2038,7 @@ impl System {
                 let from = p.link.name();
                 let old = p.link.up.front().map(|s| s.message.clone());
                 let again = p.link.connected();
+                p.stale = false;
                 let lost = p.link.connect(now);
                 self.cov.moved("link", from, "connects", "catching up");
                 if again {
@@ -1782,6 +2051,9 @@ impl System {
                 p.conn += 1;
                 (p.heard, p.woke) = (now, false);
                 (p.applied, p.told) = (0, None);
+                if self.real {
+                    return vec![];
+                }
                 p.link.say(Msg::Room, now, false);
                 self.list_runs(n, true);
                 self.report(n);
@@ -1816,7 +2088,16 @@ impl System {
                 let p = &mut self.nodes[n];
                 let number = p.runs[&work].number;
                 let yes = true;
-                p.link.say(Msg::Answer { work, number, yes }, now, false);
+                p.link.say(
+                    Msg::Answer {
+                        work,
+                        number,
+                        yes,
+                        full: Some((false, false)),
+                    },
+                    now,
+                    false,
+                );
             }
             Step::ClaimAgain(n, w) => self.ask(n, w, Ask::Claim),
             Step::GiveBack(n, w) => self.ask(n, w, Ask::GiveBack),

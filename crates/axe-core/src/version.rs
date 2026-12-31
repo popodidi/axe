@@ -333,6 +333,7 @@ impl UpgradeRequired {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     #[test]
     fn the_public_list_is_the_one_of_this_build() {
@@ -444,5 +445,55 @@ mod tests {
         assert_eq!(b["client_protocol"], 0);
         assert!(b["build"]["artifact"].is_string());
         assert!(b["error"].as_str().unwrap().contains("run axe upgrade"));
+    }
+
+    proptest! {
+        /// Protocol 2: a client's header names its level (missing is 0, junk is
+        /// no level); a client below `min_protocol` gets the 426 body naming
+        /// both; the version a server publishes carries every capability and
+        /// its blob limit, which a client reads back from `capabilities[]`.
+        #[test]
+        fn the_protocol_handshake_keeps_its_invariants(
+            header in proptest::option::of(prop_oneof![
+                (0u32..6).prop_map(|n| n.to_string()),
+                (0u32..6).prop_map(|n| format!(" {n} ")),
+                Just(String::new()),
+                "[a-z-]{1,4}",
+            ]),
+            min in 0u32..4,
+            max_blob in 1u64..(1 << 34),
+        ) {
+            let level = client_protocol(header.as_deref());
+            match header.as_deref().map(str::trim) {
+                None | Some("") => prop_assert_eq!(level, Some(0)),
+                Some(h) => prop_assert_eq!(level, h.parse().ok()),
+            }
+            if let Some(l) = level.filter(|l| *l < min) {
+                let body = UpgradeRequired { client: l, min_protocol: min }.body();
+                prop_assert_eq!(&body["code"], "upgrade_required");
+                prop_assert_eq!(body["client_protocol"].as_u64(), Some(u64::from(l)));
+                prop_assert_eq!(body["min_protocol"].as_u64(), Some(u64::from(min)));
+                prop_assert_eq!(body["protocol"].as_u64(), Some(u64::from(PROTOCOL)));
+            }
+            let v = server_version(min, max_blob);
+            prop_assert_eq!(v.protocol, PROTOCOL);
+            prop_assert_eq!(PROTOCOL, 6);
+            prop_assert_eq!(v.min_protocol, min);
+            prop_assert_eq!(v.min_node_protocol, min.max(MIN_NODE_PROTOCOL));
+            for c in CAPABILITIES {
+                prop_assert!(v.capabilities.iter().any(|x| x == c), "{c} missing");
+            }
+            let blob: Vec<u64> = v
+                .capabilities
+                .iter()
+                .filter_map(|c| c.strip_prefix("max_blob_bytes:")?.parse().ok())
+                .collect();
+            prop_assert_eq!(blob, vec![max_blob]);
+            prop_assert_eq!(v.max_blob_bytes, Some(max_blob));
+            // Over the wire and back, as a client reads it.
+            let back: Version =
+                serde_json::from_value(serde_json::to_value(&v).unwrap()).unwrap();
+            prop_assert_eq!(back, v);
+        }
     }
 }

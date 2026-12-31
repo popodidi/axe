@@ -115,8 +115,8 @@ path (`Gateway::runtimes_press`):
   primary) each start a fresh session with notes preserved. Switching does not
   unpause a paused bot.
 - **Other routing changes:** to change task routing or other bots, tell a live
-  bot in free text ("give tn-cos Codex 1 as backup") or use `axe bot set` /
-  `axe rule add` / `axe rule rm` (see the bot protocol's "Routing (free text)",
+  bot in free text ("give tn-cos Codex 1 as backup") or use
+  [Axe (macOS)](desktop.md#routing), `axe bot set` or `axe rule` (see the bot protocol's "Routing (free text)",
   `crates/axe-core/src/bot_protocol.md`).
 
 **Cards.** When [server notices](../concepts/notifications.md#server-notices)
@@ -163,8 +163,9 @@ runtime that holds several provider keys only that provider's login is out
 on the others.
 
 **Logins from Telegram.** *Log in* offers the runtime's login methods
-(`runtime::login_methods`); re-login of a working runtime stays in the CLI
-(`axe runtimes login`):
+(`runtime::login_methods`); to log a working runtime in again, use the
+[portal](runtimes-from-the-portal.md), [Axe (macOS)](desktop.md#runtimes) or
+`axe runtimes login`:
 
 - **Claude Code.** *Sign in on web*: the node runs `claude auth login` with its
   stdin kept open, relays the claude.ai link, and the code the page shows

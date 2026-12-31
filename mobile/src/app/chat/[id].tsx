@@ -15,6 +15,7 @@ import {
   QUICK_REACTIONS,
   snippetOf,
   startWith,
+  takesThreads,
   STATE_LABEL,
   type MessageAction,
 } from "@axe-os/client-core";
@@ -24,16 +25,16 @@ import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../../back";
-import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useUnsent, useView } from "../../hooks";
+import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
 import { askStopChat, useBots, useRights } from "../../bots";
 import { follow, openBot } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
 import { openSearch } from "../../search";
-import { AllThreadsRow, archive, openChat, ThreadRow } from "../../threads";
+import { AllThreadsRow, archive, MOST, openChat, ThreadRow } from "../../threads";
 import { notIn, type Unsent } from "../../writing";
 import { Composer, Editor } from "../../ui/composer";
 import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
@@ -43,6 +44,7 @@ import { ConnNote, Fade, Header, Notice } from "../../ui/parts";
 import { T } from "../../ui/text";
 
 const PAGE = 50;
+const NO_THREAD = "Only members can start a thread here";
 /** How long a message a jump landed on stays marked. */
 const FLASH_MS = 1600;
 const none: ChatMessage[] = [];
@@ -81,10 +83,10 @@ function StatusLine({ chat }: { chat: Chat }) {
         style={({ pressed }) => [s.status, pressed && s.pressed]}
       >
         <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
-        <T size="sub" weight="500" color={working ? "textPrimary" : "textSecondary"}>
+        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"}>
           {bot}
         </T>
-        <T size="sub" color="textTertiary">
+        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
           {STATE_LABEL[state]}
         </T>
         {opens && <Glyph icon={chevronIcon} size={12} />}
@@ -100,7 +102,7 @@ function StatusLine({ chat }: { chat: Chat }) {
           style={({ pressed }) => [s.stop, pressed && s.pressed]}
         >
           <Glyph icon={botIcons.stop} color={rights.can("stopBot") ? "textSecondary" : "textTertiary"} />
-          <T size="sub" weight="500" color={rights.can("stopBot") ? "textSecondary" : "textTertiary"}>
+          <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={rights.can("stopBot") ? "textSecondary" : "textTertiary"}>
             Stop run
           </T>
         </Pressable>
@@ -208,6 +210,8 @@ export default function ChatScreen() {
   const last = messages.at(-1);
   const readOnly = newBot === null && (!chat || isReadOnly(parent ?? chat, me));
   const locked = readOnly || !!chat?.archived_at;
+  const canThread = !!chat && !locked && !thread && takesThreads(chat, conn.capabilities);
+  const starting = useStarting(box);
   useEffect(() => {
     if (!attended || !id) return;
     session.hub.setViewing([id]);
@@ -227,6 +231,9 @@ export default function ChatScreen() {
   const list = useRef<FlatList<Line>>(null);
 
   const [problem, setProblem] = useState("");
+  // Why a thread did not start goes with its mode.
+  const threadMode = useThreadMode(box);
+  useEffect(() => setProblem(""), [threadMode]);
   const [creating, setCreating] = useState(false);
   const navigation = useNavigation();
   /** From the bot to its chat, with what was written. This screen's own way: another may lie on top, or it is gone. */
@@ -249,6 +256,16 @@ export default function ChatScreen() {
       if (there.current) goTo(r.value.id);
       return;
     }
+    if (canThread && session.writing.threadIn(id)) {
+      const r = await session.writing.startThread(id);
+      if (!r) return;
+      if (!r.ok) return setProblem(r.status === 403 ? NO_THREAD : `Thread not started: ${r.error}`);
+      // Whoever went elsewhere meanwhile stays there.
+      if (!there.current || !navigation.isFocused()) return;
+      Keyboard.dismiss();
+      openChat(r.value.id, id);
+      return;
+    }
     if (draftRoot === null) {
       session.writing.send(id);
       list.current?.scrollToOffset({ offset: 0, animated: true });
@@ -258,11 +275,11 @@ export default function ChatScreen() {
     setCreating(true);
     const r = await act({ type: "openThread", chatId: id, msgId: draftRoot });
     setCreating(false);
-    if (!r.ok) return setProblem(r.status === 403 ? "Only members can start a thread here" : r.error);
+    if (!r.ok) return setProblem(r.status === 403 ? NO_THREAD : r.error);
     session.writing.move(boxOf(draftRoot), r.value.id);
     session.writing.send(r.value.id);
     router.setParams({ id: String(r.value.id), parent: String(id), root: undefined });
-  }, [id, draftRoot, newBot, goTo]);
+  }, [id, draftRoot, newBot, canThread, navigation, goTo]);
   // The chat was made elsewhere meanwhile, or was there and not known yet.
   const own = newBot === null ? null : (chatWith(chats, newBot, me)?.id ?? null);
   useEffect(() => {
@@ -367,6 +384,8 @@ export default function ChatScreen() {
   // The keyboard covers the bottom inset: the box keeps no room for both.
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
+  // At the largest text sizes the box needs the room of the line above it.
+  const large = useWindowDimensions().fontScale >= 2;
   const rootHeld = held !== null && held.m.id === root?.id;
 
   return (
@@ -432,13 +451,13 @@ export default function ChatScreen() {
       ) : (
         <Notice title={view?.error ? "Couldn't load this chat" : loaded ? (readOnly || thread ? "No messages yet" : startWith(title)) : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
       )}
-      <View style={{ paddingBottom: keyboard ? 0 : insets.bottom }}>
+      <View style={{ flexShrink: 1, paddingBottom: keyboard ? 0 : insets.bottom }}>
         {!!problem && (
           <T size="sub" color="statusDanger" accessibilityRole="alert" style={s.problem}>
             {problem}
           </T>
         )}
-        {chat && !readOnly && draftRoot === null && <StatusLine chat={chat} />}
+        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} />}
         {(chat || newBot !== null) &&
           !readOnly &&
           (chat?.archived_at ? (
@@ -448,7 +467,7 @@ export default function ChatScreen() {
           ) : editing ? (
             <Editor key={editing.id} m={editing} busy={saving} onSave={(text) => void save(text)} onClose={() => setEditing(null)} />
           ) : (
-            <Composer open={draftRoot !== null || newBot !== null} chat={box} me={me} label={thread ? "Reply in thread" : `Message ${title}`} sending={creating || unsent.some((u) => u.state === "sending")} onSend={() => void send()} />
+            <Composer open={draftRoot !== null || newBot !== null} chat={box} me={me} label={thread ? "Reply in thread" : `Message ${title}`} threads={canThread} sending={creating || starting || unsent.some((u) => u.state === "sending")} onSend={() => void send()} />
           ))}
       </View>
       {menu && owner && (

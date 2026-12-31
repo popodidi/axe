@@ -8,7 +8,7 @@ it in `transpilePackages`.
 
 | Export | What |
 |---|---|
-| `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens: `Button` (incl. `danger`, `busy`), `Input`/`Search`/`InputBox`/`Select`/`Filter`, `Tabs`, `Table`, `Tag`/`StatusPill`/`LabelChips`/`OneLine`, `Panel`, `CopyButton`, `EmptyState`/`Skeleton`/`Alert`/`Spinner`, `Dialog`, `AlertDialog`, `Popover`/`AnchoredPopover`, `Tooltip`, `ActionMenu`, `ToastProvider`/`useToast`, `InlineEdit`, `useOptimisticAction` |
+| `@axe-os/ui` | React primitives on [Base UI](https://base-ui.com) (headless) styled with CSS Modules and the Quiet tokens; `src/index.ts` lists them |
 | `@axe-os/ui` `Markdown` | The one Markdown renderer of the portal and Axe Desktop (`src/markdown/`): GFM, sanitized, callouts, KaTeX math and Mermaid (both loaded on first use), highlighting; an app passes its links, images, code block, remark plugins and sanitizer allowances as props |
 | `@axe-os/ui` `HtmlDoc`, `HtmlFrame` | A stored HTML file as its rendered page, in the portal and Axe Desktop: cleaned markup in a sandboxed frame, Rendered or Source, its contents; an app passes how links open and where it serves the frame (`@axe-os/ui/html-frame`: the cleaning, the CSP and the served page, without React) |
 | `@axe-os/ui/styles/*` | `brand-tokens.css`, `accent-tokens.css`, `app-tokens.css` (import all three once; `app-tokens.css` brings `base.css` and `role-tokens.css`) and `breakpoints.module.css` (`@value` media queries) |

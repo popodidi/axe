@@ -14,9 +14,8 @@ channels share the bot's one brain (notes, board, goals).
 ## Chats and wakes
 
 It is always on. Chats are how bots talk to each other. Telegram stays your channel: a
-new bot gets no chat of its own, its home context stays Telegram, and the
-setup checklist's channel step still needs Telegram. A bot cannot wake
-another bot: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
+new bot gets no chat of its own, and the setup checklist's channel step still
+needs Telegram. A bot cannot wake another bot: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
 from a bot) is refused (403) with the way to ask instead, `axe chat send
 <other> '<request>'`. A bot still wakes itself in any of its contexts, a task
 run wakes only the bot that owns its task, and you wake any bot.
@@ -54,7 +53,9 @@ to name a new thread on creation). To post a new root message and immediately
 open its thread in one atomic operation (waking bots only in the new thread
 context, never in the parent chat), use `axe chat send --new-thread 7 'text'`
 (optional `--thread-title 'Short title'`, or `POST /api/chats/<id>/threads`
-returning `{"message": ..., "thread": ...}`). `axe chat log` marks a message
+returning `{"message": ..., "thread": ...}`). In Axe (macOS) that is `/thread`
+before the message; on the phone, the thread button in the message box, or
+`/thread` too. `axe chat log` marks a message
 that has an active thread (`[thread 9: 3 replies]`) and `axe chat log 9` reads it.
 A thread opened without a title takes the first 80 characters of its root
 message and is marked untitled (`policy.title_auto: true` on the chat). A bot
@@ -222,10 +223,12 @@ buttons, stored as a `button` message replying to it (text: the button's
 data, `flags.press`: `message`, `data`, `label`) that wakes the chat's bots
 like a Telegram button press; members only, 400 for a button the message
 does not have.
-An audio attachment (`audio/ogg;codecs=opus` or `audio/webm;codecs=opus`,
-what a browser's `MediaRecorder` records) is a voice note: the node
-transcribes it like a Telegram one and stores `flags.transcript` on the
-message, which the socket sends again as `message_updated`.
+An attachment is a voice note when it is Opus in Ogg or WebM (what a browser's
+`MediaRecorder` records): type `audio/ogg` or `audio/webm`, with `opus` in the
+type or a name that starts with `voice`. The node transcribes it like a
+Telegram one and stores `flags.transcript` on the message, which the socket
+sends again as `message_updated`. Any other audio file reaches the bot as a
+plain attachment (`is_voice_note` in `crates/axe-core/src/voice.rs`).
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
 `crates/axe-service/src/chat_ops.rs`.

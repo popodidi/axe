@@ -57,11 +57,11 @@ EVERYTHING = 'everything'
 # one when its `finished in` in the job log is far off.
 DEFAULT_SECONDS = 1
 SECONDS = {
-    'test:telegram': 218, 'test:bot_contexts_mbt': 75, 'test:forms': 65, 'test:chat_mbt': 61,
+    'test:telegram': 218, 'test:bot_contexts_mbt': 75, 'test:forms': 65,
     'unit:axe-node': 35, 'test:multi_node': 34, 'test:runtime_pick': 30, 'test:iam_mbt': 29,
     'test:push_services': 28, 'test:placement_mbt': 27, 'test:channels': 27, 'test:push_dispatch': 26,
     'test:runtimes_web': 26, 'test:admission_dispatch': 20, 'test:services': 20,
-    'unit:axe-core': 20, 'unit:axe-server': 105, 'test:services_routines_mbt': 17, 'test:task_lifecycle_mbt': 17, 'test:self_upgrade_mbt': 3,
+    'unit:axe-core': 20, 'unit:axe-server': 150, 'test:services_routines_mbt': 17, 'test:task_lifecycle_mbt': 17, 'test:self_upgrade_mbt': 3,
     'test:node_upgrade': 16, 'test:services_tunnels_multi_node': 16, 'test:stt': 16, 'test:bots': 15,
     'test:dispatch': 15, 'test:metrics': 15, 'test:node_isolation': 15, 'test:runtimes': 14,
     'test:tunnel_mbt': 14, 'test:abort': 11, 'test:drain': 11, 'test:ingress': 11, 'test:run_roots': 8,
@@ -302,7 +302,8 @@ def commands(programs, full, ws):
         packages = sorted(p.partition(':')[2] for p in programs if p.startswith(kind + ':'))
         if packages:
             every = {f'{kind}:{p}' for p in packages} == {p for p in known if p.startswith(kind + ':')}
-            # One count for all of them: only one has random sequences.
+            # One count for all of them: only axe-server's have random
+            # sequences, and its suites share it.
             cases = [c for p in programs if p in UNIT_MBT and kind == 'unit' and (c := mbt_cases(p, ws))]
             env = {'AXE_MBT_CASES': str(cases[0])} if cases and not full else {}
             out.append((env, (['--workspace'] if every else [a for p in packages for a in ('-p', p)]) + flags))

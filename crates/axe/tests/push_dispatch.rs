@@ -541,6 +541,51 @@ fn a_reattach_report_ends_the_runs_the_node_no_longer_runs() {
     assert_eq!(task_run(&srv, kept), (false, None));
 }
 
+/// A run that got its token within the grace goes on, however long ago it
+/// was made: the report that does not name it may be older. A bot's token
+/// for a run of the same number does not count.
+#[test]
+fn a_report_older_than_a_runs_token_does_not_end_it() {
+    use axe::{db, remote};
+    let grace = remote::UNREPORTED_GRACE_SECS;
+    // The token's context, and how long after it the report came.
+    let ended = |context: Option<&str>, after: i64| {
+        let t = tempfile::tempdir().unwrap();
+        let mut conn = db::open(&t.path().join("db")).unwrap();
+        let task = db::NewTask {
+            agent: None,
+            title: "t",
+            detail: "",
+            state: "pending",
+        };
+        common::add_task(&mut conn, &db::Actor::new("human"), &task).unwrap();
+        let reg = remote::register(&conn, &json!({"id": "d", "generation": ""})).unwrap();
+        let op = |name: &str, body: Value| {
+            let body = common::dispatched(&conn, "d", name, body);
+            let id = uuid::Uuid::new_v4().to_string();
+            let v = json!({"dispatcher": "d", "generation": reg["generation"],
+                "operation_id": id, "op": name, "body": body});
+            remote::operation(&conn, &v).unwrap()
+        };
+        op("claim", json!({"claim": "dispatch:test"}));
+        let prepare = json!({"task": 1, "claim": "dispatch:test", "agent": "a", "mode": "fresh",
+            "log": "/unused"});
+        let run = op("prepare", prepare).as_i64().unwrap();
+        op("run_token", json!({"task": 1, "run": run}));
+        // Long after the run was made.
+        let token = remote::epoch() + 10 * grace;
+        let set = "UPDATE tokens SET created_at=?1, context_id=?2 WHERE run_id=?3";
+        let n = conn.execute(set, rusqlite::params![token, context, run]);
+        assert_eq!(n.unwrap(), 1);
+        let ended = remote::end_unreported_runs(&conn, "d", &[], token + after).unwrap();
+        ended == [run]
+    };
+    assert!(!ended(Some("task:1"), 0));
+    assert!(!ended(Some("task:1"), grace - 1));
+    assert!(ended(Some("task:1"), grace));
+    assert!(ended(None, 0));
+}
+
 /// A run whose end the server never took (its node's `finish` was refused
 /// or lost, task 4288) ends `reconciled` while the node stays connected:
 /// the real node reports its open task runs on its live link every so often,

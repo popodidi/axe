@@ -168,6 +168,8 @@ struct State {
     /// The database: one writer and a few read-only connections
     /// ([`db::Db`]); [`State::conn`] picks one.
     db: db::Db,
+    /// Leases, samples and last uses newer than `db`.
+    live: Arc<axe_core::live::Live>,
     /// The boot ops token (`$AXE_OPS_TOKEN_FILE`, else `ops.token` beside
     /// the database): the `ops` principal's bindings, login links unless the
     /// owner binds more (`access.rs` `ops_ctx`).
@@ -2524,7 +2526,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         .join("forms.json");
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS, reader_kib)?;
+    let live = axe_core::live::Live::open(&db.write().0, remote::epoch())?;
     let state = Arc::new(State {
+        live,
         metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),
         cfg: cfg.clone(),
         config_path: opts.config_path,
@@ -2611,7 +2615,12 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         let st = Arc::clone(&state);
         crate::metrics::spawn_named("scheduler", move || scheduler::run(&st));
     }
-    ingress::run(state, listener, opts.ready, cfg.server.workers)
+    let served = ingress::run(Arc::clone(&state), listener, opts.ready, cfg.server.workers);
+    // The last write: what only memory holds.
+    let stored = state
+        .live
+        .close(&state.conn(), cfg.node_metrics.rollup_seconds);
+    served.and(stored.context("store the last node samples"))
 }
 
 struct Request {
@@ -6287,6 +6296,14 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                     Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels, Topic::Node])),
                     Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
                     _ => {}
+                }
+            }
+            if st.live.due(remote::epoch()) {
+                let width = st.cfg.node_metrics.rollup_seconds;
+                if let Err(e) = st.live.tick(&st.conn(), remote::epoch(), width) {
+                    axe_core::warn!(
+                        "axe server: storing leases, node samples and last uses: {e:#}"
+                    );
                 }
             }
             if last_metrics.elapsed() >= Duration::from_secs(15) {

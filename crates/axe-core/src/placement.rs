@@ -531,13 +531,7 @@ pub fn stranded(
         }
         // Last seen: its lease's last heartbeat (60 s before it expires),
         // else the row's last register.
-        let lease: Option<i64> = conn
-            .query_row(
-                "SELECT expires FROM dispatcher WHERE id=?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let lease = crate::remote::held(conn, id)?.map(|(_, expires)| expires);
         let row: Option<String> = conn
             .query_row(
                 "SELECT last_seen_at FROM nodes WHERE name=?1",

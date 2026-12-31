@@ -940,11 +940,7 @@ fn view(conn: &Connection, name: &str, bots: &[Placement]) -> Result<Node> {
     )?;
     let meta = meta(conn, name)?;
     let now = crate::remote::epoch();
-    let lease: Option<i64> = conn
-        .query_row("SELECT expires FROM dispatcher WHERE id=?1", [name], |r| {
-            r.get(0)
-        })
-        .optional()?;
+    let lease = crate::remote::held(conn, name)?.map(|(_, expires)| expires);
     // The lease runs 60 s from the last heartbeat (`remote::heartbeat`).
     let last_seen_at = match lease {
         Some(e) => Some(ts(e - 60)).max(seen),

@@ -173,8 +173,7 @@ request, with the caller it verified, to one of them.
 - `src/main/rc/rc-ui-channel.ts` carries a validated call to the window
   (`axe:rc-call`) and its answer back (`axe:rc-reply`, `validate.rcReply`);
   no window, or no answer in time, is `rc_unavailable`.
-- `src/renderer/rc-ui.ts` applies it with the store's own actions
-  (`setForm`, `setSide`, `setWidth`, `setCmdk`), saves the side and width
+- `src/renderer/rc-ui.ts` applies it with the store's own actions, saves the side and width
   with the profile as Settings and the drag do, and pushes local UI state
   changes back to Main (`axe:rc-state`, `validate.rcState`) for active watch
   streams.
@@ -198,8 +197,8 @@ not with a pairing link, which names another server). Over the window,
 in to it: one press waits for the node, installs the account's CLI (progress
 from the node's report), adds its runtime and starts the login. Every step is
 derived from the server and reread as it changes, and a failure shows its reason
-(`first-run-words.ts`) and Try again. The bot is then made with a default name
-and `setup` ends; connecting elsewhere instead drops that profile. The same
+(`first-run-words.ts`) and Try again. The form for the first bot follows, and
+`setup` ends once it is made; connecting elsewhere instead drops that profile. The same
 component shows inside the chat card for a connected server without a bot.
 
 A login's form is verified and its secret sealed to the node's key in the
@@ -339,7 +338,7 @@ version.
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
 | `src/main/terminal/` | The Terminal widget's shells: Main owns the sessions, `transport.ts` reaches a local shell (the bundled `axe pty --stdio`) and `node-transport.ts` one on a node (through the server), and their two IPC channels are apart from the recorded ones |
 | `src/main/telemetry/`, `src/renderer/telemetry.ts` | The [local activity log](../docs/user/guides/activity-log.md): every event is defined in `src/shared/telemetry.ts`, where a field can hold a number, yes or no, or a name from a fixed list, never text. A new channel or action is covered by itself; give a new button a `data-control` id (or `data-testid`) and refresh the lists with `AXE_BLESS=1 npx vitest run src/shared/telemetry.test.ts` (twice) |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, app icon, notifications, voice model, remote control (the companion's side and width are per profile, in `profiles.json`) |
+| `src/main/settings.ts` | App settings (`settings.json`; `AppSettings` in `src/shared/profiles.ts`; the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `widget-sandbox.ts` hands a generated widget its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, `@axe-os/data-hub` (server data), Zustand (companion state) |
 | `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), and both apps in both looks for the Dock icon the user picks (`app-icons/`, `src/main/app-icon.ts`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |

@@ -111,7 +111,7 @@ impl Changes {
 
 fn allow(c: &mut Connection, bot: &str, nodes: &[&str]) {
     let nodes: Vec<String> = nodes.iter().map(|n| n.to_string()).collect();
-    let tx = c.transaction().unwrap();
+    let tx = common::write_tx(c);
     node_bind::set_allowed(&tx, bot, &nodes).unwrap();
     tx.commit().unwrap();
 }
@@ -214,7 +214,9 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
     assert_eq!(row(&c), before);
     let expires = |sql: &str| -> i64 { c.query_row(sql, [], |r| r.get(0)).unwrap() };
     let now = remote::epoch();
-    assert!(expires("SELECT expires FROM dispatcher WHERE id='n1'") >= now + 55);
+    let leases = srv.get("/api/dispatcher")["leases"].clone();
+    assert_eq!(leases[0][0], "n1");
+    assert!(leases[0][1].as_i64().unwrap() >= now + 55, "{leases}");
     assert!(expires("SELECT expires_at FROM work_leases WHERE work_id='web'") >= now + 55);
 
     // The status reads as fresh as the node's last report, not as its row.

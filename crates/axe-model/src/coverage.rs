@@ -96,6 +96,50 @@ impl Coverage {
         self.sequences += o.sequences;
     }
 
+    /// As text, for [`Coverage::read`] in another process.
+    pub fn text(&self) -> String {
+        let mut s = format!("count\t{}\t{}\t{}\n", self.steps, self.idle, self.sequences);
+        for (what, counts) in [
+            ("state", &self.states),
+            ("transition", &self.transitions),
+            ("fault", &self.faults),
+            ("join", &self.joins),
+        ] {
+            for (k, n) in counts {
+                let _ = writeln!(s, "{what}\t{n}\t0\t{k}");
+            }
+        }
+        for (what, counts) in [("guard", &self.guards), ("kind", &self.kinds)] {
+            for (k, (a, b)) in counts {
+                let _ = writeln!(s, "{what}\t{a}\t{b}\t{k}");
+            }
+        }
+        s
+    }
+
+    /// Reads [`Coverage::text`]; `None` when it is not one.
+    pub fn read(text: &str) -> Option<Coverage> {
+        let mut c = Coverage::default();
+        for line in text.lines() {
+            let f: Vec<&str> = line.splitn(4, '\t').collect();
+            let [what, a, b, name] = f[..] else {
+                return None;
+            };
+            let (a, b) = (a.parse().ok()?, b.parse().ok()?);
+            match what {
+                "count" => (c.steps, c.idle, c.sequences) = (a, b, name.parse().ok()?),
+                "state" => add(&mut c.states, name, a),
+                "transition" => add(&mut c.transitions, name, a),
+                "fault" => add(&mut c.faults, name, a),
+                "join" => add(&mut c.joins, name, a),
+                "guard" => _ = c.guards.insert(name.into(), (a, b)),
+                "kind" => _ = c.kinds.insert(name.into(), (a, b)),
+                _ => return None,
+            }
+        }
+        Some(c)
+    }
+
     /// What was declared and not reached, one line each.
     pub fn missing(&self, d: &Declared) -> Vec<String> {
         let mut out = Vec::new();

@@ -506,6 +506,10 @@ where
         relay.remove(&link.id);
         drop(relay);
         st.push.disconnected(&link.id, &link.connection);
+        // Stored at once: this node's lease runs out from here.
+        if let Err(e) = db(|| st.live.disconnected(&st.conn(), &link.id)) {
+            axe_core::warn!("axe server: node {}: storing its lease: {e:#}", link.id);
+        }
         st.changes.bump(&Topics::of([Topic::Node]));
     }
     result
@@ -738,3 +742,17 @@ fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "node_link/holder_link_mbt.rs"]
 mod holder_link_mbt;
+
+/// Chat and Retry beside the server. A child of this module for the node it
+/// connects.
+#[cfg(all(test, target_os = "linux"))]
+mod chat_retry_mbt;
+
+/// The clock the suites move, and the server they share.
+#[cfg(all(test, target_os = "linux"))]
+mod server_beside;
+#[cfg(all(test, target_os = "linux"))]
+mod test_clock;
+
+#[cfg(all(test, target_os = "linux"))]
+mod real_node_mbt;

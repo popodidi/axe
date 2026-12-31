@@ -55,6 +55,7 @@ import {
   type TaskEvent,
   type TaskRun,
   type TaskSummary,
+  type ThreadStartResult,
   type Attachment,
   type BotRun,
   type BotSummary,
@@ -768,6 +769,19 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       attachments: m.attachments,
       idempotency_key: m.idempotencyKey,
       ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      client: this.deps.client,
+      ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
+    });
+  }
+
+  startThread(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number; title?: string }) {
+    return this.retried<ThreadStartResult>("POST", `/api/chats/${m.chatId}/threads`, {
+      text: m.text,
+      ...(m.refs?.length ? { refs: m.refs } : {}),
+      attachments: m.attachments,
+      idempotency_key: m.idempotencyKey,
+      ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      ...(m.title ? { title: m.title } : {}),
       client: this.deps.client,
       ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
     });

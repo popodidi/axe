@@ -81,11 +81,6 @@ export const openPin = (item: string) => {
   if (!again()) router.push({ pathname: "/pin", params: { item } });
 };
 
-/** The bots to write to. */
-export const openBots = () => {
-  if (!again()) router.push("/new-chat");
-};
-
 /** The page of a bot: what it does, runs on and has going, and what can be done with it. */
 export const openBot = (name: string) => {
   if (!again()) router.push({ pathname: "/bot/[name]", params: { name } });

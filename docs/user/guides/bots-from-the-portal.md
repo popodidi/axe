@@ -55,8 +55,8 @@ and opens on its **Settings** tab.
   bot](nodes-from-the-portal.md#moving-a-bot)).
 - **Runtime**: the bot's runtime, saved with `PATCH /api/bots/{name}`
   (changing it starts a fresh session; refused while a run is live). Labels,
-  identity and conduct show on the bot page and change through the CLI or
-  API.
+  identity and conduct show on the bot page and change in
+  [Axe (macOS)](desktop.md#bots), the CLI or the API.
 
 The bots list shows each bot's Telegram `@handle`, with its state when it is
 not active (`GET /api/bots` `telegram`), and, when the bots live on two
