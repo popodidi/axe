@@ -127,7 +127,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | Command | What it does |
 |---|---|
 | `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
-| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
+| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`, `--long`: [Long messages](#long-messages)) |
 | `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use (`--thread-title TITLE` names a new thread; [Threads](#threads)) |
 | `axe chat send --new-thread 7 'text'` | Atomically post a root message in direct chat 7, open its thread, and wake bots only in the thread (`--thread-title TITLE` optional) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
@@ -139,6 +139,14 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept); a bot may rename and archive/unarchive its own owner direct chat and its threads |
 | `axe chat prune` | List threads nobody wrote in (opened, no message, no bot context); `--apply` deletes them (owner only), `--json` |
+
+## Long messages
+
+A bot's text to the owner has at most 700 characters. `axe chat send` and
+`axe chat edit` refuse a longer one, send nothing and tell the bot to shorten
+it. With `--long` it goes out: for when you asked for detail. Messages between
+bots, your own messages and attached files have no such limit
+(`check_length` in `crates/axe/src/cli.rs`).
 
 ## Client
 

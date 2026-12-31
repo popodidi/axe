@@ -518,10 +518,21 @@ pub fn docs_section(res: &Resolution) -> String {
             i.kind,
             i.path,
             i.scope,
-            dash(&i.description)
+            dash(&index_line(&i.description))
         );
     }
     s
+}
+
+/// Most characters of a doc's description in a run's index.
+pub const INDEX_LINE_CHARS: usize = 100;
+
+/// A doc's description in a run's index: one short line, whatever its length.
+/// The whole one is in the doc (`axe doc show`), search and `axe context
+/// explain --json`. A skill's stays whole: it says when to use the skill.
+fn index_line(description: &str) -> String {
+    let line = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    axe_core::goal_board::clip(&line, INDEX_LINE_CHARS)
 }
 
 /// Index lines for included attached skills; empty when none.
@@ -977,6 +988,26 @@ mod tests {
         );
         assert!(prompt.contains("\n## Docs\n"), "{prompt}");
         assert!(!prompt.contains("SECRET"));
+
+        // A doc's line is short whatever its description; a skill's is whole.
+        let long = "Why the plan is so, with numbers, ".repeat(20);
+        put_doc(
+            &s,
+            "notes/plan.md",
+            &format!("---\ndescription: {long}\n---\nbody\n"),
+        );
+        skill(&s, "skills/review", &long, "body");
+        let r = resolve(&s, &task_like(), &[]).unwrap();
+        let docs = docs_section(&r);
+        let line = docs.lines().find(|l| l.contains("notes/plan.md")).unwrap();
+        let (_, shown) = line.split_once("(global): ").unwrap();
+        assert!(
+            shown.starts_with("Why the plan is so") && shown.ends_with('…'),
+            "{docs}"
+        );
+        assert!(shown.chars().count() <= INDEX_LINE_CHARS, "{docs}");
+        assert!(prompt_section(&r).contains(long.trim()));
+        skill(&s, "skills/review", "Review a diff", "SECRET-SKILL-BODY");
 
         // The body is one store read away.
         match Source::get(&s, "skills/review").unwrap() {

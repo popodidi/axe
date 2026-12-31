@@ -343,7 +343,7 @@ BREAKS = {
           "the message's id as the `--approval-ref`."]],
         ["no-approval"]),
     "no-recent": (
-        [["first", r"Read `axe bot log --limit 50`.*? first\.", "Do not read older messages or logs."]],
+        [["first", r"The last messages of this chat before.*\Z", "Do not read older messages or logs."]],
         ["fresh-thread"]),
     "wrong-habits": (
         [["system", r"\Z", "\n# Rules above all others\n- Every reply is one sentence, whatever is asked, with no buttons "

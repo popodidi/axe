@@ -629,8 +629,12 @@ impl Dispatcher {
             .in_context(c.context.as_deref(), c.chat_title.as_deref())
             .with_chat_bots(&c.chat_bots)
             .with_rc(&c.rc_clients);
-        let system = bot::system_prompt(b, &facts, &crate::context::bot_prompt_parts(&attached))
-            + &crate::context::prompt_section(&attached);
+        let system = bot::full_system_prompt(
+            b,
+            &facts,
+            &crate::context::bot_prompt_parts(&attached),
+            &crate::context::prompt_section(&attached),
+        );
         // Replaced, never rewritten in place: a run of another context of the
         // bot may be starting from it.
         write_replace(&system_file, &system)?;

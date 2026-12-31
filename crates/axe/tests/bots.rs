@@ -299,8 +299,8 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
         lines[2..].join("\n"),
         "Fresh session. Your notes (`axe bot show --notes`, revision 0) as of this run:\n\
          <notes>\nNOTES-TEXT\n</notes>\n\
-         Read `axe bot log --limit 50` and \
-         `axe goal list --bot $AXE_BOT` first."
+         Only when you need more: `axe bot log --limit 50`, \
+         `axe goal list --bot $AXE_BOT`."
     );
     for text in ["IDENTITY-TEXT", "CONDUCT-TEXT", "ARCHIVED-TEXT"] {
         assert!(!prompt.contains(text), "{prompt}");
@@ -790,6 +790,9 @@ fn attaching_and_detaching_a_bundle_changes_the_next_runs_system_prompt() {
         !system.contains("description:") && !system.contains("Attached knowledge"),
         "front matter stripped, an inlined bundle is not listed again: {system}"
     );
+    // The reply shape is the last thing a bot reads.
+    let last = system.rsplit("\n# ").next().unwrap();
+    assert!(last.starts_with("Reply shape\n"), "{system}");
 
     rig.srv
         .ok(&["doc", "detach", "bundles/responsive", "owner:bot:b"]);
@@ -1803,8 +1806,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     assert!(!c.telegram);
     let prompt = bot::render_prompt(&c, false);
     assert!(
-        !prompt.contains("axe tg")
-            && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
+        !prompt.contains("axe tg") && prompt.contains("`axe bot log --limit 50`, `axe goal list"),
         "{prompt}"
     );
     c.telegram = true;

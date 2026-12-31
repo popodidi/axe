@@ -189,6 +189,12 @@ its Runs and Wakes tabs this way
 A bot's notes are its working memory: open threads and judgment, capped at
 12 KiB. A run that exits cleanly with 120k tokens of context or more
 retires the session (not on Codex, which compacts by itself), and the next wake starts fresh with the notes in its first prompt.
+That prompt also carries the last messages of the run's own chat, on Telegram or
+in axe_chat: at most 10 and 4,000 characters, each with its sender, marked as
+history. A new thread starts with the chat before it. The bot reads more with
+`axe chat log`, `axe tg log` or `axe bot log` when it needs to
+(`recent_text` in `crates/axe-core/src/bot.rs`).
+
 `axe bot set NAME --shrink-at 200k`
 overrides that threshold per bot, and `axe bot show NAME` prints the `rotation` in
 effect. Done history goes to the bot's notes archive with
@@ -231,6 +237,11 @@ run, and not for button presses, reactions, schedules or messages from other
 bots. The server decides it from the stored messages, so both the server and
 the node need a version that has it; a runtime without hooks has only the bot
 protocol's rule. See `unanswered` in `crates/axe-core/src/bot.rs`.
+
+The last lines of a bot's system prompt say how a message to you looks: the
+answer first, then at most four short lines, more only when you ask. The bot's
+conduct may say otherwise. In axe_chat a long text needs
+[`--long`](../guides/axe-chat.md#long-messages).
 
 Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
