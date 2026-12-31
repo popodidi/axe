@@ -408,6 +408,7 @@ struct Call {
     act: Option<i64>,
     /// The connection the app had when it asked.
     epoch: u32,
+    since: Ms,
     /// What the app had heard by then, at least.
     heard: u64,
     /// The answer, and the moment it was so.
@@ -1502,6 +1503,9 @@ impl App {
 
     /// How a read of what the app shows went.
     fn loaded(&mut self, c: &Call, ok: bool) {
+        if c.epoch == u32::MAX {
+            return;
+        }
         if let Some(view) = c.view().filter(|_| c.epoch >= self.first_epoch) {
             // Of a chat that was taken away it takes nothing.
             let w = &self.worlds[self.at];
@@ -2101,7 +2105,10 @@ impl App {
                         self.cov.fault("the answer takes too long");
                     }
                     self.outcome(&c, 0);
-                    self.loaded(&c, false);
+                    // A read it has no more use for did not fail.
+                    if at - c.since >= PATIENT {
+                        self.loaded(&c, false);
+                    }
                     if c.got.is_none() {
                         // It may still arrive.
                         self.calls.push(Call { act: None, ..c });
@@ -2185,6 +2192,7 @@ impl App {
             body: e["body"].clone(),
             act,
             epoch: self.epoch,
+            since: e["at"].num().unwrap_or(self.now),
             heard: self.heard_before,
             got: None,
         };
