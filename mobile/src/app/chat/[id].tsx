@@ -83,7 +83,7 @@ function StatusLine({ chat }: { chat: Chat }) {
         style={({ pressed }) => [s.status, pressed && s.pressed]}
       >
         <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
-        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"}>
+        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
           {bot}
         </T>
         <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
@@ -501,7 +501,8 @@ const s = StyleSheet.create({
   replies: { paddingTop: 14, paddingBottom: 6 },
   statusLine: { flexDirection: "row", alignItems: "center" },
   stop: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, paddingHorizontal: GUTTER },
-  status: { flex: 1, flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
+  name: { flexShrink: 1 },
+  status: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
   section: { paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 2 },
   gap: { height: 12 },
   reactions: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 8 },

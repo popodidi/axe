@@ -7,6 +7,9 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - takeScreenshot: 29-chats-large
 # Bots, and changes that stay: nothing below needs ledger or what harbor runs.
+# Clear of the bar at the bottom.
+- swipe: { start: "50%,60%", end: "50%,45%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
 - longPressOn: { id: "chat-c1" }
 - extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }
 - takeScreenshot: 39-bot-menu-large
@@ -77,6 +80,9 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
 - scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
+# All the way up: its middle must not be under the header.
+- swipe: { start: "50%,35%", end: "50%,75%", duration: 800 }
+- waitForAnimationToEnd: { timeout: 3000 }
 - tapOn: "Search"
 # The keyboard comes up under the field: a tap on the way hits a key.
 - waitForAnimationToEnd: { timeout: 5000 }
