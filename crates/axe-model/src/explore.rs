@@ -176,6 +176,11 @@ pub fn explore<S: Subject>(
             Err(why) => {
                 drop(subject);
                 let before = took.len();
+                // Should cutting it down not come to an end.
+                println!(
+                    "seed {}, sequence {case} failed at step {before}: {why}",
+                    config.seed
+                );
                 let (steps, why) = shrink(&mut new, took, why, config.tries);
                 return Err(Failure {
                     seed: config.seed,

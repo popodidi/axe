@@ -69,8 +69,10 @@ struct Page {
 static PAGE: AtomicPtr<Page> = AtomicPtr::new(std::ptr::null_mut());
 /// This process moves the shared clock.
 static MOVES: AtomicBool = AtomicBool::new(false);
-/// How many of its threads sleep: they have something left to do.
-static ASLEEP: AtomicU64 = AtomicU64::new(0);
+/// The real sleeps of its threads, who have something left to do: how many
+/// last, and above that ([`BEGUN`]) how many began.
+static SLEEPS: AtomicU64 = AtomicU64::new(0);
+const BEGUN: u64 = 1 << 32;
 
 fn page() -> Option<&'static Page> {
     // SAFETY: null, or a mapping that is never undone.
@@ -180,7 +182,8 @@ impl Shared {
     /// Whether every thread of this process but the calling one, and of all
     /// processes under it, sleeps and did since the last look `before`.
     pub fn quiet(&self, threads: &mut Threads) -> bool {
-        ASLEEP.load(SeqCst) == 0 && threads.asleep()
+        let sleeps = SLEEPS.load(SeqCst);
+        sleeps.is_multiple_of(BEGUN) && threads.asleep() && SLEEPS.load(SeqCst) == sleeps
     }
 }
 
@@ -312,11 +315,11 @@ extern "C" fn clock_nanosleep(
             0
         }
         None => {
-            ASLEEP.fetch_add(ours.into(), SeqCst);
+            SLEEPS.fetch_add(u64::from(ours) * (BEGUN + 1), SeqCst);
             let r = unsafe { libc::syscall(libc::SYS_clock_nanosleep, id, flags, t, left) };
             // This one gives the error itself.
             let e = std::io::Error::last_os_error().raw_os_error();
-            ASLEEP.fetch_sub(ours.into(), SeqCst);
+            SLEEPS.fetch_sub(ours.into(), SeqCst);
             match r {
                 0 => 0,
                 _ => e.unwrap_or(libc::EINTR),

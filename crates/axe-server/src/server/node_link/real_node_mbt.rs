@@ -1526,7 +1526,7 @@ impl Rig {
             for r in m.held.iter().filter_map(|h| h.req.as_ref()) {
                 let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
                 let op = v["op"].as_str().unwrap_or_default();
-                text += &format!("node {n} waits for {} {op}\n", r.path.join("/"));
+                text += &format!("by then node {n} waited for {} {op}\n", r.path.join("/"));
             }
         }
         std::fs::write(file, text).unwrap();
@@ -1698,7 +1698,7 @@ fn dies_with_us(c: &mut Command) -> &mut Command {
 /// takes. See [`Watch::stuck`].
 const STILL: Duration = Duration::from_secs(60);
 /// Whatever the reason.
-const AT_MOST: Duration = Duration::from_secs(600);
+const AT_MOST: Duration = Duration::from_secs(300);
 
 /// Whether the share under this process gets on.
 struct Watch {
