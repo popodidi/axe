@@ -2458,7 +2458,23 @@ impl App {
             Frame::Hello(last) => {
                 self.had = Some(self.had.unwrap_or(*last));
                 w.fresh.clear();
-                self.socket.as_mut().unwrap().hello = true;
+                let s = self.socket.as_mut().unwrap();
+                s.hello = true;
+                // What was said since it read a chat it is not told, if it
+                // could not say what it had.
+                for l in self.shown["logs"]
+                    .list()
+                    .iter()
+                    .filter(|_| s.after.is_none())
+                {
+                    let chat = l["chat"].num().unwrap();
+                    let newest = l["view"]["messages"].list().last();
+                    let newest = newest.and_then(|m| m["id"].num());
+                    let said = w.talk.chats.log(chat).last().copied();
+                    if newest.is_some() && said > newest {
+                        w.apart.insert(chat);
+                    }
+                }
                 self.cov
                     .moved("connection", "connecting", "hello", "connected");
             }
@@ -3114,6 +3130,12 @@ impl App {
         for (field, v) in fields(shown) {
             let since = match (thing, field.as_str()) {
                 // Let in again, what it missed while it was out is to be read.
+                // Without a word of a thread it says that there is none.
+                (Thing::Said(id), "thread")
+                    if v.is_null() && !w.told.contains_key(&Thing::Replies(id)) =>
+                {
+                    continue;
+                }
                 (Thing::Said(id), "thread") if w.catching_up(id) => {
                     // None yet, or that thread with fewer replies.
                     let mut had = was.iter().filter_map(|(_, j)| j.as_ref());

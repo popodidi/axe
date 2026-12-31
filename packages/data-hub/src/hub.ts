@@ -202,6 +202,8 @@ type MessagesSlice = {
   older: Promise<Result<{ loaded: number; hasMore: boolean }>> | null;
   /** Those with maybe something missing after them: gone with the next page, unless it has them. */
   apart: Set<number>;
+  /** Nothing is missing between those: with one of them on the next page they all stay. */
+  joins: boolean;
   /** Messages it did not have that got a reply while a page was on its way. */
   replied: Set<number>;
   updatedAt: number;
@@ -848,6 +850,7 @@ export class AxeDataHub {
           loadingOlder: false,
           older: null,
           apart: new Set(),
+          joins: false,
           replied: new Set(),
           updatedAt: 0,
           rev: 0,
@@ -1409,7 +1412,12 @@ export class AxeDataHub {
         this.countedReplies.clear();
         this.abortAllInFlight();
         this.rereadFailed();
-        if (e.gap) for (const s of this.messagesByChat.values()) s.apart = new Set(s.ids);
+        if (e.gap) {
+          for (const s of this.messagesByChat.values()) {
+            s.joins = s.apart.size === 0;
+            s.apart = new Set(s.ids);
+          }
+        }
         if (this.connected) {
           this.refreshSubscribed(true);
         }
@@ -1564,7 +1572,9 @@ export class AxeDataHub {
     const chat = this.chats.get(m.chat_id)?.data;
     const pId = parentChatId ?? chat?.parent_chat_id ?? undefined;
     const rId = rootMessageId ?? chat?.root_message_id ?? undefined;
-    if (pId != null && rId != null && chat?.archived_at) {
+    // Archived while nobody told: the list does not have it any more.
+    const unlisted = chat !== undefined && this.chatsList.updatedAt !== 0 && !this.chatsList.ids.includes(chat.id);
+    if (pId != null && rId != null && (chat?.archived_at || unlisted)) {
       // An older message, told late, or the thread is back and that is not told yet.
       this.recount(pId, rId);
     } else if (pId != null && rId != null) {
@@ -1596,6 +1606,7 @@ export class AxeDataHub {
         unread: chat.unread + addUnread,
       };
       this.upsertChat(updatedChat, seq);
+      if (unlisted) this.touch("chats", { force: true });
       if (updatedChat.kind === "thread" && updatedChat.parent_chat_id != null) {
         this.syncThreadSlicesForChat(updatedChat);
       }
@@ -1996,6 +2007,7 @@ export class AxeDataHub {
         loadingOlder: false,
         older: null,
         apart: new Set(),
+        joins: false,
         replied: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
@@ -2163,12 +2175,14 @@ export class AxeDataHub {
       // pages loaded.
       const first = res.value[0]?.id ?? 0;
       const last = res.value.at(-1)?.id ?? 0;
+      const joined = slice.joins && res.value.some((m) => slice.apart.has(m.id));
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
         const live = rec !== undefined && rec.liveRev > startSeq;
-        if (slice.apart.has(id) ? live && id > last : live || (rec && id < first)) idSet.add(id);
+        if (slice.apart.has(id) && !joined ? live && id > last : live || (rec && id < first)) idSet.add(id);
       }
       slice.apart.clear();
+      slice.joins = false;
 
       slice.ids = [...idSet].sort((a, b) => a - b);
       slice.hasMore = res.value.length >= slice.limit;
@@ -2858,6 +2872,7 @@ export class AxeDataHub {
     if (!slice) return;
     this.markStale(slice);
     slice.apart = new Set(slice.ids);
+    slice.joins = false;
     if (slice.refCount > 0) void this.fetchMessages(slice.chatId, slice.limit, true);
   }
 
@@ -2937,7 +2952,8 @@ export class AxeDataHub {
       data: thread === newer.thread ? newer : { ...newer, thread },
       rev: ++this.entityRev,
       liveRev: existing?.liveRev ?? 0,
-      threadRev: existing?.threadRev ?? 0,
+      // An answer to something asked for before this one has an older thread.
+      threadRev: taken ? startSeq : existing.threadRev,
     });
     return taken && !gone;
   }
@@ -2996,6 +3012,7 @@ export class AxeDataHub {
         loadingOlder: false,
         older: null,
         apart: new Set(),
+        joins: false,
         replied: new Set(),
         updatedAt: 0,
         rev: 0,
