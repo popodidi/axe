@@ -1576,6 +1576,54 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("shows the thread of a message when only the list told of it", async () => {
+    const clock = new FakeClock();
+    const root = makeMsg(5, 1, "root");
+    const chats = [makeChat(1)];
+    const page = async () => {
+      const now = structuredClone(root);
+      await new Promise<void>((r) => void clock.setTimeout(r, 200));
+      return { ok: true as const, value: [now] };
+    };
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: structuredClone(chats) }), listMessages: page }), clock });
+    const run = async (ms: number) => {
+      for (let i = 0; i < ms; i += 50) {
+        clock.advance(50);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {});
+    await run(500);
+    // They are let in to a thread, and the list says so before the live update.
+    root.thread = { chat_id: 11, reply_count: 1, last_at: "2026-12-17T00:00:01Z", unread: 0 };
+    const thread = makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message: 6 });
+    chats.push(thread);
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 1, context: "axe_chat:1" } as never);
+    await run(1_000);
+    hub.applyEvent({ type: "chat_changed", chat: thread } as never);
+    await run(1_000);
+    expect(hub.getMessages(1)[0]?.thread).toMatchObject({ chat_id: 11, reply_count: 1 });
+    hub.dispose();
+  });
+
+  it("asks for the list again when a late update of a chat has no threads yet", async () => {
+    const summary = (total: number) => makeChat(1, { thread_summary: { total, unread: 0, working: 0 } });
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [summary(1)] }));
+    const clock = new FakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }), clock });
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await new Promise((r) => setImmediate(r));
+    hub.applyEvent({ type: "chat_changed", chat: summary(0) } as never);
+    for (let i = 0; i < 20; i++) {
+      clock.advance(100);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(listChats).toHaveBeenCalledTimes(2);
+    expect(hub.snapshot({ kind: "chats.summary" }).chats[0]?.thread_summary?.total).toBe(1);
+    hub.dispose();
+  });
+
   it("reads a message again when its thread is quiet, also after that failed once", async () => {
     const clock = new FakeClock();
     const at = (n: number) => new Date(Date.parse("2026-12-17T00:00:00Z") + n * 1000).toISOString();
