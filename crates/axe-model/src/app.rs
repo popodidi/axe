@@ -1025,6 +1025,16 @@ impl App {
         talk::Step::Do(Key::Desk, post)
     }
 
+    /// The app is a bot's, and that bot and the owner are in that chat.
+    fn both(&self, chat: Id) -> bool {
+        let w = &self.worlds[self.at];
+        let c = &w.talk.chats;
+        let all = [Who::Owner, w.who()];
+        w.who() != Who::Owner
+            && all.iter().all(|who| c.is_member(chat, *who))
+            && !c.is_archived(chat)
+    }
+
     fn starts(&self, chat: Id) -> Ask {
         let text = self.worlds[self.at].talk.text(false);
         Ask::Start { chat, text }
@@ -1196,13 +1206,13 @@ impl App {
             out.push((n, Step::Look(chat)));
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
             out.push((if few { 60 } else { 0 }, Step::Bury(chat)));
+            out.push((if few { 60 } else { 0 }, Step::Swap(chat)));
             if !self.looks.contains(&chat) {
                 continue;
             }
             out.push((2, Step::Leave(chat)));
             out.push((8, Step::Glance(chat)));
             out.push((60, Step::Miss(chat)));
-            out.push((60, Step::Swap(chat)));
             out.push((60, Step::Bounce(chat)));
             out.push((4, Step::Late(chat)));
             out.push((4, Step::Watch(Some(chat))));
@@ -1389,15 +1399,16 @@ impl App {
                 open && self.connected() && self.looks.contains(c) && can
             }
             Step::Late(c) => self.calls.is_empty() && self.can(&Step::Say(self.starts(*c))),
-            Step::Swap(c) | Step::Bounce(c) => {
-                self.calls.is_empty() && self.can(&Step::Miss(*c)) && !w.talk.chats.is_archived(*c)
+            Step::Swap(c) => {
+                let quiet = self.calls.is_empty() && self.connected() && live.is_some();
+                quiet && self.can(&Step::Look(*c)) && self.both(*c)
             }
+            Step::Bounce(c) => self.calls.is_empty() && self.can(&Step::Miss(*c)),
             Step::Miss(c) => {
-                let mine = w.who() != Who::Owner && w.talk.chats.is_member(*c, w.who());
-                let mine = mine
-                    && self
-                        .log(*c)
-                        .is_some_and(|l| !l["messages"].list().is_empty());
+                let some = self
+                    .log(*c)
+                    .is_some_and(|l| !l["messages"].list().is_empty());
+                let mine = some && self.both(*c);
                 open && self.connected() && live.is_some() && self.looks.contains(c) && mine
             }
             Step::Watch(None) => self.watch.is_some(),
@@ -1566,7 +1577,10 @@ impl App {
                     unreachable!()
                 };
                 let says = desk(own.clone());
-                let mut all = vec![Step::Further(*c), Step::Arrive(0), Step::Say(own)];
+                // More than it loads at once.
+                let mut all = vec![says.clone(); LOG + 2];
+                all.extend([Step::Look(*c), Step::Rest]);
+                all.extend([Step::Further(*c), Step::Arrive(0), Step::Say(own)]);
                 all.extend([Step::Arrive(0), Step::Cut(true)]);
                 all.extend([desk(Ask::Remove { chat: *c, who }), says.clone()]);
                 all.push(desk(Ask::Add { chat: *c, who }));
@@ -1581,7 +1595,7 @@ impl App {
                 all.extend([Step::Hear(usize::MAX), Step::Cut(true)]);
                 all.push(desk(Ask::Add { chat: *c, who }));
                 all.extend(vec![Step::Other(at, self.posts(*c)); LOG + 1]);
-                all.push(Step::Rest);
+                all.extend([Step::Rest, Step::Other(at, self.posts(*c)), Step::Rest]);
                 all.extend([true, false].map(|on| desk(Ask::Archive { chat: *c, on })));
                 all.push(Step::Rest);
                 self.plan(all);
