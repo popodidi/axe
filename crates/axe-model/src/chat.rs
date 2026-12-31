@@ -83,6 +83,8 @@ pub struct Member {
 pub struct Replies {
     pub chat: Id,
     pub count: usize,
+    /// When the newest of them was written.
+    pub last: Option<Ms>,
     pub unread: usize,
 }
 
@@ -380,6 +382,7 @@ impl Chats {
             .map(|t| Replies {
                 chat: t.id,
                 count: self.said(t.id).count(),
+                last: self.said(t.id).next_back().map(|m| m.at),
                 unread: self.unread(who, t.id, t.member(who).map_or(0, |m| m.read)),
             });
         m

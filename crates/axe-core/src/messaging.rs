@@ -1616,7 +1616,7 @@ fn attach_threads(conn: &Connection, who: &str, chat: i64, msgs: &mut [ChatMessa
         .prepare(
             "SELECT c.root_message_id, c.id,
                (SELECT COUNT(*) FROM chat_messages x WHERE x.chat_id=c.id),
-               (SELECT MAX(x.at) FROM chat_messages x WHERE x.chat_id=c.id),
+               (SELECT x.at FROM chat_messages x WHERE x.chat_id=c.id ORDER BY x.id DESC LIMIT 1),
                (SELECT COUNT(*) FROM chat_messages x WHERE x.chat_id=c.id AND x.sender<>?4
                   AND x.id>COALESCE((SELECT read_seq FROM chat_members m WHERE m.chat_id=c.id
                     AND m.principal=?4 AND m.left_at IS NULL), 0))

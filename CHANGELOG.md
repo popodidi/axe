@@ -16,6 +16,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **Leaving a chat also ends access to its threads.** A bot taken out of a chat stayed a member of its threads: it could read them and was woken by messages there. It now leaves them together with the chat (and no longer sees their markers there once it is back in the chat alone), and bots taken out earlier leave them when the server is upgraded. The bot's schedules, watches and own wakes that were bound to the chat are kept, and run in its background context instead. To bring a bot back into an old thread, add it to that thread. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **Stricter checks on who gets an answer.** A repeated request gets its stored answer only with the key that made it, a client is not told of a new thread it can no longer see, and the list of a bot's wakes no longer shows the text a message replied to.
 - **Smaller chat fixes.** A chat no longer waits up to a minute behind another one whose run a node had just refused. How far a bot has read is shown at once, without a reload. A message you delete during a run is not given to the bot again, as empty text, when that run is cut off.
+- **A thread shows when its newest reply came.** With two replies in the same second, a message could show the time of the first of them on its thread. It now shows the newest.
 
 ## v0.19.0
 
