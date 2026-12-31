@@ -989,6 +989,20 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
     }
 }
 
+/// Names the credential `req` came with: each key, run and browser session
+/// has its own name.
+pub(super) fn sender(st: &State, req: &Request) -> String {
+    match &req.auth(st).cred {
+        Cred::Open => "open".into(),
+        Cred::Ops => "ops".into(),
+        Cred::Token { t, .. } => format!("token:{}", t.id),
+        Cred::None => match super::session_token(st, req) {
+            Some(t) => format!("token:{}", t.id),
+            None => "session".into(),
+        },
+    }
+}
+
 /// Who calls a service-layer operation ([`axe_service::Caller`]), from the
 /// same credential the gate let in: the principal its permission and the
 /// owned-work gate are checked against (none for an open server, a token it

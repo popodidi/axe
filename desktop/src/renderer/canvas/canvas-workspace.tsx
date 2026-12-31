@@ -73,7 +73,8 @@ import {
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-header-slot";
 import { PaneContent } from "./pane-renderer";
 import { usePhonePin } from "./phone-pin";
-import { noteChildViewFocus } from "../key-scope";
+import { PaneFrame } from "./pane-frame";
+import { chatOwnsKey, noteChildViewFocus } from "../key-scope";
 import { FindContext, useFind, type FindScope } from "../find/find";
 import { FindBar, useFindBar } from "../find/find-bar";
 import styles from "./canvas-workspace.module.css";
@@ -268,6 +269,11 @@ function PaneBox({
   const kindText = kindLabel(pane.widgetId);
   const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
+
+  const ownsKey = useCallback(
+    (e: KeyboardEvent) => focused && visible && !chatOwnsKey(e, hudStore?.getState().form ?? "side"),
+    [focused, visible, hudStore],
+  );
 
   const phonePin = usePhonePin(pane, label);
   const zoom = () => store.getState().toggleZoom(pane.paneId);
@@ -522,13 +528,15 @@ function PaneBox({
               </button>
             </div>
           </header>
-          <div className={styles.body} data-pane-body="">
-            <div className={styles.bodyInner}>
-              <HubActiveContext.Provider value={visible}>
-                <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
-              </HubActiveContext.Provider>
+          <PaneFrame beside={readingMode} ownsKey={ownsKey}>
+            <div className={styles.body} data-pane-body="">
+              <div className={styles.bodyInner}>
+                <HubActiveContext.Provider value={visible}>
+                  <PaneContent key={`${pane.paneId}:${pane.version}`} pane={pane} host={host} />
+                </HubActiveContext.Provider>
+              </div>
             </div>
-          </div>
+          </PaneFrame>
         </section>
         </FindContext.Provider>
       </PaneHeaderSlotContext.Provider>

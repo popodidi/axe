@@ -1,4 +1,4 @@
-@value bp-phone, bp-doc-rails from "../styles/breakpoints.module.css";
+@value bp-phone, bp-doc-rails, bp-panel-beside, bp-panel-full from "../styles/breakpoints.module.css";
 
 /* Without the page's top bar slot: the quiet "Comments N" row over the
    doc; with it, only an error shows here. */
@@ -49,7 +49,7 @@
   right: 0;
   z-index: var(--z-popover);
   height: var(--drawer-height, 100dvh);
-  width: min(calc(var(--space-8) * 3 + var(--space-4)), 100vw);
+  width: min(var(--side-panel-width), 100vw);
   background: var(--surface-overlay);
   border-left: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-overlay);
@@ -57,6 +57,30 @@
 @media bp-phone {
   .drawer {
     width: 100vw;
+    border-left: 0;
+  }
+}
+/* In a Desktop pane: the same panel against the pane's frame (pane-frame.tsx),
+   which clips it. Over the text it floats; beside it, it is the pane's own
+   surface with a hairline between. */
+.paneDrawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: var(--z-popover);
+  width: var(--side-panel-width);
+  background: var(--surface-overlay);
+  border-left: var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
+}
+@container pane-frame bp-panel-beside {
+  [data-beside] .paneDrawer {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+@container pane-frame bp-panel-full {
+  .paneDrawer {
+    width: 100%;
     border-left: 0;
   }
 }

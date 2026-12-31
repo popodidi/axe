@@ -477,13 +477,10 @@ pub fn tick(conn: &mut Connection, now: i64) -> Result<usize> {
             json!({"schedule":s.name,"at":ts(at),"coalesced":true})
         } else {
             let created = ts(now);
-            let ctx = crate::bot_context::ensure(
-                &tx,
-                *bot_id,
-                s.context
-                    .as_deref()
-                    .unwrap_or(crate::bot_context::BACKGROUND),
-            )?;
+            let bound = s.context.as_deref();
+            let bound = bound.unwrap_or(crate::bot_context::BACKGROUND);
+            let place = crate::bot_context::for_wake(&tx, *bot_id, bound)?;
+            let ctx = crate::bot_context::ensure(&tx, *bot_id, &place)?;
             let wake = bot::insert_wake_in(
                 &tx,
                 *bot_id,
@@ -502,7 +499,12 @@ pub fn tick(conn: &mut Connection, now: i64) -> Result<usize> {
                 params![created, s.id],
             )?;
             fired += 1;
-            json!({"schedule":s.name,"at":ts(at),"wake":wake})
+            let mut body = json!({"schedule":s.name,"at":ts(at),"wake":wake});
+            if place == crate::bot_context::BACKGROUND && bound != place {
+                body["context"] = json!(place);
+                body["not_in"] = json!(bound);
+            }
+            body
         };
         bot::event(&tx, *bot_id, &actor, "schedule_fire", &body.to_string())?;
     }

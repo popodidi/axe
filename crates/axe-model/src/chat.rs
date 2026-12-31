@@ -6,7 +6,7 @@
 //! | Actions | post, press, start or open a thread, edit, delete, read, archive, change who is woken, add, remove, claim, take, end a run |
 //! | Announces | [`Event`]: posted, updated, deleted, read, changed, threaded, a bot's state |
 //! | Reacts to | a run ended (Bot); a bot may no longer reach another (Access) |
-//! | Rules | A message wakes each bot of its chat once, or a limit says why not. The owner's messages have no limit. A message deleted, or a bot taken out, before a run took it wakes nobody. A chat has two members, a thread is one layer deep, a message has one thread. A read position never moves back. Every change in what a reader is shown is announced, but for a bot's own read position when its run takes messages. |
+//! | Rules | A message wakes each bot of its chat once, or a limit says why not. The owner's messages have no limit. A message deleted, or a bot taken out, before a run took it wakes nobody, and a run that is cut off does not give such a one back. Who leaves a chat leaves its threads. A chat has two members, a thread is one layer deep, a message has one thread. A read position never moves back. Every change in what a reader is shown is announced. |
 //! | Leaves out | Titles, search, paging, attachments, references, voice, forms, reactions, notifications; a wake that is not a message; who may not see which run wrote a message |
 use crate::coverage::Coverage;
 use std::collections::{BTreeMap, BTreeSet};
@@ -372,11 +372,13 @@ impl Chats {
         self.with_thread(who, &self.messages[&id])
     }
 
+    /// A thread shows on its message to those who are in it.
     fn with_thread(&self, who: Who, m: &Message) -> Message {
         let mut m = m.clone();
         m.thread = self
             .threads(m.chat)
             .find(|t| t.of.unwrap().1 == m.id && !t.archived)
+            .filter(|t| self.sees(who, t.id))
             .map(|t| Replies {
                 chat: t.id,
                 count: self.said(t.id).count(),
@@ -584,6 +586,11 @@ impl Chats {
         };
         self.put_member(chat, member, member == Who::Owner);
         self.cov.moved("member", was, "add", "in");
+        let shut_out = |t: &Chat| !t.archived && !self.sees(member, t.id);
+        if self.threads(chat).any(shut_out) {
+            self.cov
+                .join("a bot back in a chat is not in its old threads");
+        }
         self.say(Event::Changed { chat });
         Ok(self.show(who, chat))
     }
@@ -596,13 +603,20 @@ impl Chats {
         if member == Who::Owner || c.member(member).is_none() {
             return Err(No::Bad);
         }
-        let c = self.chats.get_mut(&chat).unwrap();
-        let m = c.members.iter_mut().find(|(m, _)| m.who == member);
-        m.unwrap().1 = false;
         let how = if member == who { "leave" } else { "remove" };
-        self.cov.moved("member", "in", how, "out");
-        self.drop_wakes(how, |w| Who::Bot(w.bot) == member && w.chat == chat);
-        self.say(Event::Changed { chat });
+        let threads = self.threads(chat).filter(|t| t.member(member).is_some());
+        let threads: Vec<Id> = threads.map(|t| t.id).collect();
+        if !threads.is_empty() {
+            self.cov.join("a bot that leaves a chat leaves its threads");
+        }
+        for chat in std::iter::once(chat).chain(threads) {
+            let c = self.chats.get_mut(&chat).unwrap();
+            let m = c.members.iter_mut().find(|(m, _)| m.who == member);
+            m.unwrap().1 = false;
+            self.cov.moved("member", "in", how, "out");
+            self.drop_wakes(how, |w| Who::Bot(w.bot) == member && w.chat == chat);
+            self.say(Event::Changed { chat });
+        }
         Ok(self.show(who, chat))
     }
 
@@ -742,7 +756,7 @@ impl Chats {
             // A key that posted a message without a thread is taken.
             let t = self.threads(chat).find(|t| t.of.unwrap().1 == id).cloned();
             self.check("the key stands for a thread", t.is_some(), No::Bad)?;
-            let t = t.unwrap();
+            let t = self.seen(by.who, t.unwrap().id)?;
             self.still_open(&t)?;
             self.cov.join("a thread started again is the same thread");
             let m = self.with_thread(by.who, &self.messages[&id]);
@@ -774,7 +788,8 @@ impl Chats {
         let m = self.seen_message(chat, root)?;
         self.check("a thread is one layer deep", c.of.is_none(), No::Bad)?;
         let there = self.threads(chat).find(|t| t.of.unwrap().1 == root);
-        if let Some(t) = there.cloned() {
+        if let Some(t) = there.map(|t| t.id) {
+            let t = self.seen(who, t)?;
             self.still_open(&t)?;
             self.cov.join("a message has one thread");
             return Ok((self.show(who, t.id), false));
@@ -1024,8 +1039,9 @@ impl Chats {
     }
 
     /// Where the bot should run now, those that wait longest first;
-    /// `offered`: where a node was already asked to run it.
-    pub fn due(&mut self, bot: usize, offered: &[(usize, Id)]) -> Vec<Id> {
+    /// `offered`: where a node was already asked to run it; `held`: where one
+    /// refused to a moment ago, which takes no other chat's place.
+    pub fn due(&mut self, bot: usize, offered: &[(usize, Id)], held: &BTreeSet<Id>) -> Vec<Id> {
         if !self.ready(bot) {
             return vec![];
         }
@@ -1042,6 +1058,17 @@ impl Chats {
         all.retain(|(_, _, c)| !offered.contains(&(bot, *c)));
         let busy = self.open_runs(bot) + offered.iter().filter(|(b, _)| *b == bot).count();
         let free = RUNS.saturating_sub(busy);
+        if !all.is_empty() {
+            let waits = |(_, _, c): &(Ms, usize, Id)| held.contains(c);
+            let ready = all.len();
+            let first = all.iter().take(free).filter(|x| !waits(x)).count();
+            all.retain(|x| !waits(x));
+            self.cov.guard("a refused offer waits", all.len() == ready);
+            if all.len().min(free) > first {
+                self.cov
+                    .join("a chat goes ahead of one whose offer was refused");
+            }
+        }
         if !all.is_empty() {
             self.cov.guard("runs of one bot at once", all.len() <= free);
         }
@@ -1076,6 +1103,7 @@ impl Chats {
             self.cov.join("messages of a burst wake the bot once");
         }
         self.say(Event::Context { bot, chat });
+        self.say_read(bot, &given);
         Some((run, given))
     }
 
@@ -1104,6 +1132,17 @@ impl Chats {
         given
     }
 
+    /// How far the bot has read by now in each chat it was `given` from.
+    fn say_read(&mut self, bot: usize, given: &[Given]) {
+        let who = Who::Bot(bot);
+        let chats = given.iter().map(|g| self.messages[&g.message].chat);
+        for chat in chats.collect::<BTreeSet<Id>>() {
+            if let Some(seq) = self.chats[&chat].member(who).map(|m| m.read) {
+                self.say(Event::Read { chat, who, seq });
+            }
+        }
+    }
+
     /// The run asks for what came since, at once; `urgent`: only the
     /// owner's.
     pub fn take(&mut self, run: Id, urgent: bool) -> Vec<Given> {
@@ -1122,13 +1161,16 @@ impl Chats {
                 self.cov.guard("a message interrupts the run", ok);
             }
         }
-        self.take_where(run, false, |w| {
+        let given = self.take_where(run, false, |w| {
             (w.bot, w.chat) == (bot, chat) && w.taken.is_none() && now.contains(&w.message)
-        })
+        });
+        self.say_read(bot, &given);
+        given
     }
 
     /// The run is over; not `clean`: its node was stopped, and what it began
-    /// with is given to the next one, where the bot still is.
+    /// with is given to the next one, where the bot still is; but for what was
+    /// deleted since.
     pub fn end(&mut self, run: Id, clean: bool) {
         let r = &mut self.runs[run as usize - 1];
         r.open = false;
@@ -1141,6 +1183,9 @@ impl Chats {
                 (w.taken, w.again) = (None, true);
                 self.cov.moved("wake", "taken", "cut off", "queued");
             }
+            let gone = |m: &&Message| m.deleted.is_some();
+            let gone: BTreeSet<Id> = self.messages.values().filter(gone).map(|m| m.id).collect();
+            self.drop_wakes("deleted", |w| gone.contains(&w.message));
             if !there {
                 self.drop_wakes("removed", |w| (w.bot, w.chat) == (bot, chat));
             }

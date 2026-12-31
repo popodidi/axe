@@ -23,6 +23,12 @@
 /* A canvas doc pane shows its left Contents and right metadata rails from this container width. */
 @value bp-doc-pane: (min-width: 780px);
 
+/* A side panel of a canvas pane (a doc's Comments) sits beside the text from
+   this pane width, and covers it below; it takes the whole of a very narrow
+   pane. */
+@value bp-panel-beside: (min-width: 800px);
+@value bp-panel-full: (max-width: 480px);
+
 /* A rendered run prompt shows its contents beside the text, not folded
    above it, from this box width (components/dashboard/run-log.module.css). */
 @value bp-prompt-toc: (min-width: 560px);

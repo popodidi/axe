@@ -890,6 +890,7 @@ pub(crate) fn watch_route(
     let Some((wake, Some(context))) = watch else {
         return Ok(None);
     };
+    let context = crate::bot_context::for_wake(conn, bot, &context)?;
     if context == crate::bot_context::BACKGROUND
         || !parse_list(wake).iter().any(|e| e == "escalated")
     {
@@ -1228,11 +1229,9 @@ fn open_batch(
     now: i64,
 ) -> Result<i64> {
     let due = ts(now + batch);
-    let ctx = crate::bot_context::ensure(
-        conn,
-        bot_id,
-        context.unwrap_or(crate::bot_context::BACKGROUND),
-    )?;
+    let context = context.unwrap_or(crate::bot_context::BACKGROUND);
+    let place = crate::bot_context::for_wake(conn, bot_id, context)?;
+    let ctx = crate::bot_context::ensure(conn, bot_id, &place)?;
     let open: Option<(i64, String)> = conn
         .query_row(
             "SELECT id, due_at FROM bot_wakes
