@@ -123,6 +123,13 @@ pub enum Step {
     /// It is taken out and let in again and is told neither that nor what was
     /// said meanwhile.
     Miss(Id),
+    /// The same, while older messages and what it said itself are on their way.
+    Swap(Id),
+    /// It is told that it is out, and has only from the list that it is in
+    /// again; then the chat changes.
+    Bounce(Id),
+    /// It begins a thread, and hears first that somebody put that away.
+    Late(Id),
     /// Has it in front of them, and so reads it.
     Watch(Option<Id>),
     Say(Ask),
@@ -1018,6 +1025,11 @@ impl App {
         talk::Step::Do(Key::Desk, post)
     }
 
+    fn starts(&self, chat: Id) -> Ask {
+        let text = self.worlds[self.at].talk.text(false);
+        Ask::Start { chat, text }
+    }
+
     /// One more reply in a thread of that chat.
     fn buries(&self, chat: Id) -> Option<talk::Step> {
         let c = &self.worlds[self.at].talk.chats;
@@ -1190,6 +1202,9 @@ impl App {
             out.push((2, Step::Leave(chat)));
             out.push((8, Step::Glance(chat)));
             out.push((60, Step::Miss(chat)));
+            out.push((60, Step::Swap(chat)));
+            out.push((60, Step::Bounce(chat)));
+            out.push((4, Step::Late(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
             out.push((30, Step::More(chat)));
@@ -1373,6 +1388,10 @@ impl App {
                 let can = self.answers(*c).is_some() && self.takes_back(*c).is_some();
                 open && self.connected() && self.looks.contains(c) && can
             }
+            Step::Late(c) => self.calls.is_empty() && self.can(&Step::Say(self.starts(*c))),
+            Step::Swap(c) | Step::Bounce(c) => {
+                self.calls.is_empty() && self.can(&Step::Miss(*c)) && !w.talk.chats.is_archived(*c)
+            }
             Step::Miss(c) => {
                 let mine = w.who() != Who::Owner && w.talk.chats.is_member(*c, w.who());
                 let mine = mine
@@ -1539,6 +1558,45 @@ impl App {
                 all.extend(vec![says; LOG]);
                 all.push(Step::Rest);
                 self.plan(all);
+            }
+            Step::Swap(c) => {
+                let (at, who) = (self.at, self.worlds[self.at].who());
+                let desk = |a| Step::Other(at, talk::Step::Do(Key::Desk, a));
+                let talk::Step::Do(_, own) = self.posts(*c) else {
+                    unreachable!()
+                };
+                let says = desk(own.clone());
+                let mut all = vec![Step::Further(*c), Step::Arrive(0), Step::Say(own)];
+                all.extend([Step::Arrive(0), Step::Cut(true)]);
+                all.extend([desk(Ask::Remove { chat: *c, who }), says.clone()]);
+                all.push(desk(Ask::Add { chat: *c, who }));
+                all.extend(vec![says; LOG + 1]);
+                all.push(Step::Newest);
+                self.plan(all);
+            }
+            Step::Bounce(c) => {
+                let (at, who) = (self.at, self.worlds[self.at].who());
+                let desk = |a| Step::Other(at, talk::Step::Do(Key::Desk, a));
+                let mut all = vec![desk(Ask::Remove { chat: *c, who }), Step::Serve];
+                all.extend([Step::Hear(usize::MAX), Step::Cut(true)]);
+                all.push(desk(Ask::Add { chat: *c, who }));
+                all.extend(vec![Step::Other(at, self.posts(*c)); LOG + 1]);
+                all.push(Step::Rest);
+                all.extend([true, false].map(|on| desk(Ask::Archive { chat: *c, on })));
+                all.push(Step::Rest);
+                self.plan(all);
+            }
+            Step::Late(c) => {
+                let chat = self.worlds[self.at].talk.chats.ids().max().unwrap() + 1;
+                let away = talk::Step::Do(Key::Desk, Ask::Archive { chat, on: true });
+                self.plan(vec![
+                    Step::Say(self.starts(*c)),
+                    Step::Arrive(0),
+                    Step::Other(self.at, away),
+                    Step::Serve,
+                    Step::Hear(usize::MAX),
+                    Step::Rest,
+                ]);
             }
             Step::Watch(c) => self.watched(*c),
             Step::Say(a) => self.say(a),
