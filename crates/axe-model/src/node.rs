@@ -1190,7 +1190,15 @@ impl Whole {
                     at.maybe.insert(work.1, may);
                     good
                 }
-                false => at.keys.remove(&work.1),
+                false => {
+                    let key = at.keys.remove(&work.1);
+                    let void = key.is_some_and(|f| at.is_void(work.1, f));
+                    need!(
+                        !void,
+                        "{work} starts on node {n} under {key:?}, from before it was long unheard"
+                    );
+                    key
+                }
             };
             need!(
                 number.is_some(),
@@ -1246,7 +1254,9 @@ impl Whole {
         let service = at.services.iter().find(|(_, p)| p.pid == pid);
         if let Some((s, p)) = service.map(|(s, p)| (*s, *p)) {
             at.services.remove(&s);
-            at.maybe.remove(&s);
+            // It ended before it said its number: it may be another one.
+            let may = at.maybe.remove(&s).unwrap_or_default();
+            let unclear = may.iter().any(|f| *f != p.number);
             let failed = at.rests.get(&s).is_some_and(|t| *t > now);
             // Fenced, it is forgotten until it is declared again.
             if fenced && !failed {
@@ -1257,7 +1267,7 @@ impl Whole {
             let told = at.wants(s);
             let told = told.is_some_and(|t| p.number.is_none() || t.number == p.number);
             need!(
-                p.stopping || !told || failed || lost || ends,
+                p.stopping || !told || unclear || failed || lost || ends,
                 "node {n} stopped service {s}, which it still holds"
             );
             if lost {
