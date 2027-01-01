@@ -737,7 +737,8 @@ impl Whole {
         let behind = self.at[n].keeps.behind.remove(&s);
         let behind = behind.is_some_and(|until| until > free);
         self.at[n].keeps.skipped.remove(&s);
-        let known = !behind && !self.at[n].keeps.unclear.contains_key(&s);
+        let unclear = self.at[n].keeps.unclear.contains_key(&s);
+        let known = !behind && !unclear;
         let drains = self.at[n].keeps.drains.iter().all(|d| d.0);
         let Some(c) = self.care(n, s) else {
             return Err(format!(
@@ -761,7 +762,7 @@ impl Whole {
                 c.spec
             );
         }
-        let timed = c.spec.plan.is_some() && known;
+        let timed = c.spec.plan.is_some() && !unclear;
         need!(
             !(timed && drains),
             "service {s} starts by the clock on node {n}, which drains"
@@ -1021,6 +1022,13 @@ impl Whole {
                         said >= from,
                         "node {n} says it starts service {s} at {said}, not {from} or later"
                     );
+                    if !vague && !c.spec.sound {
+                        let until = now + c.pause(&PACE) + 1;
+                        need!(
+                            said <= until,
+                            "node {n} says it starts service {s} at {said}, later than {until}"
+                        );
+                    }
                     if vague || !c.spec.sound {
                         (c.due, c.doing.again) = (Some(said), Some(said));
                         c.loops_since(d.looping);

@@ -136,7 +136,7 @@ impl System {
             if is == was && !now.is_empty() {
                 return now;
             }
-            if what == GONE && self.now <= 60 {
+            if what == GONE && self.now <= 100 {
                 return time();
             }
         }

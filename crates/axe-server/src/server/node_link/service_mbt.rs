@@ -14,7 +14,7 @@ use axe_model::system::System;
 use super::holder_link_mbt::{self, number, report, run};
 
 /// The pinned seed: see [`super::holder_link_mbt`].
-const SEED: u64 = 102;
+const SEED: u64 = 14;
 const TITLE: &str = "Service, and the node it runs on";
 
 /// Half as many again as the other suites: so much is declared here.
