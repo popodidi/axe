@@ -145,7 +145,7 @@ impl System {
         n: Node,
         seq: u64,
         list: Vec<Told>,
-        was: &BTreeMap<usize, Doing>,
+        was: Option<&BTreeMap<usize, Doing>>,
     ) {
         let now = self.now;
         let p = &mut self.nodes[n];
@@ -155,10 +155,18 @@ impl System {
     }
 
     /// What a list means to each service of `p`.
-    pub(crate) fn follows(p: &mut Peer, list: Vec<Told>, was: &BTreeMap<usize, Doing>, now: Secs) {
+    pub(crate) fn follows(
+        p: &mut Peer,
+        list: Vec<Told>,
+        was: Option<&BTreeMap<usize, Doing>>,
+        now: Secs,
+    ) {
+        if let Some(was) = was {
+            p.was = was.clone();
+        }
         for t in list.iter().filter(|_| !p.halted) {
             let (spec, asked) = t.reads.expect("with services only");
-            let of = was.get(&t.service);
+            let of = p.was.get(&t.service);
             let (care, number) = p.care.entry(t.service).or_insert_with(|| {
                 let care = Care::new(spec, t.on, of, asked, now);
                 (care, t.number)
@@ -209,7 +217,7 @@ impl System {
             p.halted = false;
             let seq = p.applied;
             let list = p.listed.clone();
-            return self.obeys(n, seq, list, &BTreeMap::new());
+            return self.obeys(n, seq, list, None);
         }
         let ids: Vec<u64> = (0..SERVICES).map(|_| self.id()).collect();
         let p = &mut self.nodes[n];
@@ -519,6 +527,13 @@ impl System {
         }
     }
 
+    /// Whether `step` is about a service that is not there: it is refused.
+    pub fn misses(&self, step: &Step) -> bool {
+        let none = |s: usize| !self.services[s].there;
+        let of = matches!(*step, Step::Turn(s, _) | Step::Delete(s) if none(s));
+        self.only_services && of
+    }
+
     pub(crate) fn can_service(&self, step: &Step) -> bool {
         let there = |s: usize| self.services[s].there;
         match *step {
@@ -632,6 +647,9 @@ impl System {
                 ),
             ]);
         }
+        for (w, _) in all.iter_mut().filter(|(_, s)| self.misses(s)) {
+            *w = 1;
+        }
         all.retain(|(_, s)| self.can(s));
         all
     }
@@ -645,6 +663,7 @@ pub fn declared() -> Declared {
         UNREAD,
         "given up, taken by the other node: service",
         "its time came while it ran: no run",
+        "asked for one that is not there: refused",
         "its time came while its node drains: no run yet",
         "link lost, the node stops it: service",
         "node removed, taken away: service",

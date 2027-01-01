@@ -262,6 +262,7 @@ pub struct Care {
     /// still while its node's machine sleeps.
     since: Option<Secs>,
     loops: Option<Secs>,
+    calms: u32,
     /// What its bot is to hear, and did not yet.
     pub says: Vec<Alert>,
 }
@@ -284,6 +285,7 @@ impl Care {
             alerted: false,
             since: None,
             loops: None,
+            calms: 0,
             says: vec![],
         };
         let before = was.copied().unwrap_or(c.doing);
@@ -346,6 +348,7 @@ impl Care {
     }
 
     fn calm(&mut self) {
+        self.calms += 1;
         (self.fails, self.alerted, self.doing.looping) = (0, false, None);
     }
 
@@ -568,8 +571,12 @@ impl Care {
         }
     }
 
-    /// Nobody could tell what its node does for it: now it says `d`.
-    pub fn is_said(&mut self, d: &Doing, on: bool, now: Secs) {
+    /// Nobody could tell what its node does for it: now it says `d`. False:
+    /// one that reads so cannot.
+    pub fn is_said(&mut self, d: &Doing, on: bool, now: Secs) -> bool {
+        if d.process.is_none() {
+            self.spec = self.then.take().unwrap_or(self.spec);
+        }
         (self.doing, self.on, self.late) = (*d, on && d.state != State::Stopped, false);
         self.stops = (d.state == State::Stopping).then_some(now);
         self.then = self.then.filter(|_| d.process.is_some());
@@ -580,7 +587,26 @@ impl Care {
         };
         (self.since, self.loops) = (d.started, d.looping);
         self.ever = d.started.is_some() || d.failures > 0;
-        self.fails = u32::from(d.failures > 0 || d.looping.is_some());
+        // That many at least.
+        self.fails = u32::from(d.state == State::Waiting || d.looping.is_some());
+        let timed = self.spec.plan.is_some();
+        match d.state {
+            State::Exited => !timed && self.spec.restart != Restart::Always,
+            State::Scheduled => timed,
+            State::Waiting | State::Starting => !timed,
+            _ => true,
+        }
+    }
+
+    /// It is known how often it failed in a row: `calms` is a count of how
+    /// often that began anew.
+    pub fn calms(&self) -> u32 {
+        self.calms
+    }
+
+    /// How long its process runs.
+    pub fn age(&self, now: Secs) -> Option<Secs> {
+        self.since.filter(|_| self.alive()).map(|at| now - at)
     }
 
     /// Its process says which of its versions it is.

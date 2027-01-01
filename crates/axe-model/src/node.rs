@@ -193,7 +193,7 @@ pub struct Machine {
     /// Its loop has written down a request that was not done.
     pending: bool,
     /// How many seconds its loop was free.
-    free: Secs,
+    pub(crate) free: Secs,
     /// Said on this connection: that it has room (or not), its runs.
     said: (bool, bool),
     pub(crate) report: Option<Report>,
@@ -1768,6 +1768,9 @@ impl Whole {
         for n in 0..NODES {
             if self.at[n].frozen.is_some() {
                 continue;
+            }
+            if let Some(wrong) = self.at[n].keeps.wrong.take() {
+                return Err(wrong);
             }
             let duties = self.duties(n);
             let free = self.at[n].free;

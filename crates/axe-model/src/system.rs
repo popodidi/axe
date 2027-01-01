@@ -311,6 +311,8 @@ pub struct Peer {
     pub listed: Vec<Told>,
     pub holds: Option<bool>,
     pub halted: bool,
+    /// What its last list said that the server had heard of each service.
+    pub was: BTreeMap<usize, crate::service::Doing>,
     /// Its drain is to stop its services.
     pub halts: bool,
     pub alerts: Vec<(usize, Alert)>,
@@ -689,6 +691,7 @@ impl System {
             listed: vec![],
             holds: None,
             halted: false,
+            was: BTreeMap::new(),
             halts: false,
             alerts: vec![],
             stopped: BTreeMap::new(),
@@ -1684,7 +1687,7 @@ impl System {
                 }
             }
             Msg::Services { seq, list, was } => match self.only_services {
-                true => self.obeys(n, seq, list, &was),
+                true => self.obeys(n, seq, list, Some(&was)),
                 false => self.apply(n, seq, &list),
             },
             _ => unreachable!("not a message to a node"),
@@ -2415,6 +2418,10 @@ impl System {
         let now = self.now;
         let refused = self.refuses(step).is_some();
         if self.only_services {
+            if self.misses(step) {
+                self.cov.join("asked for one that is not there: refused");
+                return vec![];
+            }
             self.meets(step);
         }
         self.dialled |= matches!(step, Step::Dial(_));
@@ -2546,6 +2553,7 @@ impl System {
                 p.stopped.clear();
                 p.care.clear();
                 p.listed.clear();
+                p.was.clear();
                 p.alerts.clear();
                 (p.holds, p.halted) = (None, false);
                 for r in p.runs.values_mut().filter(|r| r.stage == Stage::Running) {
@@ -2799,6 +2807,9 @@ impl System {
         };
         let quiet = |n: Node, w: Work| !peer(n).calls.iter().any(|c| c.work == w);
         let running = |n: Node, w: Work| stage(n, &w) == Some(Stage::Running) && quiet(n, w);
+        if self.misses(step) {
+            return true;
+        }
         if let Step::Turn(s, _) | Step::Move(s, _) | Step::MoveSure(s, _) = *step {
             if !self.services[s].there {
                 return false;

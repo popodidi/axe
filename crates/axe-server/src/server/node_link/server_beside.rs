@@ -1075,6 +1075,11 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             }
             _ => self.owner_of_tasks(step),
         };
+        let done = match (self.model.misses(step), done) {
+            (false, done) => done,
+            (true, Err(e)) if e.contains("no service ") => Ok(()),
+            (true, done) => Err(format!("it is not there: {done:?}")),
+        };
         done.map_err(|e| format!("{step}: {e}"))
     }
 

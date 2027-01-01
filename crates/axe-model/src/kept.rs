@@ -45,14 +45,17 @@ pub(crate) struct Keeps {
     says: Vec<(usize, Alert)>,
     said: BTreeMap<(usize, bool), Secs>,
     /// Nobody can tell what it does for these, until it says so.
-    unclear: BTreeSet<usize>,
+    /// Since when, in seconds in which its loop was free.
+    unclear: BTreeMap<usize, Secs>,
     /// How often these failed in a row is not known.
-    vague: BTreeSet<usize>,
+    vague: BTreeMap<usize, u32>,
     /// Whether it drains, and stops its services for that: all it may take
     /// for true now, and for how long it could have heard the last of it.
     drains: BTreeSet<(bool, bool)>,
     last: (bool, bool),
     heard: Secs,
+    /// What was wrong with what it still says.
+    pub wrong: Option<String>,
 }
 
 impl Default for Keeps {
@@ -63,11 +66,12 @@ impl Default for Keeps {
             ended: BTreeMap::new(),
             says: vec![],
             said: BTreeMap::new(),
-            unclear: BTreeSet::new(),
-            vague: BTreeSet::new(),
+            unclear: BTreeMap::new(),
+            vague: BTreeMap::new(),
             drains: BTreeSet::from([(false, false)]),
             last: (false, false),
             heard: 0,
+            wrong: None,
         }
     }
 }
@@ -75,6 +79,11 @@ impl Default for Keeps {
 impl Keeps {
     fn may_halt(&self) -> bool {
         self.drains.iter().any(|d| d.1)
+    }
+
+    /// Whether it stops its services for a drain is known.
+    fn is_sure(&self) -> bool {
+        self.may_halt() != self.may_run()
     }
 
     fn may_run(&self) -> bool {
@@ -101,13 +110,15 @@ impl Doing {
             (a, b) => a == b,
         };
         let same = |d: &Doing| (d.state, d.process, d.exit, d.refused);
+        // Of one that is to stop, what was does not matter.
+        let off = matches!(self.state, State::Stopping | State::Stopped);
         let counts = |d: &Doing| (d.restarts, d.failures);
         same(self) == same(o)
             && counts(self) == counts(o)
             && near(self.started, o.started)
             && near(self.finished, o.finished)
             && near(self.next, o.next)
-            && (vague || (near(self.looping, o.looping) && near(self.again, o.again)))
+            && (vague || off || (near(self.looping, o.looping) && near(self.again, o.again)))
     }
 }
 
@@ -126,9 +137,11 @@ impl Whole {
 
     /// Nobody can tell any more what `n` does for `s`.
     fn unclear(&mut self, n: Node, s: usize) {
+        let calms = self.sys.nodes[n].care.get(&s).map_or(0, |c| c.0.calms());
+        let free = self.at[n].free;
         let keeps = &mut self.at[n].keeps;
-        keeps.unclear.insert(s);
-        keeps.vague.insert(s);
+        keeps.unclear.insert(s, free);
+        keeps.vague.insert(s, calms);
         keeps.says.retain(|a| a.0 != s);
     }
 
@@ -245,7 +258,11 @@ impl Whole {
                 out.extend(all.map(|d| (often, d)));
             }
         }
-        for s in (0..SERVICES).filter(|s| !waits(*s)) {
+        for s in (0..SERVICES).filter(|s| !sys.services[*s].there) {
+            let none = [Step::Delete(s), Step::Turn(s, false), Step::Turn(s, true)];
+            out.extend(none.map(|s| (1, Do::All(s))));
+        }
+        for s in (0..SERVICES).filter(|s| !waits(*s) && sys.services[*s].there) {
             out.extend([(6, Do::All(Step::Same(s))), (6, Do::All(Step::Delete(s)))]);
         }
     }
@@ -289,19 +306,20 @@ impl Whole {
         if c.fails == 0 && c.doing.looping.is_none() {
             keeps.said.retain(|of, _| of.0 != s);
             keeps.says.retain(|a| a.0 != s);
-            if !keeps.unclear.contains(&s) {
-                keeps.vague.remove(&s);
-            }
+        }
+        let known = !keeps.unclear.contains_key(&s);
+        if known && keeps.vague.get(&s).is_some_and(|was| c.calms() > *was) {
+            keeps.vague.remove(&s);
         }
         for a in std::mem::take(&mut c.says) {
-            let clear = !keeps.vague.contains(&s);
+            let clear = !keeps.vague.contains_key(&s);
             if clear && !keeps.said.contains_key(&(s, a.owner)) {
                 keeps.says.push((s, a));
             }
         }
         match (c.doing.state, c.due) {
             (State::Waiting, Some(at)) => {
-                let longer = match keeps.vague.contains(&s) {
+                let longer = match keeps.vague.contains_key(&s) {
                     true => PACE.longest,
                     false => 0,
                 };
@@ -323,7 +341,7 @@ impl Whole {
         let either = keeps.may_halt() && keeps.may_run();
         let p = &mut self.sys.nodes[n];
         let before: Vec<Care> = p.care.values().map(|c| c.0.clone()).collect();
-        System::follows(p, list, &was, now);
+        System::follows(p, list, Some(&was), now);
         let changed = before != p.care.values().map(|c| c.0.clone()).collect::<Vec<_>>();
         let all: Vec<usize> = p.care.keys().copied().collect();
         if changed && either {
@@ -340,10 +358,17 @@ impl Whole {
             return;
         }
         p.halted = on;
+        // What it heard before that is over.
+        let keeps = &mut self.at[n].keeps;
+        if keeps.last.1 == on {
+            keeps.drains.retain(|d| d.1 == on);
+        }
         match on {
             true => p.care.values_mut().for_each(|c| c.0.halted(now)),
-            false => System::follows(p, self.at[n].declared.clone(), &BTreeMap::new(), now),
+            false => System::follows(p, self.at[n].declared.clone(), None, now),
         }
+        // That may be some time ago.
+        self.all_unclear(n, false);
         let all: Vec<usize> = self.sys.nodes[n].care.keys().copied().collect();
         all.into_iter().for_each(|s| self.noted(n, s));
     }
@@ -353,7 +378,7 @@ impl Whole {
         let now = self.sys.now;
         let at = &self.at[n];
         let draining = at.keeps.drains.iter().any(|d| d.0);
-        let sure = at.keeps.drains.len() == 1;
+        let sure = at.keeps.drains.iter().all(|d| d.0 == draining);
         let mut skipped = vec![];
         for (s, (c, _)) in &mut self.sys.nodes[n].care {
             c.passes(&PACE, now);
@@ -362,7 +387,8 @@ impl Whole {
                 c.plans(now);
                 skipped.push(*s);
             } else if skips && !sure {
-                self.at[n].keeps.unclear.insert(*s);
+                let free = self.at[n].free;
+                self.at[n].keeps.unclear.insert(*s, free);
             }
         }
         // One its list does not name is forgotten once it is gone.
@@ -412,7 +438,7 @@ impl Whole {
             if !self.at[n].on() || self.at[n].leaves() {
                 continue;
             }
-            if self.at[n].keeps.drains.len() == 1 {
+            if self.at[n].keeps.is_sure() {
                 self.halts(n, drains.1);
             }
             if silence >= SELF_FENCE {
@@ -421,6 +447,7 @@ impl Whole {
             if silence > SELF_FENCE && goes && !busy {
                 self.forgets_lost(n, None);
             }
+            self.says_still(n);
             if goes && !busy {
                 self.passes(n);
             }
@@ -443,7 +470,7 @@ impl Whole {
         if !fits(self) && self.sys.nodes[n].halted && self.at[n].keeps.may_run() {
             self.halts(n, false);
         }
-        let known = !self.at[n].keeps.unclear.contains(&s);
+        let known = !self.at[n].keeps.unclear.contains_key(&s);
         let drains = self.at[n].keeps.drains.iter().all(|d| d.0);
         let Some(c) = self.care(n, s) else {
             return Err(format!(
@@ -513,7 +540,7 @@ impl Whole {
         if unseen {
             self.halts(n, true);
         }
-        let known = !unseen && !self.at[n].keeps.unclear.contains(&s);
+        let known = !unseen && !self.at[n].keeps.unclear.contains_key(&s);
         let Some(c) = self.care(n, s) else {
             return Ok(ended.is_some());
         };
@@ -535,6 +562,7 @@ impl Whole {
                 return Ok(false);
             }
         };
+        let ran = c.age(now);
         let late = if c.is_over() {
             ", its time was over"
         } else {
@@ -547,7 +575,9 @@ impl Whole {
         }
         // Its loop may see that only after it read its next list, or heard
         // that it is to drain.
-        if self.at[n].busy || self.at[n].keeps.drains.len() > 1 {
+        // And its loop looks a moment later: then it ran for longer.
+        let edge = |ran: Secs| ran < PACE.stable && ran + LOOK > PACE.stable;
+        if self.at[n].busy || !self.at[n].keeps.is_sure() || ran.is_some_and(edge) {
             self.unclear(n, s);
         }
         if ended.is_some() {
@@ -565,28 +595,31 @@ impl Whole {
         let now = self.sys.now;
         let at = &self.at[n];
         let read = !at.unread && !at.unsure && r.seq == at.seq && r.seq > 0;
-        let clear = read && at.keeps.drains.len() == 1;
+        let clear = read && at.keeps.is_sure();
         for (s, d) in &r.doing {
             if d.looping.is_none() {
                 // The one it told of is over.
                 self.at[n].keeps.said.retain(|of, _| of.0 != *s);
             }
-            let unclear = self.at[n].keeps.unclear.contains(s);
+            let unclear = self.at[n].keeps.unclear.contains_key(s);
             let may_halt = self.at[n].keeps.may_halt();
             let on = self.at[n].wants(*s).is_some();
             if unclear {
                 // It may have said that a moment before its process ended.
                 let runs = self.at[n].services.get(s).map(|p| p.pid);
-                if clear && d.process == runs {
-                    if let Some(c) = self.care(n, *s) {
-                        c.is_said(d, on, now);
-                        self.at[n].keeps.unclear.remove(s);
-                        self.noted(n, *s);
-                    }
-                }
+                let Some(c) = self.care(n, *s).filter(|_| clear && d.process == runs) else {
+                    continue;
+                };
+                need!(
+                    c.is_said(d, on, now),
+                    "node {n} says that service {s} is {d:?}, and it reads {:?}",
+                    c.spec
+                );
+                self.at[n].keeps.unclear.remove(s);
+                self.noted(n, *s);
                 continue;
             }
-            let vague = self.at[n].keeps.vague.contains(s);
+            let vague = self.at[n].keeps.vague.contains_key(s);
             let Some(c) = self.care(n, *s) else { continue };
             // Nobody sees it try to start, but it says how often it did.
             while !c.spec.sound && !c.alive() && c.is_due(now) && c.doing.failures < d.failures {
@@ -625,15 +658,14 @@ impl Whole {
         if self.at[n].leaves() || self.sys.nodes[n].removed {
             return Ok(());
         }
-        if !self.at[n].busy {
-            self.passes(n);
-        }
+        // Its loop was free just now: it asks.
+        self.passes(n);
         let now = self.sys.now;
         let keeps = &self.at[n].keeps;
         let who = if a.owner { "its owner" } else { "its bot" };
         if let Some(since) = keeps.said.get(&(s, a.owner)) {
             need!(
-                *since == a.since,
+                *since == a.since || keeps.vague.contains_key(&s),
                 "node {n} tells {who} of the crash loop of service {s} since {}, and told of the one since {since}",
                 a.since
             );
@@ -645,7 +677,7 @@ impl Whole {
             .any(|(of, b)| (*of, b.owner) == (s, a.owner));
         // Nobody saw it try, or can tell how often it failed.
         let c = self.sys.nodes[n].care.get(&s);
-        let unseen = keeps.vague.contains(&s) || c.is_none_or(|c| !c.0.spec.sound);
+        let unseen = keeps.vague.contains_key(&s) || c.is_none_or(|c| !c.0.spec.sound);
         need!(
             (due || unseen) && a.since <= now,
             "node {n} tells {who} of a crash loop of service {s} since {}, which is {c:?}",
@@ -662,6 +694,22 @@ impl Whole {
         Ok(())
     }
 
+    /// What `n` last said still holds of what was unclear, once it had time
+    /// to say something else.
+    fn says_still(&mut self, n: Node) {
+        let at = &self.at[n];
+        let past = |since: &Secs| at.free >= since + LOOK;
+        let all = at.keeps.unclear.iter().filter(|u| past(u.1));
+        let all: BTreeSet<usize> = all.map(|u| *u.0).collect();
+        let Some(mut r) = at.report.clone().filter(|_| at.linked.is_some()) else {
+            return;
+        };
+        r.doing.retain(|s, _| all.contains(s));
+        if !r.doing.is_empty() {
+            self.at[n].keeps.wrong = self.service_said(n, &r).err();
+        }
+    }
+
     /// What `n` still has to do for its services, as in [`Whole::owes`].
     pub(crate) fn service_duties(&self, n: Node) -> Vec<(String, Secs, bool)> {
         let mut out = vec![];
@@ -670,11 +718,11 @@ impl Whole {
             return out;
         }
         let now = self.sys.now;
-        let sure = at.keeps.drains.len() == 1;
+        let sure = at.keeps.is_sure();
         let drains = at.keeps.drains.iter().any(|d| d.0);
         let here = at.linked.is_some() && !p.link.silent;
         for (s, (c, _)) in &p.care {
-            if at.keeps.unclear.contains(s) || (at.forgot && !self.is_own(n, *s)) {
+            if at.keeps.unclear.contains_key(s) || (at.forgot && !self.is_own(n, *s)) {
                 continue;
             }
             if c.alive() && c.stops.is_some() {
@@ -698,7 +746,7 @@ impl Whole {
                 out.push((what, LOOK, true));
             }
             let said = at.report.as_ref().and_then(|r| r.doing.get(s));
-            let vague = at.keeps.vague.contains(s);
+            let vague = at.keeps.vague.contains_key(s);
             let right = said.is_some_and(|d| d.like(&c.doing, vague));
             if here && sure && !right && !due {
                 let d = &c.doing;
