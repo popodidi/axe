@@ -9,13 +9,18 @@
 use axe_model::system::System;
 use axe_model::tasks;
 
-use super::holder_link_mbt::{cases, number, report, run};
+use super::holder_link_mbt::{self, number, report, run};
 
 /// The pinned seed: see [`super::holder_link_mbt`].
-const SEED: u64 = 2042;
+const SEED: u64 = 3018;
 const TITLE: &str = "Task, with every way a run can end";
 /// A task may run so often.
 const MOST: u32 = 2;
+
+/// Half as many again as the other suites: so much is declared here.
+fn cases() -> u64 {
+    holder_link_mbt::cases() * 3 / 2
+}
 
 fn model() -> System {
     System::of_tasks(MOST)

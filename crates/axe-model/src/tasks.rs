@@ -77,6 +77,7 @@ pub const WAYS: [(&str, &str); 9] = [
 const GONE: &str = "node back without it";
 
 const LATELY: &str = "told late";
+/// What a list does not name is lost with it; of a report, the answer.
 const LOST: &str = "the word of it or the answer lost";
 const AGAIN: &str = "told again";
 const OWNER: &str = "its owner acts";
@@ -92,7 +93,8 @@ pub(crate) struct Ending {
     node: Node,
     way: &'static str,
     met: BTreeSet<&'static str>,
-    silent: bool,
+    /// Its node is silent; `true`: and the server gave the link up.
+    silent: Option<bool>,
     told: bool,
 }
 
@@ -102,7 +104,7 @@ impl Ending {
             node,
             way,
             met: BTreeSet::new(),
-            silent: false,
+            silent: None,
             told: false,
         }
     }
@@ -239,7 +241,10 @@ impl System {
             return;
         };
         if self.nodes[n].removed {
-            self.cov.join(format!("{}, {REMOVED}", e.way));
+            // Not one that the server had heard of before.
+            if e.met.contains(REMOVED) {
+                self.cov.join(format!("{}, {REMOVED}", e.way));
+            }
             return;
         }
         let met = [
@@ -267,22 +272,37 @@ impl System {
         if !self.only_tasks {
             return;
         }
+        let mut acts = BTreeSet::new();
         for (t, e) in self.endings() {
-            match *step {
-                Step::Silent(n) | Step::Sleep(n) if n == e.node => e.silent = true,
-                Step::Back(n) if n == e.node && e.silent => drop(e.met.insert(BACK)),
-                Step::Put(of, _, false)
-                | Step::Abort(of)
-                | Step::Approve(of, _)
-                | Step::Edit(of)
-                | Step::Reset(of)
-                | Step::Follow(of, ..)
-                    if of == t =>
-                {
-                    e.met.insert(OWNER);
+            let act = match *step {
+                Step::Silent(n) | Step::Sleep(n) if n == e.node => {
+                    e.silent = Some(false);
+                    continue;
                 }
-                _ => {}
-            }
+                Step::Back(n) if n == e.node => {
+                    if e.silent.take() == Some(true) {
+                        e.met.insert(BACK);
+                    }
+                    continue;
+                }
+                Step::Put(of, _, false) | Step::Approve(of, _) if of == t => "puts it elsewhere",
+                Step::Abort(of) if of == t => "asks for its abort",
+                Step::Edit(of) | Step::Reset(of) | Step::Follow(of, ..) if of == t => "changes it",
+                _ => continue,
+            };
+            e.met.insert(OWNER);
+            acts.insert(act);
+        }
+        for act in acts {
+            self.cov
+                .join(format!("before the end of a run is heard, its owner {act}"));
+        }
+    }
+
+    /// The server gave up the link of `n`.
+    pub(crate) fn given_up(&mut self, n: Node) {
+        for (_, e) in self.endings().filter(|(_, e)| e.node == n) {
+            e.silent = e.silent.map(|_| true);
         }
     }
 
@@ -443,8 +463,23 @@ impl System {
                 let queue = self.routines.len();
                 self.routines.push(Routine::new(queue, every, now));
             }
-            Step::Save(r, every) => drop(self.routines[r].save(every, now)),
-            Step::Resume(r, on) => drop(self.routines[r].turn(on, now)),
+            Step::Save(r, every) => {
+                let old = &self.routines[r];
+                if old.due(now) && old.every == every {
+                    self.cov.join("saved while it is due: it stays due");
+                }
+                self.routines[r].save(every, now);
+            }
+            Step::Resume(r, on) => {
+                let old = &self.routines[r];
+                if on && old.next <= now {
+                    self.cov.join(match old.on {
+                        true => "told to go on while it is due: it stays due",
+                        false => "paused, its time passes, it goes on: no task for that time",
+                    });
+                }
+                self.routines[r].turn(on, now);
+            }
             Step::Archive(r) => drop(self.routines[r].archive()),
             Step::Trigger(r, key) => match self.routines[r].ask(key) {
                 Some(Known::New) => {
@@ -459,8 +494,10 @@ impl System {
                     let (on, next) = (self.routines[r].on, self.routines[r].next);
                     if !self.routines[r].due(now) {
                         if !on && next <= now {
-                            self.cov
-                                .join("paused or archived, its time passes: no task");
+                            self.cov.join(match self.routines[r].archived {
+                                true => "archived, its time passes: no task",
+                                false => "paused, its time passes: no task",
+                            });
                         }
                         continue;
                     }
@@ -574,12 +611,26 @@ impl System {
         let put_off =
             |t: &Task| t.outages == 1 && matches!(t.state, State::Pending(at) if at > now);
         let put_off = !unread && self.tasks.iter().any(put_off);
+        // Silent with an end to tell, and the server still believes in it.
+        let quiet = |n: Node| {
+            let p = &self.nodes[n];
+            p.link.silent && p.link.connected() && waits(n)
+        };
         let due = self.routines.iter().any(|r| r.next <= now);
         let mut all: Vec<(u64, Step)> = vec![
             (100, Step::Pass),
             (10, Step::Later(1)),
             (least(any(&waits), 30), Step::Later(6)),
-            (if unread { 2 } else { 12 }, Step::Later(15)),
+            (
+                if any(&quiet) {
+                    80
+                } else if unread {
+                    2
+                } else {
+                    12
+                },
+                Step::Later(15),
+            ),
             (
                 if unread {
                     2
@@ -613,14 +664,14 @@ impl System {
             ];
             let seldom = ends(n).any(|c| c.ending.iter().any(|e| seldom.contains(&e.way)));
             let removes = match waits(n) && now > 100 {
-                true if seldom => 150,
-                true => 35,
+                true if seldom => 200,
+                true => 60,
                 false => 0,
             };
             all.extend([
                 (least(waits(n), 20), Step::Silent(n)),
                 (least(waits(n), 10), Step::Sleep(n)),
-                (60, Step::Back(n)),
+                (if quiet(n) { 8 } else { 60 }, Step::Back(n)),
                 (least(down, 150), Step::Dial(n)),
                 (400, Step::Connect(n)),
                 (150, Step::Read(n, true)),
@@ -650,6 +701,7 @@ impl System {
                 // Its agent moved it on: it is about to stop.
                 let moved = self.tasks[w.1].claim.is_none();
                 let (clean, other) = if moved { (120, 8) } else { (25, 25) };
+                let put_off = self.tasks[w.1].open.is_some_and(|o| o.put_off);
                 let no_login = if self.tasks[w.1].outages == 1 { 16 } else { 2 };
                 all.extend([
                     (150, Step::Start(n, w)),
@@ -662,10 +714,13 @@ impl System {
                     (200, Step::Cut(n, w)),
                     (clean, Step::Exit(n, w, End::Clean)),
                     (clean / 3, Step::Exit(n, w, End::Settled)),
-                    (other, Step::Exit(n, w, End::Crash)),
+                    (
+                        if put_off { 60 } else { other },
+                        Step::Exit(n, w, End::Crash),
+                    ),
                     (2 * other, Step::Exit(n, w, End::ResumeCrash)),
                     (other / 2, Step::Exit(n, w, End::Outage { again })),
-                    (other / 4, Step::Exit(n, w, End::Moved)),
+                    (other / 2, Step::Exit(n, w, End::Moved)),
                     (no_login * other, Step::Exit(n, w, End::NoLogin)),
                     (other / 4, Step::Exit(n, w, End::NodeStopped)),
                     (100, Step::Forget(n, w)),
@@ -683,16 +738,24 @@ impl System {
             if !(ends || runs || t == turn) {
                 continue;
             }
+            let offered = self.hold[&Work(Kind::Task, t)].name() == "offered";
             let idle = !matches!(self.tasks[t].state, State::InProgress | State::Pending(_));
             all.extend([
                 (45, Step::Put(t, State::Pending(now + 30), true)),
                 (20, Step::Put(t, State::Done, true)),
                 (5, Step::Put(t, State::Blocked, true)),
-                (1, Step::Put(t, State::Escalated, false)),
+                (
+                    if runs { 6 } else { 1 },
+                    Step::Put(t, State::Escalated, false),
+                ),
                 (2, Step::Put(t, State::Blocked, false)),
                 (4, Step::Put(t, State::InProgress, false)),
                 (6, Step::Put(t, State::Done, false)),
                 (least(idle, 40), Step::Put(t, State::Pending(now), false)),
+                (
+                    if offered { 25 } else { 2 },
+                    Step::Put(t, State::Pending(now + 40), false),
+                ),
                 (6, Step::Protect(t, true)),
                 (2, Step::Protect(t, false)),
                 (20, Step::Abort(t)),
@@ -728,6 +791,10 @@ impl System {
         for r in 0..self.routines.len() {
             all.extend([
                 (5, Step::Save(r, EVERY[self.turn(EVERY.len())])),
+                (
+                    if due { 12 } else { 0 },
+                    Step::Save(r, self.routines[r].every),
+                ),
                 (5, Step::Resume(r, true)),
                 (5, Step::Resume(r, false)),
                 (4, Step::Archive(r)),
@@ -777,7 +844,16 @@ pub fn declared() -> Declared {
         "no login again: it waits twice as long",
         "offered, then one before it is not done: no claim",
         "opened again, those after it are told",
-        "paused or archived, its time passes: no task",
+        "offered, then put off: no claim",
+        "archived, its time passes: no task",
+        "paused, its time passes: no task",
+        "paused, its time passes, it goes on: no task for that time",
+        "put off, then it crashed: the run counts",
+        "saved while it is due: it stays due",
+        "told to go on while it is due: it stays due",
+        "before the end of a run is heard, its owner puts it elsewhere",
+        "before the end of a run is heard, its owner asks for its abort",
+        "before the end of a run is heard, its owner changes it",
         "ran too often, it is not claimed: task escalated",
         "several times missed: one new task",
         "those before it are done, it starts",

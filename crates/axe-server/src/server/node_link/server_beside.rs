@@ -971,6 +971,20 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{want:?}"),
             )?;
         }
+        // What may start now, with an owner that may be out of nodes.
+        let now = self.model.now;
+        let ready = self.model.tasks.iter().enumerate();
+        let ready = ready.filter(|(_, m)| m.ready(now));
+        let mut ready: Vec<(i64, &str)> =
+            ready.map(|(t, m)| (self.tasks[t], BOT[m.queue])).collect();
+        ready.sort_unstable();
+        let got = db::ready_bot_owned(conn).map_err(|e| format!("{e:#}"))?;
+        let got: Vec<(i64, &str)> = got.iter().map(|(b, t)| (*t, b.as_str())).collect();
+        same(
+            "what may start now".into(),
+            format!("{got:?}"),
+            format!("{ready:?}"),
+        )?;
         for (r, m) in self.model.routines.iter().enumerate() {
             let got = routine::get(conn, self.routines[r]).map_err(|e| format!("{e:#}"))?;
             same(

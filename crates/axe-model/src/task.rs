@@ -6,7 +6,7 @@
 //! | Actions | put somewhere, wait for a time or for another task, follow or not, approve, edit, count its runs anew, claim, abort; its run ends, or is lost |
 //! | Announces | [`Event`]: done, opened again, a run ended |
 //! | Reacts to | a task it follows is done or was opened again; its node was removed or came back without its run |
-//! | Rules | Nothing starts it while one it follows is not done. No task follows itself, over any way. Only its owner's word ends an escalation. One whose abort waits for an answer stays escalated. A run that ends says what comes next ([`Task::ended`]) only while the task is still its own. |
+//! | Rules | Nothing starts it while one it follows is not done. No task follows itself, over any way. Only a word of its agent or its owner ends an escalation, nothing that happens to others. One whose abort waits for an answer stays escalated. A run that ends says what comes next ([`Task::ended`]) only while the task is still its own. |
 //! | Leaves out | Who may change it (access), which node gets it (placement), what its owner is told |
 //!
 //! Routines create tasks: [`crate::routine`].

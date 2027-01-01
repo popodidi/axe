@@ -792,6 +792,7 @@ impl System {
         if lost.iter().any(|m| matches!(m, Msg::Runs(..))) {
             self.list_lost(n);
         }
+        self.given_up(n);
         let p = &mut self.nodes[n];
         p.side = Side::default();
         p.old = None;
@@ -1765,9 +1766,14 @@ impl System {
             }
             self.cov.guard(format!("a claim is let in: {k}"), may);
             if !may {
-                if w.0 == Kind::Task && self.only_tasks && !self.tasks[w.1].clear() {
-                    self.cov
-                        .join("offered, then one before it is not done: no claim");
+                if w.0 == Kind::Task && self.only_tasks {
+                    let t = &self.tasks[w.1];
+                    if !t.clear() {
+                        self.cov
+                            .join("offered, then one before it is not done: no claim");
+                    } else if matches!(t.state, TaskState::Pending(at) if at > now) {
+                        self.cov.join("offered, then put off: no claim");
+                    }
                 }
                 let e = self.holder(w, "a claim is turned down", |h| {
                     h.turned_down(n, number, now)
@@ -1844,6 +1850,11 @@ impl System {
                             }
                             _ => end.name(),
                         };
+                        let put_off = t.open.is_some_and(|o| o.put_off && !o.stopping);
+                        let put_off = put_off && matches!(t.state, TaskState::Pending(_));
+                        if self.only_tasks && put_off && end == End::Crash {
+                            self.cov.join("put off, then it crashed: the run counts");
+                        }
                         again = self.tasks[w.1].ended(end, now);
                         let twice = end == End::NoLogin && self.tasks[w.1].outages == 2;
                         if twice && has && self.only_tasks {
@@ -2361,7 +2372,7 @@ impl System {
                 self.nodes[n].draining = on;
                 self.nodes[n].drained = now;
                 // The bots that may use it are told.
-                for b in 0..BOTS {
+                for b in 0..self.bots.len() {
                     let told = on && self.allowed(Work(Kind::Bot, b), n);
                     self.bots[b].woken |= told;
                 }
@@ -2543,7 +2554,10 @@ impl System {
                 let w = Work(Kind::Task, t);
                 let runs = (0..NODES).any(|n| running(n, w) && v.open.is_some_and(|o| o.node == n));
                 let same = match (v.state, to) {
-                    (TaskState::Pending(_), TaskState::Pending(_)) => true,
+                    // With tasks only, its owner may put it off further.
+                    (TaskState::Pending(was), TaskState::Pending(at)) => {
+                        !self.only_tasks || agent || at <= self.now || at == was
+                    }
                     (a, b) => a == b,
                 };
                 !same && (!agent || (runs && v.claim.is_some()))
