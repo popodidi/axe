@@ -98,7 +98,7 @@ test("offers no filter whose results this version cannot open", async () => {
   // The widgets it can show, and none a bot made.
   await type("widget:");
   expect(screen.getByRole("button", { name: "Remove Widgets filter" })).toBeTruthy();
-  expect(rows()).toEqual(["open-tasks-view", "open-runs-view", "open-services-view", "open-fleet-view", "open-pulse-view"]);
+  expect(rows()).toEqual(["open-tasks-view", "open-cost-view", "open-runs-view", "open-attention-view", "open-services-view", "open-fleet-view", "open-goals-view", "open-pulse-view"]);
   await type("map");
   expect(await screen.findByText("No widgets matching “map”")).toBeTruthy();
 });

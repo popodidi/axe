@@ -609,6 +609,102 @@ fn the_loop_waits_as_long_as_the_model() {
     assert_eq!(axe_core::lease::RUN_TTL as u64, system::GRACE);
 }
 
+/// A task waits: the one node it may run on refused it a moment ago. Each
+/// change that lets it run elsewhere counts in the server's next pass, at the
+/// same instant, and not when that wait or the kept plan is over.
+#[test]
+fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
+    use axe_core::db::{apply_changes, Actor, Changes};
+    use axe_core::rule::{self, parse_uses};
+
+    type Change = fn(&Rig);
+    fn set(rig: &Rig, f: impl FnOnce(&mut Changes)) {
+        let mut c = Changes::default();
+        f(&mut c);
+        let done = rig.write(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            apply_changes(&tx, &Actor::new("human"), rig.tasks[0], &c, None)?;
+            Ok(tx.commit()?)
+        });
+        done.unwrap();
+    }
+    fn ruled(rig: &Rig) {
+        let new = json!({"match": {"label": "here"}, "use": [{"node": NODE[0],
+            "harness": "claude-code"}]});
+        let new = serde_json::from_value(new).unwrap();
+        let done = rig.write(|c| rule::add(c, &Actor::new("human"), &new));
+        done.unwrap();
+        set(rig, |c| c.add_labels = vec!["here".into()]);
+    }
+    let cases: [(&str, Change, Change); 6] = [
+        (
+            "its bot may use one more node",
+            |rig| rig.allow(&[NODE[0]]).unwrap(),
+            |rig| rig.allow(&NODE).unwrap(),
+        ),
+        (
+            "it goes to a bot that may use another node",
+            |rig| rig.allow(&[NODE[0]]).unwrap(),
+            |rig| set(rig, |c| c.owner = Some(format!("bot:{}", BOT[1]))),
+        ),
+        (
+            "it asks for no node any more",
+            |rig| set(rig, |c| c.node = Some(NODE[0].into())),
+            |rig| set(rig, |c| c.node = Some("none".into())),
+        ),
+        ("its own list names another node", ruled, |rig| {
+            set(rig, |c| {
+                c.uses = Some(parse_uses(&["nb/claude-code"]).unwrap())
+            })
+        }),
+        ("its rule is gone", ruled, |rig| {
+            let done = rig.write(|c| {
+                let id = rule::list(c)?[0].id;
+                rule::remove(c, &Actor::new("human"), id)
+            });
+            done.unwrap();
+        }),
+        ("its rule does not match any more", ruled, |rig| {
+            set(rig, |c| c.remove_labels = vec!["here".into()]);
+        }),
+    ];
+    let mut late = vec![];
+    for (what, before, change) in cases {
+        let mut rig = Rig::new(System::of_tasks(2));
+        for n in 0..NODES {
+            rig.take(&Step::Dial(n)).unwrap();
+            rig.take(&Step::Connect(n)).unwrap();
+            while rig.model.can(&Step::Hear(n)) {
+                rig.take(&Step::Hear(n)).unwrap();
+            }
+        }
+        // From here on the model is not asked: it has no rules.
+        before(&rig);
+        let others = "UPDATE tasks SET state='done' WHERE id<>?1";
+        let id = rig.tasks[0];
+        rig.write(|c| Ok(c.execute(others, [id])?)).unwrap();
+        clock::set(Some(BEGIN + 1));
+        let st = Arc::clone(rig.st());
+        let pass = || crate::server::scheduler::pass(&st).unwrap();
+        let on = |rig: &Rig| rig.leases().iter().find(|l| l.0 == "task").map(|l| l.2);
+        pass();
+        assert_eq!(on(&rig), Some(0), "{what}: first");
+        let jobs = &mut rig.wires[0].as_mut().unwrap().jobs;
+        let mut jobs = std::iter::from_fn(|| jobs.try_recv().ok());
+        let offer = jobs.find(|j| j.query["kind"] == "dispatch_task");
+        (offer.expect("the offer").reply)(json!({"status": "busy", "telemetry": room()}));
+        pass();
+        pass();
+        assert_eq!(on(&rig), None, "{what}: before");
+        change(&rig);
+        pass();
+        if on(&rig) != Some(1) {
+            late.push(what);
+        }
+    }
+    assert!(late.is_empty(), "it still waits: {late:#?}");
+}
+
 pub(super) fn number(var: &str) -> Option<u64> {
     std::env::var(var).ok().and_then(|v| v.parse().ok())
 }

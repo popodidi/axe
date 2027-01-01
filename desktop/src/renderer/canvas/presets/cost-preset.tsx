@@ -10,54 +10,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Skeleton } from "@axe-os/ui";
 import type { StatsCostSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
-import { decodeCost, usd, type Bucket, type CostRow } from "@axe-os/client-core/cost";
+import { BREAKDOWNS, RANGES, breakdownOf, costRead, day, decodeCost, rangeOf, sharePct, topRows, usd, type Bucket } from "@axe-os/client-core/cost";
 import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import styles from "./cost-preset.module.css";
 
-export type CostRange = "24h" | "7d" | "30d";
-export type CostBreakdown = "model" | "runtime" | "bot";
-
-const RANGES: { id: CostRange; label: string; title: string }[] = [
-  { id: "24h", label: "24h", title: "Last 24 hours" },
-  { id: "7d", label: "7d", title: "Last 7 days" },
-  { id: "30d", label: "30d", title: "Last 30 days" },
-];
-
-/** Breakdown choice → the server's breakdown key (`owner` counts each run once: a bot's runs plus its tasks'). */
-const BREAKDOWNS: { id: CostBreakdown; label: string; key: string }[] = [
-  { id: "model", label: "Model", key: "model" },
-  { id: "runtime", label: "Runtime", key: "agent" },
-  { id: "bot", label: "Bot", key: "owner" },
-];
-
-/** Rows shown before the rest fold into "Other". */
-const TOP_ROWS = 6;
-
-/** The top rows by cost, the rest summed into "Other". */
-export function topRows(rows: readonly CostRow[], n = TOP_ROWS): CostRow[] {
-  const sorted = [...rows].filter((r) => r.cost > 0 || r.runs > 0).sort((a, b) => b.cost - a.cost || b.runs - a.runs);
-  if (sorted.length <= n) return sorted;
-  const rest = sorted.slice(n - 1);
-  return [
-    ...sorted.slice(0, n - 1),
-    { key: `Other (${rest.length})`, cost: rest.reduce((s, r) => s + r.cost, 0), runs: rest.reduce((s, r) => s + r.runs, 0) },
-  ];
-}
-
 const count = (n: number) => n.toLocaleString("en-US");
-const day = (epochSec: number) => new Date(epochSec * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
-/** A share as a whole percent; a small but non-zero share reads "<1%", not "0%". */
-export const sharePct = (share: number) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
-
-function rangeOf(v: unknown): CostRange {
-  return v === "24h" || v === "30d" ? v : "7d";
-}
-
-function breakdownOf(v: unknown): CostBreakdown {
-  return v === "runtime" || v === "bot" ? v : "model";
-}
 
 export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   usePageFind();
@@ -69,7 +27,7 @@ export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   useEffect(
     () =>
       host.hub.subscribe(
-        { kind: "stats.cost", since: range, ...(range === "24h" ? {} : { stepDays: 1 }) },
+        costRead(range),
         (s) => setSnap(s),
       ),
     [host, range],

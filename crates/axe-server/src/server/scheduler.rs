@@ -174,24 +174,37 @@ pub(super) struct Push {
 struct Plans {
     /// The change counter and the time they are read since.
     at: Option<(u64, Instant)>,
-    by_task: HashMap<i64, Plan>,
+    /// [`axe_core::placement::shared_key`] then.
+    shared: String,
+    /// Each with the task's row it was read for.
+    by_task: HashMap<i64, (db::Ready, Plan)>,
 }
 
-/// A waiting task's plan is read again at most this often.
+/// A waiting task's plan is read again at most this often, unless a change
+/// to the task, the rules or a bot's nodes may let it run elsewhere: that
+/// counts at once.
 const REPLAN: Duration = Duration::from_secs(1);
 
 impl Plans {
-    /// Forgets them once the database changed (its counter is `seq` now),
-    /// at most every [`REPLAN`], and at least every [`LOOK`].
-    fn refresh(&mut self, seq: u64) {
+    /// Forgets them once what they share changed (it is `shared` now), or
+    /// anything else in the database (its counter is `seq` now), for that at
+    /// most every [`REPLAN`]; and at least every [`LOOK`].
+    fn refresh(&mut self, seq: u64, shared: String) {
         let keep = self.at.is_some_and(|(s, t)| {
             let age = t.elapsed();
-            age < REPLAN || (s == seq && age < LOOK)
+            shared == self.shared && (age < REPLAN || (s == seq && age < LOOK))
         });
         if !keep {
             self.at = Some((seq, Instant::now()));
+            self.shared = shared;
             self.by_task.clear();
         }
+    }
+
+    /// The plan kept for `r`, if the task did not change since.
+    fn kept(&self, r: &db::Ready) -> Option<Plan> {
+        let (was, plan) = self.by_task.get(&r.id)?;
+        (was == r).then(|| plan.clone())
     }
 }
 
@@ -1135,7 +1148,7 @@ impl<'a> Places<'a> {
             return Ok(None);
         }
         let (st, work) = (self.st, r.id.to_string());
-        let kept = st.push.plans().by_task.get(&r.id).cloned();
+        let kept = st.push.plans().kept(r);
         if let Some(plan) = kept {
             if self.place(lease::TASK, &work, &plan)?.is_none() {
                 return Ok(None);
@@ -1150,7 +1163,7 @@ impl<'a> Places<'a> {
                 Ok(Some((node, lease::Ready::task(r, plan))))
             }
             None => {
-                plans.by_task.insert(r.id, plan);
+                plans.by_task.insert(r.id, (r.clone(), plan));
                 Ok(None)
             }
         }
@@ -1193,8 +1206,13 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
     if !room(true, lease::TASK) {
         return Ok(());
     }
-    st.push.plans().refresh(st.changes.current());
+    let seq = st.changes.current();
     let ready = reading(|| db::ready_tasks(&st.conn()))?;
+    if ready.is_empty() {
+        return Ok(());
+    }
+    let shared = reading(|| axe_core::placement::shared_key(&st.conn()))?;
+    st.push.plans().refresh(seq, shared);
     for queue in ready.chunk_by(|a, b| a.queue() == b.queue()) {
         if !room(true, lease::TASK) {
             break;

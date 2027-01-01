@@ -11,6 +11,7 @@ import { Glyph } from "../ui/glyphs";
 import { GlanceTile } from "./glance";
 import { EDGE, PAD } from "./layout";
 import { Parts, sayParts, Title, useTileScale, WORDS } from "./parts";
+import { OverviewTile } from "./overviews";
 import { PulseTile } from "./pulse";
 import { T } from "../ui/text";
 
@@ -66,6 +67,8 @@ export const Tile = memo(function Tile({ pin, name, glance = null, width, height
     <View style={ground}>
       {entry?.id === "axe.pulse" ? (
         <PulseTile size={pin.size} width={width} inSight={inSight} moving={moving} label={label} />
+      ) : entry?.id === "axe.goals" || entry?.id === "axe.attention" || entry?.id === "axe.cost" ? (
+        <OverviewTile id={entry.id} size={pin.size} inSight={inSight} label={label} />
       ) : entry && !entry.custom ? (
         <BlocksTile entry={entry} pin={pin} inSight={inSight} label={label} />
       ) : glance && !name.gone ? (

@@ -184,7 +184,7 @@ const s = StyleSheet.create({
   action: { minHeight: 54, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 12 },
   soft: { flexDirection: "row", gap: 12 },
   tabs: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
-  tab: { minHeight: controlHeight.touch, justifyContent: "center" },
+  tab: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   round: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },

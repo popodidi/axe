@@ -42,17 +42,38 @@ parallel checkouts build through `scripts/cargo_shared.sh` instead
 dir (`${XDG_CACHE_HOME:-$HOME/.cache}/axe-target`) for every checkout, one
 command at a time. When another checkout ran last, the script first deletes
 the workspace crates' old artifacts, which that checkout switch rebuilds
-anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 12) it
-cleans the whole dir. Both happen before the command, so leave room for the
-cap plus one full build (about 9.5 GiB). Wait for the lock when another checkout
-is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
-refused so checkouts do not create per-task caches. A plain shared
-`CARGO_TARGET_DIR` would hand one checkout another's build; the script's
-header says why and how it prevents that. Run tests inside
-`scripts/cargo_shared.sh`, and never copy the shared target dir or its set of
-test binaries out of it. When a step needs a single binary outside the script
-(such as `axe` for `AXE_BIN` in the Desktop tests), copy only that binary into
-the run's own temp folder and delete it in the same step or when the test ends.
+anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 8) it
+cleans the whole dir. Wait for the lock when another checkout is building (the
+script prints who holds it); `AXE_TARGET_DIR` overrides are refused so checkouts
+do not create per-task caches. A plain shared `CARGO_TARGET_DIR` would hand one
+checkout another's build; the script's header says why and how it prevents that.
+
+**Disk space.** One full test build is about 6 GiB. The script starts only with
+23 GiB free: that build plus 16 GiB that stay free for everything else on the
+machine. With less it first cleans the shared dir, if that frees enough;
+otherwise it stops before cargo and says how much is free and how much it needs.
+On a small disk set `AXE_TARGET_MIN_FREE_GIB` to a lower number (`0`: no check).
+
+**Debug info.** Dev and test builds through the script carry line tables only,
+compressed on Linux: a panic backtrace still shows file and line, but a debugger
+shows no variables. For those, set `CARGO_PROFILE_DEV_DEBUG=full`. Release
+builds, and cargo run without the script, are as `Cargo.toml` says.
+
+**Run tests inside the script**, never from a copy of the test programs: many
+tests start `axe` from the shared dir, which is another checkout's as soon as
+the lock is free. To do several things with one build (repeat a test, run
+programs side by side, compare), put them in an executable file
+`cargo-<name>` in a temp folder of your own. Cargo runs it as a subcommand, and
+the lock is held until it ends:
+
+```bash
+PATH="$tmp:$PATH" scripts/cargo_shared.sh <name>   # runs $tmp/cargo-<name>
+```
+
+When a step needs a single program outside the script (such as `axe` for
+`AXE_BIN` in the Desktop tests), copy only that one from inside such a file,
+without debug info (`strip -S -o "$tmp/axe" "$CARGO_TARGET_DIR/debug/axe"`), and
+delete it in the same step or when the test ends.
 
 ## Changing what a bot is told
 

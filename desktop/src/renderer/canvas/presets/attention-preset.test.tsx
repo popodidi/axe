@@ -10,7 +10,8 @@ import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
-import { attentionQueue, AttentionPreset } from "./attention-preset";
+import { attentionQueue } from "@axe-os/client-core/overviews";
+import { AttentionPreset } from "./attention-preset";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class {

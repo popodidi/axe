@@ -2147,6 +2147,10 @@ const STORIES: &[(&str, Story)] = &[
     ),
     ("a node that sleeps for a moment", naps),
     (
+        "a task waits for its bot's only node, and the bot gets one more",
+        allowed_while_it_waits,
+    ),
+    (
         "a bot on one node, its node long cut off and asleep",
         alone_through_an_outage,
     ),
@@ -3214,6 +3218,36 @@ fn removed_alone(rig: &mut Rig) -> Result<(), String> {
         is!(rig.b.model.now < from + 15);
     }
     is!(!rig.serves(n, s));
+    Ok(())
+}
+
+/// A bot may use one node, which answers too late for a task it was offered:
+/// the task waits before that node gets it again. In the same second the
+/// owner lets the bot use another node, which gets it at once.
+fn allowed_while_it_waits(rig: &mut Rig) -> Result<(), String> {
+    let (n, t) = (0, Work(Kind::Task, 0));
+    rig.alone_on(n);
+    rig.boot()?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, _| false)?;
+    }
+    is!(rig.b.model.nodes.iter().all(|p| p.link.connected()));
+    rig.all(Step::Pass)?;
+    is!(rig.b.model.hold[&t].node() == Some(n));
+    // All gets through but its claim, until the offer is over.
+    for _ in 0..10 {
+        rig.flow(|m, d| m.asks(d, t, Ask::Claim))?;
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+    }
+    is!(rig.b.model.nodes[n].link.connected());
+    is!(rig.b.model.hold[&t].node().is_none());
+    rig.all(Step::Allow)?;
+    rig.all(Step::Pass)?;
+    is!(rig.b.model.hold[&t].node() == Some(1 - n));
+    rig.live(10)?;
+    is!(rig.runs(t).is_some());
     Ok(())
 }
 

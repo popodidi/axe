@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Goals, Cost & Usage and Attention on the phone.** Open them from Search, a message link or a pin above the chats. Read a goal’s progress and budget, tap a day for its estimated spend or see which tasks and cards are waiting for you.
 - **Send from a keyboard on the phone.** Command+Return on iPhone and iPad or Ctrl+Enter on Android sends a message or saves an edit. Return alone starts a new line.
 - **Read a thread beside its chat on a wide phone or tablet.** In a wider window the Bots list stays in sight too. Drag a divider to resize the panes or double-tap to reset it. The phone remembers the widths.
 - **Reading a doc again costs almost nothing.** `axe doc show` downloads a doc or folder only when it changed since this machine last read it, so a script that reads every doc each hour moves a few hundred bytes per unchanged doc. It prints the same as before and still asks the server every time. The text it keeps is under `log_dir`, readable by your user only, at most 64 MiB and safe to delete. Needs a server of this release too. See [Docs store](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
@@ -40,6 +41,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **A notification of an escalated task says what the task asks.** Its banner had only the task's title. It now has the question too, and a task that a bot resumed no longer counts as new.
 - **Every server notice is kept.** A notice about a node, a runtime or access that went to Telegram only, or to nobody because Telegram was not set up, is now in `axe inbox list` too. Banners stay as you set them, and sign-in links are never kept.
 - **Old notifications are removed.** The server now drops a notification 90 days after you read or archived it, and after a year if you never did. What still waits for you or what you marked unread stays, and so do your chats and tasks. See [The Inbox](https://github.com/popodidi/axe/blob/main/docs/user/concepts/notifications.md#the-inbox).
+- **A waiting task notices at once where it may run now.** When you let a bot use one more node, or changed a rule or the task's own `--use`, `--node`, labels or owner, a task that waited could stay where it was for another second. The server now looks again right away.
 
 ## v0.19.0
 

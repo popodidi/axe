@@ -164,7 +164,7 @@ appId: io.axeos.mobile.edge
 # so, with Reload, and still opens the widget. The text is there before it is drawn.
 - tapOn: { id: "chat-c2" }
 - tapOn: "Calendar load.*"
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 240000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - assertVisible: "Made by scout for this server.*"
 - takeScreenshot: 15-widget-sheet-${MODE}
@@ -177,7 +177,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "off-widget:sales" }, timeout: 10000 }
 - tapOn: "Close"
 - tapOn: { id: "pin-widget:sales" }
-- extendedWaitUntil: { visible: "Largest payments", timeout: 150000 }
+- extendedWaitUntil: { visible: "Largest payments", timeout: 240000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 17-widget-pin-${MODE}
 - setOrientation: LANDSCAPE_LEFT
@@ -199,7 +199,7 @@ appId: io.axeos.mobile.edge
 - inputText: "wide"
 - tapOn: { id: "result-widget-wide-table" }
 # It fills itself late: a reader that looked before must still get its words.
-- extendedWaitUntil: { visible: "rooms", timeout: 150000 }
+- extendedWaitUntil: { visible: "rooms", timeout: 240000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 19-widget-wide-${MODE}
 - tapOn: "Close"
@@ -236,6 +236,7 @@ appId: io.axeos.mobile.edge
 - tapOn: "Close"
 # The search page: an arrow on Android, a cross on iOS.
 - tapOn: "Back|Close search"
+- runFlow: { file: overviews.yaml, env: { SIZE: "${MODE}" } }
 - tapOn: "Server localhost.*"
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }

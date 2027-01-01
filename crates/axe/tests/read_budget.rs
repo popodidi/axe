@@ -205,6 +205,12 @@ fn repeated_reads_stay_within_their_step_budgets() {
             Box::new(|c| assert!(db::ready_tasks(c).unwrap().len() > 50)),
         ),
         (
+            "what the plans of ready tasks share",
+            2_000,
+            FEW,
+            Box::new(|c| assert!(!axe_core::placement::shared_key(c).unwrap().is_empty())),
+        ),
+        (
             "tasks, changed since",
             20_000,
             FEW,

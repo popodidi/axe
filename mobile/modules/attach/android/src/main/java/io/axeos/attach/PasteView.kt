@@ -25,6 +25,10 @@ class PasteView(context: Context, appContext: AppContext) : ExpoView(context, ap
   private val onPasted by EventDispatcher<Map<String, Any?>>()
   var longText = Int.MAX_VALUE
 
+  // React Native places what is inside. Android's own pass would set it side by side, as the LinearLayout this is.
+  override fun onMeasure(width: Int, height: Int) = setMeasuredDimension(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
   override fun onViewAdded(child: View) {
     super.onViewAdded(child)
     val input = field(child) ?: return

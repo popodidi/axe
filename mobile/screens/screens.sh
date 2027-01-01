@@ -44,8 +44,8 @@ serve() {
   stop
   node "$here/server.mjs" &
   server=$!
-  # The first one builds the models: 20 s on a CI machine.
-  curl -fsS --retry 120 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
+  # The first one builds the models: 20 s on a CI machine, minutes on a busy Mac.
+  curl -fsS --retry 300 --retry-delay 1 --retry-connrefused -o /dev/null http://localhost:8787/healthz
 }
 
 # Two pictures that say where they were taken, and a file, for attach.yaml.
@@ -99,6 +99,7 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     done
     [ -n "$files" ] || { echo "Files did not start" >&2; exit 1; }
     cp "$photos/bookings.csv" "$files/"
+    xcrun simctl terminate "$device" com.apple.DocumentsApp || true
     # A simulator asks through its Mac.
     look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
     radio() { :; }

@@ -143,6 +143,19 @@ pub fn for_task(conn: &Connection, task: i64) -> Result<Plan> {
     Ok(p)
 }
 
+/// What the [`Plan`]s of all tasks share: the rules, and the nodes each bot
+/// may use. While it and the task's own row read the same, so does its plan.
+pub fn shared_key(conn: &Connection) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT json_array(
+          (SELECT json_group_array(json_array(id, matcher, uses, priority, owner)) FROM rules),
+          (SELECT json_group_array(json_array(id, name, node)) FROM bots),
+          (SELECT json_group_array(json_array(bot_id, node, position)) FROM bot_nodes))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// [`Plan`] of bot `bot`'s runs on `channel` ([`crate::rule::CHANNELS`];
 /// `None`: apart from any run) (its wakes place afresh on every run), with
 /// its latest session first.

@@ -59,8 +59,12 @@ export abstract class Things {
   changes: ("lose" | { status: number; error: string })[] = [];
   /** The bot routes this server does not have, by their last part. */
   lacks: string[] = [];
-  goals = [{ id: 1, name: "faster-checkout", state: "active", owner: "bot:harbor", intent: "Checkout answers in under half a second, also on a Saturday.", deadline: null, budget_cost_week: null, budget_attention_week: null, labels: [], bots: ["harbor"], created_at: at(9000), updated_at: at(60) }];
+  goals = [{ id: 1, name: "faster-checkout", state: "active", owner: "bot:harbor", intent: "Checkout answers in under half a second, also on a Saturday.", deadline: null, budget_cost_week: 20, budget_attention_week: 4, budget: { cost_spent: 12.4, cost_week: 20, attention_spent: 1, attention_week: 4 }, labels: [], bots: ["harbor"], created_at: at(9000), updated_at: at(60) }];
   routines: RoutineSummary[] = [{ id: 5, name: "evening-check", cron: "0 18 * * *", timezone: "UTC", title: "Check the day's orders", owner: "bot:harbor", labels: [], enabled: true, archived: false, next_at: (T0 + 8 * 3_600_000) / 1000, latest_task: 418, created_at: at(9000), updated_at: at(60) }];
+  asks = [
+    { id: "e-419", kind: "escalation", task: 419, bot: "harbor", at: at(35), category: "decision", question: "Should groups get the school rate?", rating: null },
+    { id: "c-41", kind: "card", task: 418, bot: "ledger", at: at(1800), category: "confirm", question: "Send the reminder today?", rating: null },
+  ];
   /** What each bot cost in a week. */
   costs: Record<string, number> = { harbor: 12.4, ledger: 3.1 };
   /** The bots this key may not write to. */
@@ -234,13 +238,27 @@ export abstract class Things {
     if (bot && !(bot[2] === "stop" && JSON.parse(init.body || "{}").context)) return this.changeBot(bot[1] && decodeURIComponent(bot[1]), bot[2], init, reply);
     if (path === "/api/bot-runs") return reply(200, this.botRuns.filter((r) => (!q.get("bot") || r.bot === q.get("bot")) && (!q.get("context") || r.context === q.get("context"))));
     if (path === "/api/rules") return reply(200, []);
+    if (path === "/api/goals/faster-checkout/events") return reply(200, [{ id: 9, at: at(60), actor: "bot:harbor", kind: "observation", body: "Checkout now takes 0.3 seconds." }]);
+    if (path === "/api/asks") return reply(200, this.asks.filter((a) => q.get("since") !== "24h" || a.at >= at(1440)));
     if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
     if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
     if (path === "/api/tunnels") return reply(200, []);
     if (path === "/api/stats/cost") {
       const part = { "24h": 0.2, "7d": 1, "30d": 4 }[q.get("since") ?? "7d"] ?? 1;
-      const rows = Object.entries(this.costs).map(([key, cost]) => ({ key, cost: cost * part, runs: 9 }));
-      return reply(200, { total: { cost: rows.reduce((n, r) => n + r.cost, 0), runs: 18 }, breakdowns: { bot: rows } });
+      const rows = Object.entries(this.costs).map(([key, cost]) => ({ key, cost: cost * part, runs: Math.round(9 * part) }));
+      const total = { cost: rows.reduce((n, r) => n + r.cost, 0), runs: rows.reduce((n, r) => n + r.runs, 0) };
+      const days = q.get("since") === "30d" ? 30 : 7;
+      const buckets = Array.from({ length: days }, (_, i) => {
+        const end = T0 / 1000 - (days - 1 - i) * 86400;
+        const cost = days === 30 && i >= 28 ? 0 : [1.25, 2, 1.75, 3.5, 2.25, 1, 3.75][i % 7];
+        return { start: end - 86400, end, runs: cost ? [2, 2, 2, 2, 3, 3, 4][i % 7] : 0, cost };
+      });
+      const by = (names: string[]) => rows.map((r, i) => ({ ...r, key: names[i] ?? r.key }));
+      return reply(200, {
+        total,
+        breakdowns: { bot: rows, owner: rows, agent: by(["claude-1", "codex-1"]), model: by(["Sonnet", "Mini"]) },
+        ...(q.has("step_days") ? { series: { buckets } } : {}),
+      });
     }
     if (path === "/api/nodes") return reply(200, this.nodes);
     if (path === "/api/node/metrics") return reply(200, { current: this.loads[q.get("node")!] ?? null, points: [] });

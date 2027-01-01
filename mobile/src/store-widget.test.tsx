@@ -325,7 +325,7 @@ test("search and the pin sheet list it with who made it; its pin opens over the 
 
 describe("in the pin sheet no row moves under a finger", () => {
   const rows = () => screen.queryAllByTestId(/^free-/).map((r) => r.props.testID);
-  const builtIns = ["free-widget:axe.tasks", "free-widget:axe.runs", "free-widget:axe.services"];
+  const builtIns = ["free-widget:axe.tasks", "free-widget:axe.cost", "free-widget:axe.runs", "free-widget:axe.attention", "free-widget:axe.services", "free-widget:axe.goals"];
   /** The sheet, while the server keeps back what the widget is. */
   const waiting = async () => {
     const real = global.fetch;
