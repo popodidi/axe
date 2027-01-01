@@ -249,45 +249,6 @@ fn an_all_services_subscription_hears_every_service_and_removal_drops_rows() {
     assert_eq!(sub::list(&c, "o").unwrap().len(), 1, "the * row stays");
 }
 
-#[test]
-fn service_events_from_reports() {
-    let r = |state: &str, started: &str| Status {
-        state: state.into(),
-        started_at: (!started.is_empty()).then(|| started.to_string()),
-        ..Status::default()
-    };
-    let names = |old: &Status, new: &Status| -> Vec<&str> {
-        service::events(old, new).into_iter().map(|e| e.0).collect()
-    };
-    assert_eq!(names(&Status::default(), &r("running", "t1")), ["started"]);
-    assert_eq!(
-        names(&r("running", "t1"), &r("running", "t1")),
-        [] as [&str; 0]
-    );
-    assert_eq!(names(&r("running", "t1"), &r("running", "t2")), ["started"]);
-    assert_eq!(names(&r("running", "t1"), &r("stopped", "t1")), ["stopped"]);
-    assert_eq!(
-        names(&Status::default(), &r("stopped", "")),
-        [] as [&str; 0]
-    );
-    assert_eq!(
-        names(&r("running", "t1"), &r("exited", "t1")),
-        ["run_finished"]
-    );
-    let mut looping = r("backoff", "t1");
-    looping.failures = 3;
-    looping.crash_loop_since = Some("t".into());
-    assert_eq!(names(&running("t1", 1), &looping), ["failed", "crash_loop"]);
-    assert!(service::events(&running("t1", 1), &looping)[0]
-        .1
-        .contains("(2 times)"));
-    // A restarted node counts from 0 again.
-    assert_eq!(names(&running("t1", 5), &running("t1", 0)), [] as [&str; 0]);
-    let mut again = r("backoff", "t1");
-    again.failures = 1;
-    assert_eq!(names(&running("t1", 5), &again), ["failed"]);
-}
-
 fn template(owner: Option<&str>) -> Template {
     Template {
         agent: None,

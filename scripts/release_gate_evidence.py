@@ -91,11 +91,11 @@ STAGE1_COVERAGE = {
     "stage": "stage2_rust_mbt",
     "available": [
         "ci_full (rust fmt/clippy/test/tunnel_e2e/ts_bindings/install, docs, form-page, web, desktop)",
-        "ci_full_fresh_seed (every axe-core and axe-node *_mbt program, the Holder, Link, Task, Chat and Retry models on axe-server, @axe-os/ui, @axe-os/data-hub, web, desktop with the Link, Retry and Chat models)",
+        "ci_full_fresh_seed (every axe-core and axe-node *_mbt program, the Holder, Link, Task, Service, Chat and Retry models on axe-server, @axe-os/ui, @axe-os/data-hub, web, desktop with the Link, Retry and Chat models)",
         "ci_full_s3 (crates/axe/tests/blobs.rs against a local S3 server)",
         "mbt_fresh_seed (axe node_isolation)",
         "rust_mbt_tasks_routines_run_endings (crates/axe-server/src/server/node_link/task_mbt.rs)",
-        "rust_mbt_services (crates/axe-core/tests/services_mbt.rs)",
+        "rust_mbt_services (crates/axe-server/src/server/node_link/service_mbt.rs and real_node_mbt.rs)",
         "rust_mbt_self_upgrade_rollback (crates/axe-node/tests/self_upgrade_mbt.rs)",
         "rust_mbt_tunnels (crates/axe-core/tests/tunnel_mbt.rs)",
         "electron_e2e (desktop test:electron under xvfb on ubuntu-latest)",

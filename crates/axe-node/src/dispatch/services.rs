@@ -1216,50 +1216,6 @@ mod tests {
         }
     }
 
-    /// Services under a lease fence, long-running and scheduled, are due
-    /// after the server was silent for the self-fence time, and it is there
-    /// again: neither starts, nor counts a failure, until it is declared
-    /// anew. One without a fence starts.
-    #[test]
-    fn after_a_long_silence_only_a_service_without_a_fence_starts() {
-        let push = Arc::new(Push::default());
-        let mut r = Rig::new(cfg());
-        r.sup = r.sup.with_push(Arc::clone(&push)).with_clock(r.t0, 0);
-        let mut held = svc("held", "sleep 30", "always");
-        held.fence = Some(7);
-        let mut timed = svc("timed", "sleep 30", "never");
-        timed.fence = Some(8);
-        timed.spec.schedule = Some(crate::service::Schedule {
-            cron: "* * * * *".into(),
-            timezone: "UTC".into(),
-            timeout_seconds: 60,
-            catch_up: true,
-        });
-        let own = svc("s", "sleep 30", "always");
-        let all = [held, timed, own];
-        r.sup.apply(&all, r.at(0.0));
-        push.silent_for(crate::push::SELF_FENCE);
-        push.heard(crate::push::Moment::now());
-        assert!(push.silent() < crate::push::SELF_FENCE);
-        r.sup.tick(r.at(61.0));
-        for name in ["held", "timed"] {
-            let st = r.state(name);
-            assert!(st.pid.is_none() && st.failures == 0, "{name}: {st:?}");
-        }
-        assert!(r.state("s").pid.is_some());
-        let live = || push.live.lock().unwrap().clone();
-        assert_eq!(live().keys().collect::<Vec<_>>(), ["s"]);
-
-        // The loop looks, and the server declares them again.
-        assert!(push.take_lapse() && !push.lapsed());
-        assert_eq!(r.sup.fence(&push), ["held", "timed"]);
-        r.sup.apply(&all, r.at(61.0));
-        r.sup.tick(r.at(121.0));
-        assert_eq!(live(), r.sup.live());
-        assert_eq!(live().values().filter(|l| l.fenced).count(), 2);
-        r.sup.kill_all();
-    }
-
     #[test]
     fn a_live_service_uses_its_bot_folder_and_the_one_its_cwd_is_in() {
         let mut r = Rig::new(cfg());
@@ -1383,193 +1339,6 @@ mod tests {
     }
 
     #[test]
-    fn a_crashing_service_restarts_with_doubling_backoff_then_wakes_and_escalates() {
-        let mut r = Rig::new(cfg());
-        r.sup.apply(&[svc("s", "exit 3", "on-failure")], r.at(0.0));
-        // First crash: back off restart_delay (1 s).
-        let n = r.until(0.0, |s| s.state == "backoff");
-        assert!(n.is_empty());
-        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 3"));
-        r.sup.tick(r.at(0.9));
-        assert_eq!(r.state("s").state, "backoff", "not before the delay");
-        // Second quick crash: the delay doubles to 2 s.
-        r.until(1.0, |s| s.restarts == 1 && s.state == "backoff");
-        r.sup.tick(r.at(2.9));
-        assert_eq!(r.state("s").restarts, 1, "2 s delay");
-        // Third quick crash: a crash loop, and the delay doubles to 4 s.
-        let n = r.until(3.0, |s| s.restarts == 2 && s.state == "backoff");
-        assert_eq!(n.len(), 1, "{n:?}");
-        assert_eq!(
-            (n[0].kind.as_str(), n[0].bot.as_str(), n[0].services.clone()),
-            ("crash_loop", "b", vec!["s".to_string()])
-        );
-        assert!(n[0].text.contains("crash looping") && n[0].text.contains("exit 3"));
-        assert!(n[0].key.starts_with("s:crash:"));
-        assert!(r.state("s").crash_loop_since.is_some());
-        r.sup.tick(r.at(6.9));
-        assert_eq!(r.state("s").restarts, 2, "4 s delay");
-        // Fourth: capped at restart_max (4 s); no second crash-loop notice.
-        let n = r.until(7.0, |s| s.restarts == 3 && s.state == "backoff");
-        assert!(n.is_empty(), "{n:?}");
-        r.sup.tick(r.at(10.9));
-        assert_eq!(r.state("s").restarts, 3, "capped at 4 s");
-        let n = r.until(11.0, |s| s.restarts == 4 && s.state == "backoff");
-        assert!(n.is_empty());
-        assert_eq!(r.state("s").failures, 5, "every crash counts");
-        // Still looping escalate_after (300 s) after the wake: the owner hears.
-        let n = r.sup.tick(r.at(303.5));
-        assert_eq!(n.len(), 1, "{n:?}");
-        assert_eq!(n[0].kind, "escalate");
-        assert!(r.sup.tick(r.at(400.0)).is_empty(), "escalates once");
-        assert!(r.log().contains("exit 3 ---"), "{}", r.log());
-    }
-
-    #[test]
-    fn a_stable_run_resets_the_backoff_and_ends_the_crash_loop() {
-        let mut c = cfg();
-        c.crash_loop_restarts = 2;
-        let mut r = Rig::new(c);
-        let flag = r.dir.path().join("stay");
-        let cmd = format!(
-            "if [ -e {f} ]; then sleep 30; else exit 1; fi",
-            f = flag.display()
-        );
-        r.sup.apply(&[svc("s", &cmd, "on-failure")], r.at(0.0));
-        r.until(0.0, |s| s.state == "backoff");
-        let n = r.until(1.0, |s| s.restarts == 1 && s.state == "backoff");
-        assert_eq!(n.len(), 1);
-        std::fs::write(&flag, "").unwrap();
-        r.until(3.0, |s| s.state == "running");
-        r.sup.tick(r.at(62.9));
-        assert!(
-            r.state("s").crash_loop_since.is_some(),
-            "59.9 s is not stable"
-        );
-        r.sup.tick(r.at(63.0));
-        assert!(r.state("s").crash_loop_since.is_none());
-        // No escalation for a loop that ended.
-        assert!(r.sup.tick(r.at(400.0)).is_empty());
-        // A crash after the stable run restarts after the base delay.
-        std::fs::remove_file(&flag).unwrap();
-        r.sup.procs.get_mut("s").unwrap().signal(libc::SIGKILL);
-        r.until(400.0, |s| s.state == "backoff");
-        r.sup.tick(r.at(400.9));
-        assert_eq!(r.state("s").state, "backoff");
-        r.until(401.0, |s| s.restarts == 3);
-    }
-
-    #[test]
-    fn restart_policies() {
-        let mut r = Rig::new(cfg());
-        r.sup.apply(&[svc("s", "exit 0", "on-failure")], r.at(0.0));
-        r.until(0.0, |s| s.state == "exited");
-        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
-        assert_eq!(r.state("s").failures, 0, "a clean exit is no failure");
-        let mut r = Rig::new(cfg());
-        r.sup.apply(&[svc("s", "exit 2", "never")], r.at(0.0));
-        r.until(0.0, |s| s.state == "exited");
-        let mut r = Rig::new(cfg());
-        r.sup.apply(&[svc("s", "exit 0", "always")], r.at(0.0));
-        r.until(0.0, |s| s.state == "backoff");
-        r.until(1.0, |s| s.restarts == 1);
-    }
-
-    /// A node restart (a new supervisor fed the status the server stored)
-    /// and a lifted drain leave a long-running service that exited, and
-    /// that its policy did not restart, exited; `always` runs it again.
-    #[test]
-    fn a_node_restart_or_lifted_drain_does_not_rerun_an_exited_service() {
-        for (restart, code, rerun) in [
-            ("never", 0, false),
-            ("never", 2, false),
-            ("on-failure", 0, false),
-            ("always", 0, true),
-        ] {
-            let mut r = Rig::new(cfg());
-            let runs = r.dir.path().join("runs.txt");
-            let cmd = format!("echo run >> {}; exit {code}", runs.display());
-            let count = || {
-                std::fs::read_to_string(&runs)
-                    .unwrap_or_default()
-                    .lines()
-                    .count()
-            };
-            let decl = svc("s", &cmd, restart);
-            r.sup.apply(std::slice::from_ref(&decl), r.at(0.0));
-            r.until(0.0, |s| s.started_at.is_some() && s.pid.is_none());
-            let settled = if rerun { "backoff" } else { "exited" };
-            assert_eq!(r.state("s").state, settled, "{restart} exit {code}");
-            // Ticks `sup` at `at` for half a second.
-            let settle = |sup: &mut Supervisor, at: Instant| {
-                let deadline = Instant::now() + Duration::from_millis(500);
-                while Instant::now() < deadline {
-                    sup.tick(at);
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            };
-            // A drain stops the long-running services, then lifts.
-            r.sup.terminate_long_running(r.at(0.5));
-            r.sup.apply(std::slice::from_ref(&decl), r.at(0.5));
-            let at = r.at(0.5);
-            settle(&mut r.sup, at);
-            let ran = if rerun { 2 } else { 1 };
-            assert_eq!(count(), ran, "{restart} exit {code}: lifted drain");
-            // The node stops: the status it reports is what the server keeps.
-            r.sup.stop_all();
-            let stored = r.state("s");
-            let want = if rerun { "stopped" } else { "exited" };
-            assert_eq!(stored.state, want, "{restart} exit {code}");
-            assert!(stored.last_exit.is_some());
-            // The next node start sees that status.
-            let mut next = Rig::new(cfg());
-            let mut decl = decl.clone();
-            decl.status = stored.clone();
-            next.sup.apply(&[decl], next.at(0.0));
-            let at = next.at(0.0);
-            settle(&mut next.sup, at);
-            let after = next.state("s");
-            if rerun {
-                assert_eq!(count(), 3, "always: runs again");
-            } else {
-                assert_eq!(count(), 1, "{restart} exit {code}: not run again");
-                assert_eq!(after.state, "exited");
-                assert_eq!(after.last_exit, stored.last_exit);
-                assert_eq!(after.started_at, stored.started_at);
-            }
-        }
-    }
-
-    #[test]
-    fn stop_sends_sigterm_and_kills_only_after_the_grace_period() {
-        let mut r = Rig::new(cfg());
-        // Ignores SIGTERM: only SIGKILL ends it.
-        let cmd = "trap 'echo got-term' TERM; while :; do sleep 0.05; done";
-        r.sup.apply(&[svc("s", cmd, "always")], r.at(0.0));
-        r.until(0.0, |s| s.state == "running");
-        std::thread::sleep(Duration::from_millis(100));
-        r.sup.terminate_all(r.at(1.0));
-        assert_eq!(r.state("s").state, "stopping");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !r.log().contains("got-term") {
-            assert!(Instant::now() < deadline, "{}", r.log());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // Within the grace period it lives on.
-        for t in [2.0, 5.0, 10.9] {
-            r.sup.tick(r.at(t));
-            std::thread::sleep(Duration::from_millis(50));
-            r.sup.tick(r.at(t));
-            assert_eq!(r.state("s").state, "stopping", "at {t}");
-            assert_eq!(r.sup.alive(), 1);
-        }
-        // Past it: SIGKILL, and no restart.
-        r.until(11.0, |s| s.state == "stopped");
-        assert_eq!(r.state("s").last_exit.as_deref(), Some("signal 9"));
-        r.sup.tick(r.at(100.0));
-        assert_eq!(r.sup.alive(), 0);
-    }
-
-    #[test]
     fn a_service_that_honours_sigterm_stops_at_once() {
         let mut r = Rig::new(cfg());
         let cmd = "trap 'echo bye; exit 0' TERM; while :; do sleep 0.05; done";
@@ -1582,48 +1351,6 @@ mod tests {
         assert_eq!(r.state("s").state, "stopped");
         assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
         assert!(r.log().contains("bye"));
-    }
-
-    #[test]
-    fn declarations_start_stop_restart_and_remove() {
-        let mut r = Rig::new(cfg());
-        let mut s = svc("s", "echo one; sleep 30", "always");
-        r.sup.apply(&[s.clone()], r.at(0.0));
-        r.until(0.0, |s| s.state == "running");
-        let pid = r.state("s").pid;
-        // Same definition: untouched.
-        r.sup.apply(&[s.clone()], r.at(1.0));
-        r.sup.tick(r.at(1.0));
-        assert_eq!(r.state("s").pid, pid);
-        // Disabled: stopped and not restarted.
-        s.enabled = false;
-        r.sup.apply(&[s.clone()], r.at(2.0));
-        r.until(2.0, |s| s.state == "stopped");
-        r.sup.tick(r.at(50.0));
-        assert_eq!(r.sup.alive(), 0);
-        // Enabled again: starts at once.
-        s.enabled = true;
-        r.sup.apply(&[s.clone()], r.at(51.0));
-        r.until(51.0, |s| s.state == "running");
-        // A changed definition: the old process stops, the new one starts.
-        s.spec.command = "echo two; sleep 30".into();
-        r.sup.apply(&[s.clone()], r.at(52.0));
-        r.until(52.0, |st| st.state == "running" && st.pid != pid);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !r.log().contains("two") {
-            assert!(Instant::now() < deadline, "{}", r.log());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // Removed: stopped, then forgotten.
-        r.sup.apply(&[], r.at(53.0));
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while r.sup.alive() > 0 {
-            r.sup.tick(r.at(53.0));
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        r.sup.apply(&[], r.at(54.0));
-        assert!(r.sup.statuses().is_empty());
     }
 
     #[test]
@@ -1644,216 +1371,40 @@ mod tests {
         assert!(n[0].text.contains("not a directory"), "{}", n[0].text);
     }
 
-    /// Wall time at fake instant 0: 30 s past a minute.
-    const E0: i64 = 1_800_000_030;
-
-    fn cron(command: &str, timeout: u64) -> Service {
-        let mut s = svc("s", command, "never");
+    /// What `axe service log` shows of a run by the clock.
+    #[test]
+    fn the_log_says_which_run_was_skipped_and_how_one_ended() {
+        let begin = 1_800_000_030;
+        let mut r = Rig::new(cfg());
+        r.sup = r.sup.with_clock(r.t0, begin);
+        let mut s = svc("s", "echo run-$AXE_SERVICE; sleep 30", "never");
         s.spec.schedule = Some(crate::service::Schedule {
             cron: "* * * * *".into(),
             timezone: "UTC".into(),
-            timeout_seconds: timeout,
-            catch_up: true,
+            timeout_seconds: 70,
+            catch_up: false,
         });
-        // Declared long before: catch-up reads the last run, then this.
-        s.updated_at = crate::bot::ts(E0 - 15);
-        s
-    }
-
-    fn timed(cfg: Cfg) -> Rig {
-        let mut r = Rig::new(cfg);
-        r.sup = Supervisor::new(
-            r.sup.cfg.clone(),
-            r.dir.path().join("logs"),
-            r.dir.path().join("runs"),
-            None,
-        )
-        .with_clock(r.t0, E0);
-        r
-    }
-
-    #[test]
-    fn a_scheduled_service_runs_at_each_cron_time_and_records_the_run() {
-        let mut r = timed(cfg());
-        r.sup
-            .apply(&[cron("echo run-$AXE_SERVICE; exit 4", 60)], r.at(0.0));
-        r.sup.tick(r.at(0.0));
-        let st = r.state("s");
-        assert_eq!(st.state, "scheduled");
-        assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 30)));
-        r.sup.tick(r.at(29.0));
-        assert_eq!(r.state("s").state, "scheduled", "not before its time");
-        assert!(r.state("s").started_at.is_none());
-        // Its time: a run, which exits 4.
-        r.sup.tick(r.at(30.0));
-        let st = r.state("s");
-        assert_eq!(st.state, "running");
-        assert_eq!(st.started_at, Some(crate::bot::ts(E0 + 30)));
-        assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 90)));
-        r.until(31.0, |s| s.state == "scheduled");
-        let st = r.state("s");
-        assert_eq!(st.last_exit.as_deref(), Some("exit 4"));
-        assert_eq!(st.finished_at, Some(crate::bot::ts(E0 + 31)));
-        assert_eq!(
-            (st.failures, st.restarts),
-            (1, 0),
-            "a failed run, no restart"
-        );
-        assert!(r.log().contains("run-s") && r.log().contains("exit 4 ---"));
-        // Not retried before the next run time; then it runs again.
-        r.sup.tick(r.at(89.0));
-        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 30)));
-        r.sup.tick(r.at(90.0));
-        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 90)));
-        r.until(90.0, |s| s.state == "scheduled");
-        assert_eq!(r.state("s").failures, 2);
-        assert_eq!(r.log().matches("run-s").count(), 2);
-    }
-
-    #[test]
-    fn a_scheduled_run_past_its_timeout_is_stopped_and_counts_as_failed() {
-        let mut r = timed(cfg());
-        r.sup.apply(&[cron("echo begin; sleep 30", 2)], r.at(0.0));
-        r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("s").state, "running");
-        r.sup.tick(r.at(31.9));
-        assert_eq!(r.state("s").state, "running", "within its timeout");
-        r.until(32.0, |s| s.state == "scheduled");
-        let st = r.state("s");
-        assert_eq!(
-            st.last_exit.as_deref(),
-            Some("timeout after 2s (signal 15)")
-        );
-        assert_eq!(st.failures, 1);
-        assert!(st.finished_at.is_some());
-        assert!(r.log().contains("timeout after 2s: SIGTERM"), "{}", r.log());
-        // A run ignoring SIGTERM is killed after the grace period (10 s).
-        let mut r = timed(cfg());
-        let cmd = "trap 'echo got-term' TERM; while :; do sleep 0.05; done";
-        r.sup.apply(&[cron(cmd, 2)], r.at(0.0));
-        r.sup.tick(r.at(30.0));
-        std::thread::sleep(Duration::from_millis(100));
-        r.sup.tick(r.at(32.0));
-        for t in [33.0, 41.9] {
-            std::thread::sleep(Duration::from_millis(50));
-            r.sup.tick(r.at(t));
-            assert_eq!(r.state("s").state, "running", "at {t}");
-        }
-        r.until(42.0, |s| s.state == "scheduled");
-        assert_eq!(
-            r.state("s").last_exit.as_deref(),
-            Some("timeout after 2s (signal 9)")
-        );
-        assert!(r.log().contains("got-term"));
-    }
-
-    #[test]
-    fn a_run_time_during_a_run_is_skipped_and_a_new_definition_waits_for_its_end() {
-        let mut r = timed(cfg());
-        let flag = r.dir.path().join("done");
-        let cmd = format!("while [ ! -e {} ]; do sleep 0.05; done", flag.display());
-        let s = cron(&cmd, 600);
-        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
-        r.sup.tick(r.at(30.0));
-        let pid = r.state("s").pid;
-        r.sup.tick(r.at(90.0));
-        let st = r.state("s");
-        assert_eq!((st.state.as_str(), st.pid), ("running", pid));
-        assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 150)));
-        assert!(r.log().contains("skipped the run of"), "{}", r.log());
-        // A changed definition: the run goes on, the new one applies after.
-        let mut s2 = s.clone();
-        s2.spec.command = "echo second".into();
-        r.sup.apply(&[s2], r.at(91.0));
-        r.sup.tick(r.at(91.0));
-        assert_eq!(r.state("s").pid, pid);
-        std::fs::write(&flag, "").unwrap();
-        r.until(92.0, |s| s.state == "scheduled");
-        assert_eq!(r.state("s").last_exit.as_deref(), Some("exit 0"));
-        r.sup.tick(r.at(150.0));
-        r.until(150.0, |s| s.state == "scheduled");
-        assert!(r.log().contains("second"), "{}", r.log());
-    }
-
-    #[test]
-    fn a_node_restart_runs_one_catch_up_and_replays_no_missed_run() {
-        // The server last stored a run 10 minutes back: ten run times passed
-        // while the node was down. One run at once, then the schedule.
-        let mut r = timed(cfg());
-        let mut s = cron("echo run", 60);
-        s.status.started_at = Some(crate::bot::ts(E0 - 600));
-        s.status.last_exit = Some("exit 0".into());
-        r.sup.apply(&[s.clone()], r.at(0.0));
-        assert_eq!(r.state("s").started_at, s.status.started_at, "kept");
-        r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0)));
-        r.until(0.0, |s| s.state == "scheduled");
-        for t in [1.0, 10.0, 29.0] {
-            r.sup.tick(r.at(t));
-        }
-        assert_eq!(r.log().matches("start: echo run").count(), 1, "{}", r.log());
-        assert_eq!(r.state("s").next_run_at, Some(crate::bot::ts(E0 + 30)));
-        r.sup.tick(r.at(30.0));
-        assert_eq!(r.log().matches("start: echo run").count(), 2);
-        r.sup.kill_all();
-        // Its last run after the last run time: nothing was missed.
-        let mut r = timed(cfg());
-        s.status.started_at = Some(crate::bot::ts(E0 - 20));
-        r.sup.apply(&[s.clone()], r.at(0.0));
-        r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("s").state, "scheduled");
-        // Catch-up off: no run before the next run time.
-        let mut r = timed(cfg());
-        s.status.started_at = Some(crate::bot::ts(E0 - 600));
-        s.spec.schedule.as_mut().unwrap().catch_up = false;
-        r.sup.apply(&[s.clone()], r.at(0.0));
-        r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("s").state, "scheduled");
-        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 - 600)));
-        // Never run and declared after the last run time: no catch-up.
-        let mut r = timed(cfg());
-        let mut s = cron("echo run", 60);
-        s.updated_at = crate::bot::ts(E0 - 5);
         r.sup.apply(&[s], r.at(0.0));
-        r.sup.tick(r.at(0.0));
-        assert_eq!(r.state("s").state, "scheduled");
-    }
-
-    #[test]
-    fn a_draining_node_starts_no_scheduled_run() {
-        let mut r = timed(cfg());
-        r.sup.apply(&[cron("echo run", 60)], r.at(0.0));
-        r.sup.hold_runs(true);
         r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("s").state, "scheduled");
-        assert!(r.state("s").started_at.is_none());
-        r.sup.hold_runs(false);
-        r.sup.tick(r.at(31.0));
-        assert_eq!(r.state("s").started_at, Some(crate::bot::ts(E0 + 31)));
-        r.sup.kill_all();
-    }
-
-    #[test]
-    fn a_turned_off_scheduled_service_stops_its_run_and_runs_no_more() {
-        let mut r = timed(cfg());
-        let mut s = cron("sleep 30", 600);
-        r.sup.apply(&[s.clone()], r.at(0.0));
-        r.sup.tick(r.at(30.0));
-        assert_eq!(r.state("s").state, "running");
-        s.enabled = false;
-        r.sup.apply(&[s.clone()], r.at(31.0));
-        r.until(31.0, |s| s.state == "stopped");
-        let st = r.state("s");
-        assert_eq!((st.failures, st.next_run_at.clone()), (0, None));
-        r.sup.tick(r.at(200.0));
-        assert_eq!(r.sup.alive(), 0);
-        // On again: waits for its next run time (no catch-up).
-        s.enabled = true;
-        r.sup.apply(&[s], r.at(201.0));
-        r.sup.tick(r.at(201.0));
-        let st = r.state("s");
-        assert_eq!(st.state, "scheduled");
-        assert_eq!(st.next_run_at, Some(crate::bot::ts(E0 + 210)));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains("run-s\n") {
+            assert!(Instant::now() < deadline, "never wrote output: {}", r.log());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        r.sup.tick(r.at(90.0));
+        r.until(100.0, |s| s.state == "scheduled");
+        let how = "timeout after 70s (signal 15)";
+        assert_eq!(r.state("s").last_exit.as_deref(), Some(how));
+        let skipped = format!("skipped the run of {}", crate::bot::ts(begin + 90));
+        let log = r.log();
+        for line in [
+            &skipped,
+            "timeout after 70s: SIGTERM",
+            &format!("{how} ---"),
+        ] {
+            assert!(log.contains(line), "{line}: {log}");
+        }
+        assert!(log.contains("run-s\n"), "{log}");
     }
 
     #[test]

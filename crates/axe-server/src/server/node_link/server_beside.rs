@@ -3,7 +3,7 @@
 //! It does to the server what the owner and the agents do in a step, reads
 //! what the server says to a node as the model says it, and compares the
 //! database with the model.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::DerefMut;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -11,8 +11,10 @@ use std::sync::{Arc, OnceLock};
 use axe_core::db::{self, Actor};
 use axe_core::{bot, node_bind, remote, routine, service, tunnel};
 use axe_model::holder::State as Hold;
-use axe_model::parts::{Kind, Seen, Work};
+use axe_model::parts::{Kind, Work};
 use axe_model::retry::Known;
+use axe_model::service::{Doing, Event, How, Restart, Seen, Spec, State as Does};
+use axe_model::services::KINDS;
 use axe_model::system::{
     Ask, Call, Msg, Reply, Step, System, Told, Why, BOTS, NODES, QUEUES, SERVICES,
 };
@@ -34,8 +36,8 @@ pub const BOT: [&str; BOTS] = ["ba", "bb"];
 pub const SERVICE: [&str; SERVICES] = ["s0", "s1"];
 
 /// What every sequence starts from: a database with the bots, tasks,
-/// services and nodes in it; or with tasks only: no services, and the bots
-/// that own them paused.
+/// services and nodes in it; or with tasks or services only ([`Only`]): then
+/// the bots that own them are paused.
 pub struct Template {
     pub dir: tempfile::TempDir,
     pub generation: [String; NODES],
@@ -43,9 +45,27 @@ pub struct Template {
     pub contexts: Vec<i64>,
 }
 
-pub fn template(only_tasks: bool) -> &'static Template {
-    static T: [OnceLock<Template>; 2] = [const { OnceLock::new() }; 2];
-    T[usize::from(only_tasks)].get_or_init(|| {
+/// What there is in a sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    All,
+    Tasks,
+    Services,
+}
+
+impl Only {
+    fn of(m: &System) -> Only {
+        match (m.only_tasks, m.only_services) {
+            (true, _) => Only::Tasks,
+            (_, true) => Only::Services,
+            _ => Only::All,
+        }
+    }
+}
+
+pub fn template(only: Only) -> &'static Template {
+    static T: [OnceLock<Template>; 3] = [const { OnceLock::new() }; 3];
+    T[only as usize].get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let mut conn = db::open(&dir.path().join("axe.db")).unwrap();
         let owner = Actor::new("human");
@@ -64,22 +84,22 @@ pub fn template(only_tasks: bool) -> &'static Template {
             node_bind::set_allowed(&tx, name, &NODE.map(node_bind::of_dispatcher)).unwrap();
         }
         tx.commit().unwrap();
-        for (i, name) in SERVICE.iter().enumerate().filter(|_| !only_tasks) {
+        for (i, name) in SERVICE.iter().enumerate().filter(|_| only != Only::Tasks) {
             let d = service::Declare {
                 owner: Some(format!("bot:{}", BOT[0])),
                 node: Some(NODE[i % NODES].into()),
                 ..Default::default()
             };
             // Run only by a real node: the agent its test gives it.
-            let command = format!("exec sh \"$AXE_TEST_AGENT\" {name}");
-            let new = service::NewService {
-                api_token: true,
-                ..serde_json::from_value(json!({ "command": command })).unwrap()
-            };
+            let mut new = written(name, &Spec::PLAIN);
+            if only == Only::All {
+                (new.restart, new.env) = ("on-failure".into(), BTreeMap::new());
+            }
             service::declare(&mut conn, &owner, name, &new, &d, None).unwrap();
         }
         let tasks = QUEUES
             .iter()
+            .filter(|_| only != Only::Services)
             .map(|q| {
                 let t = db::NewTask {
                     agent: None,
@@ -98,11 +118,18 @@ pub fn template(only_tasks: bool) -> &'static Template {
                     .unwrap()
             })
             .collect();
-        for name in BOT.iter().filter(|_| only_tasks) {
+        for name in BOT.iter().filter(|_| only != Only::All) {
             bot::change_in(&mut conn, &owner, name, "pause", None).unwrap();
         }
         // Digests of events wake a bot too; that is no part of the models.
         conn.execute("DELETE FROM subscriptions", []).unwrap();
+        if only == Only::Services {
+            // One bot hears of all they do.
+            let all = json!({"service": "*", "wake": axe_core::subscription::SERVICE_EVENTS});
+            let all = serde_json::from_value(all).unwrap();
+            let now = remote::epoch();
+            axe_core::subscription::subscribe(&mut conn, &owner, BOT[1], &all, "t", now).unwrap();
+        }
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .unwrap();
         Template {
@@ -111,6 +138,120 @@ pub fn template(only_tasks: bool) -> &'static Template {
             tasks,
             contexts,
         }
+    })
+}
+
+/// A service that reads as the model's `spec`.
+pub fn written(name: &str, spec: &Spec) -> service::NewService {
+    let restart = match spec.restart {
+        Restart::Always => "always",
+        Restart::OnFailure => "on-failure",
+        Restart::Never => "never",
+    };
+    let schedule = spec.plan.map(|p| {
+        json!({"cron": format!("*/{} * * * *", p.every / 60), "timeout_seconds": p.most,
+            "catch_up": p.catch_up})
+    });
+    let new = json!({"command": format!("exec sh \"$AXE_TEST_AGENT\" {name}"),
+        "cwd": (!spec.sound).then_some("nowhere/at/all"), "restart": restart,
+        "env": {"V": spec.version.to_string()}, "schedule": schedule, "api_token": true});
+    serde_json::from_value(new).unwrap()
+}
+
+/// How a service reads on the server, as the model says it.
+pub fn read(v: &service::NewService) -> Spec {
+    Spec {
+        version: v.env["V"].parse().unwrap(),
+        restart: match v.restart.as_str() {
+            "always" => Restart::Always,
+            "never" => Restart::Never,
+            _ => Restart::OnFailure,
+        },
+        plan: v.schedule.as_ref().map(|s| axe_model::service::Plan {
+            every: 60
+                * s.cron[2..]
+                    .split(' ')
+                    .next()
+                    .unwrap()
+                    .parse::<Secs>()
+                    .unwrap(),
+            most: s.timeout_seconds,
+            catch_up: s.catch_up,
+        }),
+        sound: v.cwd.is_none(),
+    }
+}
+
+/// The time of a model, as the server writes it, and back.
+fn ts(at: Secs) -> String {
+    bot::ts(BEGIN + at as i64)
+}
+
+fn secs(at: &str) -> Secs {
+    (bot::epoch_of(at).unwrap_or_else(|| panic!("a time: {at}")) - BEGIN) as Secs
+}
+
+const DOES: [(Does, &str); 7] = [
+    (Does::Starting, "starting"),
+    (Does::Running, "running"),
+    (Does::Waiting, "backoff"),
+    (Does::Stopping, "stopping"),
+    (Does::Stopped, "stopped"),
+    (Does::Exited, "exited"),
+    (Does::Scheduled, "scheduled"),
+];
+const ENDED: [(How, &str); 4] = [
+    (How::Well, "exit 0"),
+    (How::Badly, "exit 1"),
+    (How::Told, "signal 15"),
+    (How::Killed, "signal 9"),
+];
+
+/// What a node reports of a service that does `d`.
+pub fn status(d: &Doing) -> service::Status {
+    let exit = d.exit.map(|(how, late)| {
+        let how = ENDED.iter().find(|e| e.0 == how).unwrap().1;
+        match late {
+            true => format!("timeout after 30s ({how})"),
+            false => how.to_string(),
+        }
+    });
+    service::Status {
+        state: DOES.iter().find(|s| s.0 == d.state).unwrap().1.into(),
+        pid: d.process.map(|p| p as u32),
+        started_at: d.started.map(ts),
+        finished_at: d.finished.map(ts),
+        restarts: d.restarts,
+        failures: d.failures,
+        last_exit: exit,
+        next_start_at: d.again.map(ts),
+        next_run_at: d.next.map(ts),
+        crash_loop_since: d.looping.map(ts),
+        error: d.refused.then(|| "no such folder".into()),
+        ..Default::default()
+    }
+}
+
+/// And back; `None`: nobody reported anything yet.
+pub fn doing(s: &service::Status) -> Option<Doing> {
+    let state = DOES.iter().find(|d| d.1 == s.state)?.0;
+    let exit = s.last_exit.as_deref().map(|e| {
+        let how = ENDED.iter().find(|h| e.contains(h.1));
+        let how = how.unwrap_or_else(|| panic!("an end: {e}")).0;
+        (how, e.starts_with("timeout"))
+    });
+    Some(Doing {
+        state,
+        process: s.pid.map(u64::from),
+        started: s.started_at.as_deref().map(secs),
+        finished: s.finished_at.as_deref().map(secs),
+        restarts: s.restarts,
+        failures: s.failures,
+        exit,
+        refused: s.error.is_some(),
+        looping: s.crash_loop_since.as_deref().map(secs),
+        again: s.next_start_at.as_deref().map(secs),
+        next: s.next_run_at.as_deref().map(secs),
     })
 }
 
@@ -131,7 +272,7 @@ pub fn server(path: &Path) -> Arc<State> {
 /// database at `path`; the stores nothing here uses are shared.
 pub fn state(path: &Path) -> State {
     let shared = |name: &str| {
-        let p: PathBuf = template(false).dir.path().join(name);
+        let p: PathBuf = template(Only::All).dir.path().join(name);
         Some(p.to_string_lossy().into_owned())
     };
     let mut cfg = crate::config::Config::default();
@@ -233,7 +374,8 @@ pub fn text(r: &Response) -> String {
 /// What the server says when it refuses a request for the reasons the model
 /// knows; `removed`: its node is. Any other failure is not a refusal.
 pub fn refused(r: &Response, removed: bool) -> Result<Reply, String> {
-    const WHY: [&str; 4] = [
+    const WHY: [&str; 5] = [
+        "no service ",
         "task no longer claimed",
         "claim does not belong to dispatcher",
         "is stopped",
@@ -246,6 +388,24 @@ pub fn refused(r: &Response, removed: bool) -> Result<Reply, String> {
         true => Ok(Reply::Refused),
         false => Err(format!("it failed: {} {said}", r.status)),
     }
+}
+
+/// The key of an alert: one wake for each.
+pub fn alert_key(s: usize, a: &axe_model::service::Alert) -> String {
+    let kind = if a.owner { "escalate" } else { "crash" };
+    format!("{}:{kind}:{}", SERVICE[s], BEGIN + a.since as i64)
+}
+
+/// And back: which service, and what of it.
+pub fn alert(key: &str) -> Option<(usize, axe_model::service::Alert)> {
+    let parts: Vec<&str> = key.split(':').collect();
+    let [name, kind @ ("crash" | "escalate"), at] = parts[..] else {
+        return None;
+    };
+    let since = (at.parse::<i64>().ok()? - BEGIN) as Secs;
+    let owner = kind == "escalate";
+    let s = SERVICE.iter().position(|n| *n == name)?;
+    Some((s, axe_model::service::Alert { owner, since }))
 }
 
 /// The server and the model: the central one, or one on top of it.
@@ -266,12 +426,14 @@ pub struct Beside<M> {
     pub keys: BTreeMap<u64, (Work, String)>,
     /// The claim that has each task, by its number.
     pub claims: BTreeMap<(usize, i64), String>,
+    /// The services that are declared without a key.
+    pub keyless: BTreeSet<usize>,
 }
 
 impl<M: DerefMut<Target = System>> Beside<M> {
     /// A new sequence: its own copy of the template's database.
     pub fn new(model: M) -> Beside<M> {
-        let t = template(model.only_tasks);
+        let t = template(Only::of(&model));
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(t.dir.path().join("axe.db"), dir.path().join("axe.db")).unwrap();
         Beside {
@@ -286,6 +448,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             known: BTreeMap::new(),
             keys: BTreeMap::new(),
             claims: BTreeMap::new(),
+            keyless: BTreeSet::new(),
         }
     }
 
@@ -331,11 +494,38 @@ impl<M: DerefMut<Target = System>> Beside<M> {
     pub fn told(&self, s: &Value) -> Told {
         let name = s["name"].as_str().unwrap();
         assert!(s["node"].is_null(), "a node is not told where a service is");
+        let reads = self.model.only_services.then(|| {
+            let s: service::Service = serde_json::from_value(s.clone()).unwrap();
+            (read(&s.spec), secs(&s.updated_at))
+        });
         Told {
             service: SERVICE.iter().position(|n| *n == name).unwrap(),
             on: s["enabled"] == true,
             number: s["fence"].as_i64(),
+            reads,
         }
+    }
+
+    /// What a list says that its node, or the one before it, had said.
+    fn was(&self, list: &[Value]) -> BTreeMap<usize, Doing> {
+        let of = |s: &Value| {
+            let s: service::Service = serde_json::from_value(s.clone()).unwrap();
+            let i = SERVICE.iter().position(|n| *n == s.name)?;
+            Some((i, doing(&s.status)?))
+        };
+        let only = list.iter().filter(|_| self.model.only_services);
+        only.filter_map(of).collect()
+    }
+
+    /// What a node says that it does for each service.
+    pub fn say(&self, all: &Value) -> BTreeMap<usize, Doing> {
+        let of = |(name, s): (&String, &Value)| {
+            let i = SERVICE.iter().position(|n| n == name)?;
+            let s: service::Status = serde_json::from_value(s.clone()).unwrap();
+            Some((i, doing(&s)?))
+        };
+        let only = all.as_object().filter(|_| self.model.only_services);
+        only.into_iter().flatten().filter_map(of).collect()
     }
 
     /// A frame to a node, as the model says it.
@@ -369,6 +559,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 Msg::Services {
                     seq: q["seq"].as_u64().unwrap(),
                     list: list.iter().map(|s| self.told(s)).collect(),
+                    was: self.was(list),
                 }
             }
             other => panic!("an unexpected frame {other}"),
@@ -440,7 +631,9 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             let tx = c.unchecked_transaction()?;
             node_bind::set_allowed(&tx, BOT[0], &nodes)?;
             // Removing its only node paused it.
-            tx.execute("UPDATE bots SET state='active' WHERE name=?1", [BOT[0]])?;
+            if Only::of(&self.model) != Only::Services {
+                tx.execute("UPDATE bots SET state='active' WHERE name=?1", [BOT[0]])?;
+            }
             Ok(tx.commit()?)
         })
     }
@@ -479,18 +672,99 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             )
             .unwrap();
         let st: service::Status = serde_json::from_str(&status).unwrap_or_default();
-        let seen = st.dispatcher.map(|d| {
+        let seen = st.dispatcher.as_ref().map(|d| {
             Seen {
-                node: NODE.iter().position(|n| *n == d).unwrap(),
+                node: NODE.iter().position(|n| n == d).unwrap(),
                 // `0`: it is about to start.
                 process: st
                     .pid
                     .map(u64::from)
                     .or_else(|| (st.state == "starting").then_some(0)),
                 stopping: st.state == "stopping",
+                doing: self.model.only_services.then(|| doing(&st)).flatten(),
             }
         });
         (on, seen)
+    }
+
+    /// Whether service `s` was declared and not deleted.
+    pub fn there(&self, conn: &Connection, s: usize) -> bool {
+        let sql = "SELECT COUNT(*) FROM services WHERE name=?1";
+        let n: i64 = conn.query_row(sql, [SERVICE[s]], |r| r.get(0)).unwrap();
+        n == 1
+    }
+
+    /// How often those who follow each service heard of each event.
+    pub(super) fn heard(&self, conn: &Connection) -> Result<BTreeMap<(usize, Event), u64>, String> {
+        let mut heard: BTreeMap<(usize, Event), u64> = BTreeMap::new();
+        let sql = "SELECT json_extract(body,'$.event'), json_extract(body,'$.line')
+                     FROM bot_events WHERE kind='service-event'";
+        let mut q = conn.prepare_cached(sql).unwrap();
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+        for (event, line) in rows.unwrap().map(Result::unwrap) {
+            let name = line.split(':').next().unwrap();
+            let s = SERVICE
+                .iter()
+                .position(|n| *n == name)
+                .ok_or(line.clone())?;
+            // A failure may stand for several.
+            let times = line
+                .rsplit_once(" (")
+                .and_then(|l| l.1.strip_suffix(" times)"));
+            let times = times.map_or(1, |t| t.parse::<u64>().unwrap());
+            let event = Event::ALL.into_iter().find(|e| e.name() == event);
+            let event = event.ok_or_else(|| format!("no such event: {line}"))?;
+            *heard.entry((s, event)).or_default() += times;
+        }
+        Ok(heard)
+    }
+
+    /// The part of the database that only the services' own suite looks at:
+    /// how each reads, what those who follow it heard, and who was alerted.
+    fn compare_services(&self, conn: &Connection) -> Result<(), String> {
+        let same = |what: String, got: String, want: String| match got == want {
+            true => Ok(()),
+            false => Err(format!("{what} is {got}, not {want}")),
+        };
+        for (s, m) in self.model.services.iter().enumerate().filter(|s| s.1.there) {
+            let got = service::get(conn, SERVICE[s]).map_err(|e| format!("{e:#}"))?;
+            let node = got.node.as_deref().and_then(node_bind::dispatcher_of);
+            let node = NODE.iter().position(|n| Some(*n) == node);
+            // One whose node is gone keeps the name of it.
+            let node = node.filter(|n| !self.model.nodes[*n].removed);
+            same(
+                format!("how service {s} reads, and its node"),
+                format!("{:?} {node:?}", read(&got.spec)),
+                format!("{:?} {:?}", m.spec, m.on_node),
+            )?;
+        }
+        let heard = self.heard(conn)?;
+        let want = &self.model.words;
+        same(
+            "what those who follow the services heard".into(),
+            format!("{heard:?}"),
+            format!("{want:?}"),
+        )?;
+        // It is woken for one that lost its node too, and before its node
+        // stops: that is no alert.
+        let sql = "SELECT key FROM bot_wakes WHERE key LIKE 'service:%'
+                      AND key NOT LIKE '%:unbound:%' AND key NOT LIKE '%:stop:%' ORDER BY key";
+        let mut q = conn.prepare_cached(sql).unwrap();
+        let got: Vec<String> = q
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let want = self.model.alerts.iter();
+        let mut want: Vec<String> = want
+            .map(|(s, a)| format!("service:{}", alert_key(*s, a)))
+            .collect();
+        want.sort();
+        same(
+            "what its bot was woken for".into(),
+            format!("{got:?}"),
+            format!("{want:?}"),
+        )
     }
 
     pub fn compare(&self) -> Result<(), String> {
@@ -627,7 +901,18 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             true => &[],
             false => &self.model.services[..],
         };
+        if self.model.only_services {
+            self.compare_services(&conn)?;
+        }
         for (s, m) in services.iter().enumerate() {
+            same(
+                format!("whether service {s} is there"),
+                self.there(&conn, s).to_string(),
+                m.there.to_string(),
+            )?;
+        }
+        let services = || services.iter().enumerate().filter(|s| s.1.there);
+        for (s, m) in services() {
             let (on, seen) = self.service(&conn, s);
             same(
                 format!("what the server knows of service {s}"),
@@ -644,7 +929,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{:?}", Some(i64::from(m.key.is_some()))),
             )?;
         }
-        for (s, m) in services.iter().enumerate() {
+        for (s, m) in services() {
             let on: Option<String> = conn
                 .prepare_cached(
                     "SELECT node FROM tokens WHERE context_id=?1 AND revoked_at IS NULL",
@@ -779,9 +1064,47 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     (may, _) => Err(format!("allowed: {may}, answered {}", text(&r))),
                 }
             }
+            Step::Halt(n) => {
+                let path = format!("/api/nodes/{}/drain", NODE[n]);
+                let body = json!({"stop_services": true});
+                ok(call(self.st(), "POST", &path, &body))
+            }
+            Step::Declare(s, kind, n) => {
+                let spec = Spec {
+                    version: self.model.services[s].spec.version + 1,
+                    ..KINDS[kind].1
+                };
+                self.declares(s, &spec, Some(n))
+            }
+            Step::Same(s) => self.declares(s, &self.model.services[s].spec, None),
+            Step::Delete(s) => {
+                let path = format!("/api/services/{}", SERVICE[s]);
+                ok(call(self.st(), "DELETE", &path, &json!({})))
+            }
             _ => self.owner_of_tasks(step),
         };
+        let done = match (self.model.misses(step), done) {
+            (false, done) => done,
+            (true, Err(e)) if e.contains("no service ") => Ok(()),
+            (true, done) => Err(format!("it is not there: {done:?}")),
+        };
         done.map_err(|e| format!("{step}: {e}"))
+    }
+
+    /// The owner declares service `s`.
+    fn declares(&self, s: usize, spec: &Spec, on: Option<Node>) -> Result<(), String> {
+        let mut new = written(SERVICE[s], spec);
+        new.api_token = !self.keyless.contains(&s);
+        let mut body = json!({"service": new, "owner": format!("bot:{}", BOT[0])});
+        if let Some(n) = on {
+            body["node"] = json!(NODE[n]);
+        }
+        let path = format!("/api/services/{}", SERVICE[s]);
+        let r = call(self.st(), "PUT", &path, &body);
+        match r.status {
+            200..=299 => Ok(()),
+            _ => Err(text(&r)),
+        }
     }
 
     /// What the server said to `step`, when the model knows whether it is
@@ -1164,7 +1487,13 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             _ if text(r).contains("stale_fence") => Reply::Stale,
             _ => refused(r, self.model.nodes[n].removed)?,
         };
+        // Its owner is told once, of one that goes on.
+        let tells = c.alert.is_some_and(|a| a.owner) && self.model.is_new(c);
         let want = self.model.arrive(n, c.id, lost, false)?;
+        let told = parsed(r)["owner_text"].is_string();
+        if told != (tells && want == Reply::Done) {
+            return Err(format!("request {}: its owner is told: {told}", c.id));
+        }
         match want == got {
             true => Ok(want),
             false => Err(format!(
