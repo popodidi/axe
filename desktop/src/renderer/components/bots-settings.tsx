@@ -30,12 +30,14 @@ import { useHudStore, type HudStore } from "../hud-store";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow, type RuntimesData } from "../runtimes-data";
 import { INITIAL, useConnection } from "../use-connection";
 import { menuItems, useBotActions, type BotActions } from "./bot-actions";
+import { AskList } from "./ask-list";
 import { BotMonogram } from "./bot-monogram";
 import { BotTelegram } from "./bot-telegram";
 import { NewBotForm } from "./new-bot";
 import { Waiting } from "./runtime-login";
 import { AddPage, LoginGate, useWrites } from "./runtimes-settings";
 import { APPLIES, BackLabel, BackTo, Chevron, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
+import ask from "./ask-list.module.css";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
 import bot from "./bots-settings.module.css";
@@ -674,7 +676,7 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
               <input data-command="bot.manage" type="radio" name={group} aria-label={`Lives on ${n.title}`} checked={home === n.name} disabled={off} onChange={() => setPicked({ home: n.name, also: also.filter((x) => x !== n.name) })} />
               <span className={bot.choiceText}>
                 <span className={own.name}>{n.title}</span>
-                <span className={own.facts}>{[home === n.name ? "Lives here" : null, n.online ? "Connected" : "Offline"].filter(Boolean).join(" · ")}</span>
+                <span className={own.facts}>{[before[0] === n.name ? "Lives here" : null, n.online ? "Connected" : "Offline"].filter(Boolean).join(" · ")}</span>
               </span>
             </label>
             {many && home !== n.name && (
@@ -691,7 +693,8 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
         open={asking && effect !== null}
         onOpenChange={(o) => !o && setAsking(false)}
         title={after[0] === before[0] ? `Take ${b.name} off ${names(before.filter((n) => !after.includes(n))).join(" and ")}?` : `Move ${b.name} to ${place(runtimes, after[0] ?? "")}?`}
-        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : [runsTwice(place(runtimes, before[0] ?? ""), held), effect].filter(Boolean).join(" ")}
+        className={ask.dialog}
+        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : <AskList risk={runsTwice(place(runtimes, before[0] ?? ""), held)} effects={effect ?? []} />}
         confirmLabel={after[0] === before[0] ? "Take it off" : held.length > 0 ? "Move anyway" : "Move"}
         confirmDisabled={!writes.can("nodes") || unknown}
         onConfirm={async () => {

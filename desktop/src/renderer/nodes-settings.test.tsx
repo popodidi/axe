@@ -243,6 +243,15 @@ describe("moving bots off a node that may still run their services", () => {
     expect(sent(api, "migrateNode").at(-1)).toMatchObject({ dryRun: false, oldNodeStopped: true });
   });
 
+  it("keeps the risk apart from what the move does", async () => {
+    const api = server();
+    api.services = [held];
+    await moveOn(api);
+    const dialog = await ask();
+    expect(within(dialog).getByRole("note").textContent).toMatch(/^workshop is offline .*Only go on if you know that it stopped there\.$/);
+    expect(within(dialog).getAllByRole("listitem")[0]!.textContent).toBe("scout and harbor start over on laptop with a fresh session, which cannot be undone.");
+  });
+
   it("one that came up since the question was opened is asked about first", async () => {
     const api = server();
     const user = await moveOn(api);
