@@ -41,8 +41,11 @@ const fn story(
 
 const STORIES: [Story; 14] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
-        match (c.doing.state, w.sys.nodes[n].halted) {
+        let p = &w.sys.nodes[n];
+        match (c.doing.state, p.draining || p.halted) {
             (State::Exited, false) => vec![Do::All(Step::Halt(n))],
+            // Until it heard of it.
+            (State::Exited, true) => vec![Do::All(Step::Later(15))],
             _ => w.ends(n, s, c, true),
         }
     }),
@@ -59,6 +62,7 @@ const STORIES: [Story; 14] = [
     story(kept::HELD, STUBBORN, 4, |w, n, _, c| {
         match w.sys.nodes[n].draining {
             false if !c.alive() => vec![Do::All(Step::Drain(n, true))],
+            true if c.is_due(w.sys.now) => vec![Do::All(Step::Later(4))],
             _ => w.until(c.doing.next),
         }
     }),
@@ -174,8 +178,8 @@ impl Whole {
             return vec![all(Step::Turn(s, true))];
         }
         let p = &self.sys.nodes[n];
-        let held = [kept::HELD, kept::ENDED_DRAIN].contains(&t.end);
-        if p.draining && !(t.end == kept::HELD) && !(held && !p.halted) {
+        let waits = t.end == kept::HELD || (t.end == kept::ENDED_DRAIN && !p.halted);
+        if p.draining && !waits {
             return vec![all(Step::Drain(n, false))];
         }
         let knows = |c: &&Care| c.on && c.then.unwrap_or(c.spec).version == v.spec.version;

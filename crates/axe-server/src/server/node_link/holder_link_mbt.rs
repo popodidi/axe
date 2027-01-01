@@ -401,6 +401,9 @@ impl Rig {
         for (n, sent) in seen.sent.iter_mut().enumerate() {
             *sent = self.take_frames(n);
         }
+        if self.model.only_services {
+            seen.words = Some(self.heard(&self.st().conn())?);
+        }
         self.model.passed(&seen)
     }
 

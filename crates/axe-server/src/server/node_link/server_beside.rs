@@ -13,7 +13,7 @@ use axe_core::{bot, node_bind, remote, routine, service, tunnel};
 use axe_model::holder::State as Hold;
 use axe_model::parts::{Kind, Work};
 use axe_model::retry::Known;
-use axe_model::service::{Doing, How, Restart, Seen, Spec, State as Does};
+use axe_model::service::{Doing, Event, How, Restart, Seen, Spec, State as Does};
 use axe_model::services::KINDS;
 use axe_model::system::{
     Ask, Call, Msg, Reply, Step, System, Told, Why, BOTS, NODES, QUEUES, SERVICES,
@@ -693,6 +693,31 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         n == 1
     }
 
+    /// How often those who follow each service heard of each event.
+    pub(super) fn heard(&self, conn: &Connection) -> Result<BTreeMap<(usize, Event), u64>, String> {
+        let mut heard: BTreeMap<(usize, Event), u64> = BTreeMap::new();
+        let sql = "SELECT json_extract(body,'$.event'), json_extract(body,'$.line')
+                     FROM bot_events WHERE kind='service-event'";
+        let mut q = conn.prepare_cached(sql).unwrap();
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+        for (event, line) in rows.unwrap().map(Result::unwrap) {
+            let name = line.split(':').next().unwrap();
+            let s = SERVICE
+                .iter()
+                .position(|n| *n == name)
+                .ok_or(line.clone())?;
+            // A failure may stand for several.
+            let times = line
+                .rsplit_once(" (")
+                .and_then(|l| l.1.strip_suffix(" times)"));
+            let times = times.map_or(1, |t| t.parse::<u64>().unwrap());
+            let event = Event::ALL.into_iter().find(|e| e.name() == event);
+            let event = event.ok_or_else(|| format!("no such event: {line}"))?;
+            *heard.entry((s, event)).or_default() += times;
+        }
+        Ok(heard)
+    }
+
     /// The part of the database that only the services' own suite looks at:
     /// how each reads, what those who follow it heard, and who was alerted.
     fn compare_services(&self, conn: &Connection) -> Result<(), String> {
@@ -712,30 +737,12 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{:?} {:?}", m.spec, m.on_node),
             )?;
         }
-        let mut heard: BTreeMap<(usize, String), u64> = BTreeMap::new();
-        let sql = "SELECT json_extract(body,'$.event'), json_extract(body,'$.line')
-                     FROM bot_events WHERE kind='service-event'";
-        let mut q = conn.prepare_cached(sql).unwrap();
-        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
-        for (event, line) in rows.unwrap().map(Result::unwrap) {
-            let name = line.split(':').next().unwrap();
-            let s = SERVICE
-                .iter()
-                .position(|n| *n == name)
-                .ok_or(line.clone())?;
-            // A failure may stand for several.
-            let times = line
-                .rsplit_once(" (")
-                .and_then(|l| l.1.strip_suffix(" times)"));
-            let times = times.map_or(1, |t| t.parse::<u64>().unwrap());
-            *heard.entry((s, event)).or_default() += times;
-        }
-        let want = self.model.words.iter();
-        let want = want.map(|((s, e), n)| ((*s, e.name().to_string()), *n));
+        let heard = self.heard(conn)?;
+        let want = &self.model.words;
         same(
             "what those who follow the services heard".into(),
             format!("{heard:?}"),
-            format!("{:?}", want.collect::<BTreeMap<_, _>>()),
+            format!("{want:?}"),
         )?;
         // It is woken for one that lost its node too, and before its node
         // stops: that is no alert.

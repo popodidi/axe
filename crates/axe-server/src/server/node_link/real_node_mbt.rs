@@ -1360,6 +1360,9 @@ impl Rig {
                 false => self.b.model.services[s].seen,
             };
         }
+        if self.b.model.sys.only_services {
+            seen.words = Some(self.b.heard(&self.b.st().conn())?);
+        }
         self.b.model.passed(&seen)
     }
 

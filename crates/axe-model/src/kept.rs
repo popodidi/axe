@@ -79,6 +79,8 @@ pub(crate) struct Keeps {
     /// These may have a run to make up for, which their node does not say.
     /// Until then, in seconds in which its loop was free and not drained.
     behind: BTreeMap<usize, Secs>,
+    /// When these were gone, and their node may still know them.
+    dropped: BTreeMap<usize, Secs>,
     /// A time of these came while they ran.
     skipped: BTreeSet<usize>,
     /// Whether it drains, and stops its services for that: all it may take
@@ -101,6 +103,7 @@ impl Default for Keeps {
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
             behind: BTreeMap::new(),
+            dropped: BTreeMap::new(),
             skipped: BTreeSet::new(),
             drains: BTreeSet::from([(false, false)]),
             last: (false, false),
@@ -433,7 +436,14 @@ impl Whole {
             }
         }
         joins.into_iter().for_each(|j| self.sys.cov.join(j));
-        let all: Vec<usize> = p.care.keys().copied().collect();
+        let again = after.keys().filter(|s| !before.contains_key(s));
+        for s in again.copied().collect::<Vec<_>>() {
+            let gone = self.at[n].keeps.dropped.remove(&s);
+            if gone.is_some_and(|at| now <= at + LOOK) {
+                self.unclear(n, s);
+            }
+        }
+        let all: Vec<usize> = after.into_keys().collect();
         if changed && either {
             self.all_unclear(n, false);
         }
@@ -501,7 +511,14 @@ impl Whole {
         let p = &mut self.sys.nodes[n];
         let listed = &p.listed;
         let here = |s: &usize| listed.iter().any(|t| t.service == *s);
-        p.care.retain(|s, c| here(s) || c.0.alive());
+        let keeps = &mut self.at[n].keeps;
+        p.care.retain(|s, c| {
+            let stays = here(s) || c.0.alive();
+            if !stays {
+                keeps.dropped.insert(*s, now);
+            }
+            stays
+        });
         for s in skipped {
             self.sys.cov.join("its time came while it ran: no run");
             self.at[n].keeps.skipped.insert(s);
@@ -762,6 +779,10 @@ impl Whole {
                     "node {n} says that service {s} is {d:?}, and it reads {:?}",
                     c.spec
                 );
+                // Nor can anybody tell then which one it has.
+                if halted && d.state == State::Exited {
+                    continue;
+                }
                 let timed = d.state == State::Scheduled;
                 let makes_up = timed && c.spec.plan.is_some_and(|p| p.catch_up);
                 let until = self.at[n].free + LOOK;

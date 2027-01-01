@@ -578,6 +578,9 @@ pub struct Passed {
     pub services: [Option<(Node, i64, Secs, bool)>; SERVICES],
     /// What it now takes each service to do.
     pub known: [Option<Seen>; SERVICES],
+    /// What those who follow the services heard so far, if that was looked
+    /// at, as [`System::words`].
+    pub words: Option<BTreeMap<(usize, Word), u64>>,
     /// `services` was read when the messages had gone out, which makes the
     /// holds of their nodes last longer.
     pub after: bool,
@@ -1285,6 +1288,13 @@ impl System {
             need!(
                 got == want,
                 "the server takes service {i} to do {got:?}, not {want:?}"
+            );
+        }
+        if let Some(words) = &seen.words {
+            need!(
+                *words == self.words,
+                "what those who follow the services heard is {words:?}, not {:?}",
+                self.words
             );
         }
         for (n, told) in told.iter().enumerate() {
