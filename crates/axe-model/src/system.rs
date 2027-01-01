@@ -287,6 +287,9 @@ pub struct Peer {
     stale: bool,
     /// Or until then: the server crashed, and one it knew gets 60 s.
     spared: Secs,
+    /// Services it holds from before its owner said that nothing of it is
+    /// alive, and was not given since: its program never had them.
+    past: BTreeSet<usize>,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -605,6 +608,7 @@ impl System {
             void: false,
             stale: false,
             spared: 0,
+            past: BTreeSet::new(),
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -1261,6 +1265,7 @@ impl System {
             if !self.several() {
                 self.hold.get_mut(&w)?.keep(true);
             }
+            self.nodes[n].past.remove(&i);
             list.push(Told {
                 service: i,
                 on: true,
@@ -2204,6 +2209,14 @@ impl System {
         self.cut(n, "breaks");
     }
 
+    /// The owner said so on the machine of `n`, whose program is gone: the one
+    /// that starts next never had the services that `n` holds.
+    pub fn anew(&mut self, n: Node) {
+        let held = |i: &usize| self.hold[&Work(Kind::Service, *i)].node() == Some(n);
+        self.nodes[n].past = (0..self.services.len()).filter(held).collect();
+        self.reconciled(n);
+    }
+
     /// The owner said that nothing of what `n` ran is alive: every run it held
     /// is free, its tasks wait for the owner. Its services stay held: nobody
     /// asked about them.
@@ -2542,11 +2555,13 @@ impl System {
         }
         let now = self.now;
         let told = self.nodes[n].link.connected().then_some(now);
+        // That word is for its program, and for what that one may run.
+        let past = std::mem::take(&mut self.nodes[n].past);
         // Only what is open is settled at once; an offer runs out.
         let all = self.unresolved(n);
         for w in self.works().filter(|w| all || w.0 == Kind::Service) {
             let e = self.holder(w, "its node is removed", |h| match w.0 {
-                Kind::Service => h.leaves(n, told),
+                Kind::Service => h.leaves(n, told.filter(|_| !past.contains(&w.1))),
                 _ => h.removed(n),
             });
             if e.is_some() {

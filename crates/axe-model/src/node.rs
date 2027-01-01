@@ -672,7 +672,7 @@ impl Whole {
 
     /// Nothing of `n` is open any more, in its books or the server's.
     fn settled(&mut self, n: Node) {
-        self.sys.reconciled(n);
+        self.sys.anew(n);
         let at = &mut self.at[n];
         at.runs.clear();
         at.claims.clear();
