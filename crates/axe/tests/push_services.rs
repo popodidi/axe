@@ -578,6 +578,11 @@ fn a_move_and_a_partition_never_run_a_service_twice() {
     once("it moves to b", 30, &|| r.runs_on("web", "b", "two"));
     r.service("web", "x", "a", "three");
     once("and back", 30, &|| r.runs_on("web", "a", "three"));
+    // The server has a's word that it knows: before that it refuses the move.
+    wait("a says that it runs it", 30, || {
+        let st = r.srv.get("/api/services/web")["status"].clone();
+        st["dispatcher"] == "a" && st["state"] == "running"
+    });
     // a is cut off and the service moves on.
     wa.cut();
     let cut = Instant::now();

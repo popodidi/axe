@@ -383,7 +383,7 @@ pub(super) fn migrate_plan(
             }
             // Of a bot with more nodes they stay where they are, and stop.
             let held = match b.allowed_nodes().len() {
-                1 => service::held_back(&conn, &b.name, &target)?,
+                1 => service::held_back(&conn, &b.name, &node_bind::of_dispatcher(from))?,
                 _ => None,
             };
             out.push((b, config, held));

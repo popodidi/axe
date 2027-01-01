@@ -2587,6 +2587,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS, reader_kib)?;
     let live = axe_core::live::Live::open(&db.write().0, remote::epoch())?;
+    for name in axe_core::lease::restore_services(&db.write().0, remote::epoch())? {
+        axe_core::info!("axe server: service {name} stays with the node that last ran it");
+    }
     let state = Arc::new(State {
         live,
         metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),

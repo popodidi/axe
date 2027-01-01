@@ -266,10 +266,49 @@ pub fn held_elsewhere(conn: &Connection, kind: &str, work: &str, node: &str) -> 
 
 /// Drops node `node`'s lease on `(kind, work)`.
 pub fn release(conn: &Connection, kind: &str, work: &str, node: &str) -> Result<bool> {
-    Ok(conn.execute(
+    let held = conn.execute(
         "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND node_id=?3",
         params![kind, work, node],
-    )? == 1)
+    )? == 1;
+    if held && kind == SERVICE {
+        freed(conn, work)?;
+    }
+    Ok(held)
+}
+
+/// Service `name`'s lease went, and no node runs it on: its stored status says
+/// so until a node reports it again. [`restore_services`] tells by it.
+fn freed(conn: &Connection, name: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE services SET status=json_set(status,'$.freed',json('true')) WHERE name=?1",
+        [name],
+    )?;
+    Ok(())
+}
+
+/// At the server's start: a server from before [`SHARED`] dropped the lease of
+/// each service whose node went away, also of one that the node runs on
+/// without the server. Whether it does is not known, so the node that last
+/// said it runs the service holds it again, until it is back, is removed, or
+/// the user says that it stopped. Returns the services.
+pub fn restore_services(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    let lost: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT s.name, n.name FROM services s
+               JOIN nodes n ON n.name = json_extract(s.status,'$.dispatcher')
+              WHERE n.state<>'removed' AND s.owner LIKE 'bot:%'
+                AND json_extract(s.status,'$.state') NOT IN ('','stopped','exited')
+                AND json_extract(s.status,'$.freed') IS NULL
+                AND NOT EXISTS (SELECT 1 FROM work_leases
+                  WHERE work_kind=?1 AND work_id=s.name)
+              ORDER BY s.name",
+        )?
+        .query_map([SERVICE], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (name, node) in &lost {
+        hold_service(conn, name, node, "", now, 0, false)?;
+    }
+    Ok(lost.into_iter().map(|(name, _)| name).collect())
 }
 
 /// Drops every lease on a run node `node` holds (reconciliation). Its
@@ -351,13 +390,17 @@ pub fn extend_left(conn: &Connection, node: &str, generation: &str, until: i64) 
 /// services. Also right after the server's start: no removed node comes back
 /// to take its services again.
 pub fn expire_left(conn: &Connection, now: i64) -> Result<Vec<String>> {
-    Ok(conn
+    let free: Vec<String> = conn
         .prepare_cached(
             "DELETE FROM work_leases WHERE work_kind=?1 AND state=?2 AND expires_at <= ?3
               RETURNING work_id",
         )?
         .query_map(params![SERVICE, LEFT, now], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    for name in &free {
+        freed(conn, name)?;
+    }
+    Ok(free)
 }
 
 /// SQL: task lease `l` is backed by its node's claim on the task, or by
@@ -672,7 +715,9 @@ pub fn reattach(
 /// the service moved and its old node has not stopped it yet (or has not
 /// answered for [`run_ttl`] seconds: [`sweep`] then fences it), or a node
 /// that was removed [left](LEFT) it, whatever its name. Store doc
-/// ST-2 B: services run under the same leases and fences as runs.
+/// ST-2 B: services run under the same leases and fences as runs. `shared`: a
+/// new lease is [`SHARED`] from its start, as the node never hears that the
+/// service is its alone.
 pub fn hold_service(
     conn: &Connection,
     name: &str,
@@ -680,6 +725,7 @@ pub fn hold_service(
     generation: &str,
     now: i64,
     ttl: i64,
+    shared: bool,
 ) -> Result<Option<i64>> {
     match get(conn, SERVICE, name)? {
         Some(l) if l.node == node && l.state != LEFT => {
@@ -693,11 +739,19 @@ pub fn hold_service(
         Some(_) => Ok(None),
         None => {
             let fence = next_fence(conn)?;
+            let state = if shared { SHARED } else { "running" };
             conn.execute(
-                &format!(
-                    "INSERT INTO work_leases({COLUMNS}) VALUES (?1,?2,?3,?4,?5,'running',?6,?7)"
-                ),
-                params![SERVICE, name, node, generation, fence, now, now + ttl],
+                &format!("INSERT INTO work_leases({COLUMNS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)"),
+                params![
+                    SERVICE,
+                    name,
+                    node,
+                    generation,
+                    fence,
+                    state,
+                    now,
+                    now + ttl
+                ],
             )?;
             Ok(Some(fence))
         }
@@ -727,6 +781,7 @@ pub fn expire_services(conn: &Connection, now: i64) -> Result<Vec<(String, Strin
             "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2",
             params![SERVICE, name],
         )?;
+        freed(conn, name)?;
         let owner: Option<String> = conn
             .query_row("SELECT owner FROM services WHERE name=?1", [name], |r| {
                 r.get(0)

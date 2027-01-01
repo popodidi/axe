@@ -106,9 +106,9 @@ restarting the server does not change that wait.
 ### Moving a service off a node that is away
 
 A node that is the only one its bot may use keeps its services running while
-the server is away. So when such a node is cut off, asleep or switched off,
-nobody knows whether it still runs them, also after you allowed the bot on a
-second node. Moving one of them to another node is then refused, as a second
+the server is away. So when such a node is not connected, the server cannot
+tell whether it still runs them or was stopped or switched off, also after you
+allowed the bot on a second node. Moving one of them to another node is then refused, as a second
 copy could start:
 
 ```
@@ -127,7 +127,9 @@ it no longer runs there (--old-node-stopped)
   anyway**.
 
 If the node is connected, or was told before it went away that the service may
-run on another node too, there is no question. When a node goes away just as a
+run on another node too, there is no question. (A server from v0.19 or older did
+not record that: a node that was away during the upgrade is asked about until
+it is back.) When a node goes away just as a
 service leaves it, the service waits, and `axe service show` says what for
 (`waiting`).
 

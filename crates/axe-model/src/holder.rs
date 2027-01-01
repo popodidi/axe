@@ -169,14 +169,12 @@ impl Holder {
         Some(Event::Taken { node })
     }
 
-    /// Free work a node takes with no offer: it was told it is its own. Until
-    /// it says that it knows more, it may keep it.
+    /// Free work a node takes with no offer: it is told that it is its own.
     pub fn take(&mut self, node: Node, number: i64, now: Secs) -> Option<Event> {
         if !self.free() {
             return None;
         }
         self.hold(node, number, true, now);
-        self.keep(true);
         Some(Event::Taken { node })
     }
 

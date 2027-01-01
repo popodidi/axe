@@ -404,6 +404,25 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         })
     }
 
+    /// The owner lets the bot that owns the services use `nodes` too.
+    pub fn allow_too(&self, nodes: &[&str]) -> anyhow::Result<()> {
+        let now = self.st().conn().query_row(
+            "SELECT COUNT(*) FROM bot_nodes n JOIN bots b ON b.id=n.bot_id WHERE b.name=?1",
+            [BOT[0]],
+            |r| r.get::<_, i64>(0),
+        )?;
+        if now == 0 {
+            return self.allow(nodes);
+        }
+        let e = axe_core::bot::Edit {
+            allow_nodes: nodes.iter().map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        let human = Actor::new("human");
+        self.write(|c| axe_core::bot::edit(c, &human, BOT[0], &e, "test", &|_, _| Ok(())))?;
+        Ok(())
+    }
+
     /// The bot that owns the services may use `nodes`, and no other.
     pub fn allow(&self, nodes: &[&str]) -> anyhow::Result<()> {
         let nodes: Vec<String> = nodes.iter().map(|n| node_bind::of_dispatcher(n)).collect();
@@ -731,7 +750,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             Step::Allow => {
                 let there = (0..NODES).filter(|n| !self.model.nodes[*n].removed);
                 let there: Vec<&str> = there.map(|n| NODE[n]).collect();
-                self.allow(&there).map_err(|e| format!("{e:#}"))
+                self.allow_too(&there).map_err(|e| format!("{e:#}"))
             }
             Step::Remove(n, force) => {
                 let path = format!("/api/nodes/{}", NODE[n]);

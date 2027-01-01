@@ -2134,6 +2134,10 @@ const STORIES: &[(&str, Story)] = &[
         first_number_then_asleep,
     ),
     (
+        "a service's first number, and its node falls asleep when it said so",
+        first_number_said_then_asleep,
+    ),
+    (
         "a service's first number, and its node is cut off before it looks",
         |rig| told_while_it_waits(rig, false),
     ),
@@ -3059,6 +3063,29 @@ fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     is!(rig.serves(n, s) && rig.serves(n, 1));
     is!(rig.moves(s, 1 - n)?);
     rig.goes_over(s, 1 - n)
+}
+
+/// The same, and the server heard that the node has the number before it fell
+/// asleep: the other node runs the service meanwhile, and the first one ends it
+/// as soon as it wakes.
+fn first_number_said_then_asleep(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && rig.b.model.at[n].services[&s].number.is_none());
+    rig.all(Step::Allow)?;
+    rig.live(20)?;
+    is!(rig.b.model.at[n].services[&s].number.is_some());
+    rig.step(&Do::Freeze(n, true))?;
+    rig.beside(n, 80)?;
+    is!(rig.moves(s, 1 - n)?);
+    rig.beside(n, 20)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s) && rig.serves(1 - n, s));
+    Ok(())
 }
 
 /// A bot may use one node, and its owner lets it use another. The node gets
