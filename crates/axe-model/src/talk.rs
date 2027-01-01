@@ -70,7 +70,7 @@ pub enum Ask {
     Press {
         chat: Id,
         id: Id,
-        data: &'static str,
+        data: String,
     },
     /// A message and its thread, in one.
     Start {
@@ -112,6 +112,10 @@ pub enum Ask {
         chat: Id,
         seq: Id,
     },
+    /// The owner marks a chat unread, in the Inbox of another device.
+    Unread {
+        chat: Id,
+    },
     New(Vec<Who>),
     Pair(usize),
     /// Whether one bot may reach another.
@@ -128,7 +132,7 @@ pub enum Ask {
 }
 
 impl Ask {
-    fn kind(&self) -> &'static str {
+    pub(crate) fn kind(&self) -> &'static str {
         match self {
             Ask::Post { .. } => "post",
             Ask::Press { .. } => "press",
@@ -141,6 +145,7 @@ impl Ask {
             Ask::Add { .. } => "add",
             Ask::Remove { .. } => "remove",
             Ask::Read { .. } => "read",
+            Ask::Unread { .. } => "mark unread",
             Ask::New(_) => "new chat",
             Ask::Pair(_) => "pair",
             Ask::Reach { .. } => "reach",
@@ -157,7 +162,7 @@ impl Ask {
         )
     }
 
-    fn chat(&self) -> Option<Id> {
+    pub(crate) fn chat(&self) -> Option<Id> {
         match *self {
             Ask::Post { chat, .. }
             | Ask::Press { chat, .. }
@@ -169,7 +174,8 @@ impl Ask {
             | Ask::Wake { chat, .. }
             | Ask::Add { chat, .. }
             | Ask::Remove { chat, .. }
-            | Ask::Read { chat, .. } => Some(chat),
+            | Ask::Read { chat, .. }
+            | Ask::Unread { chat } => Some(chat),
             _ => None,
         }
     }
@@ -365,6 +371,8 @@ pub struct Talk {
     /// What was announced since the last look.
     heard: Vec<Event>,
     steps: u64,
+    /// The program everybody writes with here, and its version.
+    pub program: (String, String),
 }
 
 impl Default for Talk {
@@ -386,7 +394,8 @@ fn word(mut n: usize) -> String {
 impl Talk {
     /// It begins with a chat for each two of them, and a quiet one.
     pub fn new() -> Talk {
-        let mut chats = Chats::default();
+        let mut talk = Talk::empty();
+        let chats = &mut talk.chats;
         chats.reach.extend([(0, 1), (1, 0)]);
         let first = Who::Bot(0);
         chats.create(Who::Owner, &[first]).unwrap();
@@ -396,6 +405,11 @@ impl Talk {
         chats.create(first, &[Who::Bot(1)]).unwrap();
         chats.news.clear();
         chats.cov = Default::default();
+        talk
+    }
+
+    /// A server that nobody used yet.
+    pub fn empty() -> Talk {
         let client = |key| Client {
             key,
             link: Link::new((PATIENCE / 1000) as u64),
@@ -405,7 +419,7 @@ impl Talk {
             first: 0,
         };
         Talk {
-            chats,
+            chats: Chats::default(),
             clients: CLIENTS.map(client).into(),
             requests: vec![],
             kept: Memory::default(),
@@ -418,6 +432,7 @@ impl Talk {
             restarts: 0,
             heard: vec![],
             steps: 0,
+            program: ("test".into(), String::new()),
         }
     }
 
@@ -429,7 +444,7 @@ impl Talk {
         }
     }
 
-    fn works(&self, key: Key) -> bool {
+    pub fn works(&self, key: Key) -> bool {
         match key {
             Key::Phone => self.phone,
             Key::Run(r) => self.chats.runs[r as usize - 1].open,
@@ -490,6 +505,7 @@ impl Talk {
             _ => None,
         };
         let by = By { who, run };
+        let client = self.program.clone();
         let c = &mut self.chats;
         if matches!(ask, Ask::Reach { .. }) {
             let owner = who == Who::Owner;
@@ -501,6 +517,7 @@ impl Talk {
             buttons,
             key: own.cloned(),
             press: None,
+            client: client.clone(),
         };
         let made = |new: bool| if new { 201 } else { 200 };
         let (status, body) = match ask {
@@ -514,7 +531,7 @@ impl Talk {
                 (201, Body::Message(m))
             }
             Ask::Press { chat, id, data } => {
-                let m = c.press(by, *chat, *id, data, own.cloned())?;
+                let m = c.press(by, *chat, *id, data, own.cloned(), client.clone())?;
                 (201, Body::Message(m))
             }
             Ask::Start { chat, text } => {
@@ -532,6 +549,7 @@ impl Talk {
             Ask::Add { chat, who: m } => (200, Body::Chat(c.add(who, *chat, *m)?)),
             Ask::Remove { chat, who: m } => (200, Body::Chat(c.remove(who, *chat, *m)?)),
             Ask::Read { chat, seq } => (200, Body::Read(c.mark_read(who, *chat, *seq)?)),
+            Ask::Unread { chat } => (200, Body::Read(c.mark_unread(who, *chat)?)),
             Ask::New(with) => (201, Body::Chat(c.create(who, with)?)),
             Ask::Pair(bot) => (200, Body::Chat(c.pair(who, *bot)?)),
             Ask::Reach { from, to, on } => {
@@ -614,7 +632,9 @@ impl Talk {
     fn catch_up(&self, who: Who, f: &mut Feed) -> Vec<Frame> {
         let mut out = vec![];
         for id in f.last + 1..=self.chats.newest() {
-            let m = self.chats.message(id).unwrap();
+            let Some(m) = self.chats.message(id) else {
+                continue;
+            };
             if self.chats.sees(who, m.chat) {
                 f.last = id;
                 out.push(Frame::Message(self.of(m.chat), m.clone()));
@@ -714,18 +734,18 @@ impl Talk {
     }
 
     /// The server wrote to the client all it had for it, and `closed` the
-    /// connection or not: whether it may have, and what it wrote.
-    pub fn serve(&mut self, i: usize, closed: Option<u16>, wrote: &[Frame]) -> Result<(), String> {
-        let key = self.clients[i].key;
-        let who = self.who(key);
+    /// connection or not: whether it may have, and what it must have written.
+    /// (Closed with [`RELOAD`], it may have written less of it.)
+    pub fn serve(&mut self, i: usize, closed: Option<u16>) -> Result<Vec<Frame>, String> {
+        let who = self.who(self.clients[i].key);
+        let works = self.works(self.clients[i].key);
+        let (must, may) = self.behind(i);
         let mut f = self.clients[i].feed.take().expect("a connection");
+        let n = f.waiting.len();
         for other in self.clients.iter_mut().filter_map(|c| c.feed.as_mut()) {
             other.marks += 1;
         }
-        // The server may put signs of its own between them.
-        let (n, marks) = (f.waiting.len(), std::mem::take(&mut f.marks) + 1);
-        let (must, may) = (n + marks > QUEUE, 2 * n + marks > QUEUE);
-        let works = self.works(key);
+        f.marks = 0;
         let fits = match closed {
             Some(RELOAD) => may,
             Some(GONE) => !works,
@@ -754,27 +774,14 @@ impl Talk {
                 want.extend(self.frames(who, &mut f, e));
             }
         }
-        let same = match closed {
-            // It may have been closed before all of the greeting was out.
-            Some(RELOAD) => want.starts_with(wrote),
-            _ => want == wrote,
-        };
-        if !same {
-            let at = want.iter().zip(wrote).take_while(|(a, b)| a == b).count();
-            return Err(format!(
-                "client {i} was told, from frame {at} on, {:#?}, not {:#?}",
-                &wrote[at..],
-                &want[at..]
-            ));
-        }
         let now = self.chats.now;
         let was = self.clients[i].link.name();
         match closed {
             None => {
                 f.served = now;
                 let c = &mut self.clients[i];
-                for w in want {
-                    c.link.tell(w, (now / 1000) as u64, false);
+                for w in &want {
+                    c.link.tell(w.clone(), (now / 1000) as u64, false);
                 }
                 c.feed = Some(f);
             }
@@ -788,29 +795,50 @@ impl Talk {
                 self.moved(i, was, "refuse");
             }
         }
-        Ok(())
+        Ok(want)
+    }
+
+    /// Whether so much waits for the client that the server must close the
+    /// connection, and whether it may.
+    pub fn behind(&self, i: usize) -> (bool, bool) {
+        let f = self.clients[i].feed.as_ref().expect("a connection");
+        // The server may put signs of its own between them.
+        let (n, marks) = (f.waiting.len(), f.marks + 1);
+        (n + marks > QUEUE, 2 * n + marks > QUEUE)
     }
 
     fn hear(&mut self, i: usize, n: usize) -> Result<(), String> {
         let was = self.clients[i].link.name();
-        let now = (self.chats.now / 1000) as u64;
         for _ in 0..n {
-            let c = &mut self.clients[i];
-            let Some(got) = c.link.read(now) else { break };
-            match got.message {
-                Frame::Message(_, m) => {
-                    if c.had.is_some_and(|had| had >= m.id) {
-                        return Err(format!("client {i} was told of message {} again", m.id));
-                    }
-                    c.had = Some(m.id);
-                    c.got.push(m.id);
+            let Some(frame) = self.read(i) else { break };
+            if let Frame::Message(_, m) = frame {
+                let c = &mut self.clients[i];
+                if c.had.is_some_and(|had| had >= m.id) {
+                    return Err(format!("client {i} was told of message {} again", m.id));
                 }
-                Frame::Ready(_) => c.link.spoken(),
-                _ => {}
+                c.had = Some(m.id);
+                c.got.push(m.id);
             }
         }
         self.moved(i, was, "ready");
         Ok(())
+    }
+
+    /// The client reads its next frame.
+    pub fn read(&mut self, i: usize) -> Option<Frame> {
+        let now = (self.chats.now / 1000) as u64;
+        let link = &mut self.clients[i].link;
+        let frame = link.read(now)?.message;
+        if let Frame::Ready(_) = frame {
+            link.spoken();
+        }
+        Some(frame)
+    }
+
+    /// Whether the server has something to write to the client.
+    pub fn waits(&self, i: usize) -> bool {
+        let feed = self.clients[i].feed.as_ref();
+        feed.is_some_and(|f| f.greets || !f.waiting.is_empty())
     }
 
     fn cut(&mut self, i: usize) {
@@ -825,6 +853,17 @@ impl Talk {
 
     /// The server's nodes were asked to start those runs.
     pub fn passed(&mut self, seen: &[(usize, Id)]) -> Result<(), String> {
+        let want = self.offer();
+        match seen == want {
+            true => Ok(()),
+            false => Err(format!(
+                "runs are due for {want:?}, the server offers {seen:?}"
+            )),
+        }
+    }
+
+    /// The runs the server asks its nodes to start now.
+    pub fn offer(&mut self) -> Vec<(usize, Id)> {
         for (o, took) in std::mem::take(&mut self.answers) {
             let before = self.held.remove(&o).map_or(0, |(_, n)| n);
             if !took {
@@ -845,16 +884,11 @@ impl Talk {
             let due = self.chats.due(bot, &self.offered, &held);
             want.extend(due.into_iter().map(|c| (bot, c)));
         }
-        if seen != want {
-            return Err(format!(
-                "runs are due for {want:?}, the server offers {seen:?}"
-            ));
-        }
         if self.offered.is_empty() {
             self.asked = self.chats.now;
         }
-        self.offered.extend(want);
-        Ok(())
+        self.offered.extend(&want);
+        want
     }
 
     pub fn claim(&mut self, bot: usize, chat: Id) -> Option<(Id, Vec<Given>)> {
@@ -1187,7 +1221,7 @@ impl Talk {
                         Ask::Press {
                             chat,
                             id,
-                            data: "yes",
+                            data: "yes".into(),
                         },
                     );
                     if m.buttons {
@@ -1196,7 +1230,7 @@ impl Talk {
                             Ask::Press {
                                 chat,
                                 id,
-                                data: "maybe",
+                                data: "maybe".into(),
                             },
                         );
                     }
@@ -1209,7 +1243,7 @@ impl Talk {
                     add(1, Ask::Open { chat, id });
                     add(1, Ask::Delete { chat, id });
                     add(1, Ask::Edit { chat, id, text });
-                    let data = "yes";
+                    let data = "yes".into();
                     add(1, Ask::Press { chat, id, data });
                 }
                 let on = !c.is_archived(chat);
@@ -1435,11 +1469,7 @@ impl Talk {
             if !self.connected(i) {
                 return Some(Step::Dial(i, false));
             }
-            if self.clients[i]
-                .feed
-                .as_ref()
-                .is_some_and(|f| f.greets || !f.waiting.is_empty())
-            {
+            if self.waits(i) {
                 return Some(Step::Serve(i));
             }
             if !self.clients[i].link.down.is_empty() {

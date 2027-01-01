@@ -1,8 +1,9 @@
 name: Desktop Electron end-to-end suite
 description: >-
   Builds the dashboard and a debug axe from the checked-out tree, then runs
-  desktop's test:electron against them under xvfb. One definition for pull
-  requests (ci.yml) and the release gate (release-gate.yml). Linux only.
+  desktop's test:electron against them under xvfb and the phone's code against
+  that axe. One definition for pull requests (ci.yml) and the release gate
+  (release-gate.yml). Linux only.
 runs:
   using: composite
   steps:
@@ -36,3 +37,13 @@ runs:
       run: |
         set -euo pipefail
         xvfb-run -a npm -w desktop run test:electron
+    # With the same axe: from the real server to the phone's own code, each step
+    # beside the shared models. The log tells the story.
+    - name: Server to phone
+      shell: bash
+      working-directory: mobile
+      run: |
+        set -euo pipefail
+        rustup target add wasm32-unknown-unknown
+        npm ci
+        npm run e2e

@@ -12,8 +12,9 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
 
 CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`,
 `desktop` and `electron-e2e` jobs when `scripts/ci_scope.py` says the dashboard
-or Axe Desktop is affected (`electron-e2e`, Desktop against a real `axe`, also
-runs when the crates change), and the `mobile` and `mobile-engine` jobs for the
+or Axe Desktop is affected (`electron-e2e`, Desktop and the phone app's
+connection against a real `axe`, also runs when the crates or that part of the
+phone app change), and the `mobile` and `mobile-engine` jobs for the
 phone app (its builds for both phones run after the merge, in `mobile.yml`);
 the release gate first builds the dashboard (`web/out`),
 so the same checks run on the embedded dashboard. A pull request runs only the
@@ -21,7 +22,11 @@ Rust tests it can affect, in up to three parallel jobs (`scripts/ci_rust.py`):
 those of the changed crates and every crate that depends on them, or of the
 tests that read a changed file outside `crates/`. The random model tests
 (`*_mbt`, and the models of `crates/axe-model` in `axe-server`'s unit tests) run
-a tenth of their sequences there. The release gate runs every
+a tenth of their sequences there. The connection and chat data of Desktop
+(`desktop/src/main/client/app.mbt.test.ts`) and of the phone app, with its
+message box (`mobile/src/app.mbt.test.ts`), run against the same models, built
+as WebAssembly: their unit tests need `rustc` and
+`rustup target add wasm32-unknown-unknown`. The release gate runs every
 test and every sequence. A test that starts to read another repository file
 needs an entry in that script's `READERS`; `scripts/test_ci_rust.py` fails
 until it has one. The `rust` job is the result of all of them. Dashboard checks:
@@ -37,17 +42,38 @@ parallel checkouts build through `scripts/cargo_shared.sh` instead
 dir (`${XDG_CACHE_HOME:-$HOME/.cache}/axe-target`) for every checkout, one
 command at a time. When another checkout ran last, the script first deletes
 the workspace crates' old artifacts, which that checkout switch rebuilds
-anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 12) it
-cleans the whole dir. Both happen before the command, so leave room for the
-cap plus one full build (about 9.5 GiB). Wait for the lock when another checkout
-is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
-refused so checkouts do not create per-task caches. A plain shared
-`CARGO_TARGET_DIR` would hand one checkout another's build; the script's
-header says why and how it prevents that. Run tests inside
-`scripts/cargo_shared.sh`, and never copy the shared target dir or its set of
-test binaries out of it. When a step needs a single binary outside the script
-(such as `axe` for `AXE_BIN` in the Desktop tests), copy only that binary into
-the run's own temp folder and delete it in the same step or when the test ends.
+anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 8) it
+cleans the whole dir. Wait for the lock when another checkout is building (the
+script prints who holds it); `AXE_TARGET_DIR` overrides are refused so checkouts
+do not create per-task caches. A plain shared `CARGO_TARGET_DIR` would hand one
+checkout another's build; the script's header says why and how it prevents that.
+
+**Disk space.** One full test build is about 6 GiB. The script starts only with
+23 GiB free: that build plus 16 GiB that stay free for everything else on the
+machine. With less it first cleans the shared dir, if that frees enough;
+otherwise it stops before cargo and says how much is free and how much it needs.
+On a small disk set `AXE_TARGET_MIN_FREE_GIB` to a lower number (`0`: no check).
+
+**Debug info.** Dev and test builds through the script carry line tables only,
+compressed on Linux: a panic backtrace still shows file and line, but a debugger
+shows no variables. For those, set `CARGO_PROFILE_DEV_DEBUG=full`. Release
+builds, and cargo run without the script, are as `Cargo.toml` says.
+
+**Run tests inside the script**, never from a copy of the test programs: many
+tests start `axe` from the shared dir, which is another checkout's as soon as
+the lock is free. To do several things with one build (repeat a test, run
+programs side by side, compare), put them in an executable file
+`cargo-<name>` in a temp folder of your own. Cargo runs it as a subcommand, and
+the lock is held until it ends:
+
+```bash
+PATH="$tmp:$PATH" scripts/cargo_shared.sh <name>   # runs $tmp/cargo-<name>
+```
+
+When a step needs a single program outside the script (such as `axe` for
+`AXE_BIN` in the Desktop tests), copy only that one from inside such a file,
+without debug info (`strip -S -o "$tmp/axe" "$CARGO_TARGET_DIR/debug/axe"`), and
+delete it in the same step or when the test ends.
 
 ## Changing what a bot is told
 
@@ -57,6 +83,11 @@ prompt eval: invented cases against a real model, on a throwaway server in a
 sandbox, with a report of accuracy and speed and a comparison of two runs. It
 needs a logged-in runtime, so CI does not run it:
 [tools/prompt-eval](../../../tools/prompt-eval/README.md).
+
+Every run of every bot carries the built-in rules, so a unit test limits their size
+(`the_built_in_rules_stay_small` in `crates/axe-core/src/bot.rs`). Over the limit, move
+how-to text to a page in `skills/axe/references` and leave one line under "Manuals" in
+`bot_protocol.md`; rules that protect the owner stay in the prompt.
 
 ## What a release keeps working
 

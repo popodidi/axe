@@ -1,36 +1,70 @@
-/** The tests' made-up server (src/test/fake-server.ts) on a real port, for the app on an emulator or simulator. */
+/** The tests' made-up server (src/test/server.ts) on a real port, for the app on an emulator or simulator. */
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
-import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
+import { NOW, Server } from "../src/test/server.ts";
 import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
-const fake = new FakeServer();
-fake.origin = `http://localhost:${PORT}`;
-fake.chats.push(
-  chat(5, ["quill"], 125, { thread_summary: { total: 3, unread: 0, working: 0 } }),
-  chat(6, ["mason"], 1500),
-  chat(22, ["harbor"], 64, { kind: "thread", title: "Calendar sync bug", parent_chat_id: 2, root_message_id: 202, unread: 1 }),
-);
-fake.bots.push("quill", "mason");
-fake.messages = [
-  message(101, 1, "owner", "How did December go?"),
-  message(
-    102,
-    1,
+
+/**
+ * What the pictures show was said. Home lists what is unread first, the newest on
+ * top: ledger, scout, harbor for its unread thread. The walks look for them there.
+ */
+function past(s) {
+  s.at(9999);
+  for (const bot of ["ledger", "harbor", "scout"]) s.makes("owner", bot);
+  s.makes("bot:harbor", "scout");
+  for (const bot of ["quill", "mason"]) s.makes("owner", bot);
+  s.at(1500);
+  s.says("bot:mason", 6, "The door of room 3 closes again.");
+  ["Spring newsletter", "Notes for new teachers", "The page about prices"].forEach((title, i) => {
+    s.at(140 - i * 5);
+    s.thread(5, s.says("bot:quill", 5, title).id, 11 + i);
+    s.says("bot:quill", 11 + i, "The draft is ready to read.");
+    s.reads(11 + i);
+  });
+  s.reads(5, 6);
+  s.at(65);
+  const feed = s.says("bot:harbor", 2, "The calendar feed skips the last day of a month.", { id: 90 });
+  s.thread(2, feed.id, 20, { title: "Calendar sync bug" });
+  s.at(64);
+  s.says("bot:harbor", 20, "Found it: the feed ends at midnight.");
+  s.at(36);
+  s.says("bot:harbor", 4, "The calendar is back.");
+  s.rest();
+  s.at(20);
+  s.says("owner", 2, "Why was checkout slow?", { id: 200 });
+  s.run("harbor", 2);
+  s.says("bot:harbor", 2, "Checkout is back to **0.3 s**. One question was missing an index.");
+  s.at(17);
+  s.says("bot:harbor", 2, "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] });
+  s.reads(2);
+  s.at(8);
+  s.thread(2, 201, 21, { title: "Slow **checkout**" });
+  s.says("owner", 21, "Is it safe while it builds?");
+  s.says("bot:harbor", 21, "Yes. It builds in the background and bookings keep working. On the copy it took four minutes.");
+  s.at(6);
+  s.says("owner", 21, "Good. Put it on staging first.");
+  s.run("harbor", 21);
+  s.at(5);
+  s.says("bot:scout", 3, "Nobody complained today.");
+  s.at(4);
+  s.says("owner", 1, "How did December go?");
+  s.says(
     "bot:ledger",
+    1,
     "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
-  ),
-  message(200, 2, "owner", "Why was checkout slow?"),
-  message(201, 2, "bot:harbor", "Checkout is back to **0.3 s**. One question was missing an index.", { thread: { chat_id: 21, reply_count: 3, last_at: new Date(NOW - 6 * 60_000).toISOString(), unread: 0 } }),
-  message(202, 2, "bot:harbor", "The calendar feed skips the last day of a month."),
-  message(208, 21, "owner", "Is it safe while it builds?"),
-  message(209, 21, "bot:harbor", "Yes. It builds in the background and bookings keep working. On the copy it took four minutes."),
-  message(211, 22, "bot:harbor", "Found it: the feed ends at midnight."),
-  message(212, 21, "owner", "Good. Put it on staging first."),
-];
+  );
+}
+
+// The sample data has one fixed moment as its present: move every time to now.
+const started = Date.now();
+const fake = new Server(past, () => NOW + Date.now() - started);
+const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
+fake.origin = `http://localhost:${PORT}`;
+fake.bots.push("quill", "mason");
 
 // Where the break-out widget tries to get to, as this phone reaches it, and
 // what each copy says of its attempts (breakout.yaml): held.mjs asks for both.
@@ -41,7 +75,6 @@ const near = process.env.OUT_HOST ?? "127.0.0.1";
 const at = near === "10.0.2.2" ? "127.0.0.1" : near;
 const outside = await listen(OUT, at);
 addWidgets(fake, { beacon: `http://${near}:${OUT}`, udp: `${near}:${OUT}` });
-fake.messages.push(message(213, 2, "bot:harbor", "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] }));
 
 const GIB = 2 ** 30;
 fake.nodes = [
@@ -77,6 +110,11 @@ fake.pins = PINS;
 /** What a walk changes on the server while the app looks on (scene.js). */
 const SCENES = {
   pins: () => fake.setPins(PINS),
+  overviews: () => fake.setPins([
+    { item: "widget:axe.cost", size: "wide" },
+    { item: "widget:axe.goals", size: "small" },
+    { item: "widget:axe.attention", size: "small" },
+  ]),
   tiles: () => {
     addTiles(fake);
     fake.touch("docs");
@@ -89,10 +127,7 @@ const SCENES = {
   },
 };
 
-// The sample data has one fixed moment as its present: move every time to now.
-const started = Date.now();
 for (const r of fake.routines) r.next_at += (started - NOW) / 1000;
-const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
 const http = createServer(async (req, res) => {
   if (req.url === "/heard") {
@@ -126,6 +161,6 @@ new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.autho
   const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)) };
   ws.on("close", () => (peer.readyState = 3));
   fake.sockets.push({ url: req.url, headers: req.headers, ws: peer });
-  for (const frame of fake.greeting(req.url)) peer.onmessage({ data: JSON.stringify(frame) });
+  fake.greet(req.url);
 });
 http.listen(PORT, () => console.log(`made-up server on ${fake.origin}, key ${fake.key}`));

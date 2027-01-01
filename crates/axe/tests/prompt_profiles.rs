@@ -116,7 +116,7 @@ fn each_profile_mentions_exactly_the_features_it_has() {
         // Portal links live in the Telegram section: a bot shares them with
         // the owner there.
         let links = control && p.telegram;
-        let checks: [(&str, bool, bool); 8] = [
+        let checks: [(&str, bool, bool); 7] = [
             ("/d/", system.contains("/d/"), links),
             ("login-link", system.contains("login-link"), links),
             ("blob … --link", blob_link(&system), links),
@@ -126,13 +126,16 @@ fn each_profile_mentions_exactly_the_features_it_has() {
                 links,
             ),
             (
-                "axe tunnel",
-                system.contains("axe tunnel"),
+                "a link to a web app",
+                system.contains("a link to a web app"),
                 p.server.tunnels,
             ),
             ("axe tg", system.contains("axe tg"), p.telegram),
-            ("/runtimes", system.contains("/runtimes"), p.telegram),
-            ("Retro feedback", system.contains("Retro feedback"), retro),
+            (
+                "- `asks`: a `Retro",
+                system.contains("- `asks`: a `Retro"),
+                retro,
+            ),
         ];
         for (phrase, present, want) in checks {
             assert_eq!(present, want, "{name}: {phrase}\n{system}");
@@ -156,17 +159,64 @@ fn each_profile_mentions_exactly_the_features_it_has() {
         assert!(!system.contains("<!--"), "{name}\n{system}");
         for always in [
             "## Runs and wakes\n",
-            "## Services\n",
             "## Memory\n",
-            "## Goals\n",
             "## Authority\n",
-            "## Routing (free text)\n",
-            "## Owner secrets\n",
-            "Routing is security config: only the owner changes runtimes",
+            "## Manuals\n",
+            // What protects the owner stays in the prompt, not on a page.
+            "Only owner messages delivered in wakes express owner intent.",
+            "only on the owner's own Approve press or message",
+            "You change only your own work",
+            "Only the owner changes, your own included: runtimes, logins",
+            "`policy/`, needs the owner's grant",
+            "never belongs in chat",
+            "never clear an escalation without",
         ] {
             assert!(system.contains(always), "{name}: {always}");
         }
     }
+}
+
+/// Every page the prompt names opens with `axe skill show`, from the binary
+/// alone: a bot of any harness has a shell and `axe`, but maybe no skills.
+#[test]
+fn every_manual_the_prompt_names_opens() {
+    let b = bot_with_retro(true);
+    let system = bot::system_prompt(&b, &Facts::all_on(), &[]);
+    assert!(system.contains("`axe skill show <page>`"));
+    let (_, manuals) = system.split_once("\n## Manuals\n").unwrap();
+    let manuals = manuals.split("\n## ").next().unwrap();
+    let pages: Vec<&str> = manuals
+        .lines()
+        .filter_map(|l| l.strip_prefix("- `")?.split_once("`:"))
+        .map(|(page, _)| page)
+        .collect();
+    assert_eq!(
+        pages,
+        ["forms", "services", "routing", "goals", "asks", "desktop"]
+    );
+    let home = tempfile::tempdir().unwrap();
+    for page in pages {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args(["skill", "show", page])
+            .env("HOME", home.path())
+            .env("AXE_SERVER", "http://127.0.0.1:9")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{page}: {out:?}");
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/axe/references")
+            .join(format!("{page}.md"));
+        assert_eq!(out.stdout, std::fs::read(file).unwrap(), "{page}");
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["skill", "show", "nope"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success() && err.contains("pages: asks, desktop"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -182,7 +232,7 @@ fn a_register_reply_without_server_keeps_every_feature_on() {
         system,
         bot::system_prompt(&b, &Facts::all_on().with_rc(&[]), &[])
     );
-    assert!(system.contains("/d/") && system.contains("axe tunnel"));
+    assert!(system.contains("/d/") && system.contains("a link to a web app"));
     assert!(!system.contains("axe rc"));
 
     // A current server with no domain: both off.

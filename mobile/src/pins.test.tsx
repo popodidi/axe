@@ -11,7 +11,7 @@ import { createGestureController } from "react-native-gesture-handler/jest-utils
 import { SAMPLE_NOW, sampleLoad, sampleNodes, sampleRuntimes, sampleServices, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { follow } from "./links";
 import { session } from "./session";
-import { FakeServer } from "./test/fake-server";
+import { Server } from "./test/server";
 import { gridOf, layOut, orderAt } from "./tiles/layout";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -20,7 +20,7 @@ const PULSE = "widget:axe.pulse";
 const FLEET = "widget:axe.fleet";
 const TASKS = "widget:axe.tasks";
 const NOTE = "doc:ops/slow-checkout.md";
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 
 beforeEach(() => {
@@ -31,7 +31,7 @@ beforeEach(() => {
   kept.clear();
   // Tiles stand where they go at once.
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
-  server = new FakeServer().install();
+  server = new Server().install();
   server.tasks = structuredClone(sampleTasks) as never;
   server.nodes = structuredClone(sampleNodes);
   server.loads = { "office-mini": sampleLoad };
@@ -401,7 +401,7 @@ describe("the Pin tile", () => {
 
   test("lists what is pinned and what can be; a tap pins, x takes off", async () => {
     await open();
-    expect(screen.queryAllByTestId(/^free-/).map((r) => r.props.testID)).toEqual(["free-widget:axe.tasks", "free-widget:axe.runs", "free-widget:axe.services"]);
+    expect(screen.queryAllByTestId(/^free-/).map((r) => r.props.testID)).toEqual(["free-widget:axe.tasks", "free-widget:axe.cost", "free-widget:axe.runs", "free-widget:axe.attention", "free-widget:axe.services", "free-widget:axe.goals"]);
     await rest();
     await fireEvent.press(screen.getByTestId(`free-${TASKS}`));
     await waitFor(() => expect(pinned()).toEqual([PULSE, FLEET, NOTE, TASKS]));
@@ -421,7 +421,11 @@ describe("the Pin tile", () => {
     server.items = [{ id: "ops/release.md", ref: "doc:ops/release.md", kind: "doc", path_or_id: "ops/release.md", title: "Release", subtitle: "ops/release.md" } as never];
     await open();
     await press("Find a doc or widget…");
+    // VoiceOver reads the placeholder of an empty box: that is its name then.
+    expect(screen.getByTestId("find-input").props.placeholder).toBe("Find a doc or widget…");
+    expect(screen.getByTestId("find-input").props.accessibilityLabel).toBeUndefined();
     await fireEvent.changeText(screen.getByTestId("find-input"), "rel");
+    expect(screen.getByTestId("find-input").props.accessibilityLabel).toBe("Find a doc or widget");
     await rest();
     await fireEvent.press(await screen.findByTestId("free-doc:ops/release.md"));
     await waitFor(() => expect(pinned()).toContain("doc:ops/release.md"));
@@ -434,4 +438,20 @@ describe("the Pin tile", () => {
     await fireEvent.press(screen.getByTestId(`free-${TASKS}`));
     expect(await screen.findByText("Couldn’t pin: the list is full: at most 50 pins")).toBeTruthy();
   });
+});
+
+test("the read-only overviews have live tiles, and each opens full screen", async () => {
+  const cost = "widget:axe.cost", goals = "widget:axe.goals", attention = "widget:axe.attention";
+  server.pins = [pin(cost, "wide"), pin(goals), pin(attention)];
+  await home();
+  expect(within(tile(cost)).getByText("$15.50")).toBeTruthy();
+  expect(within(tile(goals)).getByText("Active")).toBeTruthy();
+  expect(within(tile(attention)).getByText("Waiting")).toBeTruthy();
+  await fireEvent.press(tile(cost));
+  await screen.findByTestId("cost-day-0");
+  await fireEvent.press(screen.getByTestId(`tab-${goals}`));
+  await screen.findByText("faster-checkout");
+  await fireEvent.press(screen.getByTestId(`tab-${attention}`));
+  await screen.findByText("Unrated cards");
+  expect(path()).toBe("/pin");
 });

@@ -7,7 +7,7 @@ the `prompt.md` of every bundle attached to its scopes (its repos,
 `owner:bot:<name>`, each of its labels, `global`) after the bot protocol and before its identity and
 conduct, ordered by the `order:` front matter.
 
-The bot protocol itself (runs and wakes, memory, responsiveness, subscriptions, goals,
+The bot protocol itself (runs and wakes, memory, pace, events, manuals,
 authority, the Telegram commands and cards) is core: every bot carries it
 (`crates/axe-core/src/bot_protocol.md`). Bundles hold opinions on top of it, so a
 bot with no bundles still works fully.

@@ -137,7 +137,7 @@ on two scopes) goes to the more specific scope: repo > owner > label > global.
 Paths under `policy/` and a repo's own `.agents/skills` are never overridden.
 Each attached skill is written whole into `skills/<name>/` (`SKILL.md` and
 its scripts, references and tests; found through `.claude/skills` and
-`.agents/skills`); each doc is a line in `docs/index.md` whose body loads on
+`.agents/skills`); each doc is a line in `docs/index.md`, its description cut to 100 characters, whose body loads on
 use with `axe doc show <path>` (`context.rs`, `write_skills`). A bot's system
 prompt lists what is attached to its repos, `owner:bot:<name>`, each of its
 labels (in order: an earlier label wins a conflict with a later one) and
@@ -153,13 +153,20 @@ names its content's id (`object`), and the node keeps bodies by that id under
 now, so a doc that was detached or removed is not in the next run even while
 the node still holds its body.
 
+`axe doc show` keeps what it reads in the same folder of the machine it runs
+on, readable by your user only. Every read still asks the server, with the id
+of the content it holds (`GET /api/docs/file?path=<path>&have=<object>`); when
+that is still the doc's content, the reply says `"unchanged": true` and leaves
+the body out. A doc that was removed, or that you may no longer read, is an
+error as before, and `--version` always downloads.
+
 **The axe skill.** [`skills/axe`](../../../skills/axe/SKILL.md) loads into the store
 like any skill, so runs get it from there instead of a machine install:
 `axe doc set skills/axe skills/axe`, then `axe doc attach skills/axe global`.
 
 **Bundles.** Every bot's system prompt starts with the bot protocol, which
 is core (`crates/axe-core/src/bot_protocol.md`: runs and wakes, memory,
-subscriptions, goals, authority, the Telegram commands and cards). A bundle's
+events, authority, the Telegram commands and cards). A bundle's
 `prompt.md` is text a bot carries after it: the bot inlines it, ordered by
 its `order:` front matter, before its identity and conduct. Bundles hold
 opinions, such as [`bundles/responsive`](../../../bundles/README.md); load and attach

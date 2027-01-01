@@ -1,9 +1,16 @@
 /** A line of text to fill in, with its name above it. */
 import { radius } from "@axe-os/tokens";
 import type { ComponentRef, ReactNode, Ref } from "react";
-import { StyleSheet, TextInput, View, type TextInputProps } from "react-native";
+import { Platform, StyleSheet, TextInput, View, type TextInputProps } from "react-native";
 import { useTheme } from "../theme";
 import { T } from "./text";
+
+/**
+ * The name of a box whose placeholder says the same. VoiceOver reads the
+ * placeholder of an empty box too (React Native adds it to the label, UIKit gives
+ * it as the value): there it is the name, or the same would be said twice.
+ */
+export const boxName = (label: string, text: string) => (Platform.OS === "ios" && !text ? undefined : label);
 
 /** `problem`: what is wrong with what was typed, below it. */
 export function Field({ label, trailing, inputRef, problem, style, ...input }: { label: string; trailing?: ReactNode; inputRef?: Ref<ComponentRef<typeof TextInput>>; problem?: string | null } & TextInputProps) {

@@ -61,7 +61,7 @@ SECONDS = {
     'unit:axe-node': 35, 'test:multi_node': 34, 'test:runtime_pick': 30, 'test:iam_mbt': 29,
     'test:push_services': 28, 'test:placement_mbt': 27, 'test:channels': 27, 'test:push_dispatch': 26,
     'test:runtimes_web': 26, 'test:admission_dispatch': 20, 'test:services': 20,
-    'unit:axe-core': 20, 'unit:axe-server': 150, 'test:services_routines_mbt': 17, 'test:task_lifecycle_mbt': 17, 'test:self_upgrade_mbt': 3,
+    'unit:axe-core': 20, 'unit:axe-server': 150, 'test:services_mbt': 12, 'test:self_upgrade_mbt': 3,
     'test:node_upgrade': 16, 'test:services_tunnels_multi_node': 16, 'test:stt': 16, 'test:bots': 15,
     'test:dispatch': 15, 'test:metrics': 15, 'test:node_isolation': 15, 'test:runtimes': 14,
     'test:tunnel_mbt': 14, 'test:abort': 11, 'test:drain': 11, 'test:ingress': 11, 'test:run_roots': 8,
@@ -86,7 +86,7 @@ READERS = (
     ('bundles/', ('test:bots',)),
     # Built into the `axe` binary too (crates/axe/build.rs); these are the
     # programs that look at the content.
-    ('skills/axe/', ('test:self_update', 'unit:axe-node', 'unit:axe-os')),
+    ('skills/axe/', ('test:prompt_profiles', 'test:self_update', 'unit:axe-node', 'unit:axe-os')),
     ('packages/sealed-form/', ('package:axe-server',)),
     ('packages/client-core/src/widget-rules.json', ('unit:axe-os',)),
     ('packages/client-core/src/glance-rules.json', ('unit:axe-os',)),

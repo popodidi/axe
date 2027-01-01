@@ -1,0 +1,41 @@
+# All three pins on the same server, at ordinary and accessibility text sizes.
+appId: io.axeos.mobile.edge
+---
+- runScript: { file: scene.js, env: { SCENE: "overviews" } }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.cost" }, timeout: 15000 }
+- extendedWaitUntil: { visible: "Attention, .*Waiting.*", timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 45-overviews-${SIZE}
+- tapOn: { id: "pin-widget:axe.cost" }
+- extendedWaitUntil: { visible: { id: "cost-day-0" }, timeout: 15000 }
+- runFlow:
+    when:
+      true: ${SIZE == "large"}
+    commands:
+      - swipe: { start: "50%,75%", end: "50%,24%", duration: 800 }
+      - waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: "cost-day-0" }
+- extendedWaitUntil: { visible: ".*\\$1.25.*", timeout: 15000 }
+- takeScreenshot: 46-cost-${SIZE}
+- tapOn: "Close"
+- tapOn: { id: "pin-widget:axe.attention" }
+- extendedWaitUntil: { visible: { id: "row-escalated-419" }, timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 47-attention-${SIZE}
+- tapOn: "Close"
+- tapOn: { id: "pin-widget:axe.goals" }
+- extendedWaitUntil: { visible: { id: "row-goal-1" }, timeout: 15000 }
+- runFlow:
+    when:
+      true: ${SIZE == "large"}
+    commands:
+      - swipe: { start: "50%,72%", end: "50%,34%", duration: 800 }
+      - waitForAnimationToEnd: { timeout: 3000 }
+- tapOn: { id: "row-goal-1" }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 48-goals-${SIZE}
+- scrollUntilVisible: { element: "Checkout now takes 0.3 seconds.", timeout: 15000 }
+- takeScreenshot: 49-progress-${SIZE}
+- tapOn: "Close"
+- runScript: { file: scene.js, env: { SCENE: "pins" } }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }

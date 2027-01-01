@@ -219,6 +219,7 @@ export class Session {
     return fetch(`${server.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${server.key}` }, redirect: "error", signal });
   }
 
+  goalProgress = (name: string, signal: AbortSignal) => this.link.goalProgress(name, signal);
   desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);
   openOnDesktop = (clientId: string, target: string) => this.link.openOnDesktop(clientId, target);
 

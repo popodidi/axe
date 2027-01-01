@@ -36,7 +36,27 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }
 - assertVisible: "3 replies"
 - takeScreenshot: 5-thread-${MODE}
+# The same walk on a tablet or unfolded phone. A reserved hinge has no grip.
+- runFlow:
+    when:
+      visible: "Thread width.*"
+    commands:
+      - assertVisible: ".*Why was checkout slow.*"
+      - assertVisible: ".*bookings keep working.*"
+      - takeScreenshot: chat-and-thread-${MODE}
+- runFlow:
+    when:
+      visible: "Bots list width.*"
+    commands:
+      - assertVisible: { id: "chat-c2" }
+      - takeScreenshot: bots-chat-and-thread-${MODE}
 - tapOn: "Back"
+# Where a thread fits beside its chat, Back leaves the chat open.
+- runFlow:
+    when:
+      visible: { id: "thread-button" }
+    commands:
+      - tapOn: { id: "back" }
 # A held bot, its page, and what a change asks. The dark walk meets the same bots.
 - longPressOn: { id: "chat-c2" }
 - extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }
@@ -140,11 +160,11 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
 - tapOn: "Close"
 # A widget a bot made: from a chat in a sheet, from a pin over the whole screen.
-# A busy Mac may take half a minute to start the web view's process, and has the
-# text of a page before it is drawn.
+# A busy Mac may take minutes to start the web view's processes: the app then says
+# so, with Reload, and still opens the widget. The text is there before it is drawn.
 - tapOn: { id: "chat-c2" }
 - tapOn: "Calendar load.*"
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - assertVisible: "Made by scout for this server.*"
 - takeScreenshot: 15-widget-sheet-${MODE}
@@ -157,7 +177,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "off-widget:sales" }, timeout: 10000 }
 - tapOn: "Close"
 - tapOn: { id: "pin-widget:sales" }
-- extendedWaitUntil: { visible: "Largest payments", timeout: 60000 }
+- extendedWaitUntil: { visible: "Largest payments", timeout: 150000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 17-widget-pin-${MODE}
 - setOrientation: LANDSCAPE_LEFT
@@ -178,7 +198,8 @@ appId: io.axeos.mobile.edge
 - eraseText: 3
 - inputText: "wide"
 - tapOn: { id: "result-widget-wide-table" }
-- extendedWaitUntil: { visible: "rooms", timeout: 60000 }
+# It fills itself late: a reader that looked before must still get its words.
+- extendedWaitUntil: { visible: "rooms", timeout: 150000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 19-widget-wide-${MODE}
 - tapOn: "Close"
@@ -215,6 +236,7 @@ appId: io.axeos.mobile.edge
 - tapOn: "Close"
 # The search page: an arrow on Android, a cross on iOS.
 - tapOn: "Back|Close search"
+- runFlow: { file: overviews.yaml, env: { SIZE: "${MODE}" } }
 - tapOn: "Server localhost.*"
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }

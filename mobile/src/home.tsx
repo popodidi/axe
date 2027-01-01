@@ -3,17 +3,18 @@ import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
 import { unchatted, type BotSummary, type Chat } from "@axe-os/api-types";
 import { ago, chatRailItems, chatSubtitle, railBot, withBots, type ChatRailItem } from "@axe-os/client-core";
 import { router, useIsFocused } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { BackHandler, FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { heldMenu, useBots, useLiveRuns, useRights } from "./bots";
 import { Connect } from "./connect";
 import { useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
+import { Choose, usePane, useWindowControls } from "./pane";
 import { session } from "./session";
 import { openNewBot } from "./links";
 import { openSearch } from "./search";
 import { GUTTER, useTheme } from "./theme";
-import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile, Unread } from "./threads";
+import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile, Unread, useOpenThread } from "./threads";
 import { HomePins } from "./tiles/home-pins";
 import { Dot, Glyph, Mark, plusIcon, useScale } from "./ui/glyphs";
 import { Menu, MenuItem } from "./ui/menu";
@@ -27,13 +28,14 @@ const BAR = 54;
 /** Which chats show their threads; kept while the app runs. */
 const opened = new Set<number>();
 
-function Threads({ parent, total, known, now }: { parent: number; total: number; known: Chat[]; now: number }) {
+function Threads({ parent, total, known, now, selected }: { selected?: number; parent: number; total: number; known: Chat[]; now: number }) {
+  const open = useOpenThread(parent);
   const threads = useInlineThreads(parent, known);
   const inset = GUTTER + TILE * useScale() + GAP;
   return (
     <>
       {threads.map((t) => (
-        <ThreadRow key={t.id} t={t} now={now} inset={inset} manage onPress={() => openChat(t.id, parent)} />
+        <ThreadRow key={t.id} t={t} now={now} inset={inset} manage selected={selected === t.id} onPress={() => open(t.id)} />
       ))}
       <AllThreadsRow count={Math.max(total, threads.length)} inset={inset} onPress={() => router.push({ pathname: "/threads/[id]", params: { id: parent } })} />
     </>
@@ -69,7 +71,7 @@ const LIT = 6;
 /** What can be done with a held bot, over its row (Desktop's ··· menu). */
 function BotMenu({ b, at, onClose, children }: { b: BotSummary; at: { y: number; height: number }; onClose: () => void; children: ReactNode }) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
+  const { width, left } = usePane();
   const rights = useRights();
   const live = useLiveRuns(b.name).filter((r) => r.kind !== "task").length;
   const why = rights.why(["pauseBot", "resumeBot", "stopBot", "archiveBot"]);
@@ -79,7 +81,7 @@ function BotMenu({ b, at, onClose, children }: { b: BotSummary; at: { y: number;
       at={at.y + at.height + 8}
       over={at.y - 8}
       side="left"
-      lit={<View style={[s.lit, { top: at.y, width: width - 2 * LIT, minHeight: at.height, backgroundColor: theme.surface2 }]}>{children}</View>}
+      lit={<View style={[s.lit, { top: at.y, left: left + LIT, width: width - 2 * LIT, minHeight: at.height, backgroundColor: theme.surface2 }]}>{children}</View>}
       onClose={onClose}
     >
       {heldMenu(b, rights).map((i) => (
@@ -94,7 +96,10 @@ function BotMenu({ b, at, onClose, children }: { b: BotSummary; at: { y: number;
   );
 }
 
-function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot it is the chat of; held, the row offers its menu. */ bot: BotSummary | undefined; chats: Chat[]; now: number }) {
+function ChatRow({ item, bot: b, chats, now, selected }: { selected?: number; item: ChatRailItem; /** The bot it is the chat of; held, the row offers its menu. */ bot: BotSummary | undefined; chats: Chat[]; now: number }) {
+  const theme = useTheme();
+  const choose = useContext(Choose);
+  const current = selected === item.chatId;
   const row = useRef<ComponentRef<typeof View>>(null);
   const [held, setHeld] = useState<{ y: number; height: number } | null>(null);
   const hold = b && (() => void row.current?.measureInWindow((_x, y, _w, height) => setHeld({ y, height })));
@@ -112,7 +117,8 @@ function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot
   const notSent = useNotSent(written);
 
   const press = () => {
-    if (chatId !== null) openChat(chatId);
+    if (choose) choose(chatId !== null ? { id: String(chatId) } : { id: "new", bot: bot! });
+    else if (chatId !== null) openChat(chatId);
     else if (bot !== null) openNewChat(bot);
   };
   const toggle = () => {
@@ -124,7 +130,7 @@ function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot
 
   if (item.readOnly)
     return (
-      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={press} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
+      <Pressable accessibilityState={{ selected: current }} testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={press} style={({ pressed }) => [s.thread, current && { backgroundColor: theme.surface1 }, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
         <View style={[s.eye, { width: TILE * scale }]}>
           <Glyph icon={kindIcons.readonly} size={19} />
         </View>
@@ -141,8 +147,9 @@ function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot
   const face = <Face item={item} subtitle={subtitle} unread={unread} working={working} time={time} />;
   return (
     <View>
-      <View ref={row} collapsable={false} style={[s.chat, { minHeight: ROW * scale }]}>
+      <View ref={row} collapsable={false} style={[s.chat, { minHeight: ROW * scale }, current && { backgroundColor: theme.surface1 }]}>
         <Pressable
+          accessibilityState={{ selected: current }}
           testID={`chat-${item.id}`}
           accessibilityRole="button"
           accessibilityActions={hold && [{ name: "longpress", label: `Actions for ${b.name}` }]}
@@ -172,7 +179,7 @@ function ChatRow({ item, bot: b, chats, now }: { item: ChatRailItem; /** The bot
           {face}
         </BotMenu>
       )}
-      {expanded && <Threads parent={chatId} total={item.threadTotal} known={known} now={now} />}
+      {expanded && <Threads selected={selected} parent={chatId} total={item.threadTotal} known={known} now={now} />}
     </View>
   );
 }
@@ -182,9 +189,10 @@ const PINS_MS = 600;
 
 type Line = { key: string; item: ChatRailItem } | { key: "read-only"; count: number };
 
-export function Home() {
+export function Home({ selected, visible = true }: { selected?: number; visible?: boolean }) {
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
+  const floating = useWindowControls();
   const bar = BAR * useScale(1.4);
   const under = Math.max(bottom, 12);
   const { conn, server } = useSession();
@@ -194,7 +202,7 @@ export function Home() {
   const bots = useBots();
   const { gone } = useRights();
   const me = conn.principal;
-  const focused = useIsFocused();
+  const focused = useIsFocused() && visible;
   const inSight = useAttended() && focused;
   const { pins, loading: asking } = usePins(inSight);
   const [late, setLate] = useState(false);
@@ -267,8 +275,8 @@ export function Home() {
   const ground = [s.ground, { backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }];
   const status = conn.status !== "connected" && <Dot color={dot} />;
   return (
-    <SafeAreaView style={s.fill} edges={["top", "left", "right"]}>
-      <View style={s.bar}>
+    <SafeAreaView style={s.fill} edges={["top"]}>
+      <View style={[s.bar, floating && { paddingLeft: 24 + controlHeight.touch }]}>
         {top ? (
           <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
             <T size="title" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.3} style={s.shrink}>
@@ -311,6 +319,7 @@ export function Home() {
         <FlatList
           ref={list}
           testID="home"
+          keyboardShouldPersistTaps={selected === undefined ? "never" : "handled"}
           data={waits ? [] : lines}
           extraData={arranging}
           scrollEnabled={!holding}
@@ -342,7 +351,7 @@ export function Home() {
           renderItem={({ item: l }) => (
             <View pointerEvents={arranging ? "none" : "auto"} style={arranging && s.dimmed}>
               {"item" in l ? (
-                <ChatRow item={l.item} bot={by.get(railBot(l.item) ?? "")} chats={chats?.chats ?? []} now={now} />
+                <ChatRow selected={selected} item={l.item} bot={by.get(railBot(l.item) ?? "")} chats={chats?.chats ?? []} now={now} />
               ) : (
                 <View style={s.section}>
                   <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
@@ -387,7 +396,7 @@ const s = StyleSheet.create({
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   heading: { flexDirection: "row", alignItems: "center" },
   plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignItems: "center", justifyContent: "center" },
-  lit: { position: "absolute", left: LIT, flexDirection: "row", alignItems: "center", gap: GAP, borderRadius: 22, paddingHorizontal: GUTTER - LIT, paddingVertical: 8 },
+  lit: { position: "absolute", flexDirection: "row", alignItems: "center", gap: GAP, borderRadius: 22, paddingHorizontal: GUTTER - LIT, paddingVertical: 8 },
   why: { paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: 8 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
   list: { paddingTop: 16 },

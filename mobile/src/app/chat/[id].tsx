@@ -24,18 +24,20 @@ import { liveRuns } from "@axe-os/client-core/bots";
 import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, Keyboard, KeyboardAvoidingView, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, FlatList, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { back } from "../../back";
-import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
+import { previousChat } from "../../back";
+import { Panes } from "../../panes";
+import { Choose, type Choice } from "../../pane";
+import { act, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
 import { askStopChat, useBots, useRights } from "../../bots";
 import { follow, openBot } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
 import { openSearch } from "../../search";
-import { AllThreadsRow, archive, MOST, openChat, ThreadRow } from "../../threads";
-import { notIn, type Unsent } from "../../writing";
+import { AllThreadsRow, archive, MOST, ThreadRow, useOpenThread } from "../../threads";
+import { notIn, type Box, type Unsent } from "../../writing";
 import { Composer, Editor } from "../../ui/composer";
 import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
 import { Menu, MenuItem, usePick } from "../../ui/menu";
@@ -60,8 +62,8 @@ const boxWith = (bot: string) => `bot:${bot}`;
 
 const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: actionIcons.delete };
 
-/** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. */
-function StatusLine({ chat }: { chat: Chat }) {
+/** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. `named`: the header has the bot's name, and the line no room for it. */
+function StatusLine({ chat, named }: { chat: Chat; named: boolean }) {
   const rights = useRights();
   const b = useBots()?.find((x) => x.name === botsOf(chat)[0]);
   const state = botState(chat.status);
@@ -83,9 +85,11 @@ function StatusLine({ chat }: { chat: Chat }) {
         style={({ pressed }) => [s.status, pressed && s.pressed]}
       >
         <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
-        <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
-          {bot}
-        </T>
+        {!named && (
+          <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
+            {bot}
+          </T>
+        )}
         <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
           {STATE_LABEL[state]}
         </T>
@@ -125,16 +129,10 @@ function useRoot(rootId: number | null, parentId: number | null): { root: ChatMe
 
 /** What the title opens: the chat's threads, its bot's runs and page, and what can be done with the open thread. */
 function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; onArchive?: () => void; onClose: () => void }) {
+  const open = useOpenThread(chat.id, !!thread);
   const threads = useInlineThreads(chat.id, known);
   const count = Math.max(chat.thread_summary?.total ?? 0, threads.length);
   const now = useNow();
-  // From a thread, another one takes its place: Back leads to where the first was opened.
-  const open = (t: Chat) => {
-    if (t.id === thread?.id) return;
-    const to = { pathname: "/chat/[id]", params: { id: t.id, parent: chat.id } } as const;
-    if (thread) router.replace(to);
-    else router.push(to);
-  };
   return (
     <Menu label="Threads, runs and settings" at={at} side="center" onClose={onClose}>
       {count > 0 && (
@@ -146,7 +144,7 @@ function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat
         {(pick) => (
           <>
             {threads.map((t) => (
-              <ThreadRow key={t.id} t={t} now={now} onPress={() => pick(() => open(t))} />
+              <ThreadRow key={t.id} t={t} now={now} onPress={() => pick(() => t.id !== thread?.id && open(t.id))} />
             ))}
             {count > 0 && <AllThreadsRow count={count} inset={GUTTER + 26} onPress={() => pick(() => router.push({ pathname: "/threads/[id]", params: { id: chat.id } }))} />}
           </>
@@ -182,14 +180,42 @@ function Reactions({ mine, onPick }: { mine: string | undefined; onPick: (emoji:
  * does not exist yet, on that message of chat `id`: the first send makes it.
  * With `bot`, the chat with a bot that has none yet: the first send makes it too.
  */
-export default function ChatScreen() {
-  const params = useLocalSearchParams<{ id: string; parent?: string; root?: string; bot?: string; at?: string; jump?: string }>();
+export default function ChatScreen({ home = false }: { home?: boolean }) {
+  const params = useLocalSearchParams<Choice & { inline?: string }>();
+  const id = !params.id ? null : params.bot ? 0 : Number(params.id);
+  const summary = useView(id ? { kind: "chats.summary" } : null);
+  const parent = params.root ? id : summary?.chats.find((c) => c.id === id)?.parent_chat_id ?? (Number(params.parent) || null);
+  return (
+    <Panes
+      id={params.root ? 0 : id}
+      parent={parent}
+      home={home}
+      inline={!!params.inline}
+      conversation={(above, visible, onBack) => (
+        <ConversationPane params={above ? { id: String(parent) } : params} attended={visible} onBack={onBack} />
+      )}
+    />
+  );
+}
+
+type ConversationProps = { params: Choice; attended: boolean; onBack?: () => void };
+type Created = { id: number; box: Box };
+
+/** A different choice gets a fresh conversation. The first send only gives this one an id. */
+function ConversationPane(props: ConversationProps) {
+  const { bot, root, id } = props.params;
+  const box = bot ? boxWith(bot) : root ? boxOf(Number(root)) : Number(id);
+  const [created, setCreated] = useState<Created>();
+  return <Conversation key={box === created?.id ? created.box : box} {...props} box={box} onCreated={setCreated} />;
+}
+
+function Conversation({ params, attended, onBack, box, onCreated }: ConversationProps & { box: Box; onCreated: (chat: Created) => void }) {
+  const choose = useContext(Choose);
   const newBot = params.bot ?? null;
   const id = newBot !== null ? 0 : Number(params.id);
   const draftRoot = params.root ? Number(params.root) : null;
   const { conn } = useSession();
   const me = conn.principal;
-  const attended = useAttended();
   const summary = useView({ kind: "chats.summary" });
   const chats = summary?.chats ?? noChats;
   const direct = chats.find((c) => c.id === id);
@@ -201,7 +227,6 @@ export default function ChatScreen() {
   const messages = view?.messages ?? none;
   const thread = draftRoot !== null || (chat ? isThread(chat) : parentId !== null);
   const { root, above } = useRoot(draftRoot ?? (thread ? (chat?.root_message_id ?? null) : null), thread ? parentId : null);
-  const box = draftRoot !== null ? boxOf(draftRoot) : newBot !== null ? boxWith(newBot) : id;
 
   const refKeys = useMemo(() => [...new Set((root ? [root, ...messages] : messages).flatMap(refsOf))].slice(-100), [messages, root]);
   const refs = useView(refKeys.length ? { kind: "refs.batch", refs: refKeys } : null)?.refs;
@@ -212,11 +237,6 @@ export default function ChatScreen() {
   const locked = readOnly || !!chat?.archived_at;
   const canThread = !!chat && !locked && !thread && takesThreads(chat, conn.capabilities);
   const starting = useStarting(box);
-  useEffect(() => {
-    if (!attended || !id) return;
-    session.hub.setViewing([id]);
-    return () => session.hub.setViewing([]);
-  }, [attended, id]);
   useEffect(() => {
     if (attended && last && !readOnly && last.sender !== me) void act({ type: "markRead", chatId: id, seq: last.id });
   }, [attended, id, last, me, readOnly]);
@@ -236,13 +256,18 @@ export default function ChatScreen() {
   useEffect(() => setProblem(""), [threadMode]);
   const [creating, setCreating] = useState(false);
   const navigation = useNavigation();
-  /** From the bot to its chat, with what was written. This screen's own way: another may lie on top, or it is gone. */
-  const goTo = useCallback((chatId: number) => (navigation.setParams as unknown as (p: object) => void)({ id: String(chatId), bot: undefined }), [navigation]);
+  /** Give the draft its chat id on this screen, even if another lies on top. */
+  const goTo = useCallback((chatId: number) => {
+    onCreated({ id: chatId, box });
+    const params = draftRoot === null ? { bot: undefined } : { parent: String(id), root: undefined };
+    (navigation.setParams as unknown as (p: object) => void)({ id: String(chatId), ...params });
+  }, [navigation, onCreated, box, draftRoot, id]);
   const there = useRef(true);
   useEffect(() => {
     there.current = true;
     return () => void (there.current = false);
   }, []);
+  const onThread = useOpenThread(id);
   const send = useCallback(async () => {
     setProblem("");
     if (newBot !== null) {
@@ -262,8 +287,8 @@ export default function ChatScreen() {
       if (!r.ok) return setProblem(r.status === 403 ? NO_THREAD : `Thread not started: ${r.error}`);
       // Whoever went elsewhere meanwhile stays there.
       if (!there.current || !navigation.isFocused()) return;
-      Keyboard.dismiss();
-      openChat(r.value.id, id);
+      if (!choose) Keyboard.dismiss();
+      onThread(r.value.id);
       return;
     }
     if (draftRoot === null) {
@@ -278,8 +303,8 @@ export default function ChatScreen() {
     if (!r.ok) return setProblem(r.status === 403 ? NO_THREAD : r.error);
     session.writing.move(boxOf(draftRoot), r.value.id);
     session.writing.send(r.value.id);
-    router.setParams({ id: String(r.value.id), parent: String(id), root: undefined });
-  }, [id, draftRoot, newBot, canThread, navigation, goTo]);
+    if (there.current && navigation.isFocused()) goTo(r.value.id);
+  }, [id, draftRoot, newBot, canThread, navigation, goTo, choose, onThread]);
   // The chat was made elsewhere meanwhile, or was there and not known yet.
   const own = newBot === null ? null : (chatWith(chats, newBot, me)?.id ?? null);
   useEffect(() => {
@@ -296,7 +321,6 @@ export default function ChatScreen() {
   const older = useCallback(() => {
     if (view?.hasMore && !view.loadingOlder) void act({ type: "loadOlderMessages", chatId: id });
   }, [id, view?.hasMore, view?.loadingOlder]);
-  const onThread = useCallback((to: number) => openChat(to, id), [id]);
 
   // A jump to a message: older ones load first, then the list goes there and marks it.
   const [target, setTarget] = useState<number | null>(null);
@@ -328,12 +352,12 @@ export default function ChatScreen() {
   // The chat above, at this thread's first message: the screen it was opened from, when that is the chat.
   const showInChat = (at: number) => {
     const params = { at: String(at), jump: String(Date.now()) };
-    const stack = navigation.getState();
-    const before = stack?.routes[stack.index - 1];
-    if (before?.name === "chat/[id]" && Number((before.params as { id?: string } | undefined)?.id) === parentId) {
-      navigation.dispatch({ type: "SET_PARAMS", payload: { params }, source: before.key });
+    const source = previousChat(navigation.getState(), parentId);
+    if (source) {
+      navigation.dispatch({ type: "SET_PARAMS", payload: { params }, source });
       router.back();
-    } else router.replace({ pathname: "/chat/[id]", params: { id: parentId!, ...params } });
+    } else if (choose) choose({ id: String(parentId), ...params });
+    else router.replace({ pathname: "/chat/[id]", params: { id: parentId!, ...params } });
   };
 
   // What is done with one message.
@@ -362,6 +386,7 @@ export default function ChatScreen() {
       session.writing.setReply(id, { id: m.id, sender: m.sender, text: snippetOf(m) });
     } else if (a === "thread") {
       if (hasReplies(m)) onThread(m.thread!.chat_id);
+      else if (choose) choose({ id: String(id), root: String(m.id) });
       else router.push({ pathname: "/chat/[id]", params: { id, root: m.id } });
     } else if (a === "text") void Clipboard.setStringAsync(m.text);
     else if (a === "edit") setEditing(m);
@@ -389,9 +414,9 @@ export default function ChatScreen() {
   const rootHeld = held !== null && held.m.id === root?.id;
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
+    <View style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={openSearch} />
+        <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack ? openSearch : undefined} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
@@ -400,6 +425,8 @@ export default function ChatScreen() {
             ref={list}
             testID="messages"
             inverted
+            // On iPad a tap above the widening list can send it back to the latest message.
+            scrollsToTop={!choose}
             data={lines}
             keyExtractor={keyOf}
             keyboardShouldPersistTaps="handled"
@@ -457,7 +484,7 @@ export default function ChatScreen() {
             {problem}
           </T>
         )}
-        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} />}
+        {chat && !readOnly && draftRoot === null && !(keyboard && large) && <StatusLine chat={chat} named={large && [title, subtitle].includes(botsOf(chat)[0])} />}
         {(chat || newBot !== null) &&
           !readOnly &&
           (chat?.archived_at ? (
@@ -489,7 +516,7 @@ export default function ChatScreen() {
           ))}
         </Menu>
       )}
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

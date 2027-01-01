@@ -192,6 +192,16 @@ enum Cmd {
         #[command(subcommand)]
         command: SubscriptionCmd,
     },
+    /// What is new for the owner, one row per thing (only the owner)
+    ///
+    /// A thing is a task, a service, a routine, a chat, a thread, a node, a
+    /// runtime or the server. Its group names it: `task:12`, `service:feed`,
+    /// `chat:4`. What is listed comes from the owner's subscriptions
+    /// (`axe subscription`)
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCmd,
+    },
     /// Run token usage: fill it in from local run logs and report coverage
     Usage {
         #[command(subcommand)]
@@ -591,8 +601,16 @@ enum SkillCmd {
         #[arg(long)]
         no_link: bool,
     },
-    /// Show the installed skill's state against this binary
+    /// Print a page of the skill, or show the installed copy's state
+    ///
+    /// `axe skill show routing` prints `references/routing.md` as this binary
+    /// has it, so it needs no installed skill. Without PAGE: the installed
+    /// skill's state against this binary
     Show {
+        /// The page, by its file name in the skill's `references` folder
+        #[arg(conflicts_with = "dir")]
+        page: Option<String>,
+        /// The installed copy, when it is not in ~/.agents/skills/axe
         #[arg(long)]
         dir: Option<PathBuf>,
     },
@@ -1512,11 +1530,17 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             output,
             json,
         } => {
-            let mut q = vec![("path", path.as_str())];
-            if let Some(v) = version {
-                q.push(("version", v.as_str()));
-            }
-            let v: Value = c.get_private(&op::SHOW.url(&[]), &q)?;
+            let v: Value = match version {
+                Some(v) => c.get_private(
+                    &op::SHOW.url(&[]),
+                    &[("path", path.as_str()), ("version", v.as_str())],
+                )?,
+                None => {
+                    // A config that does not load only means no cache.
+                    let cfg = config::default_path().and_then(|p| Config::load(&p));
+                    axe_node::doc_cache::show(c, cfg.ok().as_ref(), path)?
+                }
+            };
             if *link {
                 let url = v["url"].as_str().context(
                     "no share link: the server has no [server] domain (control plane off)",
@@ -2272,7 +2296,7 @@ enum WebCmd {
         #[arg(long)]
         ttl: Option<String>,
         /// The page it lands on after signing in: a path such as
-        /// '/bots/cos?tab=board' (a bot's board), or `board` for the board
+        /// '/bots/atlas?tab=board' (a bot's board), or `board` for the board
         /// of --bot (default: the dashboard's first page)
         #[arg(long)]
         next: Option<String>,
@@ -5283,6 +5307,235 @@ fn repo_sync(name: &str, dir: Option<PathBuf>) -> Result<()> {
 }
 
 #[derive(Subcommand, Clone)]
+enum InboxCmd {
+    /// What is new or waits for you, then what came earlier, newest first
+    ///
+    /// `*` marks what is new or waits for you
+    List {
+        /// The next earlier groups: before this event
+        #[arg(long, value_name = "EVENT")]
+        before: Option<i64>,
+        /// What you archived instead
+        #[arg(long)]
+        archived: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One group's events, newest first; marks nothing read
+    Show {
+        /// task:12, service:feed, routine:3, chat:4, node:ID, runtime:NODE:NAME or server
+        group: String,
+        /// The next older events: before this one
+        #[arg(long, value_name = "EVENT")]
+        before: Option<i64>,
+        /// Its archived events instead
+        #[arg(long)]
+        archived: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mark groups read, and a chat's messages with them
+    #[command(group(clap::ArgGroup::new("what").required(true)))]
+    Read {
+        #[arg(group = "what", value_name = "GROUP")]
+        groups: Vec<String>,
+        /// Everything in the Inbox
+        #[arg(long, group = "what")]
+        all: bool,
+        /// Leave what came after this event new [default: the newest event now]
+        #[arg(long, value_name = "EVENT")]
+        upto: Option<i64>,
+    },
+    /// Mark groups unread: the newest event of each is new again, a chat from there on
+    Unread {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
+    },
+    /// Put groups away, read; each comes back when something new happens
+    ///
+    /// Removes nothing: `axe inbox list --archived` has them for 90 days
+    Archive {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
+        /// Leave what came after this event [default: the newest event now]
+        #[arg(long, value_name = "EVENT")]
+        upto: Option<i64>,
+    },
+    /// Bring archived groups back; they stay read
+    Unarchive {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
+    },
+}
+
+/// An Inbox event in words: what happened, then what it says.
+fn inbox_event(n: &crate::notification::Notification) -> String {
+    // A task's or a service's title repeats its name after the dot.
+    let happened = match n.kind.split('.').next() {
+        Some("chat") => "",
+        Some("task" | "service" | "routine") => n.title.split(" · ").next().unwrap_or_default(),
+        _ => n.title.as_str(),
+    };
+    let says = n.data["question"].as_str().unwrap_or(&n.body);
+    let both: Vec<&str> = [happened, says]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    crate::board::cap(&both.join(": "), 160)
+}
+
+fn inbox_ago(n: &crate::notification::Notification) -> String {
+    let at = crate::bot::epoch_of(&n.created_at).unwrap_or_else(crate::remote::epoch);
+    format!("{} ago", crate::board::age(crate::remote::epoch() - at))
+}
+
+fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
+    use crate::notification::inbox::{ArchiveWhat, Archived, Events, Inbox, ReadWhat};
+    use axe_service::ops::inbox as op;
+    let fetch = |before: Option<i64>, archived: bool| -> Result<Inbox> {
+        let before = before.map(|b| b.to_string());
+        let mut q: Vec<(&str, &str)> = before.iter().map(|b| ("before", b.as_str())).collect();
+        q.extend(archived.then_some(("archived", "1")));
+        c.get(&op::LIST.url(&[]), &q)
+    };
+    let events = |group: &str, before: Option<i64>, archived: bool| -> Result<Events> {
+        let before = before.map(|b| b.to_string());
+        let mut q = vec![("group", group)];
+        q.extend(before.iter().map(|b| ("before", b.as_str())));
+        q.extend(archived.then_some(("archived", "1")));
+        c.get(&op::SHOW.url(&[]), &q)
+    };
+    let newest =
+        |g: &str| -> Result<i64> { Ok(events(g, None, false)?.events.first().map_or(0, |n| n.id)) };
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+    match command {
+        InboxCmd::List {
+            before,
+            archived,
+            json,
+        } => {
+            let v = fetch(*before, *archived)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            if !archived {
+                println!("{} new", v.count);
+            }
+            for g in &v.groups {
+                let mut is = vec![];
+                match g.failures {
+                    Some(n) if n > 1 => is.push(format!("failed {n} times")),
+                    _ if g.new > 1 => is.push(format!("{} new", g.new)),
+                    _ => {}
+                }
+                if g.waiting {
+                    is.push("waits for you".into());
+                }
+                is.extend(
+                    g.state
+                        .as_ref()
+                        .map(|s| format!("now {}", s.replace('_', " "))),
+                );
+                let mark = match g.new > 0 || g.waiting && !archived {
+                    true => "*",
+                    false => " ",
+                };
+                let last = g.events.first();
+                println!(
+                    "{mark} {}\t{}\t{}\t{}\t{}",
+                    g.group,
+                    crate::board::cap(&g.name, 60),
+                    is.join(", "),
+                    last.map(inbox_ago).unwrap_or_default(),
+                    last.map(inbox_event).unwrap_or_default(),
+                );
+            }
+            if let Some(next) = v.next {
+                let archived = if *archived { " --archived" } else { "" };
+                println!("earlier: axe inbox list{archived} --before {next}");
+            }
+        }
+        InboxCmd::Show {
+            group,
+            before,
+            archived,
+            json,
+        } => {
+            let v = events(group, *before, *archived)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            for n in &v.events {
+                let mark = if n.read_at.is_none() { "*" } else { " " };
+                println!("{mark} {}\t{}\t{}", n.id, inbox_ago(n), inbox_event(n));
+            }
+            if let Some(next) = v.next {
+                let archived = if *archived { " --archived" } else { "" };
+                println!("older: axe inbox show {group}{archived} --before {next}");
+            }
+        }
+        InboxCmd::Read { groups, all, upto } => {
+            let read = |group: Option<&String>, upto: i64| -> Result<usize> {
+                let what = ReadWhat {
+                    group: group.cloned(),
+                    all: group.is_none(),
+                    upto,
+                };
+                let v: Value = c.send(op::READ.method(), &op::READ.url(&[]), json!(what))?;
+                Ok(count(&v["read"]))
+            };
+            if *all {
+                let newest = fetch(None, false)?
+                    .groups
+                    .iter()
+                    .filter_map(|g| g.events.first().map(|n| n.id))
+                    .max();
+                let n = match upto.or(newest) {
+                    Some(upto) => read(None, upto)?,
+                    None => 0,
+                };
+                println!("{n} read");
+            }
+            for g in groups {
+                let n = read(Some(g), upto.map_or_else(|| newest(g), Ok)?)?;
+                println!("{g}: {n} read");
+            }
+        }
+        InboxCmd::Unread { groups } => {
+            for g in groups {
+                let url = op::UNREAD.url(&[]);
+                let v: Value = c.send(op::UNREAD.method(), &url, json!({"group": g}))?;
+                match count(&v["unread"]) {
+                    0 => println!("{g}: new already"),
+                    _ => println!("{g}: unread"),
+                }
+            }
+        }
+        InboxCmd::Archive { groups, upto } => {
+            for g in groups {
+                let what = ArchiveWhat {
+                    group: g.clone(),
+                    upto: upto.map_or_else(|| newest(g), Ok)?,
+                };
+                let url = op::ARCHIVE.url(&[]);
+                let v: Archived = c.send(op::ARCHIVE.method(), &url, json!(what))?;
+                println!("{g}: {} archived", v.archived.map_or(0, |a| a.len()));
+            }
+        }
+        InboxCmd::Unarchive { groups } => {
+            for g in groups {
+                let url = op::UNARCHIVE.url(&[]);
+                let v: Value = c.send(op::UNARCHIVE.method(), &url, json!({"group": g}))?;
+                println!("{g}: {} back", count(&v["unarchived"]));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand, Clone)]
 enum PinCmd {
     /// The pins, in order
     List {
@@ -6277,8 +6530,8 @@ impl ContextArgs {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Create a bot by NAME with the defaults (`axe bot add cos`: the first
-    /// bot, which owns your tasks, routines and services), or from JSON:
+    /// Create a bot by NAME with the defaults (`axe bot add atlas`: your
+    /// first bot owns your tasks, routines and services), or from JSON:
     /// name, agent (default claude), identity, conduct, notes, nudge_after
     /// (default 10m), labels (what it works on: its runs get the docs
     /// attached to each). Other local bots may reach (wake, message) it
@@ -8003,6 +8256,10 @@ enum ChatCmd {
         /// Buttons: "Label=data,Other=data2" (data 1-64 bytes)
         #[arg(long)]
         buttons: Option<String>,
+        /// The owner asked for detail: send a bot's text to them whatever its
+        /// length (else over 700 characters is refused)
+        #[arg(long)]
+        long: bool,
         #[arg(long)]
         json: bool,
     },
@@ -8030,6 +8287,9 @@ enum ChatCmd {
         /// Remove the buttons
         #[arg(long)]
         clear_buttons: bool,
+        /// The owner asked for detail (as on `send`)
+        #[arg(long)]
+        long: bool,
     },
     /// React to a message: `react [CHAT] ID EMOJI` (empty EMOJI removes yours)
     React {
@@ -10048,6 +10308,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "ask",
             "form",
             "subscription",
+            "inbox",
             "pin",
         ],
     ),
@@ -10727,8 +10988,8 @@ fn setup_text(s: axe_core::setup::Setup) -> String {
     let mut out = axe_core::setup::render(&s);
     if s.steps.iter().any(|st| st.state != axe_core::setup::DONE) {
         out.push_str(
-            "Set up from the portal's Bots and Runtimes views, or `axe bot add cos` (the first \
-             bot owns your tasks, routines and services: pass --owner bot:cos from a shell), \
+            "Set up from the portal's Bots and Runtimes views, or `axe bot add atlas` (your first \
+             bot owns your tasks, routines and services: pass --owner bot:atlas from a shell), \
              `axe runtimes add` and `axe bot channel telegram connect`.\n",
         );
     }
@@ -10837,7 +11098,12 @@ fn run_skill(command: &SkillCmd) -> Result<()> {
                 println!("{line}");
             }
         }
-        SkillCmd::Show { dir } => println!("{}", crate::skill::status(dir.as_deref())?),
+        SkillCmd::Show {
+            page: Some(page), ..
+        } => print!("{}", crate::skill::page(page)?),
+        SkillCmd::Show { page: None, dir } => {
+            println!("{}", crate::skill::status(dir.as_deref())?)
+        }
     }
     Ok(())
 }
@@ -10940,6 +11206,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         } => repo_sync(name, dir.clone())?,
         Cmd::Repo { command } => run_repo(&client(), command.clone())?,
         Cmd::Pin { command } => run_pin(&client(), command.clone())?,
+        Cmd::Inbox { command } => run_inbox(&client(), command)?,
         Cmd::Service { command } => run_service(&client(), command.clone())?,
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Shell(args) => run_shell(&client(), args)?,
@@ -11210,9 +11477,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             // and a shell's task needs an owning bot.
             println!("first task, with the stub agent (no model):");
             println!("  axe server --no-auth &");
-            println!("  axe bot add cos");
+            println!("  axe bot add atlas");
             println!(
-                "  axe task add --owner bot:cos --label demo --title \"first task\" --agent stub"
+                "  axe task add --owner bot:atlas --label demo --title \"first task\" --agent stub"
             );
             println!("  axe node --once");
             println!("  axe task list --all");
@@ -12143,6 +12410,37 @@ fn chat_message_line(m: &Value) -> String {
     continued(&line)
 }
 
+/// Refuses a bot's text of over [`crate::bot::OWNER_TEXT_CHARS`] characters to
+/// the owner's chat, unless `long`. A chat with another bot and a person's own
+/// messages have no limit.
+fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> Result<()> {
+    let (n, max) = (text.chars().count(), crate::bot::OWNER_TEXT_CHARS);
+    let bot = actor.starts_with("bot:")
+        || ["AXE_BOT", "AXE_TASK"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
+    if long || n <= max || !bot {
+        return Ok(());
+    }
+    let v: Value = c.get_private(&format!("/api/chats/{chat}"), &[("as", actor)])?;
+    let members: Vec<&str> = v["members"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["principal"].as_str())
+        .collect();
+    let bots = members.iter().filter(|m| m.starts_with("bot:")).count();
+    if bots > 1 || !members.contains(&axe_core::iam::OWNER) {
+        return Ok(());
+    }
+    anyhow::bail!(
+        "not sent: the text has {n} characters, and a bot's message to the owner has at most \
+         {max}. Send the answer in one sentence and at most four short lines; leave out the steps \
+         and checks, or put them in a doc or an attached file (--file). Only if the owner asked \
+         for detail: the same command with --long"
+    )
+}
+
 fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
     let base = |chat: i64| format!("/api/chats/{chat}");
     // Reads name the caller too: with the legacy token the server takes it.
@@ -12159,6 +12457,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             blob,
             text_file,
             buttons,
+            long,
             json,
         } => {
             if thread_title.is_some() && thread.is_none() && !*new_thread {
@@ -12180,6 +12479,12 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 }
                 _ => chat_and_rest(args, need)?,
             };
+            let text = match text_file {
+                Some(f) => read_file(f)?,
+                None => rest.first().cloned().unwrap_or_default(),
+            };
+            // Before a thread is opened or a file uploaded.
+            check_length(c, actor, chat, &text, *long)?;
             // `--thread MSG`: the thread on that message of the chat,
             // opened on first use (`messaging::thread`).
             let chat = match thread {
@@ -12196,10 +12501,6 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                     v["id"].as_i64().context("the server sent no thread id")?
                 }
                 None => chat,
-            };
-            let text = match text_file {
-                Some(f) => read_file(f)?,
-                None => rest.first().cloned().unwrap_or_default(),
             };
             let mut attachments = Vec::new();
             for f in file {
@@ -12290,6 +12591,7 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             args,
             buttons,
             clear_buttons,
+            long,
         } => {
             // [CHAT] ID [TEXT]: two values are ID TEXT, except with a button
             // flag (the text is optional) when the second is a message id:
@@ -12302,6 +12604,9 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
             };
             let (chat, rest) = chat_and_rest(args, need)?;
             let id = msg_id(rest.first().context("give the message id")?)?;
+            if let Some(text) = rest.get(1) {
+                check_length(c, actor, chat, text, *long)?;
+            }
             let buttons = match (buttons, clear_buttons) {
                 (Some(b), _) => Some(parse_buttons(b)?.0),
                 (None, true) => Some(Vec::new()),

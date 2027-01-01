@@ -42,6 +42,7 @@ export type {
   BotDetail,
   BotEdit,
   ChatFound,
+  GoalEvent,
   NewRule,
   NodeDetail,
   NodeJoinCode,

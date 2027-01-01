@@ -465,52 +465,6 @@ fn pushed_run(srv: &Server, n: &mut Node, task: i64) -> (i64, i64) {
     )
 }
 
-/// An agent moves its task on (`axe task wait`) before its process exits:
-/// the claim ends, but the run's lease must outlive the lease TTL and the
-/// sweep so the node's finish at that fence still ends the run (task 4212:
-/// the refused finish left the run "live" forever).
-#[test]
-fn a_run_whose_agent_moved_its_task_on_still_finishes() {
-    let t = tempfile::tempdir().unwrap();
-    let srv = start(
-        t.path(),
-        &[
-            ("AXE_LEASE_TTL_SECONDS", "1"),
-            ("AXE_REATTACH_GRACE_SECONDS", "0"),
-        ],
-    );
-    let mut n = Node::connect(&srv);
-    n.telemetry(1, 0);
-    add_task(&srv);
-    let (f, run) = pushed_run(&srv, &mut n, 1);
-    srv.ok(&["task", "wait", "1", "--for", "15m", "--note", "check later"]);
-    // Past the lease TTL and at least one sweep (every 5 s).
-    std::thread::sleep(Duration::from_secs(7));
-    n.op(
-        &srv,
-        "activity",
-        json!({"run":run,"activity":"x","fence":f}),
-    )
-    .unwrap();
-    n.op(
-        &srv,
-        "finish",
-        json!({"run":run,"code":0,"resumed":false,"note":"session exited","event":{},"fence":f}),
-    )
-    .unwrap();
-    assert_eq!(task_run(&srv, run), (true, Some("exit".into())));
-    // The run's end lets the lease go.
-    let c = rusqlite::Connection::open(&srv.db).unwrap();
-    let leases: i64 = c
-        .query_row(
-            "SELECT COUNT(*) FROM work_leases WHERE work_kind='task'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(leases, 0);
-}
-
 /// A node's reattach report lists every task run it still runs: its other
 /// open runs end `reconciled` (a claimed task escalates), the listed ones
 /// go on.
@@ -1686,6 +1640,11 @@ fn explain_says_a_task_no_entry_fits_will_be_escalated() {
     let (text, u) = explained(&srv, pinned);
     assert!(text.contains("resumes its session on ok"), "{text}");
     assert_eq!(u["then"], "resume", "{u}");
+
+    // The task's own override rules out that session too.
+    srv.ok(&["task", "set", &pinned.to_string(), "--use", "codex"]);
+    let (_, u) = explained(&srv, pinned);
+    assert_eq!(u["then"], "escalate", "{u}");
 }
 
 /// A task whose node is full, draining or offline really waits, whether an

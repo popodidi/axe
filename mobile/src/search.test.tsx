@@ -6,19 +6,39 @@ import * as WebBrowser from "expo-web-browser";
 import { sample, sampleSearches, SAMPLE_SHA } from "../../packages/client-core/src/cmdk-sample";
 import { marked } from "./search";
 import { session } from "./session";
-import { FakeServer } from "./test/fake-server";
+import { Server } from "./test/server";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
-let server: FakeServer;
+let server: Server;
 let hour = 0;
+
+/** How the sample's chats came to be: made, then written in at their last activity. */
+function past(s: Server) {
+  const ago = (at: string) => (sample.now - Date.parse(at)) / 60_000;
+  const roots = new Map<number, number>();
+  s.at(9999);
+  for (const c of sample.chats) {
+    const bot = c.members.at(-1)!.principal.slice("bot:".length);
+    if (c.parent_chat_id) roots.set(c.id, s.says(`bot:${bot}`, c.parent_chat_id, c.title!).id);
+    else s.makes(c.members[0]!.principal, bot, c.id);
+  }
+  for (const c of sample.chats) {
+    if (c.parent_chat_id) s.thread(c.parent_chat_id, roots.get(c.id)!, c.id);
+  }
+  for (const c of [...sample.chats].sort((a, b) => a.updated_at.localeCompare(b.updated_at))) {
+    s.at(ago(c.updated_at));
+    if (c.last_message) s.says(c.members.at(-1)!.principal, c.id, "Done.");
+    if (c.archived_at) s.archive(c.id);
+  }
+  s.rest();
+}
 
 beforeEach(() => {
   // Each test at its own hour: a tap in the last one is long ago.
   jest.useFakeTimers({ now: sample.now + ++hour * 3_600_000, advanceTimers: true });
   jest.clearAllMocks();
   kept.clear();
-  server = new FakeServer().install();
-  server.chats = structuredClone(sample.chats);
+  server = new Server(past).install();
   server.bots = sample.bots.map((b) => b.name);
   server.items = structuredClone(sample.items);
 });
@@ -78,7 +98,7 @@ test("offers no filter whose results this version cannot open", async () => {
   // The widgets it can show, and none a bot made.
   await type("widget:");
   expect(screen.getByRole("button", { name: "Remove Widgets filter" })).toBeTruthy();
-  expect(rows()).toEqual(["open-tasks-view", "open-runs-view", "open-services-view", "open-fleet-view", "open-pulse-view"]);
+  expect(rows()).toEqual(["open-tasks-view", "open-cost-view", "open-runs-view", "open-attention-view", "open-services-view", "open-fleet-view", "open-goals-view", "open-pulse-view"]);
   await type("map");
   expect(await screen.findByText("No widgets matching “map”")).toBeTruthy();
 });

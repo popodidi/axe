@@ -1,4 +1,4 @@
-/** Tasks, Fleet and Runs in the sheet: found by search, opened, narrowed and kept live; what they say with nothing to show; and that a closed one reads nothing. */
+/** Overviews in the sheet: found by search, opened, narrowed and kept live; what they say with nothing to show; and that a closed one reads nothing. */
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
@@ -6,17 +6,17 @@ import * as SecureStore from "expo-secure-store";
 import { AppState, StyleSheet, type AppStateStatus } from "react-native";
 import { SAMPLE_NOW, sampleBotRuns, sampleLoad, sampleNodes, sampleRuntimes, sampleTaskRuns, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { session } from "./session";
-import { FakeServer, said } from "./test/fake-server";
+import { Server, said } from "./test/server";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
-let server: FakeServer;
+let server: Server;
 let hour = 0;
 
 beforeEach(() => {
   // Each test at its own hour: a tap in the last one is long ago.
   jest.useFakeTimers({ now: SAMPLE_NOW + ++hour * 3_600_000, advanceTimers: true });
   kept.clear();
-  server = new FakeServer().install();
+  server = new Server().install();
   server.tasks = structuredClone(sampleTasks) as never;
   server.taskRuns = structuredClone(sampleTaskRuns) as never;
   server.botRuns = structuredClone(sampleBotRuns);
@@ -58,6 +58,9 @@ async function asked(during: () => Promise<unknown>) {
 }
 
 test.each([
+  ["spend", "cost", "Cost & Usage", "Model"],
+  ["asks", "attention", "Attention", "Unrated cards"],
+  ["goals", "goals", "Goals", "faster-checkout"],
   ["fleet", "fleet", "Fleet", "Team account"],
   ["runs", "runs", "Runs", "Time the calendar on a copy"],
   ["board", "tasks", "Tasks", "Speed up the booking calendar"],
@@ -159,9 +162,9 @@ test("fleet follows a node that goes offline", async () => {
 });
 
 /** What an overview reads. */
-const reads = (urls: string[]) => urls.filter((u) => /^\/api\/(tasks|runs|bot-runs|nodes|node|runtimes|refs)\b/.test(u));
+const reads = (urls: string[]) => urls.filter((u) => /^\/api\/(tasks|runs|bot-runs|nodes|node|runtimes|refs|stats|asks|goals)\b/.test(u));
 
-test.each(["axe.tasks", "axe.fleet", "axe.runs"])("%s asks for nothing while the app is away, nor once it is closed", async (id) => {
+test.each(["axe.tasks", "axe.fleet", "axe.runs", "axe.cost", "axe.goals", "axe.attention"])("%s asks for nothing while the app is away, nor once it is closed", async (id) => {
   const seen = new Set<(s: AppStateStatus) => void>();
   jest.spyOn(AppState, "addEventListener").mockImplementation((_, cb) => {
     seen.add(cb as (s: AppStateStatus) => void);
@@ -195,11 +198,14 @@ test.each(["axe.tasks", "axe.fleet", "axe.runs"])("%s asks for nothing while the
 });
 
 test.each([
+  ["axe.cost", "No runs in this range."],
+  ["axe.goals", "No goals yet."],
+  ["axe.attention", "No unrated cards."],
   ["axe.tasks", "No active tasks."],
   ["axe.runs", "No runs yet."],
   ["axe.fleet", "No nodes yet."],
 ])("%s with nothing to show says so", async (id, says) => {
-  Object.assign(server, { tasks: [], taskRuns: [], botRuns: [], nodes: [], loads: {}, runtimes: [] });
+  Object.assign(server, { goals: [], asks: [], costs: {}, tasks: [], taskRuns: [], botRuns: [], nodes: [], loads: {}, runtimes: [] });
   await open(id);
   expect(await screen.findByText(says)).toBeTruthy();
 });
@@ -261,4 +267,88 @@ test("a filter's menu opens under the finger: a touch in an iPhone's sheet count
   await fireEvent.press(screen.getByRole("button", { name: /^Owner: / }), { nativeEvent: { pageY: 130, screenY: 480 } });
   const menu = screen.getByLabelText("Owner");
   expect(StyleSheet.flatten(menu.props.style).top).toBe(500);
+});
+
+test("a cost link, the amount for one day, each breakdown and a change of range", async () => {
+  await open("widget:axe.cost");
+  expect(await screen.findByText("$15.50")).toBeTruthy();
+  const days = screen.getAllByRole("button", { name: /\$.*runs/ });
+  expect(days).toHaveLength(7);
+  await fireEvent.press(days[0]!);
+  expect(screen.getByText(/· \$1.25 ·/)).toBeTruthy();
+  await press("Runtime", "tab");
+  expect(screen.getByText("claude-1")).toBeTruthy();
+  await press("Bot", "tab");
+  expect(screen.getByText("harbor")).toBeTruthy();
+  await press("24h", "tab");
+  expect(await screen.findByText("$3.10")).toBeTruthy();
+  expect(screen.queryByTestId("cost-day-0")).toBeNull();
+  await press("30d", "tab");
+  expect(await screen.findByText("$62.00")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /\$.*runs/ })).toHaveLength(30);
+});
+
+test("Attention keeps escalations outside the window and opens a card’s task", async () => {
+  await open("widget:axe.attention");
+  expect(await screen.findByText("Send the reminder today?")).toBeTruthy();
+  await press("24h", "tab");
+  expect(await screen.findByText("No unrated cards.")).toBeTruthy();
+  expect(screen.getByText("Release 4.2")).toBeTruthy();
+  await press("30d", "tab");
+  await press(/Send the reminder today/);
+  expect(await screen.findByRole("header", { name: "#418" })).toBeTruthy();
+});
+
+test("a goal opens in place, reading its progress only then", async () => {
+  await open("widget:axe.goals");
+  expect(server.requests.some((r) => r.url.includes("/events?trajectory"))).toBe(false);
+  await press(/faster-checkout/);
+  expect(await screen.findByText("Checkout now takes 0.3 seconds.")).toBeTruthy();
+  expect(screen.getByText("Checkout answers in under half a second, also on a Saturday.")).toBeTruthy();
+  expect(screen.getByText(/Spend this week.*\$12.40 of \$20.00/)).toBeTruthy();
+});
+
+test.each([["cost", "/api/stats/cost"], ["goals", "/api/goals"], ["attention", "/api/asks"]])("%s says when the key cannot read it", async (id, route) => {
+  server.refused = [route!];
+  await open(`axe.${id}`);
+  expect(await screen.findByText(/This key can’t read/)).toBeTruthy();
+});
+
+test("an unavailable card list leaves escalations in reach and retries the asks", async () => {
+  server.fail(/GET \/api\/asks/, { status: 503, error: "busy" });
+  await open("axe.attention");
+  expect(await screen.findByText(/Couldn’t load asks/)).toBeTruthy();
+  expect(screen.getByText("Release 4.2")).toBeTruthy();
+  await press("Retry");
+  expect(await screen.findByText("Send the reminder today?")).toBeTruthy();
+});
+
+test("a goal link opens a closed goal and a missing goal says so", async () => {
+  server.goals[0]!.state = "done";
+  await open("goal:faster-checkout");
+  expect(await screen.findByText("Checkout now takes 0.3 seconds.")).toBeTruthy();
+  server.goals = [];
+  await act(async () => server.touch("goals"));
+  await rest(1500);
+  expect(await screen.findByText("This goal is no longer available.")).toBeTruthy();
+  expect(screen.queryByText("Checkout now takes 0.3 seconds.")).toBeNull();
+});
+
+test("a slow cost read says so, and a day has a spoken amount and selection", async () => {
+  let go = () => {};
+  server.wait = (url) => url.includes("/api/stats/cost") ? new Promise((done) => (go = done)) : undefined;
+  await open("axe.cost");
+  expect(await screen.findByText("Loading cost and usage…")).toBeTruthy();
+  server.wait = undefined;
+  await act(async () => go());
+  const bar = await screen.findByRole("button", { name: /· \$1.25 · 2 runs/ });
+  await fireEvent.press(bar);
+  expect(screen.getByRole("button", { name: /· \$1.25 · 2 runs/, selected: true })).toBeTruthy();
+});
+
+test("a goal's budget remains readable when its progress is private", async () => {
+  server.refused = ["/api/goals/faster-checkout/events"];
+  await open("goal:faster-checkout");
+  expect(await screen.findByText("This key can’t read progress.")).toBeTruthy();
+  expect(screen.getByText("Attention this week · 1 of 4")).toBeTruthy();
 });

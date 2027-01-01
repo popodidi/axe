@@ -3,6 +3,8 @@ import { controlHeight, radius, shadows, type Icon } from "@axe-os/tokens";
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { page } from "../columns";
+import { Division, usePane } from "../pane";
 import { GUTTER, useTheme } from "../theme";
 import { Glyph, useScale } from "./glyphs";
 import { T } from "./text";
@@ -19,13 +21,19 @@ export function Menu({ label, at, side, x, over, lit, onClose, children }: { lab
   const shadow = shadows[useColorScheme() === "light" ? "light" : "dark"].overlay;
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
+  const pane = usePane();
   const scale = useScale(1.5);
   const [height, setHeight] = useState(0);
-  const width = Math.min((side === "center" ? 340 : 250) * scale, window.width - 2 * GUTTER);
-  const most = window.height - insets.top - insets.bottom - 2 * EDGE;
-  const last = window.height - insets.bottom - EDGE - height;
-  const top = Math.max(insets.top + EDGE, over !== undefined && at > last && over - height >= insets.top + EDGE ? over - height : Math.min(at, last));
-  const left = x !== undefined ? Math.max(EDGE, Math.min(x, window.width - 2 * EDGE - width)) : side === "left" ? GUTTER : side === "right" ? window.width - GUTTER - width : (window.width - width) / 2;
+  const width = Math.min((side === "center" ? 340 : 250) * scale, pane.width - 2 * GUTTER);
+  const margins = page(window.width, window.height, useContext(Division));
+  const first = Math.max(insets.top, margins.marginTop ?? 0) + EDGE;
+  const bottom = window.height - Math.max(insets.bottom, margins.marginBottom ?? 0) - EDGE;
+  const most = bottom - first;
+  const last = bottom - height;
+  const top = Math.max(first, over !== undefined && at > last && over - height >= first ? over - height : Math.min(at, last));
+  const start = pane.left;
+  const end = start + pane.width - width;
+  const left = x !== undefined ? Math.max(start + EDGE, Math.min(x, end - EDGE)) : side === "left" ? start + GUTTER : side === "right" ? end - GUTTER : (start + end) / 2;
   return (
     <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, !!lit && s.dim]} />

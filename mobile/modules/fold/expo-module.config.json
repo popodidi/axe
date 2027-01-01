@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["FoldModule"] },
+  "android": { "modules": ["io.axeos.fold.FoldModule"] }
+}

@@ -71,7 +71,9 @@ Every binary embeds the agent skill in `skills/axe` (`crates/axe/build.rs`).
 links `~/.claude/skills/axe` to it when `~/.claude` exists and that path is
 free, and stamps the copy (`.axe-skill.json`: the binary's version and a hash
 of the files). Re-run it to refresh the skill without upgrading the binary;
-`axe skill show` compares the copy with the binary. Any other command
+`axe skill show` compares the copy with the binary, and `axe skill show <page>`
+prints one page of the skill's `references/` from the binary, with nothing installed
+(bots open their manuals this way). Any other command
 rewrites a stamped, unedited copy at the default path that differs from the
 binary, with one line on stderr. A copy that is unstamped or edited since it
 was stamped is never replaced automatically: it gets a hint at most once a

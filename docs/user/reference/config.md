@@ -318,7 +318,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Admission hold (node host) | `~/.local/state/axe/admission-hold.json` | `$AXE_ADMISSION_HOLD` |
 | Node CPU and memory capacity (Stats › Node, `[resources]` admission) | the node's cgroup v2 limits, else the host's CPUs and memory | `$AXE_NODE_CPU_CORES` (cores, `1.5` allowed) and `$AXE_NODE_MEMORY_BYTES` cap them, read when `axe node` starts; a tighter cgroup limit still wins ([Architecture](../concepts/architecture.md)) |
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
-| Bodies of attached docs and skills the node keeps ([Run context](../concepts/docs-store.md)) | `~/.local/state/axe/logs/.docs`, at most 64 MiB; safe to delete | under `log_dir` |
+| Bodies of attached docs and skills the node keeps, and of docs `axe doc show` read ([Run context](../concepts/docs-store.md)) | `~/.local/state/axe/logs/.docs`, at most 64 MiB; safe to delete | under `log_dir` |
 | Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
 | Local activity log ([Local activity log](../guides/activity-log.md)) | `~/.local/state/axe/telemetry`, at most 7 days and 50 MB; safe to delete | `[telemetry] dir`; `[telemetry] enabled = false` or `DO_NOT_TRACK=1` turns it off |
 | Run folders ([Run workspaces](../concepts/run-workspaces.md)) | `<workspace_root>/.runs` | `$AXE_RUN_ROOT` (absolute; Axe Desktop sets it); `[worktrees] run_root` wins |

@@ -15,6 +15,10 @@
 //!   step delivers it, loses it or breaks the connection;
 //! - the agents and services: a small script that does nothing until told.
 //!
+//! A machine that sleeps or is paused is its processes stopped (SIGSTOP), and
+//! its monotonic clock behind when it slept; what the server said meanwhile
+//! waits in its socket.
+//!
 //! What this cannot see: threads of one program that race each other within
 //! a step (whichever is first, it waits until all are done), the start of
 //! the program as `axe node` does it before it opens its store, macOS, and
@@ -43,10 +47,12 @@ use std::time::{Duration, Instant};
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
-use axe_model::parts::{End, Kind, Run, TaskState, Work};
+use axe_model::parts::{End, Kind, Run, Work};
 use axe_model::system::{
-    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, TASKS,
+    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, SELF_FENCE, SERVICES,
+    TASKS,
 };
+use axe_model::task::State as TaskState;
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -60,7 +66,7 @@ use super::server_beside::{
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
-const SEED: u64 = 502;
+const SEED: u64 = 2000;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
@@ -76,7 +82,8 @@ fn a_node_of_the_suite() {
     let Some(dir) = std::env::var_os(AS_NODE).map(PathBuf::from) else {
         return;
     };
-    clock::join(&PathBuf::from(std::env::var_os(CLOCK).unwrap()));
+    let machine = NODE.iter().position(|n| dir.ends_with(n)).unwrap();
+    clock::join(&PathBuf::from(std::env::var_os(CLOCK).unwrap()), machine);
     let cfg = axe_core::config::Config::load(&dir.join("config.toml")).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     signal(libc::SIGTERM, &stop);
@@ -232,6 +239,9 @@ struct Machine {
     held: Vec<Held>,
     server: Option<ServerEnd>,
     node: Option<NodeEnd>,
+    /// Of a connection the server ended while this machine stood still: the
+    /// node's end, and what it has not read there.
+    unread: Option<(NodeEnd, VecDeque<Value>)>,
     /// Frames on their way to the server; they outlive the node's end.
     up: VecDeque<Value>,
     /// How many of them the model knows of.
@@ -250,6 +260,8 @@ struct Rig {
     at: Vec<Machine>,
     /// Something was done while looking: look again.
     again: bool,
+    /// The node whose requests that no step delivers are not answered.
+    quiet: Option<Node>,
     /// What each thread was seen at last.
     slept: clock::Threads,
     /// The notices the server took, by the name the nodes gave them.
@@ -329,6 +341,7 @@ impl Rig {
             rt,
             at: vec![],
             again: false,
+            quiet: None,
             slept: Default::default(),
             notices: BTreeSet::new(),
             at_step: (RIGS.fetch_add(1, SeqCst) + 1, 0, "it begins".into()),
@@ -345,6 +358,7 @@ impl Rig {
                 held: vec![],
                 server: None,
                 node: None,
+                unread: None,
                 up: VecDeque::new(),
                 told: 0,
                 made: BTreeMap::new(),
@@ -353,6 +367,26 @@ impl Rig {
             rig.furnish(n);
         }
         rig
+    }
+
+    /// Service `s` needs no key: its node starts it without a question to
+    /// the server. Before anything else happens.
+    fn keyless(&mut self, s: usize) {
+        self.b.model.keyless.insert(s);
+        let sql = "UPDATE services SET api_token=0 WHERE name=?1";
+        let done = self.b.write(|c| Ok(c.execute(sql, [SERVICE[s]])?));
+        assert_eq!(done.unwrap(), 1);
+    }
+
+    /// The bot that owns the services may use node `n` only, and they are
+    /// there. Before anything else happens.
+    fn alone_on(&mut self, n: Node) {
+        self.b.model.sys.alone_on(n);
+        self.b.allow(&[NODE[n]]).unwrap();
+        let node = axe_core::node_bind::of_dispatcher(NODE[n]);
+        let sql = "UPDATE services SET node=?1";
+        let done = self.b.write(|c| Ok(c.execute(sql, [&node])?));
+        assert_eq!(done.unwrap(), SERVICES);
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -879,7 +913,6 @@ impl Rig {
                                 process: pid.unwrap_or(0),
                                 number,
                                 stopping: state == "stopping",
-                                unaware: false,
                             };
                             r.runs.insert(i, p);
                         }
@@ -954,10 +987,16 @@ impl Rig {
     /// The server's end of the connection is over: the node hears of it if
     /// anything gets through.
     fn server_left(&mut self, n: Node) {
-        self.at[n].server = None;
+        let last = self.at[n].server.take().map(|e| e.down);
         self.at[n].nothing_up();
-        if !self.silent(n) && self.at[n].node.take().is_some() {
+        if self.silent(n) {
+            return;
+        }
+        if let Some(end) = self.at[n].node.take() {
             self.b.model.at[n].unlinked();
+            if self.b.model.at[n].frozen.is_some() {
+                self.at[n].unread = Some((end, last.unwrap_or_default()));
+            }
         }
     }
 
@@ -996,7 +1035,8 @@ impl Rig {
     /// Answers one request the models do not know.
     fn pass_on(&mut self) -> Result<bool, String> {
         for n in 0..NODES {
-            if self.silent(n) {
+            let stands = self.b.model.at[n].frozen.is_some();
+            if self.silent(n) || self.quiet == Some(n) || stands {
                 continue;
             }
             let quiet =
@@ -1035,6 +1075,9 @@ impl Rig {
             }
             if req.path.last().is_some_and(|p| p == "admission") && r.status == 200 {
                 self.b.model.is_there(n);
+            }
+            if req.path.last().is_some_and(|p| p == "reconcile") && r.status == 200 {
+                self.b.model.saw(n, Saw::Settles)?;
             }
             let v: Value = serde_json::from_slice(&req.body).unwrap_or_default();
             if matches!(h.what, What::Loop(_)) && !(r.status == 503 && v["op"].is_string()) {
@@ -1363,13 +1406,16 @@ impl Rig {
             Do::All(Step::Back(n)) => self.back(n),
             Do::All(s) => {
                 self.b.owner(&s)?;
-                self.b.model.take(&s);
-                self.b.model.did(d);
-                if let Step::Remove(n, _) = s {
-                    self.sleep_all();
-                    self.server_left(n);
+                let mut want: [Vec<Msg>; NODES] = Default::default();
+                for (n, m) in self.b.model.take(&s) {
+                    want[n].push(m);
                 }
-                self.nothing_new()
+                self.b.model.did(d);
+                let got = self.settle()?;
+                match got == want {
+                    true => Ok(()),
+                    false => Err(format!("the server said {got:?} at once, not {want:?}")),
+                }
             }
             Do::Carry(n) => {
                 self.carry(n)?;
@@ -1436,6 +1482,15 @@ impl Rig {
                     h.answer(&r);
                 }
             }
+            Do::Settle(n) => {
+                let path = format!("/api/nodes/{}/reconcile", NODE[n]);
+                let r = call(self.b.st(), "POST", &path, &json!({"note": "it is dead"}));
+                if r.status != 200 {
+                    return Err(format!("node {n} was not settled: {}", text(&r)));
+                }
+                self.b.model.did(d);
+                self.nothing_new()
+            }
             Do::Leave(n) | Do::Halt(n) => {
                 self.b.model.did(d);
                 let how = match d {
@@ -1445,10 +1500,51 @@ impl Rig {
                 kill(self.at[n].child.as_ref().unwrap().id().into(), how);
                 self.nothing_new()
             }
+            Do::Freeze(n, _) => {
+                self.b.model.did(d);
+                self.signal(n, libc::SIGSTOP);
+                self.nothing_new()
+            }
+            Do::Thaw(n) => self.thaw(n),
         }
     }
 
+    /// The program of `n` and all it runs get signal `how`.
+    fn signal(&self, n: Node, how: libc::c_int) {
+        let c = self.at[n].child.as_ref().unwrap();
+        tree(c.id().into()).iter().for_each(|p| kill(*p, how));
+    }
+
+    /// Node `n` goes on, after so long that it may not take what waits in its
+    /// socket: that is there when it looks. What it may take, it gets
+    /// in steps of its own; of a connection that is over, the network lost it.
+    fn thaw(&mut self, n: Node) -> Result<(), String> {
+        let (since, asleep) = self.b.model.at[n].frozen.unwrap();
+        if asleep {
+            let slept = self.b.model.now - since;
+            self.clock.slept(n, slept as i64);
+        }
+        let deaf = self.b.model.deaf(n);
+        let silent = self.silent(n);
+        let m = &mut self.at[n];
+        let put = |end: &mut NodeEnd, all: &VecDeque<Value>| {
+            for f in all.iter().filter(|_| deaf) {
+                let _ = end.ws.send(Message::text(f.to_string()));
+            }
+        };
+        if let Some((mut end, all)) = m.unread.take() {
+            put(&mut end, &all);
+        }
+        if let (Some(s), Some(end), false) = (&m.server, &mut m.node, silent) {
+            put(end, &s.down);
+        }
+        self.b.model.did(&Do::Thaw(n));
+        self.signal(n, libc::SIGCONT);
+        self.nothing_new()
+    }
+
     fn kill(&mut self, n: Node) {
+        self.at[n].unread = None;
         if let Some(mut c) = self.at[n].child.take() {
             // Its program first, so it cannot say a last word.
             let all = tree(c.id().into());
@@ -1485,6 +1581,12 @@ impl Rig {
         self.b.model.cov.step(&d.kind(), changed);
         self.b.compare()?;
         self.b.forget_keys();
+        for (n, p) in self.b.model.nodes.iter().enumerate() {
+            let waits = self.at[n].server.is_some();
+            if p.removed && waits != p.link.open() {
+                return Err(format!("the server waits for removed node {n}: {waits}"));
+            }
+        }
         self.b.model.owes()?;
         self.b.model.check()
     }
@@ -1494,7 +1596,7 @@ impl Rig {
         let m = &self.b.model;
         let mut list = vec![];
         for (n, waits) in self.requests().into_iter().enumerate() {
-            list.push(Do::All(Step::Back(n)));
+            list.extend([Do::Thaw(n), Do::All(Step::Back(n))]);
             if !m.nodes[n].removed {
                 list.extend([Do::Reconcile(n), Do::Boot(n)]);
             }
@@ -1669,6 +1771,11 @@ fn a_share_of_the_suite() {
             let new = || {
                 let mut rig = Rig::new(clock.clone());
                 rig.b.model.goal = goals.next();
+                // One of the services, by the process.
+                rig.keyless(seed as usize % SERVICES);
+                if seed / 2 % 2 == 1 {
+                    rig.alone_on(0);
+                }
                 rig
             };
             let r = explore(config, new, |r: Rig| all.merge(&r.b.model.cov));
@@ -1940,7 +2047,8 @@ const PROCESSES: u64 = 4;
 fn sequences(seed: u64) -> Coverage {
     let cases = number("AXE_MBT_CASES").unwrap_or(600);
     // One takes as long as many of the suite beside, whose count this is.
-    let each = 3 + cases / 30;
+    // Six for 60: every goal comes up twice at least ([`GOALS`]).
+    let each = 4 + cases / 30;
     let shares: Vec<String> = (0..PROCESSES)
         .map(|i| format!("{} {each}", seed.wrapping_add(i)))
         .collect();
@@ -2008,7 +2116,54 @@ const STORIES: &[(&str, Story)] = &[
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
     ),
+    (
+        "a service that rests, its node back after a long outage",
+        rests_through_an_outage,
+    ),
+    (
+        "a service that starts beside one whose key does not come",
+        started_beside_a_question,
+    ),
+    (
+        "a list of services in the socket of a node that stood still",
+        list_in_the_socket,
+    ),
+    ("a node that wakes and hears nobody", wakes_cut_off),
+    (
+        "a service's first number, and its node falls asleep",
+        first_number_then_asleep,
+    ),
+    (
+        "a service's first number, and its node is cut off before it looks",
+        |rig| told_while_it_waits(rig, false),
+    ),
+    (
+        "a service's node changes, and is cut off before it looks",
+        |rig| told_while_it_waits(rig, true),
+    ),
+    (
+        "a node that wakes, connected before it looks",
+        wakes_connected,
+    ),
+    ("a node that sleeps for a moment", naps),
+    (
+        "a task waits for its bot's only node, and the bot gets one more",
+        allowed_while_it_waits,
+    ),
+    (
+        "a bot on one node, its node long cut off and asleep",
+        alone_through_an_outage,
+    ),
+    ("a removed node that is cut off", removed_while_cut_off),
+    ("a removed node, the only one of its bot", removed_alone),
+    ("a removed node that is connected", removed_while_connected),
     ("told to stop after a long outage", stopped_after_an_outage),
+    ("told to stop, its last request lost", stopped_unheard),
+    ("told to stop, its last answer lost", stopped_unanswered),
+    ("told to stop between two requests", stopped_between),
+    ("told to stop, its last request refused", stopped_refused),
+    ("a dead node is settled", settled_dead),
+    ("a node is settled and lives", settled_alive),
     ("a task that ran too often", ran_too_often),
     (
         "an update beside a step that must not be cut",
@@ -2072,6 +2227,12 @@ impl Rig {
             }
         }
         Err(format!("nobody asks: {ask:?} of {w}"))
+    }
+
+    /// Whether request `id` of node `n` says that a run ended.
+    fn finishes(&self, n: Node, id: u64) -> bool {
+        let mut calls = self.b.model.nodes[n].calls.iter();
+        calls.any(|c| c.id == id && matches!(c.ask, Ask::Finish(_)))
     }
 
     /// The process of the open run of `w`, and its node.
@@ -2410,6 +2571,191 @@ fn stopped_after_an_outage(rig: &mut Rig) -> Result<(), String> {
     Ok(())
 }
 
+/// A node is told to stop, and the server does not hear how its runs ended
+/// (`heard`: it hears of the first, and the node does not get the answer).
+/// The node ended them all, so it starts again without its owner's word.
+fn stopped_open(rig: &mut Rig, heard: bool) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, pid) = rig.runs(t).ok_or("the task does not run")?;
+    if !heard {
+        rig.all(Step::Silent(n))?;
+    }
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..90 {
+        let ends = |d: &Do| matches!(*d, Do::Arrive(at, id, _) if at == n && rig.finishes(n, id));
+        let last = rig.requests()[n].iter().copied().find(|d| ends(d));
+        if let Some(Do::Arrive(_, id, _)) = last.filter(|_| heard) {
+            rig.step(&Do::Arrive(n, id, true))?;
+            rig.all(Step::Silent(n))?;
+        }
+        if rig.b.model.at[n].life == Life::Off {
+            break;
+        }
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off && !alive(pid));
+    is!(rig.b.model.sys.unresolved(n));
+    rig.all(Step::Back(n))?;
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    is!(rig.b.model.tasks[0].open.is_none());
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.live(15)?;
+    is!(rig.runs(t).is_some_and(|(_, p)| alive(p)));
+    Ok(())
+}
+
+fn stopped_unheard(rig: &mut Rig) -> Result<(), String> {
+    stopped_open(rig, false)
+}
+
+fn stopped_unanswered(rig: &mut Rig) -> Result<(), String> {
+    stopped_open(rig, true)
+}
+
+/// A node has claimed a task and asks for what it needs to start it, and is
+/// told to stop when the server is gone: nothing in its books is open.
+fn stopped_between(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+    let all = tasks.chain((0..BOT.len()).map(|b| Work(Kind::Bot, b)));
+    for (w, (n, _)) in all
+        .filter_map(|w| Some((w, rig.runs(w)?)))
+        .collect::<Vec<_>>()
+    {
+        rig.step(&Do::End(n, w, End::Clean))?;
+    }
+    rig.live(3)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    let (n, id) = rig.until_asked(t, Ask::Claim)?;
+    // The answer comes, and what the node asks next is lost.
+    rig.quiet = Some(n);
+    rig.step(&Do::Arrive(n, id, false))?;
+    is!(rig.b.model.at[n].busy && !rig.b.model.at[n].unresolved());
+    rig.all(Step::Silent(n))?;
+    rig.quiet = None;
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..90 {
+        if rig.b.model.at[n].life == Life::Off {
+            break;
+        }
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off && rig.b.model.sys.unresolved(n));
+    rig.all(Step::Back(n))?;
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    Ok(())
+}
+
+/// A node starts a task its owner takes back, and is told to stop before
+/// the server refuses it: it was answered, so nothing is left to settle.
+fn stopped_refused(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    let (n, id) = rig.until_asked(t, Ask::Start)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.step(&Do::Halt(n))?;
+    rig.step(&Do::Arrive(n, id, false))?;
+    rig.live(30)?;
+    is!(rig.b.model.at[n].life == Life::Off && !rig.b.model.sys.unresolved(n));
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    Ok(())
+}
+
+/// A node dies and its owner settles it: the keys of its services end.
+fn settled_dead(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let keyed = |rig: &Rig, n: Node| rig.b.model.services.iter().any(|s| s.key == Some(n));
+    let (n, _) = rig
+        .runs(Work(Kind::Task, 0))
+        .ok_or("the task does not run")?;
+    if !keyed(rig, n) {
+        rig.all(Step::Move(0, n))?;
+        rig.live(20)?;
+    }
+    is!(keyed(rig, n));
+    rig.step(&Do::Kill(n))?;
+    is!(keyed(rig, n));
+    rig.step(&Do::Reconcile(n))?;
+    is!(!keyed(rig, n));
+    Ok(())
+}
+
+/// The owner takes a node for dead that is only cut off. Once it is back it
+/// is told that its runs are over, and hears more before its loop, which
+/// waits for an answer, gets to that: it ends them all the same.
+fn settled_alive(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let on = |rig: &Rig, n: Node| -> Vec<(Work, Pid)> {
+        let tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+        let runs = tasks.filter_map(|t| Some((t, rig.runs(t)?)));
+        runs.filter(|r| r.1 .0 == n)
+            .map(|r| (r.0, r.1 .1))
+            .collect()
+    };
+    let n = (0..NODES).find(|n| on(rig, *n).len() > 1);
+    let n = n.ok_or("no node runs two tasks")?;
+    // Its loop has nothing to say while it is cut off.
+    for b in 0..BOT.len() {
+        let b = Work(Kind::Bot, b);
+        if rig.runs(b).is_some_and(|r| r.0 == n) {
+            rig.step(&Do::End(n, b, End::Clean))?;
+        }
+    }
+    rig.live(3)?;
+    let (ends, (stays, pid)) = (on(rig, n)[0].0, on(rig, n)[1]);
+    rig.all(Step::Silent(n))?;
+    for _ in 0..7 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    rig.step(&Do::Settle(n))?;
+    is!(rig.b.model.tasks[stays.1].state == TaskState::Escalated && alive(pid));
+
+    rig.all(Step::Back(n))?;
+    let finish =
+        |rig: &Rig, d: &Do| matches!(*d, Do::Arrive(at, id, _) if at == n && rig.finishes(n, id));
+    let mut waits = false;
+    for _ in 0..40 {
+        rig.all(Step::Later(1))?;
+        for _ in 0..50 {
+            let mut next = rig.requests().concat();
+            next.extend((0..NODES).flat_map(|n| [Do::Hear(n), Do::Carry(n)]));
+            // It is connected: before it is told, its loop begins to wait.
+            let told = |d: &Do| *d == Do::Carry(n) && !waits;
+            let next = next
+                .into_iter()
+                .find(|d| rig.can(d) && !finish(rig, d) && !told(d));
+            let Some(d) = next else { break };
+            rig.step(&d)?;
+        }
+        if !waits && rig.b.model.nodes[n].link.connected() {
+            rig.step(&Do::End(n, ends, End::Clean))?;
+            waits = true;
+        }
+    }
+    is!(waits && rig.b.model.at[n].busy && alive(pid));
+    rig.live(10)?;
+    is!(!alive(pid));
+    Ok(())
+}
+
 /// A task's runs fail and its owner has it run again, until it has had as
 /// many as it may: then it goes back to its owner without one. A run that
 /// ended well and put the task off does not count.
@@ -2464,6 +2810,466 @@ fn stubborn_service_cut_off(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Silent(n))?;
     rig.all(Step::Later(47))?;
     is!(!alive(pid));
+    Ok(())
+}
+
+/// A service without a key crashed, and rests while its node's loop waits for
+/// an answer in a network that is down. The other node gets the service, and
+/// the network comes back before the loop goes on: its old number is void.
+fn rests_through_an_outage(rig: &mut Rig) -> Result<(), String> {
+    let s = 0;
+    rig.keyless(s);
+    rig.boot()?;
+    rig.live(6)?;
+    let t = Work(Kind::Task, 0);
+    let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+    // It is all the node has by a number.
+    if rig.can(&Do::All(Step::Move(s, n))) {
+        rig.all(Step::Move(s, n))?;
+    }
+    if rig.can(&Do::All(Step::Move(1, 1 - n))) {
+        rig.all(Step::Move(1, 1 - n))?;
+    }
+    rig.live(20)?;
+    let runs = |rig: &Rig, n: Node| rig.b.model.at[n].services.contains_key(&s);
+    is!(runs(rig, n) && !rig.b.model.at[n].services.contains_key(&1));
+
+    // Its loop saw the crash, and waits when the service is due again.
+    rig.step(&Do::Fail(n, s))?;
+    rig.all(Step::Later(1))?;
+    rig.flow(|_, _| false)?;
+    is!(!runs(rig, n) && !rig.b.model.at[n].busy);
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy && !runs(rig, n));
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let here = |d: &Do| matches!(d, Do::Arrive(at, ..) | Do::Carry(at) if *at == n);
+    for _ in 0..80 {
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+        rig.flow(|_, d| here(d))?;
+    }
+    is!(runs(rig, 1 - n) && rig.b.model.at[n].busy);
+
+    // It is connected again; its loop has the answer before the new list.
+    rig.all(Step::Back(n))?;
+    for _ in 0..15 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| here(d))?;
+    }
+    is!(rig.b.model.at[n].linked.is_some() && rig.b.model.at[n].busy);
+    rig.flow(|_, d| *d == Do::Carry(n))?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Carry(n))?;
+        is!(!runs(rig, n) && runs(rig, 1 - n));
+    }
+    // Given back, it runs here again.
+    rig.live(10)?;
+    rig.all(Step::Move(s, n))?;
+    rig.live(20)?;
+    is!(runs(rig, n) && !runs(rig, 1 - n));
+    Ok(())
+}
+
+/// The server is not heard any more, but still answers. Two services crash; the
+/// one without a key starts, and in the same round its node asks for the key
+/// of the other: what it just started ends when the node was long unheard, as
+/// all it runs by a number, whatever its loop waits for.
+fn started_beside_a_question(rig: &mut Rig) -> Result<(), String> {
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.keyless(0);
+    rig.boot()?;
+    rig.live(6)?;
+    let n = 0;
+    if rig.can(&Do::All(Step::Move(1, n))) {
+        rig.all(Step::Move(1, n))?;
+    }
+    rig.live(20)?;
+    let crash = |rig: &mut Rig| (0..SERVICES).try_for_each(|s| rig.step(&Do::Fail(n, s)));
+    let runs = |rig: &Rig, s: usize| rig.b.model.at[n].services.contains_key(&s);
+    is!(runs(rig, 0) && runs(rig, 1));
+    // Their bot hears of the first crash only.
+    crash(rig)?;
+    rig.live(6)?;
+    is!(runs(rig, 0) && runs(rig, 1));
+
+    rig.step(&Do::Break(n))?;
+    let unheard = |rig: &Rig| rig.b.model.now - rig.b.model.at[n].heard;
+    let on = |rig: &mut Rig| {
+        rig.all(Step::Later(1))?;
+        rig.flow(|m, d| *d == Do::Dial(n) || key(m, d))
+    };
+    while unheard(rig) < SELF_FENCE - 5 {
+        on(rig)?;
+    }
+    crash(rig)?;
+    while !runs(rig, 0) {
+        is!(unheard(rig) < SELF_FENCE);
+        on(rig)?;
+    }
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    while unheard(rig) < SELF_FENCE + 2 {
+        on(rig)?;
+    }
+    is!(!runs(rig, 0) && !runs(rig, 1));
+    rig.live(30)?;
+    is!(runs(rig, 0) && runs(rig, 1));
+    Ok(())
+}
+
+impl Rig {
+    /// `secs` go by, with all that is done but on node `n`, which stands
+    /// still.
+    fn beside(&mut self, n: Node, secs: Secs) -> Result<(), String> {
+        is!(self.b.model.at[n].frozen.is_some());
+        self.live(secs)
+    }
+
+    fn serves(&self, n: Node, s: usize) -> bool {
+        self.b.model.at[n].services.contains_key(&s)
+    }
+
+    /// Both services run on node `n`.
+    fn both_on(&mut self, n: Node) -> Result<(), String> {
+        for s in 0..SERVICES {
+            if self.can(&Do::All(Step::Move(s, n))) {
+                self.all(Step::Move(s, n))?;
+            }
+        }
+        self.live(20)?;
+        is!(self.serves(n, 0) && self.serves(n, 1));
+        Ok(())
+    }
+}
+
+/// A service without a key crashed, and its node stands still before it runs
+/// again, with a new list on its way. The other node gets the service. The
+/// node goes on, and finds the list in its socket: its old number is void.
+fn list_in_the_socket(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.keyless(s);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.step(&Do::Fail(n, s))?;
+    rig.all(Step::Later(1))?;
+    rig.flow(|_, _| false)?;
+    is!(!rig.serves(n, s));
+    rig.step(&Do::Freeze(n, false))?;
+    rig.all(Step::Turn(1, false))?;
+    rig.all(Step::Pass)?;
+    let list = |m: &Whole| {
+        let mut down = m.nodes[n].link.down.iter();
+        down.any(|m| matches!(m.message, Msg::Services { .. }))
+    };
+    is!(list(&rig.b.model));
+    // The server gives the connection up, and only then the owner acts: the
+    // list there still names the service.
+    rig.beside(n, 25)?;
+    is!(!rig.b.model.nodes[n].link.connected());
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        is!(!rig.serves(n, s) && rig.serves(1 - n, s));
+    }
+    // Given back, it runs here again.
+    rig.live(20)?;
+    rig.all(Step::Move(s, n))?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && !rig.serves(1 - n, s));
+    Ok(())
+}
+
+/// A node falls asleep with a service that runs, and the other node gets that.
+/// It wakes where nothing gets through: nobody tells it, and it knows by its
+/// clock.
+fn wakes_cut_off(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    for b in 0..BOT.len() {
+        let b = Work(Kind::Bot, b);
+        if let Some((at, _)) = rig.runs(b) {
+            rig.step(&Do::End(at, b, End::Clean))?;
+        }
+    }
+    rig.live(3)?;
+    rig.step(&Do::Freeze(n, true))?;
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(n, s) && rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s) && !rig.serves(n, 1));
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    is!(!rig.serves(n, s) && rig.serves(n, 1) && rig.serves(1 - n, s));
+    Ok(())
+}
+
+/// A bot may use one node, and its owner lets it use another: a service that
+/// runs gets its first number, in one list with another service, whose key
+/// does not come. Then its node falls asleep, and the other one gets it. When
+/// it wakes its loop still waits for that key, and the service ends at once.
+fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && rig.b.model.at[n].services[&s].number.is_none());
+    rig.all(Step::Turn(1, false))?;
+    rig.live(20)?;
+    is!(!rig.serves(n, 1));
+    rig.all(Step::Turn(1, true))?;
+    rig.all(Step::Allow)?;
+    rig.all(Step::Pass)?;
+    rig.flow(key)?;
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    is!(rig.b.model.at[n].services[&s].number.is_some());
+    rig.step(&Do::Freeze(n, true))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s));
+    rig.live(30)?;
+    is!(rig.serves(1 - n, s) && rig.serves(n, 1));
+    Ok(())
+}
+
+/// A bot may use one node, and its owner lets it use another. The node gets
+/// the list that says so while its loop waits for an answer, and is cut off:
+/// a service with its first number in that list, or not in it any more, ends
+/// before the other node may run it.
+fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
+    let n = 0;
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.keyless(0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    let pid = rig.b.model.at[n].services[&0].pid;
+    rig.step(&Do::Fail(n, 1))?;
+    for _ in 0..5 {
+        rig.all(Step::Later(1))?;
+        rig.flow(key)?;
+    }
+    rig.all(Step::Allow)?;
+    if gone {
+        rig.all(Step::Move(0, 1 - n))?;
+    }
+    rig.all(Step::Pass)?;
+    rig.flow(key)?;
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    is!(rig.b.model.at[n].services[&0].number.is_none());
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Later(40))?;
+    is!(alive(pid));
+    rig.all(Step::Later(6))?;
+    is!(!alive(pid));
+    if !gone {
+        rig.all(Step::Move(0, 1 - n))?;
+    }
+    rig.live(80)?;
+    is!(rig.serves(1 - n, 0));
+    rig.all(Step::Back(n))?;
+    // Connected again, it has no new list yet: the old one starts nothing.
+    for _ in 0..8 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Carry(n))?;
+    }
+    is!(rig.b.model.at[n].linked.is_some() && !rig.serves(n, 0));
+    rig.live(30)?;
+    is!(!rig.serves(n, 0) && rig.serves(n, 1));
+    Ok(())
+}
+
+/// A node falls asleep while it asks to be let in, and its loop waits for the
+/// key of a service. The server answers the moment it wakes, before it looked
+/// how long it heard nothing: what it ran ends all the same.
+fn wakes_connected(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    let waits = |m: &Whole, d: &Do| {
+        let key = m.asks(d, Work(Kind::Service, 1), Ask::Key);
+        key || *d == Do::Connect(n)
+    };
+    let asks = |rig: &Rig| {
+        let mut all = rig.requests()[n].clone().into_iter();
+        all.any(|d| rig.b.model.asks(&d, Work(Kind::Service, 1), Ask::Key))
+    };
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.step(&Do::Fail(n, 1))?;
+    rig.step(&Do::Break(n))?;
+    for _ in 0..8 {
+        rig.all(Step::Later(1))?;
+        rig.flow(waits)?;
+    }
+    is!(asks(rig) && rig.requests()[n].contains(&Do::Connect(n)) && rig.serves(n, s));
+    let bot = |rig: &Rig| {
+        let mut all = rig.b.model.at[n].runs.values();
+        all.find(|m| m.work.0 == Kind::Bot && m.pid.is_some())?.pid
+    };
+    let pid = bot(rig).ok_or("no bot runs beside it")?;
+    rig.step(&Do::Freeze(n, true))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.step(&Do::Connect(n))?;
+    is!(!alive(pid) && !rig.serves(n, s));
+    rig.all(Step::Later(1))?;
+    is!(asks(rig) && !rig.serves(n, s) && rig.serves(1 - n, s));
+    rig.live(30)?;
+    is!(rig.serves(n, 1) && !rig.serves(n, s));
+    Ok(())
+}
+
+/// A bot may use one node only, which is cut off for minutes and asleep for
+/// some: its services go on as they are.
+fn alone_through_an_outage(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    let pids = |rig: &Rig| -> Vec<Pid> {
+        let all = rig.b.model.at[n].services.values();
+        all.map(|p| p.pid).collect()
+    };
+    let before = pids(rig);
+    is!(before.len() == SERVICES);
+    rig.all(Step::Silent(n))?;
+    rig.live(100)?;
+    rig.step(&Do::Freeze(n, true))?;
+    rig.beside(n, 100)?;
+    rig.step(&Do::Thaw(n))?;
+    rig.live(20)?;
+    is!(pids(rig) == before);
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    is!(pids(rig) == before && before.iter().all(|p| alive(*p)));
+    Ok(())
+}
+
+/// The owner removes a node that is cut off, and puts its service on the other
+/// one: that waits until the removed node must have stopped it.
+fn removed_while_cut_off(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.all(Step::Silent(n))?;
+    rig.live(1)?;
+    rig.all(Step::Remove(n, true))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let from = rig.b.model.now;
+    while !rig.serves(1 - n, s) {
+        rig.live(1)?;
+        is!(rig.b.model.now < from + 70);
+    }
+    println!("cut off: {} s", rig.b.model.now - from);
+    is!(!rig.serves(n, s));
+    Ok(())
+}
+
+/// The owner removes a node that is connected, and puts its service on the
+/// other one: that waits only until the removed node said that it stopped.
+fn removed_while_connected(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.all(Step::Remove(n, true))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let from = rig.b.model.now;
+    while !rig.serves(1 - n, s) {
+        rig.live(1)?;
+        is!(rig.b.model.now < from + 15);
+    }
+    println!("connected: {} s", rig.b.model.now - from);
+    is!(!rig.serves(n, s));
+    Ok(())
+}
+
+/// The bot may use only the node the owner removes. That one stops its service
+/// because it is told to: it would not by itself.
+fn removed_alone(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s));
+    rig.all(Step::Remove(n, true))?;
+    rig.all(Step::Allow)?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let from = rig.b.model.now;
+    while !rig.serves(1 - n, s) {
+        rig.live(1)?;
+        is!(rig.b.model.now < from + 15);
+    }
+    is!(!rig.serves(n, s));
+    Ok(())
+}
+
+/// A bot may use one node, which answers too late for a task it was offered:
+/// the task waits before that node gets it again. In the same second the
+/// owner lets the bot use another node, which gets it at once.
+fn allowed_while_it_waits(rig: &mut Rig) -> Result<(), String> {
+    let (n, t) = (0, Work(Kind::Task, 0));
+    rig.alone_on(n);
+    rig.boot()?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, _| false)?;
+    }
+    is!(rig.b.model.nodes.iter().all(|p| p.link.connected()));
+    rig.all(Step::Pass)?;
+    is!(rig.b.model.hold[&t].node() == Some(n));
+    // All gets through but its claim, until the offer is over.
+    for _ in 0..10 {
+        rig.flow(|m, d| m.asks(d, t, Ask::Claim))?;
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+    }
+    is!(rig.b.model.nodes[n].link.connected());
+    is!(rig.b.model.hold[&t].node().is_none());
+    rig.all(Step::Allow)?;
+    rig.all(Step::Pass)?;
+    is!(rig.b.model.hold[&t].node() == Some(1 - n));
+    rig.live(10)?;
+    is!(rig.runs(t).is_some());
+    Ok(())
+}
+
+/// A node that was asleep for less than its holds last goes on with all it
+/// runs.
+fn naps(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    let pids = |rig: &Rig| -> Vec<Pid> {
+        let all = rig.b.model.at[n].services.values();
+        all.map(|p| p.pid).collect()
+    };
+    let had = pids(rig);
+    for asleep in [true, false] {
+        rig.step(&Do::Freeze(n, asleep))?;
+        rig.beside(n, 30)?;
+        rig.step(&Do::Thaw(n))?;
+        rig.live(30)?;
+        is!(pids(rig) == had);
+    }
     Ok(())
 }
 

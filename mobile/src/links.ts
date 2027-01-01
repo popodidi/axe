@@ -8,6 +8,8 @@ import { Keyboard, Linking, Platform, type GestureResponderEvent } from "react-n
 import { openChat } from "./threads";
 import { session } from "./session";
 
+export type OverviewId = "axe.cost" | "axe.attention" | "axe.goals";
+
 /** What the sheet shows. `other` is what this version cannot. */
 export type Item =
   | { kind: "task"; id: number }
@@ -16,7 +18,7 @@ export type Item =
   | { kind: "blob"; sha256: string; name?: string }
   /** A widget made of blocks; its id is its target too. */
   | { kind: "widget"; id: DescribedWidgetId }
-  /** The one overview the phone draws itself. */
+  | { kind: "overview"; id: OverviewId; goal?: string }
   | { kind: "pulse" }
   /** A widget a bot made, by its id. */
   | { kind: "store"; id: string }
@@ -35,8 +37,12 @@ export function parseLink(target: string): ParsedAppLink {
   return parseAppLink(target, { parseUrl, serverHost: server ? new URL(server).host : undefined, isBlobHost: (url) => isBlobOrigin(url, server, parseUrl) });
 }
 
+/** A Markdown link names a built-in by reference, search by its id. */
+const overviewRef = (target: string) => target.startsWith("widget:") && widgetOf(target.slice(7))?.overview ? target.slice(7) : null;
+
 /** Whether a tap on it leads anywhere. */
 export function leads(target: string): boolean {
+  if (overviewRef(target)) return true;
   const l = parseLink(target);
   return l.kind !== "denied" && (l.kind !== "anchor" || l.hash !== "");
 }
@@ -49,9 +55,9 @@ const CUSTOM: CustomWidgets<((b: Values) => Item) | "screen"> = {
   "axe.blob": (b) => ({ kind: "blob", sha256: String(b.sha256), name: b.name as string | undefined }),
   "axe.chat": "screen",
   "axe.browser": "desktop-only",
-  "axe.cost": "desktop-only",
-  "axe.attention": "desktop-only",
-  "axe.goals": "desktop-only",
+  "axe.cost": () => ({ kind: "overview", id: "axe.cost" }),
+  "axe.attention": () => ({ kind: "overview", id: "axe.attention" }),
+  "axe.goals": () => ({ kind: "overview", id: "axe.goals" }),
   "axe.pulse": () => ({ kind: "pulse" }),
   "axe.terminal": "desktop-only",
 };
@@ -61,6 +67,7 @@ export const shows = (id: WidgetId): boolean => !widgetOf(id)?.custom || CUSTOM[
 
 /** The item a target names; null for a chat, a web page and what may not open. */
 export function itemOf(target: string): Item | null {
+  target = overviewRef(target) ?? target;
   const named = widgetOf(target);
   if (named && !named.custom) return { kind: "widget", id: target as DescribedWidgetId };
   if (named?.overview) {
@@ -68,6 +75,7 @@ export function itemOf(target: string): Item | null {
     return typeof own === "function" ? own({}) : { kind: "other", ref: `widget:${target}` };
   }
   const l = parseLink(target);
+  if (l.kind === "portal_ref" && l.ref.startsWith("goal:")) return { kind: "overview", id: "axe.goals", goal: l.ref.slice(5) };
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
   if (l.kind === "widget") return STORE_WIDGETS ? { kind: "store", id: l.id } : { kind: "other", ref: `widget:${l.id}` };
   if (l.kind !== "preset") return null;
@@ -95,10 +103,10 @@ export const docTarget = (path: string, version?: string) => `/d/${segments(path
 export const blobTarget = (sha256: string, name?: string) => `/b/${sha256}${name ? `/${encodeURIComponent(name)}` : ""}`;
 
 /** The item's page on the server; what has none is copied as its reference, as on Desktop. An overview has neither. */
-export function copyOf(item: Exclude<Item, { kind: "widget" | "pulse" }>): { label: "Copy link" | "Copy reference"; text: string };
+export function copyOf(item: Exclude<Item, { kind: "widget" | "overview" | "pulse" }>): { label: "Copy link" | "Copy reference"; text: string };
 export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } | null;
 export function copyOf(item: Item) {
-  if (item.kind === "widget" || item.kind === "pulse") return null;
+  if (item.kind === "widget" || item.kind === "overview" || item.kind === "pulse") return null;
   const ref = item.kind === "other" ? item.ref : item.kind === "store" ? `widget:${item.id}` : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
   const path = item.kind === "doc" ? docTarget(item.path, item.version) : portalPath(ref);
   const server = session.getState().server?.url;

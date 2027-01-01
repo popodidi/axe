@@ -22,9 +22,14 @@ class ScopeTest(unittest.TestCase):
                      'crates/axe-server/form/app.js', 'scripts/install_electron.mjs'):
             self.assertEqual(self.jobs(path), {'electron'}, path)
 
+    def test_what_the_phone_does_over_its_connection_runs_with_a_real_axe(self):
+        for path in ('mobile/src/server.e2e.ts', 'mobile/src/session.ts', 'mobile/src/writing.ts'):
+            self.assertEqual(self.jobs(path), {'electron', 'mobile'}, path)
+        self.assertEqual(self.jobs('mobile/src/app/search.tsx'), {'mobile'})
+
     def test_desktop_selects_its_checks_and_the_electron_suite(self):
         for path in ('desktop/src/main/index.ts', 'desktop/tests/electron/rc.spec.ts', 'web/lib/api.ts',
-                     'telemetry/events.json', 'telemetry/dictionaries/1.zdict'):
+                     'telemetry/events.json', 'telemetry/dictionaries/1.zdict', 'crates/axe-model/src/chat.rs'):
             self.assertLessEqual({'desktop', 'electron'}, self.jobs(path), path)
         self.assertNotIn('ui', self.jobs('desktop/src/main/index.ts'))
 
@@ -37,6 +42,7 @@ class ScopeTest(unittest.TestCase):
     def test_the_phone_app_selects_its_own_jobs(self):
         self.assertEqual(self.jobs('mobile/src/home.tsx'), {'mobile'})
         self.assertIn('mobile', self.jobs('web/lib/api.ts'))
+        self.assertIn('mobile', self.jobs('crates/axe-model/src/app/phone.rs'))
         self.assertNotIn('mobile', self.jobs('desktop/src/main/index.ts'))
 
     def test_docs_rust_tests_and_the_dashboard_leave_the_electron_suite_off(self):

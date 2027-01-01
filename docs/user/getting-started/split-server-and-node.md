@@ -83,8 +83,8 @@ the whole loop before any model is involved. Each task runs in its own
 folder, `~/workspace/.runs/task-<id>`, created by the node.
 
 ```sh
-axe bot add cos   # the first bot: every task is owned by one
-axe task add --owner bot:cos --label demo --title "first task" --agent stub   # prints the task id
+axe bot add atlas   # the first bot: every task is owned by one
+axe task add --owner bot:atlas --label demo --title "first task" --agent stub   # prints the task id
 axe task list --all  # within a few seconds: 1  demo  done  1  first task
 axe task log 1       # created, claimed, the stub's note, done
 ```
@@ -109,7 +109,7 @@ cat > bot.json <<'JSON'
 {
   "name": "ops",
   "labels": ["demo"],
-  "identity": "You are ops, the owner's chief of staff for the demo project.",
+  "identity": "You are ops. You look after the demo project.",
   "conduct": "Turn requests into tasks with an Outcome and a Verify. Follow them to done. Escalate only decisions."
 }
 JSON

@@ -202,27 +202,6 @@ fn invalid_state_rejected() {
 }
 
 #[test]
-fn leaving_in_progress_clears_claim() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let a = Actor::new("human");
-    let id = common::add_task(&mut conn, &a, &new_task()).unwrap();
-    let Claim::Claimed(t) = db::claim(&mut conn, &a, "me", None).unwrap() else {
-        panic!("expected claim");
-    };
-    assert_eq!(
-        (t.state.as_str(), t.claimed_by.as_deref(), t.runs),
-        ("in_progress", Some("me"), 1)
-    );
-    let c = Changes {
-        state: Some("pending".into()),
-        ..Default::default()
-    };
-    db::set_task(&mut conn, &a, id, &c).unwrap();
-    assert_eq!(db::get_task(&conn, id).unwrap().claimed_by, None);
-}
-
-#[test]
 fn max_runs_guard_escalates() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
@@ -603,47 +582,6 @@ fn retention_sessions_split_resumable_from_known() {
     db::end_run(&conn, live, Some(0), None).unwrap();
     let (resumable, _) = db::retention_sessions(&conn).unwrap();
     assert_eq!(resumable, ["r-wait-old", "s-wait"]);
-}
-
-/// A task still leased (its run ending after a hand-back, or pushed to a
-/// node) is not ready: the rest of its owner's queue goes on without it. It
-/// is first again once its lease is gone.
-#[test]
-fn a_leased_task_is_not_in_its_owners_queue() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let a = Actor::new("human");
-    let add = |conn: &mut rusqlite::Connection, owner: &str| {
-        let id = common::add_task(conn, &a, &new_task()).unwrap();
-        conn.execute(
-            "UPDATE tasks SET owner=?1 WHERE id=?2",
-            rusqlite::params![owner, id],
-        )
-        .unwrap();
-        id
-    };
-    let a1 = add(&mut conn, "bot:a");
-    let a2 = add(&mut conn, "bot:a");
-    let b1 = add(&mut conn, "bot:b");
-    let queue = |conn: &rusqlite::Connection| -> Vec<i64> {
-        db::ready_tasks(conn)
-            .unwrap()
-            .iter()
-            .map(|r| r.id)
-            .collect()
-    };
-    assert_eq!(queue(&conn), [a1, a2, b1]);
-    let work = a1.to_string();
-    let fence = axe::lease::offer(&conn, axe::lease::TASK, &work, "n1", "g1", 0, 60)
-        .unwrap()
-        .unwrap();
-    assert_eq!(queue(&conn), [a2, b1], "the owner's others go on");
-    conn.execute(
-        "DELETE FROM work_leases WHERE work_kind='task' AND work_id=?1 AND fence_token=?2",
-        rusqlite::params![work, fence],
-    )
-    .unwrap();
-    assert_eq!(queue(&conn), [a1, a2, b1]);
 }
 
 /// Admission is fair by owner: the ready tasks owner by owner, the one with

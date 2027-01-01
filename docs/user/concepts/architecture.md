@@ -28,7 +28,13 @@ instead of exiting, and a node that stops before it connects logs why
 (an `ERROR` line ending `stopped: <cause>`) and exits non-zero. A node that finds unresolved
 runs refuses to start until `axe node --reconcile-note '<note>'` escalates them;
 its error names that command and says whether the server's protocol is newer
-than the node's (then install a matching node first).
+than the node's (then install a matching node first). That is for a node that
+crashed or was killed: what it ran may still be alive. A node that was told
+to stop ended all it ran and wrote that down, so what it could not report
+(the server was away, or an answer was lost) it settles by itself at its next
+start, once the server let it connect (which it refuses while another process
+of that node is connected), with the same result: those runs end `reconciled` and their tasks are
+escalated.
 Its read operations send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
 node's WebSocket without storing them (`run_log.rs`, `relay` in `server.rs`).
@@ -54,7 +60,8 @@ node's link answers; when it lapses (the node is cut off), the server ends
 the run `fenced`, revokes its token and queues its wakes again, and tells
 the node to cancel it when the link is back (`cancel_run`). The node kills
 its pushed bot runs itself after 45 s with no word from the server
-(`axe-node` `push.rs`), before the lease can lapse. A task run's lease
+(`axe-node` `push.rs`; time asleep counts, `push::Moment`), before the lease
+can lapse or, after a sleep, as soon as it wakes. A task run's lease
 lasts as long as its claim or its open run (an agent that moves its task
 on with `axe task wait` still ends its run at its fence). After a server
 restart, leases are not expired for 60 s while nodes reconnect and report
@@ -92,7 +99,11 @@ node's bot and service leases just before each frame it sends, at least
 every 10 s, so a lease always outlasts the node's 45 s self-fence; a moved
 service's lease goes to its new node only once the old one applied the last
 list and stopped it (`service::Pushed`, `lease::renew`, `push_work` in
-`server/scheduler.rs`).
+`server/scheduler.rs`). A removed node (`axe node rm`) gets one last, empty list;
+its service leases are free once it applied that, or when they end. That is
+60 s after the server's last word, and not the node's 45 s: the server does not
+know when the node read that word (`lease::leave_services`,
+`node_link::dismiss`).
 
 **Tuple routing.** A rule picks an ordered list of (node, runtime) tuples,
 and work runs on the first usable one (`crates/axe-core/src/placement.rs`:

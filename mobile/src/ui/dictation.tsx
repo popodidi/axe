@@ -60,6 +60,8 @@ export function Tool({ id, label, icon, disabled = false, filled = false, onPres
 
 export const Microphone = ({ disabled, onPress }: { disabled: boolean; onPress: () => void }) => <Tool id="voice-button" label="Start voice input" icon={actionIcons.mic} disabled={disabled} onPress={onPress} />;
 
+export const canSendVoice = (voice: Voice) => voice.phase !== "starting";
+
 /** Under the text while it listens: the level, the language, Cancel, Stop and Send. */
 export function VoiceLine({ voice, onSend }: { voice: Voice; onSend: () => void }) {
   const [menu, setMenu] = useState<number | null>(null);
@@ -89,7 +91,7 @@ export function VoiceLine({ voice, onSend }: { voice: Voice; onSend: () => void 
       </View>
       <Tool label={voice.phase === "transcribing" ? "Cancel transcription" : "Cancel voice input"} icon={headerIcons.close} onPress={() => dictation.cancel()} />
       <Tool label="Stop and edit" icon={stopIcon} disabled={!recording} onPress={() => void dictation.stop()} />
-      <Tool label="Send" icon={sendIcon} filled disabled={voice.phase === "starting"} onPress={onSend} />
+      <Tool label="Send" icon={sendIcon} filled disabled={!canSendVoice(voice)} onPress={onSend} />
       {menu !== null && <LanguageMenu box={voice.box} now={voice.language?.id} at={menu} onClose={() => setMenu(null)} />}
     </View>
   );

@@ -1,9 +1,9 @@
 ---
 title: "Level 1 · Delegation"
-description: "More can happen without me: a chief-of-staff bot owns the operational loop."
+description: "More can happen without me: a bot owns the operational loop."
 ---
 
-**More can happen without me.** A chief-of-staff [bot](../primitives/bot.md)
+**More can happen without me.** A [bot](../primitives/bot.md)
 owns the operational loop: it plans, dispatches, verifies, and escalates only
 what needs your judgment. You talk to it (Telegram is the main interface) and
 answer decisions; you stop chasing work.

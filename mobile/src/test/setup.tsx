@@ -59,7 +59,7 @@ jest.mock("react-native-webview", () => {
 });
 
 // Reanimated's own stand-in does not load here. Only the gestures look at it, and none of ours uses it.
-jest.mock("react-native-reanimated/mock", () => ({ default: { createAnimatedComponent: (c: unknown) => c }, isSharedValue: () => false }));
+jest.mock("react-native-reanimated/mock", () => ({ default: { createAnimatedComponent: (c: unknown) => c }, isSharedValue: () => false, useComposedEventHandler: () => undefined }));
 
 /** The closed web view: what the app posts to a page is in `posts`; a test speaks for the page through its props. */
 jest.mock("../../modules/closed-web-view", () => {
@@ -95,5 +95,14 @@ jest.mock("../../modules/dictation", () => {
   return { mic, speech };
 });
 
+// A test gives the focused field its hardware shortcut through the view around it.
+jest.mock("../../modules/send-command", () => ({ SendCommand: require("react-native").View }));
+
 // React Native's own stand-in for the text field lacks this one.
 require("react-native").TextInput.prototype.setSelection = jest.fn();
+
+jest.mock("../../modules/fold", () => ({ FoldObserver: () => null }));
+
+// The preset's 750-point window fits two conversations. Start the phone walks on one page.
+const { Dimensions } = require("react-native");
+Dimensions.set({ window: { ...Dimensions.get("window"), width: 390 } });

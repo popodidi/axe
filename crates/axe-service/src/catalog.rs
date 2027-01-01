@@ -256,7 +256,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "routine.list" => &["owner", "label", "all"],
         "routine.log" => &["limit", "before"],
         "doc.list" => &["prefix"],
-        "doc.show" => &["path", "version"],
+        "doc.show" => &["path", "version", "have"],
         "doc.log" => &["path"],
         "doc.diff" => &["path", "from", "to"],
         "doc.attachments" => &["scope"],
@@ -314,6 +314,8 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "stats.flow" => &["label", "since", "until", "workload", "origin"],
         "meta.view" => &["bot", "arg"],
         "meta.refs" | "task.states" => &["ids"],
+        "inbox.list" => &["before", "archived"],
+        "inbox.show" => &["group", "before", "archived"],
         "notification.list" => &["principal", "unread", "limit", "before"],
         "subscription.list" => &["principal"],
         _ => &[],
@@ -325,6 +327,7 @@ fn required_query_params(op_id: &str) -> &'static [&'static str] {
     match op_id {
         "doc.show" | "doc.log" | "doc.diff" | "doc.comments" => &["path"],
         "stats.flow" => &["label"],
+        "inbox.show" => &["group"],
         "meta.refs" | "task.states" => &["ids"],
         _ => &[],
     }

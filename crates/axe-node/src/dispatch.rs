@@ -593,6 +593,7 @@ impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();
         let minter = service_minter(&store);
+        let push = Arc::clone(&store.push);
         let cfg_forms_path = cfg.forms.key_path();
         let limits = node_metrics::Limits::from_env();
         if let Some(l) = limits.summary() {
@@ -653,7 +654,8 @@ impl Dispatcher {
                 cfg.run_roots(),
                 Some(url),
             )
-            .with_minter(minter),
+            .with_minter(minter)
+            .with_push(push),
             service_notices: Vec::new(),
             service_sync: None,
             declared: None,
@@ -742,6 +744,10 @@ impl Dispatcher {
         down_states(&rts, None, now)
     }
 
+    fn runtime_layers(&self, subject: Value) -> Result<runtime_config::Layers> {
+        self.store.request("runtime_layers", subject)
+    }
+
     /// The resolved config's stored layers for a task or bot
     /// (`runtime_layers`), resolved with this node's `limits`.
     fn runtime_config(
@@ -749,10 +755,10 @@ impl Dispatcher {
         subject: Value,
         limits: runtime_config::Limits,
     ) -> Result<RuntimeConfig> {
-        let layers = self
-            .store
-            .request::<runtime_config::Layers>("runtime_layers", subject)?;
-        Ok(RuntimeConfig::resolve(&layers, limits))
+        Ok(RuntimeConfig::resolve(
+            &self.runtime_layers(subject)?,
+            limits,
+        ))
     }
 
     /// This node's run limits for a task with `labels` and `owner`.
@@ -1754,7 +1760,13 @@ impl Dispatcher {
         // The link outlives a stop until the loop is done, so the services'
         // last state goes out on it.
         self.store.push.held.store(true, Ordering::SeqCst);
-        let r = self.run_loop(once, stop);
+        let r = self.run_loop(once, Arc::clone(&stop));
+        if stop.load(Ordering::SeqCst) && self.handing.is_empty() {
+            self.kill_all();
+            if let Err(e) = self.store.stopped(r.is_err()) {
+                axe_core::warn!("axe node: the stop is not written down: {e:#}");
+            }
+        }
         self.store.push.close(Duration::from_secs(5));
         r
     }
@@ -2072,12 +2084,16 @@ impl Dispatcher {
         let profile = self.profile(task.id);
         let now = now_unix();
         // The runtime the stored session resumes on, or why it starts fresh.
-        let config = self.runtime_config(json!({"task":task.id}), limits)?;
+        let layers = self.runtime_layers(json!({"task":task.id}))?;
+        let config = RuntimeConfig::resolve(&layers, limits);
         let mut fallback = None;
         let resume_on = resume.as_ref().and_then(|session| {
             let rt = self.runtimes.resolve(&session.agent);
             fallback = match rt {
                 None => Some("stored agent no longer exists".to_string()),
+                Some(rt) if !layers.task_allows_resume(|u| rt.serves(u)) => {
+                    Some(format!("task --use excludes stored runtime {}", rt.name))
+                }
                 Some(_)
                     if limits
                         .max_resumes
@@ -2464,6 +2480,8 @@ impl Dispatcher {
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
                     );
+                    // Again on the next tick.
+                    self.store.aborts.lock().unwrap().push(self.runs[i].run_id);
                     i += 1;
                     continue;
                 }
@@ -3002,12 +3020,15 @@ impl Dispatcher {
         let now = Instant::now();
         self.fence_services();
         self.follow_services(now);
+        // At once: one may have no fence any more, and the rest of this tick
+        // may wait past the self-fence time.
+        *self.store.push.live.lock().unwrap() = self.services.live();
         // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);
         self.drain_services(now);
         let notices = self.services.tick(now);
-        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
+        *self.store.push.live.lock().unwrap() = self.services.live();
         self.report_services();
         self.service_notices.extend(notices);
         self.send_service_notices();
@@ -3082,7 +3103,8 @@ impl Dispatcher {
         }
     }
 
-    /// ST-2 B: services running under a lease fence stop once the server
+    /// ST-2 B: services another node may run ([`crate::push::Push::keeps`]),
+    /// those under a lease fence among them, stop once the server
     /// has been out of reach for the self-fence time, before their leases
     /// lapse on the server and their nodes may run them.
     /// The watcher thread kills them even while this loop is blocked on the
@@ -3093,12 +3115,14 @@ impl Dispatcher {
         let silent = push.silent();
         let lost = silent >= crate::push::self_fence();
         let killed = !push.services_fenced.lock().unwrap().is_empty();
-        if killed || (lost && !self.services_fenced) {
+        // The silence may be over by now, if this loop was blocked meanwhile.
+        let lapsed = push.take_lapse();
+        if killed || lapsed || (lost && !self.services_fenced) {
             if lost {
                 // Pushed before the silence: it may name fenced ones.
                 *push.services.lock().unwrap() = None;
             }
-            let fenced = self.services.fence();
+            let fenced = self.services.fence(&push);
             if !fenced.is_empty() {
                 axe_core::warn!(
                     "axe node: no word from the server for {}s: fenced (killed) {}",
@@ -3107,12 +3131,12 @@ impl Dispatcher {
                 );
             }
             if let Some(d) = &mut self.declared {
-                d.retain(|s| s.fence.is_none());
+                d.retain(|s| push.keeps(&s.key(), s.fence.is_some()));
             }
             // Its next report names no push: the server sends them again.
             self.service_seq = 0;
             self.service_told = None;
-            push.service_pids.lock().unwrap().clear();
+            push.live.lock().unwrap().clear();
             push.services_fenced.lock().unwrap().clear();
         }
         self.services_fenced = lost;
@@ -3231,7 +3255,7 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
-        self.store.push.service_pids.lock().unwrap().clear();
+        self.store.push.live.lock().unwrap().clear();
         self.on_service_link();
         self.report_services();
         self.send_service_notices();
@@ -3288,15 +3312,25 @@ fn sleep_interruptible(d: Duration, stop: &AtomicBool) {
     }
 }
 
+impl Dispatcher {
+    /// Ends every process it still runs, without a word to the server.
+    fn kill_all(&mut self) {
+        self.services.kill_all();
+        for mut run in std::mem::take(&mut self.runs) {
+            kill_child(&mut run.child);
+        }
+        for mut run in std::mem::take(&mut self.bots) {
+            kill_child(&mut run.child);
+        }
+        for mut check in std::mem::take(&mut self.pre_checks) {
+            check.kill();
+        }
+    }
+}
+
 impl Drop for Dispatcher {
     fn drop(&mut self) {
-        self.services.kill_all();
-        for run in &mut self.runs {
-            kill_child(&mut run.child);
-        }
-        for run in &mut self.bots {
-            kill_child(&mut run.child);
-        }
+        self.kill_all();
     }
 }
 

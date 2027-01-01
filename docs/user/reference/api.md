@@ -233,7 +233,9 @@ Subscriptions, notifications and delivery subscribers
 (`/api/subscriptions`, `/api/notifications`, `/api/notification-sinks`) are
 owned by their principal: a write naming another `principal` is refused the
 same way, and a read of another's is a 403 ([Subscriptions and
-notifications](../concepts/notifications.md#access)).
+notifications](../concepts/notifications.md#access)). The
+[Inbox](../concepts/notifications.md#the-inbox) (`/api/inbox`) is the owner's
+alone: 403 for a bot or a task run.
 
 ### Security config
 
@@ -350,8 +352,8 @@ against the node's key; a notice names only services of its `bot` the
 node runs) is a 409 `stale_fence`. A node that has not heard from the server for
 45 seconds kills those it runs under a fence (`push::watch`). A lease that
 lapses revokes the token of a service whose bot is allowed on several
-nodes (`lease::expire_services`); disallowing its node and `axe node rm`
-revoke any service token minted there. A service token records its node (`tokens.node`).
+nodes (`lease::expire_services`); disallowing its node, reconciling its
+node and `axe node rm` revoke any service token minted there. After `axe node rm` the lease stays (state `left`) until the node says that it stopped the service, or the lease ends (`service::left`, `lease::expire_left`). A service token records its node (`tokens.node`).
 `POST /api/tunnels` takes `"node"`: from a run the tunnel binds to the
 run's node (another is 403); otherwise it must be one of the owner's
 allowed nodes, and is required (400) when the owner is allowed on several
@@ -481,8 +483,8 @@ remove nodes and nothing else of IAM:
 | `axe node migrate FROM TO --why … --dry-run`, `axe node migrate FROM TO --why … --stop` | `POST /api/nodes/<from>/migrate` (`{"to", "why", "dry_run", "stop"}`) | Moves every bot of `FROM` (not archived) to `TO`, as `axe bot set --node` does for one (fresh sessions, a wake telling each it moved, services follow, tunnels close). First checks each bot's runtimes (primary, backup, rule `use`) on `TO` and its live run (`--stop` stops it): one bot that cannot move moves none (409 naming each). `--dry-run` prints the check only (exit 1 when blocked) |
 | `axe node logs ID -n N` | `GET /api/nodes/<id>/logs?lines=N` | The node's own process log, relayed from it (the last N lines, default 200, at most 2000; 503 when it is not connected) |
 | `axe node rotate-key ID --grace 10m` | `POST /api/nodes/<id>/rotate-key` | A new key (shown once); the old ones work for the grace (default 1 h; `0` revokes them now) |
-| `axe node reconcile ID --note …` | `POST /api/nodes/<id>/reconcile` | For a dead node: its claimed tasks are escalated (`runtime`), its runs and bot runs end. Refused while its lease is held |
-| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys and pinned identity, ends its link, closes its tunnels and the sealed forms it signed that are still open (`closed_forms`), drops its lease and its samples; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
+| `axe node reconcile ID --note …` | `POST /api/nodes/<id>/reconcile` | For a dead node: its claimed tasks are escalated (`runtime`), its runs and bot runs end, and the API tokens of services started there stop working (a service gets a new one when it starts). Refused while its lease is held |
+| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys and pinned identity, ends its link, closes its tunnels and the sealed forms it signed that are still open (`closed_forms`), drops its lease and its samples; another node starts its services only once it stopped them, or after at most 60 s ([which node runs it](../primitives/service.md#which-node-runs-it)); archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
 
 A node's row keeps what it said at its last register (`last_build`,
 `last_protocol`, `os`, `arch`), its `labels`, its pinned `pubkey` and
@@ -921,6 +923,12 @@ CLI and the registry against each other.
 | `notification.read_one` | Write | `POST /api/notifications/{id}/read` | | | `bot.self` | Work |
 | `notification.sinks` | Read | `GET /api/notification-sinks` | | | `bot.read` | |
 | `notification.sink_set` | Write | `POST /api/notification-sinks` | | | `bot.self` | Work |
+| `inbox.list` | Read | `GET /api/inbox` | | `axe inbox list` | `bot.read` | |
+| `inbox.show` | Read | `GET /api/inbox/events` | | `axe inbox show` | `bot.read` | |
+| `inbox.read` | Write | `POST /api/inbox/read` | | `axe inbox read` | `bot.self` | Work |
+| `inbox.unread` | Write | `POST /api/inbox/unread` | | `axe inbox unread` | `bot.self` | Work |
+| `inbox.archive` | Write | `POST /api/inbox/archive` | | `axe inbox archive` | `bot.self` | Work |
+| `inbox.unarchive` | Write | `POST /api/inbox/unarchive` | | `axe inbox unarchive` | `bot.self` | Work |
 | `setup.show` | Read | `GET /api/setup` | | | `stats.read` | |
 | `setup.dismiss` | Write | `POST /api/setup/dismissals` | | | `setup.rw` | Security |
 | `setup.undismiss` | Destructive | `DELETE /api/setup/dismissals/{id}` | | | `setup.rw` | Security |
@@ -1287,7 +1295,7 @@ release a node fetches that build as: `v<tag>` for a release, else
 (or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
 `chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
-`chat_kind_filter` and `chat_find` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_kind_filter`, `chat_find` and `inbox` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`

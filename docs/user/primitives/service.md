@@ -85,8 +85,35 @@ never runs on two at once. A moved service starts on its new node only
 after the old one stopped it; the old node's late status reports, notices
 and token requests are refused. A node that cannot reach the server for
 45 seconds kills such services, before the server may hand them to
-another node, and runs them again once it is back in touch. A service of a
-bot on one node keeps running while the server is away, as before.
+another node, and starts none of them until it is back in touch and the
+server has told it again what to run. Time in which the node's machine was
+asleep counts too, from the last word of the server: a laptop that wakes
+after 45 seconds or more without one kills such services within a second. A
+service of a bot on one node keeps running while the server is away, as
+before.
+
+Removing a node (`axe node rm`) takes effect at once: its keys stop working
+and the server tells it to stop its services. You can declare them on another
+node right away. Each starts there as soon as the removed node said that it
+stopped it, within seconds if the node is connected. If the node is cut off or
+does not answer, or takes longer than about 20 seconds to stop the service, the
+service starts once the removed node must have stopped it by itself: at most 60
+seconds after the server's last word to it, so without a wait when the node had
+been silent for longer. Removing the node again, declaring the service anew or
+restarting the server does not change that wait.
+
+In three cases a node cannot know that it lost a service, and runs it until it
+is connected to the server again:
+
+- The node is a virtual machine that was paused or restored from a saved
+  state: its clocks may not show how long that was.
+- The bot was allowed on this node only, and you allowed it on a second one
+  and moved the service there while this node was cut off or asleep. Connect
+  the node first, or stop `axe node` there.
+- The bot was allowed on this node only, and you removed the node while it was
+  cut off or asleep, or its connection ended at that moment. A removed node
+  cannot connect again: stop `axe node` there before you declare the service on
+  another node.
 
 ## Restart policy
 

@@ -255,8 +255,9 @@ log_dir = "{logs}"
 poll_seconds = 1
 [agents.rec]
 harness = "claude-code"
-cmd = ["sh", "{script}"]
-session = "none"
+cmd = ["sh", "{script}", "{{session_id}}", "{{prompt}}"]
+resume_cmd = ["sh", "{script}", "--resume", "{{session_id}}", "{{prompt}}"]
+session = "preset"
 [worktrees]
 [repos.two]
 path = "{two}"
@@ -294,13 +295,17 @@ path = "{two}"
             a.extend_from_slice(args);
             ids.push(srv.ok(&a).trim().to_string());
         }
-        let record = base.join("record");
-        let env = [("RECORD", record.to_str().unwrap())];
         for _ in tasks {
-            let out = srv.dispatcher(&["--once"], &env).wait();
-            assert!(out.status.success(), "{out:?}");
+            self.dispatch(&srv);
         }
         (srv, ids)
+    }
+
+    fn dispatch(&self, srv: &Server) {
+        let record = self.base().join("record");
+        let env = [("RECORD", record.to_str().unwrap())];
+        let out = srv.dispatcher(&["--once"], &env).wait();
+        assert!(out.status.success(), "{out:?}");
     }
 
     fn record(&self, id: &str) -> String {
@@ -310,6 +315,65 @@ path = "{two}"
     fn run_dir(&self, id: &str) -> PathBuf {
         self.base().join(format!("ws/.runs/task-{id}"))
     }
+}
+
+#[test]
+fn changing_task_use_starts_fresh_in_the_same_worktree_then_resumes() {
+    let f = Fixture::new(&["one"]);
+    f.append_config(&format!(
+        r#"
+[agents.other]
+harness = "codex"
+cmd = ["sh", "{0}", "{{session_id}}", "{{prompt}}"]
+resume_cmd = ["sh", "{0}", "--resume", "{{session_id}}", "{{prompt}}"]
+session = "preset"
+"#,
+        f.base().join("agent.sh").display()
+    ));
+    let (srv, ids) = f.run(&[&["--repo", "one", "--use", "codex"]]);
+    let id = &ids[0];
+    let conn = axe::db::open(&srv.db).unwrap();
+    let session = || {
+        axe::db::session(&conn, id.parse().unwrap())
+            .unwrap()
+            .unwrap()
+    };
+    let first = session();
+    assert_eq!(first.agent, "other");
+
+    let repo = f.run_dir(id).join("repos/one");
+    git(&repo, &["commit", "--allow-empty", "-qm", "local"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let file = repo.join("README.md");
+    std::fs::write(&file, "unfinished").unwrap();
+    std::fs::remove_file(f.base().join("record").join(id)).unwrap();
+    srv.ok(&[
+        "task",
+        "set",
+        id,
+        "--state",
+        "pending",
+        "--use",
+        "claude-code",
+    ]);
+    f.dispatch(&srv);
+    let switched = session();
+    assert_eq!(switched.agent, "rec");
+    assert_ne!(switched.session_id, first.session_id);
+    assert_eq!(switched.resume_count, 0);
+    assert!(f
+        .record(id)
+        .contains(&format!("pwd={}\n", f.run_dir(id).display())));
+    let log = srv.ok(&["task", "log", id]);
+    assert!(log.contains("fresh session fallback: task --use"), "{log}");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "unfinished");
+
+    srv.ok(&["task", "set", id, "--state", "pending"]);
+    f.dispatch(&srv);
+    let resumed = session();
+    assert_eq!(resumed.session_id, switched.session_id);
+    assert_eq!(resumed.resume_count, 1);
 }
 
 #[test]

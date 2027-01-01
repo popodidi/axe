@@ -115,9 +115,9 @@ path (`Gateway::runtimes_press`):
   primary) each start a fresh session with notes preserved. Switching does not
   unpause a paused bot.
 - **Other routing changes:** to change task routing or other bots, tell a live
-  bot in free text ("give tn-cos Codex 1 as backup") or use
-  [Axe (macOS)](desktop.md#routing), `axe bot set` or `axe rule` (see the bot protocol's "Routing (free text)",
-  `crates/axe-core/src/bot_protocol.md`).
+  bot in free text ("give atlas Codex 1 as backup") or use
+  [Axe (macOS)](desktop.md#routing), `axe bot set` or `axe rule` (a bot reads how in
+  [its routing page](../../../skills/axe/references/routing.md)).
 
 **Cards.** When [server notices](../concepts/notifications.md#server-notices)
 include Telegram (the default), the ops bot (`axe bot channel telegram set BOT --ops`, default

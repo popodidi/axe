@@ -5,14 +5,15 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { AccessibilityInfo, Alert, View, type AlertButton } from "react-native";
 import { session } from "./session";
-import { FakeServer, NOW } from "./test/fake-server";
+import { Server, NOW } from "./test/server";
+import { findBox } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 const LONG = { timeout: 4000 };
 const BACKUP = { name: "nightly-backup", bot: "harbor", enabled: true, restart: "always", labels: [], status: { state: "running", restarts: 0, failures: 0 } } as never;
 
-let server: FakeServer;
+let server: Server;
 let alert: jest.SpyInstance;
 let said: jest.SpyInstance;
 /** Each test starts a minute after the last: two quick taps count as one. */
@@ -25,7 +26,7 @@ beforeEach(() => {
   alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   said = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => {});
   jest.spyOn(View.prototype as never, "measureInWindow" as never).mockImplementation(((cb: (...at: number[]) => void) => cb(0, 300, 390, 60)) as never);
-  server = new FakeServer().install();
+  server = new Server().install();
   server.nodes = [{ name: "office-mini", state: "active", connected: true } as never];
   server.runtimes = [
     { name: "claude-1", harness: "claude-code", state: "ok", healthy: true },
@@ -105,7 +106,7 @@ test("nothing to stop is said and cannot be pressed", async () => {
 });
 
 test("the page tells what it does, runs on and has going, with words for a screen reader", async () => {
-  Object.assign(server, { goals: new FakeServer().goals, routines: new FakeServer().routines });
+  Object.assign(server, { goals: new Server().goals, routines: new Server().routines });
   await launch();
   await page();
   await waitFor(() => expect(screen.getByTestId("line-cost").props.accessibilityLabel).toBe("Cost: $12.40 this week"), LONG);
@@ -137,7 +138,7 @@ test.each([
   ["routines", "Routines", /^evening-check, Next .* · Check the day's orders$/],
   ["cost", "Cost", "Last 30 days: $49.60"],
 ])("the line %s opens its list, with a way back", async (line, title, words) => {
-  const more = new FakeServer();
+  const more = new Server();
   Object.assign(server, { goals: more.goals, routines: more.routines });
   server.services = [BACKUP];
   await launch();
@@ -272,7 +273,7 @@ describe("resume", () => {
 });
 
 test("a bot with open work is not archived: it says what, and where that is handed over", async () => {
-  server.tasks = [{ ...new FakeServer().tasks[0]! }];
+  server.tasks = [{ ...new Server().tasks[0]! }];
   await launch();
   await hold("Archive…");
   await asked("harbor still has open work");
@@ -381,7 +382,7 @@ describe("runtime and backup", () => {
     expect(last()).toMatchObject({ backup: "none" });
   });
   test("not while it works", async () => {
-    server.botRuns = new FakeServer().botRuns;
+    server.botRuns = new Server().botRuns;
     await launch();
     await page("runtime");
     await fireEvent.press(await screen.findByTestId("pick-codex-1", undefined, LONG));
@@ -455,7 +456,7 @@ describe("a new bot", () => {
     await fill("Atlas");
     await fireEvent.press(screen.getByTestId("runtime-codex-1"));
     await fireEvent.press(button());
-    expect(await screen.findByLabelText("Message atlas", undefined, LONG)).toBeTruthy();
+    expect(await findBox("Message atlas", LONG)).toBeTruthy();
     expect(last()).toEqual({ bot: { name: "atlas", agent: "codex-1", identity: "Plans the routes" }, node: "office-mini" });
     expect(said).toHaveBeenCalledWith("atlas is ready");
   });

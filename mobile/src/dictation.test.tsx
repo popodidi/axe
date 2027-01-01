@@ -7,14 +7,15 @@ import { Alert, Linking, StyleSheet, TextInput, type AlertButton } from "react-n
 import * as Module from "../modules/dictation";
 import { BROKE, downloading, Heard, matching, NO_ENGINE, notHere, REFUSED, SILENCE, STOPPED, TURNED_OFF } from "./dictation";
 import { session } from "./session";
-import { FakeServer, NOW } from "./test/fake-server";
+import { Server, NOW } from "./test/server";
+import { findBox, getBox } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 type Known = Module.Languages;
 const { mic } = Module as unknown as { mic: { known: Known; allowed: boolean; reason: boolean; calls: string[]; id: number; reset(): void; say(e: object): void } };
 
-let server: FakeServer;
+let server: Server;
 let minute = 0;
 
 beforeEach(() => {
@@ -24,7 +25,7 @@ beforeEach(() => {
   mic.reset();
   // The session, and what it knows of the phone, outlives a test.
   (session.dictation as unknown as { known: null }).known = null;
-  server = new FakeServer().install();
+  server = new Server().install();
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
 });
 afterEach(async () => {
@@ -38,7 +39,7 @@ async function open(id = "chat-c1", there = "318 bookings") {
   await fireEvent.press(await screen.findByTestId(id, undefined, { timeout: 4000 }));
   await screen.findByText(there);
 }
-const box = () => screen.getByLabelText(/^Message ledger/);
+const box = () => getBox(/^Message ledger/);
 const type = (text: string) => fireEvent.changeText(box(), text);
 const cursor = (at: number) => fireEvent(box(), "selectionChange", { nativeEvent: { selection: { start: at, end: at } } });
 const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
@@ -129,16 +130,17 @@ test("Cancel drops the words and keeps what was typed", async () => {
   expect(draft()).toBe("Hello");
 });
 
-test("Send waits for the last words and sends one text message", async () => {
+test.each(["button", "keyboard"])("Send from the %s waits for the last words and sends one text message", async (from) => {
   await open();
   await type("Hello");
   await listen();
   await hear("dear");
-  await press("Send");
+  if (from === "keyboard") await fireEvent(box(), "sendCommand");
+  else await press("Send");
   expect(sent()).toHaveLength(0);
   await hear("dear all", true);
   await end();
-  await waitFor(() => expect(server.messages.at(-1)).toMatchObject({ chat_id: 1, text: "Hello dear all" }));
+  await waitFor(() => expect(server.messages().at(-1)).toMatchObject({ chat_id: 1, text: "Hello dear all" }));
   expect(sent()).toHaveLength(1);
   expect(draft()).toBe("");
 });
@@ -329,7 +331,7 @@ test("no microphone where a sent message is changed", async () => {
   expect(screen.getByTestId("voice-button")).toBeTruthy();
   await fireEvent(screen.getByTestId("message-101"), "longPress", { nativeEvent: { pageY: 300 } });
   await fireEvent.press(await screen.findByRole("menuitem", { name: "Edit" }));
-  await screen.findByLabelText("Edit message");
+  await findBox("Edit message");
   expect(screen.queryByTestId("voice-button")).toBeNull();
 });
 

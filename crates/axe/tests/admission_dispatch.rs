@@ -14,6 +14,8 @@ use axe::dispatch::Dispatcher;
 use axe::node_link::Store;
 use common::gate::{defaults, Rig, GIB};
 use common::{Server, TOKEN};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 /// Runs (in `ws/.runs/<run>`) until `ws/go` exists, so tests control when sessions end.
 const WAIT_AGENT: &str = r#"[agents.claude]
@@ -175,15 +177,25 @@ fn hold_file(env: &Env) -> std::path::PathBuf {
     env.dir.path().join("admission-hold.json")
 }
 
-fn hold_until(env: &Env, until: &str, reason: Option<&str>) {
-    hold_by(env, until, reason, "human", None);
+/// Writes a hold and returns when it ends. A wake time has whole seconds, so
+/// `+2s` ends after one to two: only a long hold may be asserted to hold.
+fn hold_until(env: &Env, until: &str, reason: Option<&str>) -> OffsetDateTime {
+    hold_by(env, until, reason, "human", None)
 }
 
-fn hold_by(env: &Env, until: &str, reason: Option<&str>, by: &str, task: Option<i64>) {
+fn hold_by(
+    env: &Env,
+    until: &str,
+    reason: Option<&str>,
+    by: &str,
+    task: Option<i64>,
+) -> OffsetDateTime {
+    let until = db::parse_wake(until).unwrap();
+    let ends = OffsetDateTime::parse(&until, &Rfc3339).unwrap();
     admission::write_hold(
         &hold_file(env),
         &admission::Hold {
-            until: db::parse_wake(until).unwrap(),
+            until,
             reason: reason.map(Into::into),
             set_at: Some(db::now()),
             set_by: Some(by.into()),
@@ -191,6 +203,23 @@ fn hold_by(env: &Env, until: &str, reason: Option<&str>, by: &str, task: Option<
         },
     )
     .unwrap();
+    ends
+}
+
+/// Polls until `expired` says the hold ending at `ends` is over: never before
+/// that instant, and on the first pass begun after it, however slow the passes.
+fn poll_past_hold(d: &mut Live, rig: &Rig, ends: OffsetDateTime, expired: impl Fn() -> bool) {
+    loop {
+        let due = OffsetDateTime::now_utc() >= ends;
+        rig.advance(10);
+        d.poll().unwrap();
+        if expired() {
+            assert!(OffsetDateTime::now_utc() >= ends, "the hold ended early");
+            return;
+        }
+        assert!(!due, "the hold outlived its end {ends}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn live(env: &Env, cfg: Config, gate: Gate) -> Live {
@@ -365,15 +394,27 @@ fn live_dispatcher_samples_on_interval_quietly_and_admits_promptly_on_recovery()
     .unwrap();
     let gate = rig.gate_real_clock(resources);
     let (_srv, stop, mut d) = connect(&env, cfg, gate);
+    let started = Instant::now();
     let handle = {
         let stop = Arc::clone(&stop);
         std::thread::spawn(move || d.run(false, stop).unwrap())
     };
     std::thread::sleep(Duration::from_millis(4500));
-    let calls = rig.disk_calls();
+    while rig.disk_calls() < 2 {
+        assert!(
+            !handle.is_finished() && started.elapsed() < Duration::from_secs(60),
+            "no periodic sample: {:?}",
+            rig.lines()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     // ~1 sample per second plus one pre-claim check per pass (a busy loop would
-    // be thousands); bounds leave room for a loaded host.
-    assert!((2..=12).contains(&calls), "{calls} disk samples in 4.5 s");
+    // be thousands), over the time this host really took.
+    let (calls, took) = (rig.disk_calls(), started.elapsed());
+    assert!(
+        calls as u64 <= 4 + 2 * took.as_secs(),
+        "{calls} disk samples in {took:?}"
+    );
     assert_eq!(task(&env, b0).runs, 0);
     let lines = rig.lines();
     assert_eq!(
@@ -410,7 +451,8 @@ fn live_dispatcher_samples_on_interval_quietly_and_admits_promptly_on_recovery()
 
 // ---- real binary: live readings, synthetic thresholds -----------------------
 
-/// A server config watching `dir/ws` with a fast 1 s window and `thresholds`.
+/// A server config watching `dir/ws` with a fast 1 s window and `thresholds`;
+/// a node that pauses between samples on a busy host is not stale for it.
 fn server_config(dir: &std::path::Path, thresholds: &str) -> std::path::PathBuf {
     let ws = dir.join("ws");
     std::fs::create_dir_all(ws.join("a")).unwrap();
@@ -428,7 +470,7 @@ cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note admi
 [resources]
 sample_seconds = 1
 cpu_window_seconds = 1
-stale_seconds = 2
+stale_seconds = 60
 {thresholds}
 "#,
             ws = ws.display(),
@@ -1067,7 +1109,7 @@ fn admission_hold_blocks_new_task_sessions_only_and_expires_or_releases() {
     d.poll().unwrap();
     assert_eq!(admissions(&conn), [running]);
 
-    hold_until(&env, "+3s", Some("cutover"));
+    hold_until(&env, "+1h", Some("cutover"));
     let held = add(&mut conn, "pending", &[]);
     add_bot(&env, "b1");
     for _ in 0..5 {
@@ -1105,9 +1147,8 @@ fn admission_hold_blocks_new_task_sessions_only_and_expires_or_releases() {
     assert!(show.contains("\nwaiting: admission hold until "), "{show}");
 
     // Expiry re-admits on the next pass, without a restart.
-    std::thread::sleep(Duration::from_millis(3200));
-    rig.advance(10);
-    d.poll().unwrap();
+    let ends = hold_until(&env, "+2s", Some("cutover"));
+    poll_past_hold(&mut d, &rig, ends, || task(&env, held).runs > 0);
     assert_eq!(admissions(&conn), [running, held]);
     let a = d.srv.get("/api/admission");
     assert_eq!(
@@ -1311,17 +1352,13 @@ fn a_lapsed_hold_tells_its_holder_task_and_bot() {
     d.poll().unwrap();
     assert_eq!(admissions(&conn), [running]);
 
-    hold_by(&env, "+2s", Some("drain"), "bot:b1", Some(holder));
+    hold_by(&env, "+1h", Some("drain"), "bot:b1", Some(holder));
     rig.advance(10);
     d.poll().unwrap();
     assert!(hold_file(&env).exists());
-    std::thread::sleep(Duration::from_millis(2200));
-    rig.advance(10);
-    d.poll().unwrap();
-    assert!(
-        !hold_file(&env).exists(),
-        "the node removes a reported lapse"
-    );
+    // The node removes the file of a lapse it reported.
+    let ends = hold_by(&env, "+2s", Some("drain"), "bot:b1", Some(holder));
+    poll_past_hold(&mut d, &rig, ends, || !hold_file(&env).exists());
     let notes: Vec<String> = db::events(&conn, holder)
         .unwrap()
         .into_iter()
@@ -1350,11 +1387,8 @@ fn a_lapsed_hold_tells_its_holder_task_and_bot() {
         .count();
     assert_eq!(again, 1);
     // A holder that is gone still ends the report: the file goes.
-    hold_by(&env, "+1s", None, "bot:gone", Some(999_999));
-    std::thread::sleep(Duration::from_millis(1200));
-    rig.advance(10);
-    d.poll().unwrap();
-    assert!(!hold_file(&env).exists());
+    let ends = hold_by(&env, "+1s", None, "bot:gone", Some(999_999));
+    poll_past_hold(&mut d, &rig, ends, || !hold_file(&env).exists());
     env.go();
     d.shutdown().unwrap();
 }
@@ -1421,7 +1455,13 @@ fn a_restarting_node_is_no_pause_episode() {
         "{show}"
     );
     rig.set_disk(Ok(10 * GIB));
-    pass(&mut d, 3000);
+    // The server looks once a second, so a wake can take three looks.
+    for _ in 0..50 {
+        if !pause_wakes().is_empty() {
+            break;
+        }
+        pass(&mut d, 200);
+    }
     let w = pause_wakes();
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].contains("disk /fake/workspace 10.0 GiB free"), "{w:?}");

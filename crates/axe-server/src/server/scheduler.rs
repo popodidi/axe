@@ -162,6 +162,9 @@ pub(super) struct Push {
     /// Links that ended with a service report not synced yet (a stopping
     /// node's last one).
     ended: Mutex<Vec<(String, Entry)>>,
+    /// Links of removed nodes, by connection: the number of the list without
+    /// services each got, until the node said that none runs any more.
+    dismissed: Mutex<HashMap<String, (String, u64)>>,
     looked: Mutex<Looked>,
     plans: Mutex<Plans>,
 }
@@ -172,24 +175,37 @@ pub(super) struct Push {
 struct Plans {
     /// The change counter and the time they are read since.
     at: Option<(u64, Instant)>,
-    by_task: HashMap<i64, Plan>,
+    /// [`axe_core::placement::shared_key`] then.
+    shared: String,
+    /// Each with the task's row it was read for.
+    by_task: HashMap<i64, (db::Ready, Plan)>,
 }
 
-/// A waiting task's plan is read again at most this often.
+/// A waiting task's plan is read again at most this often, unless a change
+/// to the task, the rules or a bot's nodes may let it run elsewhere: that
+/// counts at once.
 const REPLAN: Duration = Duration::from_secs(1);
 
 impl Plans {
-    /// Forgets them once the database changed (its counter is `seq` now),
-    /// at most every [`REPLAN`], and at least every [`LOOK`].
-    fn refresh(&mut self, seq: u64) {
+    /// Forgets them once what they share changed (it is `shared` now), or
+    /// anything else in the database (its counter is `seq` now), for that at
+    /// most every [`REPLAN`]; and at least every [`LOOK`].
+    fn refresh(&mut self, seq: u64, shared: String) {
         let keep = self.at.is_some_and(|(s, t)| {
             let age = t.elapsed();
-            age < REPLAN || (s == seq && age < LOOK)
+            shared == self.shared && (age < REPLAN || (s == seq && age < LOOK))
         });
         if !keep {
             self.at = Some((seq, Instant::now()));
+            self.shared = shared;
             self.by_task.clear();
         }
+    }
+
+    /// The plan kept for `r`, if the task did not change since.
+    fn kept(&self, r: &db::Ready) -> Option<Plan> {
+        let (was, plan) = self.by_task.get(&r.id)?;
+        (was == r).then(|| plan.clone())
     }
 }
 
@@ -211,6 +227,7 @@ impl Push {
             boot: Instant::now(),
             stranded_at: Mutex::new(None),
             ended: Mutex::default(),
+            dismissed: Mutex::default(),
             looked: Mutex::default(),
             plans: Mutex::default(),
         }
@@ -319,6 +336,35 @@ impl Push {
         self.notify();
     }
 
+    /// Node `node` was removed, and its link `connection` carries one more
+    /// message: a list of no services. Returns its generation and that list.
+    pub(super) fn dismiss(&self, node: &str, connection: &str) -> (String, Value) {
+        let entry = self.entries().remove(node);
+        let mut e = entry
+            .filter(|e| e.connection == connection)
+            .unwrap_or_default();
+        e.services.unsent();
+        let seq = e.services.push(&[]).expect("nothing counts as sent");
+        self.dismissals()
+            .insert(connection.to_string(), (e.generation.clone(), seq));
+        let list = json!({"kind": "services", "seq": seq, "services": []});
+        (e.generation, list)
+    }
+
+    fn dismissals(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, u64)>> {
+        self.dismissed.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `connection` is a removed node's that may still run services.
+    pub(super) fn dismissed(&self, connection: &str) -> bool {
+        self.dismissals().contains_key(connection)
+    }
+
+    /// Nothing more is to come on `connection` of a removed node.
+    pub(super) fn parted(&self, connection: &str) {
+        self.dismissals().remove(connection);
+    }
+
     /// The next pass looks for work to push, whatever changed.
     fn look(&self) {
         self.looked.lock().unwrap_or_else(|e| e.into_inner()).at = None;
@@ -369,6 +415,33 @@ pub(super) fn run(st: &Arc<State>) {
             }
         });
     }
+}
+
+/// Node `node` said on its link `connection` what its services do. A removed
+/// one that read its last list: what it stopped is free for another node.
+pub(super) fn service_status(
+    st: &State,
+    node: &str,
+    connection: &str,
+    r: service::Report,
+) -> Result<()> {
+    let dismissed = st.push.dismissals().get(connection).cloned();
+    let Some((generation, seq)) = dismissed else {
+        st.push.service_status(node, connection, r);
+        return Ok(());
+    };
+    if r.seq != seq {
+        return Ok(());
+    }
+    let (freed, runs) = service::left(&st.conn(), node, &generation, &r)?;
+    if freed > 0 {
+        st.push.look();
+    }
+    if !runs {
+        axe_core::info!("axe server: removed node {node} stopped its services");
+        st.push.parted(connection);
+    }
+    Ok(())
 }
 
 /// The connected nodes the server gives work to.
@@ -443,6 +516,10 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
                 wait.as_secs()
             );
         }
+    }
+    for name in lease::expire_left(&st.conn(), now)? {
+        axe_core::info!("axe server: service {name}: its removed node has stopped it by now");
+        st.push.look();
     }
     let fenced = lease::sweep(&st.conn(), now, !st.push.in_grace())?;
     if !fenced.is_empty() {
@@ -1073,7 +1150,7 @@ impl<'a> Places<'a> {
             return Ok(None);
         }
         let (st, work) = (self.st, r.id.to_string());
-        let kept = st.push.plans().by_task.get(&r.id).cloned();
+        let kept = st.push.plans().kept(r);
         if let Some(plan) = kept {
             if self.place(lease::TASK, &work, &plan)?.is_none() {
                 return Ok(None);
@@ -1088,7 +1165,7 @@ impl<'a> Places<'a> {
                 Ok(Some((node, lease::Ready::task(r, plan))))
             }
             None => {
-                plans.by_task.insert(r.id, plan);
+                plans.by_task.insert(r.id, (r.clone(), plan));
                 Ok(None)
             }
         }
@@ -1131,8 +1208,13 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
     if !room(true, lease::TASK) {
         return Ok(());
     }
-    st.push.plans().refresh(st.changes.current());
+    let seq = st.changes.current();
     let ready = reading(|| db::ready_tasks(&st.conn()))?;
+    if ready.is_empty() {
+        return Ok(());
+    }
+    let shared = reading(|| axe_core::placement::shared_key(&st.conn()))?;
+    st.push.plans().refresh(seq, shared);
     for queue in ready.chunk_by(|a, b| a.queue() == b.queue()) {
         if !room(true, lease::TASK) {
             break;

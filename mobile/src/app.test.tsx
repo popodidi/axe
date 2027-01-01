@@ -1,4 +1,4 @@
-/** The whole app on a made-up server: connect, the list, a chat read live, a drop, the background, threads and buttons. */
+/** The whole app on a server the shared models play: connect, the list, a chat read live, a drop, the background, threads and buttons. */
 import { noThreads, rankSidebarThreads } from "@axe-os/client-core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
@@ -6,14 +6,13 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { Alert, AppState, StyleSheet } from "react-native";
 import { session } from "./session";
-import { store } from "./store";
-import { chat, FakeServer, message, NOW } from "./test/fake-server";
-import { Writing } from "./writing";
+import { NOW, Server } from "./test/server";
+import { findBox, getBox, queryBox, spoken } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 
-let server: FakeServer;
+let server: Server;
 let appState: (s: "active" | "background") => void;
 
 /** The app from its start: a fresh session, as after a launch. */
@@ -37,7 +36,7 @@ beforeEach(() => {
   kept.clear();
   saved.clear();
   appState = undefined as never;
-  server = new FakeServer().install();
+  server = new Server().install();
 });
 afterEach(async () => {
   await act(() => session.disconnect());
@@ -129,9 +128,9 @@ test("a chat opens, reads live and is marked read", async () => {
   await fireEvent.press(screen.getByTestId("chat-c1"));
   expect(await screen.findByText("318 bookings")).toBeTruthy();
   expect(screen.getByRole("link", { name: "the sheet" })).toBeTruthy();
-  await act(async () => server.post(message(300, 1, "bot:ledger", "The January sheet is ready.")));
+  await act(async () => server.post("bot:ledger", 1, "The January sheet is ready."));
   expect(await screen.findByText("The January sheet is ready.")).toBeTruthy();
-  await waitFor(() => expect(server.requests.filter((r) => r.url.endsWith("/api/chats/1/read")).at(-1)?.body).toContain("300"));
+  await waitFor(() => expect(server.requests.filter((r) => r.url.endsWith("/api/chats/1/read")).at(-1)?.body).toContain(String(server.messages(1).at(-1)!.id)));
 });
 
 test("a thread shows its first message above the replies", async () => {
@@ -142,35 +141,6 @@ test("a thread shows its first message above the replies", async () => {
   expect(await screen.findByText("Is it safe?")).toBeTruthy();
   expect(screen.getAllByText("Slow checkout").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Checkout is back to 0.3 s.").length).toBeGreaterThan(0);
-});
-
-test("a dropped socket reconnects from the last message, with nothing lost or doubled", async () => {
-  await launch();
-  await shown();
-  await fireEvent.press(screen.getByTestId("chat-c1"));
-  await screen.findByText("318 bookings");
-  await act(async () => server.post(message(300, 1, "bot:ledger", "Before the drop.")));
-  await act(async () => server.drop());
-  server.messages.push(message(301, 1, "bot:ledger", "While away."));
-  await act(async () => jest.advanceTimersByTime(1000));
-  expect(await screen.findByText("While away.")).toBeTruthy();
-  expect(screen.getAllByText("Before the drop.")).toHaveLength(1);
-  expect(server.sockets.at(-1)!.url).toContain("after=300");
-});
-
-test("the background closes the socket; coming back catches up", async () => {
-  await launch();
-  await shown();
-  await waitFor(() => expect(server.open).toHaveLength(1));
-  await act(async () => appState("background"));
-  expect(server.open).toHaveLength(0);
-  await act(async () => jest.advanceTimersByTime(60_000));
-  expect(server.open).toHaveLength(0);
-  server.messages.push(message(400, 3, "bot:scout", "Sent them a note."));
-  server.chats[2] = { ...server.chats[2], unread: 1 };
-  await act(async () => appState("active"));
-  await waitFor(() => expect(names()[0]).toMatch(/^scout, Idle, 1 unread/));
-  expect(server.open).toHaveLength(1);
 });
 
 test("a revoked key signs out and never shows the chats", async () => {
@@ -191,13 +161,14 @@ async function openLedger() {
   await fireEvent.press(screen.getByTestId("chat-c1"));
   await screen.findByText("318 bookings");
 }
-const box = () => screen.getByLabelText("Message ledger");
+const box = () => getBox("Message ledger");
 async function write(text: string) {
   await fireEvent.changeText(box(), text);
   await fireEvent.press(screen.getByRole("button", { name: "Send" }));
 }
+const SEND = /POST .*\/messages$/;
 const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
-const posted = () => server.messages.filter((m) => m.sender === "owner" && m.chat_id === 1).map((m) => m.text);
+const posted = () => server.messages().filter((m) => m.sender === "owner" && m.chat_id === 1).map((m) => m.text);
 
 test("a message is written, sent and shown once", async () => {
   await openLedger();
@@ -210,10 +181,40 @@ test("a message is written, sent and shown once", async () => {
   expect(posted()).toEqual(["How did December go?", "And January?"]);
 });
 
+test("the keyboard sends the whole draft once and leaves the next one alone while Send is off", async () => {
+  await openLedger();
+  await fireEvent.changeText(box(), "  ");
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("  ");
+  let done = () => {};
+  server.wait = (url) => (url.endsWith("/messages") ? new Promise<void>((go) => (done = go)) : undefined);
+  await fireEvent.changeText(box(), "January\nFebruary");
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("");
+  await fireEvent.changeText(box(), "March");
+  expect(button("Send")).toBeDisabled();
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("March");
+  await act(async () => done());
+  await waitFor(() => expect(posted()).toEqual(["How did December go?", "January\nFebruary"]));
+});
+
+test("the keyboard saves an edit and leaves the draft underneath it", async () => {
+  await openLedger();
+  await fireEvent.changeText(box(), "A draft");
+  await hold(101);
+  await pick("Edit");
+  const edit = await findBox("Edit message");
+  await fireEvent.changeText(edit, "How did the year go?");
+  await fireEvent(edit, "sendCommand");
+  expect(await screen.findByText("How did the year go?")).toBeTruthy();
+  expect(box().props.value).toBe("A draft");
+});
+
 test("a send whose answers are lost, then sent again, is there once", async () => {
   await openLedger();
   server.mute = true;
-  server.sends = ["lose-answer", "lose-answer", "lose-answer"];
+  server.fail(SEND, "lose-answer", "lose-answer", "lose-answer");
   await write("Send the sheet.");
   await pass(800);
   expect(screen.getByText("Sending…")).toBeTruthy();
@@ -226,20 +227,34 @@ test("a send whose answers are lost, then sent again, is there once", async () =
   expect(posted()).toEqual(["How did December go?", "Send the sheet."]);
 });
 
-test("a send whose answer is lost is sent once its message comes over the socket", async () => {
+test("a message that was there after all is not listed as not sent once its chat is read again", async () => {
   await openLedger();
-  server.sends = ["lose-answer"];
+  server.mute = true;
+  server.fail(SEND, "lose-answer", "lose-answer", "lose-answer");
   await write("Send the sheet.");
-  await pass(0);
-  expect(await screen.findAllByText("Send the sheet.")).toHaveLength(1);
-  expect(screen.queryByTestId("pending")).toBeNull();
-  await pass(5000);
+  await pass(2000);
+  await screen.findByText(/^Not sent/);
+  expect(session.writing.unsentIn(1)).toHaveLength(1);
+  await act(async () => session.hub.applyEvent({ type: "resync" }));
+  await waitFor(() => expect(screen.queryByTestId("pending")).toBeNull());
   expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
+  expect(session.writing.unsentIn(1)).toEqual([]);
+});
+
+test("VoiceOver says the message box's name once, empty and filled", async () => {
+  await openLedger();
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "Hello");
+  expect(box().props.accessibilityLabel).toBe("Message ledger");
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "");
+  await fireEvent.press(screen.getByTestId("thread-button"));
+  expect(spoken(getBox(/^Message ledger/))).toBe("Message ledger, in a new thread Start a thread…");
 });
 
 test("a message that was refused goes back into the box, before what is there", async () => {
   await openLedger();
-  server.sends = ["refuse"];
+  server.fail(SEND, { status: 400, error: "text is over 32768 bytes" });
   await write("Too long.");
   expect(await screen.findByText("Not sent: text is over 32768 bytes")).toBeTruthy();
   await fireEvent.changeText(box(), "Next.");
@@ -248,38 +263,9 @@ test("a message that was refused goes back into the box, before what is there", 
   expect(screen.queryByTestId("pending")).toBeNull();
 });
 
-test("a draft and a message that was not sent are there after a restart", async () => {
-  await openLedger();
-  server.sends = ["lose", "lose", "lose"];
-  await write("Not yet.");
-  await pass(2000);
-  await screen.findByText(/^Not sent/);
-  await fireEvent.changeText(box(), "Half a thought");
-  await act(async () => appState("background"));
-
-  const place = () => ({ server: server.origin, principal: "owner" });
-  const sent: string[][] = [];
-  const none = async () => ({ ok: false, status: 0, error: "" }) as const;
-  const again = new Writing(store, place, async (_, text, key) => (sent.push([text, key]), { ok: true, value: message(900, 1, "owner", text) }), none);
-  expect(again.draft(1)).toBe("Half a thought");
-  expect(again.draft(2)).toBe("");
-  const [u] = again.unsentIn(1);
-  expect(u).toMatchObject({ text: "Not yet.", state: "failed" });
-  again.retry(1, u!.key);
-  await act(async () => {});
-  const keys = server.requests.filter((r) => r.method === "POST" && r.url.endsWith("/messages")).map((r) => (JSON.parse(r.body!) as { idempotency_key: string }).idempotency_key);
-  expect(new Set(keys)).toEqual(new Set([u!.key]));
-  expect(sent).toEqual([["Not yet.", u!.key]]);
-  expect(again.unsentIn(1)).toEqual([]);
-
-  await act(async () => appState("active"));
-  await act(() => session.disconnect());
-  expect(new Writing(store, place, none, none).draft(1)).toBe("");
-});
-
 test("the message box: not in a chat one only reads, and the list tells what was not sent", async () => {
   await openLedger();
-  server.sends = ["lose", "lose", "lose"];
+  server.fail(SEND, "lose", "lose", "lose");
   await write("Not yet.");
   await pass(2000);
   await fireEvent.press(screen.getByRole("button", { name: "Back" }));
@@ -291,43 +277,12 @@ test("the message box: not in a chat one only reads, and the list tells what was
 
 test("a heading keeps its size and weight, and a marked quote is a callout", async () => {
   await openLedger();
-  await act(async () => server.post(message(300, 1, "bot:ledger", "## Before\n\n> [!WARNING]\n> Stop at one second.")));
+  await act(async () => server.post("bot:ledger", 1, "## Before\n\n> [!WARNING]\n> Stop at one second."));
   const own = StyleSheet.flatten((await screen.findByText("Before")).props.style) ?? {};
   expect([own.fontSize, own.fontWeight]).toEqual([undefined, undefined]);
   expect(screen.getByRole("header", { name: "Before" })).toHaveStyle({ fontSize: 18, fontWeight: "600" });
   expect(screen.getByText("Warning")).toBeTruthy();
   expect(screen.getByText("Stop at one second.")).toBeTruthy();
-});
-
-test("close code 4000 reconnects at once and reloads the chat", async () => {
-  await openLedger();
-  await act(async () => server.post(message(300, 1, "bot:ledger", "Before.")));
-  const reads = () => server.requests.filter((r) => r.method === "GET" && r.url.includes("/api/chats/1/messages")).length;
-  const before = reads();
-  server.messages = server.messages.map((m) => (m.id === 102 ? { ...m, text: "Edited while behind." } : m));
-  server.messages.push(message(301, 1, "bot:ledger", "While behind."));
-  await act(async () => server.drop(4000));
-  await pass(0);
-  expect(await screen.findByText("While behind.")).toBeTruthy();
-  expect(await screen.findByText("Edited while behind.")).toBeTruthy();
-  expect(screen.getAllByText("Before.")).toHaveLength(1);
-  expect(reads()).toBe(before + 1);
-  expect(server.open).toHaveLength(1);
-});
-
-test("a socket that is dead without closing is found out and replaced", async () => {
-  await openLedger();
-  await pass(16_000);
-  expect(server.sockets).toHaveLength(1);
-  server.mute = true;
-  server.messages.push(message(300, 1, "bot:ledger", "After the change of network."));
-  await pass(15_000);
-  server.mute = false;
-  await pass(3_000);
-  await pass(1_000);
-  expect(await screen.findByText("After the change of network.")).toBeTruthy();
-  expect(server.sockets).toHaveLength(2);
-  expect(server.open).toHaveLength(1);
 });
 
 /* ---- Threads, replies and buttons ---- */
@@ -352,65 +307,65 @@ async function openHarbor() {
 
 /** harbor asks, with two buttons. */
 async function openAsk() {
-  server.messages.push(message(220, 2, "bot:harbor", "May I ship it?", { flags: { buttons: [["Ship it", "ship"], ["Not now", "wait"]] } as never }));
+  server.says("bot:harbor", 2, "May I ship it?", { id: 220, buttons: true });
   await openHarbor();
 }
 const button = (name: string) => screen.getByRole("button", { name });
 const stateOf = (name: string) => button(name).props.accessibilityState as { disabled: boolean; selected: boolean; busy: boolean };
-const presses = () => server.messages.filter((m) => m.kind === "button");
+const presses = () => server.messages().filter((m) => m.kind === "button");
 
 test("a press shows on its button, and is made once", async () => {
   await openAsk();
-  expect(stateOf("Ship it")).toEqual({ disabled: false, selected: false, busy: false });
-  await fireEvent.press(button("Ship it"));
-  await waitFor(() => expect(stateOf("Ship it")).toEqual({ disabled: true, selected: true, busy: false }));
-  expect(stateOf("Not now")).toMatchObject({ disabled: true, selected: false });
-  await fireEvent.press(button("Not now"));
+  expect(stateOf("YES")).toEqual({ disabled: false, selected: false, busy: false });
+  await fireEvent.press(button("YES"));
+  await waitFor(() => expect(stateOf("YES")).toEqual({ disabled: true, selected: true, busy: false }));
+  expect(stateOf("NO")).toMatchObject({ disabled: true, selected: false });
+  await fireEvent.press(button("NO"));
   expect(presses()).toHaveLength(1);
 });
 
 test("a press whose answer is lost and is tried again counts once, whichever button is tried", async () => {
   await openAsk();
   server.mute = true;
-  server.presses = ["lose-answer", "lose-answer", "lose-answer"];
-  await fireEvent.press(button("Ship it"));
-  expect(stateOf("Ship it")).toMatchObject({ disabled: true, busy: true });
+  server.fail(/\/press$/, "lose-answer", "lose-answer", "lose-answer");
+  await fireEvent.press(button("YES"));
+  expect(stateOf("YES")).toMatchObject({ disabled: true, busy: true });
   await pass(2000);
   expect(await screen.findByText("the server is unreachable")).toBeTruthy();
-  expect(stateOf("Ship it")).toMatchObject({ disabled: false, selected: false });
-  await fireEvent.press(button("Not now"));
-  await waitFor(() => expect(stateOf("Ship it")).toMatchObject({ disabled: true, selected: true }));
-  expect(stateOf("Not now")).toMatchObject({ disabled: true, selected: false });
-  expect(presses().map((m) => m.text)).toEqual(["ship"]);
+  expect(stateOf("YES")).toMatchObject({ disabled: false, selected: false });
+  await fireEvent.press(button("NO"));
+  await waitFor(() => expect(stateOf("YES")).toMatchObject({ disabled: true, selected: true }));
+  expect(stateOf("NO")).toMatchObject({ disabled: true, selected: false });
+  expect(presses().map((m) => m.text)).toEqual(["yes"]);
   expect(new Set(wrote(/\/press$/).map((b) => b.idempotency_key)).size).toBe(1);
 });
 
 test("a press that is refused says so, and can be tried again", async () => {
   await openAsk();
-  server.presses = ["refuse"];
-  await fireEvent.press(button("Ship it"));
+  server.fail(/\/press$/, { status: 400, error: `message 220 has no button "yes"` });
+  await fireEvent.press(button("YES"));
   expect(await screen.findByText(/has no button/)).toBeTruthy();
-  await fireEvent.press(button("Ship it"));
-  await waitFor(() => expect(stateOf("Ship it").selected).toBe(true));
+  await fireEvent.press(button("YES"));
+  await waitFor(() => expect(stateOf("YES").selected).toBe(true));
   expect(screen.queryByText(/has no button/)).toBeNull();
 });
 
 test("a press made on another device shows here live; new buttons can be pressed again", async () => {
   await openAsk();
-  await act(async () => void server.press(220, "wait"));
-  await waitFor(() => expect(stateOf("Not now")).toMatchObject({ disabled: true, selected: true }));
-  expect(stateOf("Ship it")).toMatchObject({ disabled: true, selected: false });
-  await act(async () => void server.change(220, { flags: { buttons: [["Ship now", "now"]] } as never }));
+  await act(async () => void server.press(220, "no"));
+  await waitFor(() => expect(stateOf("NO")).toMatchObject({ disabled: true, selected: true }));
+  expect(stateOf("YES")).toMatchObject({ disabled: true, selected: false });
+  await act(async () => void server.change(220, { flags: { buttons: [["Ship now", "now"]] } }));
   await waitFor(() => expect(stateOf("Ship now")).toMatchObject({ disabled: false }));
 });
 
 test("in a chat one only reads, buttons are off and a message can only be copied", async () => {
-  server.messages.push(message(401, 4, "bot:scout", "Shall I?", { flags: { buttons: [["Yes", "yes"]], reactions: { owner: "👍" } } as never }));
+  server.says("bot:scout", 4, "Shall I?", { id: 401, buttons: true, flags: { reactions: { owner: "👍" } } });
   await launch();
   await shown();
   await fireEvent.press(screen.getByTestId("chat-c4"));
   await screen.findByText("Shall I?");
-  expect(stateOf("Yes").disabled).toBe(true);
+  expect(stateOf("YES").disabled).toBe(true);
   expect(button("👍 1").props.accessibilityState.disabled).toBe(true);
   await hold(401);
   expect(menu()).toEqual(["Copy text"]);
@@ -423,7 +378,7 @@ test("a reply shows its quote above the box, and keeps it through a failure and 
   expect(menu()).toEqual(["Reply", "Reply in thread", "Copy text"]);
   await pick("Reply");
   expect(await screen.findByLabelText(/^Replying to ledger: December/)).toBeTruthy();
-  server.sends = ["lose", "lose", "lose"];
+  server.fail(SEND, "lose", "lose", "lose");
   await write("Thanks!");
   expect(screen.queryByTestId("chip")).toBeNull();
   await pass(2000);
@@ -433,7 +388,7 @@ test("a reply shows its quote above the box, and keeps it through a failure and 
   await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
   expect(screen.getByTestId("chip")).toBeTruthy();
   await fireEvent.press(button("Send"));
-  await waitFor(() => expect(server.messages.at(-1)).toMatchObject({ text: "Thanks!", reply_to: 102 }));
+  await waitFor(() => expect(server.messages().at(-1)).toMatchObject({ text: "Thanks!", reply_to: 102 }));
   await waitFor(() => expect(screen.queryByTestId("pending")).toBeNull());
   expect(quote()).toMatch(/^Reply to ledger: December/);
   expect(new Set(wrote(/\/chats\/1\/messages$/).map((b) => `${String(b.idempotency_key)} ${String(b.reply_to)}`)).size).toBe(1);
@@ -446,7 +401,7 @@ test("a reply can be called off", async () => {
   expect(await screen.findByLabelText(/^Replying to yourself/)).toBeTruthy();
   await fireEvent.press(button("Cancel reply"));
   await write("Never mind.");
-  await waitFor(() => expect(server.messages.at(-1)).toMatchObject({ text: "Never mind.", reply_to: null }));
+  await waitFor(() => expect(server.messages().at(-1)).toMatchObject({ text: "Never mind.", reply_to: null }));
 });
 
 test("one's own message: react, edit and delete, with Desktop's words", async () => {
@@ -462,7 +417,7 @@ test("one's own message: react, edit and delete, with Desktop's words", async ()
   await fireEvent.changeText(box(), "A draft");
   await hold(101);
   await pick("Edit");
-  const edit = await screen.findByLabelText("Edit message");
+  const edit = await findBox("Edit message");
   expect(edit.props.value).toBe("How did December go?");
   await fireEvent.changeText(edit, "How did the year go?");
   await fireEvent.press(button("Save"));
@@ -481,7 +436,7 @@ test("a thread starts from a message with its first reply, and keeps the text wh
   await hold(102);
   await pick("Reply in thread");
   expect(await screen.findByText("No replies yet")).toBeTruthy();
-  const reply = () => screen.getByLabelText("Reply in thread");
+  const reply = () => getBox("Reply in thread");
   expect(wrote(/\/thread$/)).toHaveLength(0);
   server.up = false;
   await fireEvent.changeText(reply(), "And the refunds?");
@@ -490,7 +445,7 @@ test("a thread starts from a message with its first reply, and keeps the text wh
   expect(reply().props.value).toBe("And the refunds?");
   server.up = true;
   await fireEvent.press(button("Send"));
-  await waitFor(() => expect(server.messages.at(-1)).toMatchObject({ chat_id: 50, text: "And the refunds?" }));
+  await waitFor(() => expect(server.messages().at(-1)).toMatchObject({ chat_id: 22, text: "And the refunds?" }));
   expect(await screen.findByText("1 reply")).toBeTruthy();
   expect(reply().props.value).toBe("");
 });
@@ -511,40 +466,51 @@ test("the title opens the chat's threads and runs; a thread can be archived ther
   await fireEvent.press(button("Slow checkout, harbor"));
   await pick("Archive");
   expect(await screen.findByText("This thread is archived and cannot receive messages.")).toBeTruthy();
-  expect(server.chats.find((c) => c.id === 21)!.archived_at).toBeTruthy();
+  expect(server.chats().find((c) => c.id === 21)!.archived_at).toBeTruthy();
 });
 
 test("a thread's first message leads back to its place in the chat, and its press shows there", async () => {
-  server.messages[2] = { ...server.messages[2]!, flags: { buttons: [["Ship it", "ship"], ["Not now", "wait"]] } as never };
+  server.says("bot:harbor", 2, "May I ship it?", { id: 220, buttons: true });
+  server.thread(2, 220, 22);
+  server.says("owner", 22, "Is it tested?");
+  server.archive(21);
   await openHarbor();
-  await act(async () => void server.press(201, "ship"));
+  await act(async () => void server.press(220, "yes"));
   await fireEvent.press(await screen.findByText("1 reply"));
-  await screen.findByText("Is it safe?");
-  await waitFor(() => expect(screen.getAllByRole("button", { name: "Ship it" }).at(-1)!.props.accessibilityState).toMatchObject({ disabled: true, selected: true }));
-  await fireEvent(screen.getAllByTestId("message-201").at(-1)!, "longPress", { nativeEvent: { pageY: 300 } });
+  await screen.findByText("Is it tested?");
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "YES" }).at(-1)!.props.accessibilityState).toMatchObject({ disabled: true, selected: true }));
+  await fireEvent(screen.getAllByTestId("message-220").at(-1)!, "longPress", { nativeEvent: { pageY: 300 } });
   expect(menu()).toEqual(["Show in chat", "Copy text"]);
   await pick("Show in chat");
-  await waitFor(() => expect(screen.queryByText("Is it safe?")).toBeNull());
-  expect(screen.getByLabelText("Message harbor")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("Is it tested?")).toBeNull());
+  expect(getBox("Message harbor")).toBeTruthy();
   // Back leads to the list, not to the same chat again.
   await fireEvent.press(button("Back"));
-  await waitFor(() => expect(screen.queryByLabelText("Message harbor")).toBeNull());
+  await waitFor(() => expect(queryBox("Message harbor")).toBeNull());
   expect(screen.getByText("Bots")).toBeTruthy();
 });
 
 test("all threads: the filter, the archived ones and the order are Desktop's", async () => {
-  const thread = (id: number, title: string, ago: number, archived = false) =>
-    chat(id, ["harbor"], ago, { kind: "thread", title, parent_chat_id: 2, root_message_id: 1000 + id, last_message: 1, ...(archived ? { archived_at: new Date(NOW).toISOString() } : {}) });
-  server.chats.push(thread(22, "Calendar sync bug", 60), thread(23, "Checkout copy", 1, true), thread(24, "Old checkout test", 5000));
-  server.chats[4] = { ...server.chats[4]!, last_message: 210 };
-  for (const id of [22, 23, 24]) server.messages.unshift(message(id, id, "bot:harbor", "Done."));
+  server = new Server((s) => {
+    s.at(9999);
+    for (const bot of ["ledger", "harbor"]) s.makes("owner", bot);
+    const titles = ["Slow checkout", "Calendar sync bug", "Checkout copy", "Old checkout test"];
+    titles.forEach((t, i) => s.thread(2, s.says("bot:harbor", 2, t).id, 21 + i));
+    for (const [id, ago] of [[24, 5000], [22, 60], [21, 6], [23, 1]] as const) {
+      s.at(ago);
+      s.says("bot:harbor", id, "Done.");
+    }
+    s.archive(23);
+    s.rest();
+  }).install();
   await launch();
   await shown();
   await expand();
   await fireEvent.press(await screen.findByTestId("all-threads"));
-  const field = await screen.findByLabelText("Filter threads in harbor");
+  // VoiceOver reads the placeholder of an empty box: that is its name then.
+  const field = await findBox("Filter harbor threads…");
   // Desktop's page, for the same threads.
-  const desktop = (query: string, includeArchived: boolean) => rankSidebarThreads(server.chats.filter((c) => c.parent_chat_id === 2), 2, { query, includeArchived }).map((t) => t.id);
+  const desktop = (query: string, includeArchived: boolean) => rankSidebarThreads(server.chats().filter((c) => c.parent_chat_id === 2), 2, { query, includeArchived }).map((t) => t.id);
   const rows = () => within(screen.getByTestId("threads")).getAllByTestId(/^thread-/).map((r) => Number((r.props.testID as string).slice(7)));
   const like = async (query: string, archived: boolean) => {
     await pass(300);

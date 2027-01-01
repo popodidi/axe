@@ -7,7 +7,7 @@
 //! | Announces | [`Event`]: posted, updated, deleted, read, changed, threaded, a bot's state |
 //! | Reacts to | a run ended (Bot); a bot may no longer reach another (Access) |
 //! | Rules | A message wakes each bot of its chat once, or a limit says why not. The owner's messages have no limit. A message deleted, or a bot taken out, before a run took it wakes nobody, and a run that is cut off does not give such a one back. Who leaves a chat leaves its threads. A chat has two members, a thread is one layer deep, a message has one thread. A read position never moves back. Every change in what a reader is shown is announced. |
-//! | Leaves out | Titles, search, paging, attachments, references, voice, forms, reactions, notifications; a wake that is not a message; who may not see which run wrote a message |
+//! | Leaves out | A chat's title that somebody gave it, search, attachments, references, voice, forms, reactions, notifications; a wake that is not a message; who may not see which run wrote a message |
 use crate::coverage::Coverage;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -17,7 +17,19 @@ pub type Id = i64;
 pub type Ms = i64;
 
 pub const BOTS: usize = 2;
-pub const NAMES: [&str; BOTS] = ["ada", "bo"];
+/// The names bots have: the first [`BOTS`] in the models' own sequences, and
+/// more for a [`crate::stage`].
+pub const NAMES: [&str; 9] = [
+    "ada",
+    "bo",
+    "ledger",
+    "harbor",
+    "scout",
+    "front-desk",
+    "quill",
+    "mason",
+    "calendar-sync",
+];
 
 /// A reply this deep between bots wakes nobody.
 pub const MAX_HOPS: i64 = 4;
@@ -33,6 +45,8 @@ pub const RATE: usize = 60;
 pub const QUIET: Ms = 500;
 /// ...but no longer than this after the first of them (whole seconds).
 pub const BURST: Ms = 15;
+/// A thread's title is no longer than this.
+pub const TITLE: usize = 80;
 /// Runs of one bot at once.
 pub const RUNS: usize = 3;
 pub const MINUTE: Ms = 60_000;
@@ -42,6 +56,16 @@ pub const HOUR: Ms = 3_600_000;
 pub enum Who {
     Owner,
     Bot(usize),
+}
+
+impl Who {
+    /// As the server names it.
+    pub fn principal(&self) -> String {
+        match self {
+            Who::Owner => "owner".into(),
+            Who::Bot(b) => format!("bot:{}", NAMES[*b]),
+        }
+    }
 }
 
 impl fmt::Display for Who {
@@ -74,6 +98,8 @@ pub enum Held {
 pub struct Member {
     pub who: Who,
     pub manages: bool,
+    /// When it last came in (whole seconds).
+    pub joined: i64,
     /// The newest message it has read.
     pub read: Id,
 }
@@ -112,8 +138,12 @@ pub struct Message {
     pub edited: Option<i64>,
     pub deleted: Option<i64>,
     pub buttons: bool,
+    /// The program that sent it, and its version.
+    pub client: Client,
     pub thread: Option<Replies>,
 }
+
+pub type Client = (String, String);
 
 /// A chat, as a reader is shown it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,9 +151,16 @@ pub struct Shown {
     pub id: Id,
     /// A thread's parent and root message.
     pub of: Option<(Id, Id)>,
+    /// A thread is called what its root message said when it began.
+    pub title: String,
     pub by: Who,
+    /// When it was made, last used and archived (whole seconds).
+    pub made: i64,
+    pub used: i64,
+    pub archived: Option<i64>,
     /// Every message wakes its bots, not only one that names them.
     pub all: bool,
+    /// Those who manage it first, then as they came in.
     pub members: Vec<Member>,
     pub last: Option<Id>,
     pub unread: usize,
@@ -180,6 +217,7 @@ pub struct Draft {
     pub key: Option<String>,
     /// The message whose button it presses, and which.
     pub press: Option<(Id, String)>,
+    pub client: Client,
 }
 
 /// Who posts: a bot's run, or a key that stands for no run.
@@ -193,9 +231,12 @@ pub struct By {
 struct Chat {
     id: Id,
     of: Option<(Id, Id)>,
+    title: String,
     by: Who,
+    made: i64,
+    used: i64,
     all: bool,
-    archived: bool,
+    archived: Option<i64>,
     /// (member, whether it is one now)
     members: Vec<(Member, bool)>,
 }
@@ -252,6 +293,8 @@ pub struct Run {
 #[derive(Debug, Clone, Default)]
 pub struct Chats {
     pub now: Ms,
+    /// The next chat and the next message have at least these numbers.
+    pub from: (Id, Id),
     chats: BTreeMap<Id, Chat>,
     messages: BTreeMap<Id, Message>,
     /// By number, from 1.
@@ -289,6 +332,22 @@ fn names(text: &str, bot: usize) -> bool {
     })
 }
 
+/// Which chats a page is of.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Which {
+    pub archived: bool,
+    /// Only threads, or none.
+    pub threads: Option<bool>,
+    /// The threads of that chat.
+    pub parent: Option<Id>,
+}
+
+/// Where a chat stands in the pages: whether the reader may write in it,
+/// when it was last used, and its number; the highest first.
+pub type Place = (bool, i64, Id);
+/// Its chats, and where the next page goes on.
+pub type Page = (Vec<Shown>, Option<Place>);
+
 impl Chats {
     fn say(&mut self, e: Event) {
         self.acted = true;
@@ -314,7 +373,7 @@ impl Chats {
     }
 
     pub fn is_archived(&self, chat: Id) -> bool {
-        self.chats[&chat].archived
+        self.chats[&chat].archived.is_some()
     }
 
     pub fn wakes_on_all(&self, chat: Id) -> bool {
@@ -377,7 +436,7 @@ impl Chats {
         let mut m = m.clone();
         m.thread = self
             .threads(m.chat)
-            .find(|t| t.of.unwrap().1 == m.id && !t.archived)
+            .find(|t| t.of.unwrap().1 == m.id && t.archived.is_none())
             .filter(|t| self.sees(who, t.id))
             .map(|t| Replies {
                 chat: t.id,
@@ -397,7 +456,7 @@ impl Chats {
         let c = &self.chats[&chat];
         let read = c.member(who).map_or(0, |m| m.read);
         let queued = |w: &Wake| w.chat == chat && w.taken.is_none();
-        let status = if c.archived {
+        let status = if c.archived.is_some() {
             Status::Archived
         } else if self.working(chat) {
             Status::Working
@@ -407,11 +466,11 @@ impl Chats {
             Status::Idle
         };
         let mut members: Vec<Member> = c.now().copied().collect();
-        members.sort_by_key(|m| m.who);
+        members.sort_by_key(|m| (!m.manages, m.joined, m.who.principal()));
         let threads = c.of.is_none().then(|| {
             // Those somebody wrote in, of the ones it may see.
             let live = self.threads(chat).filter(|t| {
-                !t.archived && self.said(t.id).next().is_some() && self.sees(who, t.id)
+                t.archived.is_none() && self.said(t.id).next().is_some() && self.sees(who, t.id)
             });
             live.fold((0, 0, 0), |(n, unread, at_work), t| {
                 let new = t.member(who).map_or(0, |m| self.unread(who, t.id, m.read));
@@ -425,7 +484,11 @@ impl Chats {
         Shown {
             id: chat,
             of: c.of,
+            title: c.title.clone(),
             by: c.by,
+            made: c.made,
+            used: c.used,
+            archived: c.archived,
             all: c.all,
             members,
             last: self.said(chat).next_back().map(|m| m.id),
@@ -444,6 +507,26 @@ impl Chats {
             .collect();
         all.sort_by_key(|s| std::cmp::Reverse((s.last.unwrap_or(0), s.id)));
         all
+    }
+
+    /// At most `limit` of the chats `who` sees, those it may write in first,
+    /// then the ones used last; `after`: the last one of the page before.
+    /// And whether more follow.
+    pub fn page(&self, who: Who, which: Which, after: Option<Place>, limit: usize) -> Page {
+        let mut all: Vec<(Place, Shown)> = self
+            .list(who)
+            .into_iter()
+            .filter(|s| which.archived || s.archived.is_none())
+            .filter(|s| which.threads.is_none_or(|t| t == s.of.is_some()))
+            .filter(|s| which.parent.is_none_or(|p| s.of.is_some_and(|o| o.0 == p)))
+            .map(|s| ((self.is_member(s.id, who), s.used, s.id), s))
+            .filter(|(place, _)| after.is_none_or(|a| *place < a))
+            .collect();
+        all.sort_by_key(|(place, _)| std::cmp::Reverse(*place));
+        let more = all.len() > limit;
+        all.truncate(limit);
+        let next = all.last().filter(|_| more).map(|(place, _)| *place);
+        (all.into_iter().map(|(_, s)| s).collect(), next)
     }
 
     // --- Chats and members.
@@ -471,7 +554,7 @@ impl Chats {
     }
 
     fn still_open(&mut self, c: &Chat) -> Yes<()> {
-        self.check("the chat is open", !c.archived, No::Bad)
+        self.check("the chat is open", c.archived.is_none(), No::Bad)
     }
 
     fn managed(&mut self, c: &Chat, who: Who) -> Yes<()> {
@@ -494,14 +577,16 @@ impl Chats {
     }
 
     fn put_member(&mut self, chat: Id, who: Who, manages: bool) {
+        let joined = self.now / 1000;
         let c = self.chats.get_mut(&chat).unwrap();
         match c.members.iter_mut().find(|(m, _)| m.who == who) {
             // It has read what it had read before.
-            Some((m, on)) => (m.manages, *on) = (manages, true),
+            Some((m, on)) => (m.manages, m.joined, *on) = (manages, joined, true),
             None => c.members.push((
                 Member {
                     who,
                     manages,
+                    joined,
                     read: 0,
                 },
                 true,
@@ -509,14 +594,28 @@ impl Chats {
         }
     }
 
-    fn new_chat(&mut self, by: Who, of: Option<(Id, Id)>, all: bool) -> Id {
-        let id = self.chats.keys().next_back().map_or(1, |c| c + 1);
+    /// Something happened in it: it goes up in the list.
+    fn used(&mut self, chat: Id) {
+        self.chats.get_mut(&chat).unwrap().used = self.now / 1000;
+    }
+
+    fn next_chat(&self) -> Id {
+        let last = self.chats.keys().next_back();
+        last.map_or(1, |c| c + 1).max(self.from.0)
+    }
+
+    fn new_chat(&mut self, by: Who, of: Option<(Id, Id)>, title: String, all: bool) -> Id {
+        let now = self.now / 1000;
+        let id = self.next_chat();
         let c = Chat {
             id,
             of,
+            title,
             by,
+            made: now,
+            used: now,
             all,
-            archived: false,
+            archived: None,
             members: vec![],
         };
         self.chats.insert(id, c);
@@ -538,7 +637,11 @@ impl Chats {
         };
         self.cov.guard("a chat has two members", true);
         self.all_reach(&[who, other])?;
-        let id = self.new_chat(who, None, true);
+        let title = match other {
+            Who::Owner => String::new(),
+            Who::Bot(b) => NAMES[b].into(),
+        };
+        let id = self.new_chat(who, None, title, true);
         self.put_member(id, who, true);
         self.put_member(id, other, other == Who::Owner);
         self.say(Event::Changed { chat: id });
@@ -553,7 +656,7 @@ impl Chats {
         }
         let theirs = |c: &&Chat| {
             c.of.is_none()
-                && !c.archived
+                && c.archived.is_none()
                 && c.member(who).is_some()
                 && c.member(peer).is_some()
                 && c.now().all(|m| [who, peer, Who::Owner].contains(&m.who))
@@ -585,8 +688,9 @@ impl Chats {
             "out"
         };
         self.put_member(chat, member, member == Who::Owner);
+        self.used(chat);
         self.cov.moved("member", was, "add", "in");
-        let shut_out = |t: &Chat| !t.archived && !self.sees(member, t.id);
+        let shut_out = |t: &Chat| t.archived.is_none() && !self.sees(member, t.id);
         if self.threads(chat).any(shut_out) {
             self.cov
                 .join("a bot back in a chat is not in its old threads");
@@ -644,12 +748,15 @@ impl Chats {
         if !self.own_chat(&c, who) {
             self.managed(&c, who)?;
         }
-        self.chats.get_mut(&chat).unwrap().archived = on;
+        let now = self.now / 1000;
+        let was = c.archived.is_some();
+        self.chats.get_mut(&chat).unwrap().archived = on.then(|| c.archived.unwrap_or(now));
+        self.used(chat);
         let name = |on: bool| if on { "archived" } else { "open" };
         let how = if on { "archive" } else { "unarchive" };
-        self.cov.moved("chat", name(c.archived), how, name(on));
+        self.cov.moved("chat", name(was), how, name(on));
         self.say(Event::Changed { chat });
-        if let Some((parent, root)) = c.of.filter(|_| c.archived != on) {
+        if let Some((parent, root)) = c.of.filter(|_| was != on) {
             // Its root message and the chat it is in count it, or do not.
             self.say(Event::Changed { chat: parent });
             self.say(Event::Updated {
@@ -665,6 +772,7 @@ impl Chats {
         let c = self.seen(who, chat)?;
         self.managed(&c, who)?;
         self.chats.get_mut(&chat).unwrap().all = all;
+        self.used(chat);
         self.say(Event::Changed { chat });
         Ok(self.show(who, chat))
     }
@@ -685,6 +793,25 @@ impl Chats {
             seq: now,
         });
         Ok(now)
+    }
+
+    /// Back to before the newest message of a bot. The whole chat is told: a
+    /// read position alone only moves on.
+    pub fn mark_unread(&mut self, who: Who, chat: Id) -> Yes<Id> {
+        let c = self.seen(who, chat)?;
+        self.wrote_in(&c, who)?;
+        let newest = self.said(chat).rfind(|m| m.sender != who);
+        let newest = newest.map(|m| m.id).ok_or(No::Bad)?;
+        let before = self.said(chat).rfind(|m| m.id < newest);
+        let before = before.map_or(0, |m| m.id);
+        let back = c.member(who).unwrap().read >= newest;
+        if back {
+            let c = self.chats.get_mut(&chat).unwrap();
+            let me = c.members.iter_mut().find(|(m, _)| m.who == who);
+            me.unwrap().0.read = before;
+            self.say(Event::Changed { chat });
+        }
+        Ok(before)
     }
 
     fn set_read(&mut self, chat: Id, who: Who, seq: Id) {
@@ -722,6 +849,7 @@ impl Chats {
         id: Id,
         data: &str,
         key: Option<String>,
+        client: Client,
     ) -> Yes<Message> {
         let c = self.seen(by.who, chat)?;
         let of = self.seen_message(chat, id)?;
@@ -740,6 +868,7 @@ impl Chats {
             buttons: false,
             key,
             press: Some((id, data.into())),
+            client,
         };
         let id = self.write(by, &c, &d, None)?;
         Ok(self.messages[&id].clone())
@@ -762,14 +891,21 @@ impl Chats {
             let m = self.with_thread(by.who, &self.messages[&id]);
             return Ok((m, self.show(by.who, t.id), false));
         }
-        let thread = self.chats.keys().next_back().unwrap() + 1;
+        let thread = self.next_chat();
         let id = self.write(by, &c, d, Some(thread))?;
         let m = self.with_thread(by.who, &self.messages[&id]);
         Ok((m, self.show(by.who, thread), true))
     }
 
     fn add_thread(&mut self, by: Who, c: &Chat, root: Id) -> Id {
-        let id = self.new_chat(by, Some((c.id, root)), c.all);
+        // What it says now, on one line and not too much of it.
+        let text = &self.messages[&root].text;
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut title: String = line.chars().take(TITLE).collect();
+        if title.is_empty() {
+            title = format!("thread on #{root}");
+        }
+        let id = self.new_chat(by, Some((c.id, root)), title, c.all);
         for m in c.now() {
             self.put_member(id, m.who, m.manages);
         }
@@ -902,7 +1038,7 @@ impl Chats {
                 None => woke.push(m.who),
             }
         }
-        let id = self.newest() + 1;
+        let id = (self.newest() + 1).max(self.from.1);
         let m = Message {
             id,
             chat,
@@ -921,6 +1057,7 @@ impl Chats {
             edited: None,
             deleted: None,
             buttons: d.buttons,
+            client: d.client.clone(),
             thread: None,
         };
         if d.key.is_some() {
@@ -934,6 +1071,7 @@ impl Chats {
         }
         self.messages.insert(id, m);
         self.set_read(chat, by.who, id);
+        self.used(chat);
         self.say(Event::Posted { chat, id });
         let mut place = chat;
         if let Some(t) = thread {

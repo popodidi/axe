@@ -9,10 +9,11 @@ import * as WebBrowser from "expo-web-browser";
 import { closedPage } from "./item/page";
 import { fileName } from "./files-kept";
 import { session } from "./session";
-import { FakeServer, message, NOW, result, said, SHA, step } from "./test/fake-server";
+import { NOW, Server, result, said, SHA, step } from "./test/server";
+import { getBox } from "./test/box";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
-let server: FakeServer;
+let server: Server;
 
 let hour = 0;
 beforeEach(() => {
@@ -20,7 +21,7 @@ beforeEach(() => {
   jest.useFakeTimers({ now: NOW + ++hour * 3_600_000, advanceTimers: true });
   jest.clearAllMocks();
   kept.clear();
-  server = new FakeServer().install();
+  server = new Server().install();
 });
 afterEach(async () => {
   await act(() => session.disconnect());
@@ -28,8 +29,8 @@ afterEach(async () => {
 });
 
 /** harbor's chat, with one more message. */
-async function chat(text: string, more: Parameters<typeof message>[4] = {}) {
-  server.messages.push(message(230, 2, "bot:harbor", text, more));
+async function chat(text: string, more: { refs?: unknown; attachments?: unknown } = {}) {
+  server.says("bot:harbor", 2, text, { id: 230, ...more });
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
   await renderRouter("./src/app", { initialUrl: "/chat/2" });
   await screen.findByTestId("message-230");
@@ -101,7 +102,7 @@ test("Back and close return to the same chat, its place and its draft", async ()
   await chat("See [the report](doc:ops/slow-checkout.md).");
   const list = screen.getByTestId("messages");
   await fireEvent.scroll(list, { nativeEvent: { contentOffset: { y: 640 }, contentSize: { height: 4000, width: 400 }, layoutMeasurement: { height: 700, width: 400 } } });
-  await fireEvent.changeText(screen.getByLabelText("Message harbor"), "Is it");
+  await fireEvent.changeText(getBox("Message harbor"), "Is it");
   await tap("the report");
   await tap("open it");
   expect(await screen.findByText("Outcome")).toBeTruthy();
@@ -117,7 +118,7 @@ test("Back and close return to the same chat, its place and its draft", async ()
   expect(path()).toBe("/chat/2");
   // The chat was never taken down: the same list, where it was, and the draft.
   expect(screen.getByTestId("messages")).toBe(list);
-  expect(screen.getByLabelText("Message harbor").props.value).toBe("Is it");
+  expect(getBox("Message harbor").props.value).toBe("Is it");
 });
 
 test("a live run shows its steps as they come, and stops", async () => {
@@ -260,4 +261,12 @@ test("a doc's checkboxes are drawn, done or not", async () => {
   expect(await screen.findByText("The help page is approved")).toBeTruthy();
   expect(screen.getAllByRole("checkbox").map((c) => c.props.accessibilityState.checked)).toEqual([false, true, true]);
   expect(screen.queryByText(/[☐☑]|\[.\]/)).toBeNull();
+});
+
+test.each([["cost", "Cost & Usage"], ["goals", "Goals"], ["attention", "Attention"]])("a link in a message opens %s over the chat", async (id, title) => {
+  await chat(`Check [this overview](widget:axe.${id}).`);
+  await tap("this overview");
+  expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+  await tap("Close", "button");
+  expect(path()).toBe("/chat/2");
 });

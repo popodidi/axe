@@ -36,6 +36,12 @@ pub(super) struct PreCheck {
     deadline: Instant,
 }
 
+impl PreCheck {
+    pub(super) fn kill(&mut self) {
+        agent_proc::kill_child(&mut self.child);
+    }
+}
+
 /// The last `NOTE_MAX` bytes of the log, as text.
 fn tail(path: &std::path::Path) -> String {
     let Ok(mut f) = std::fs::File::open(path) else {
@@ -203,11 +209,16 @@ impl Dispatcher {
     /// Kills every running pre-check and returns its task to pending, the run
     /// refunded, so the next claim runs the pre-check again.
     pub(super) fn stop_pre_checks(&mut self, why: &str) -> Result<()> {
-        for mut pc in std::mem::take(&mut self.pre_checks) {
+        let mut checks = std::mem::take(&mut self.pre_checks);
+        // All first: a request below may fail.
+        for pc in &mut checks {
             let folder = crate::run_workspace::task_dir(&self.cfg, pc.task_id);
             if let Err(e) = kill_tree(&mut pc.child, Some(&folder)) {
                 axe_core::warn!("axe node: pre-check kill unconfirmed: {e:#}");
+                pc.kill();
             }
+        }
+        for pc in checks {
             self.store.request::<bool>(
                 "release",
                 json!({"task":pc.task_id,"claim":pc.claim,"wait":1,

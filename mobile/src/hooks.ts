@@ -238,7 +238,7 @@ export function useNow(every: number | null = 30_000): number {
 
 /** The keyboard is on the screen, or on its way there where the system tells. */
 export function useKeyboardShown(): boolean {
-  const [on, setOn] = useState(false);
+  const [on, setOn] = useState(() => Keyboard.isVisible());
   useEffect(() => {
     const ios = Platform.OS === "ios";
     const subs = [Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setOn(true)), Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOn(false))];

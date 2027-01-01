@@ -69,11 +69,11 @@ Skills go in the same way (`axe doc set skills/<name> <dir>`). See
 ## 5. Run coding tasks
 
 Every task, routine and service is owned by a [bot](../primitives/bot.md),
-which follows it up. Create the first one, `cos` (chief of staff), before any
-work: in the portal, **Bots** → **New bot**, or:
+which follows it up. Create your first bot before any work, with any name
+you like (here `atlas`): in the portal, **Bots** → **New bot**, or:
 
 ```sh
-axe bot add cos
+axe bot add atlas
 ```
 
 Then queue a task: it shows on the portal's **Tasks** board and waits for a
@@ -81,7 +81,7 @@ runtime. From a shell, name its owner (a bot's own runs default to their
 bot):
 
 ```sh
-axe task add --owner bot:cos --label demo --title "Write hello.md with one line about axe"   # prints the task id
+axe task add --owner bot:atlas --label demo --title "Write hello.md with one line about axe"   # prints the task id
 ```
 
 A runtime is a coding-agent CLI and its login, kept in the node's registry
@@ -103,7 +103,7 @@ More logins of one tool, and the other tools, are added the same way
 [Runtimes](../concepts/runtimes.md)).
 
 To work on a Git repo, register it first: `axe repo set <name> <url>`, then
-`axe task add --owner bot:cos --repo <name> …`.
+`axe task add --owner bot:atlas --repo <name> …`.
 
 ## 6. An agent that works on its own
 

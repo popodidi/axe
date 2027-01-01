@@ -21,19 +21,19 @@ token or removing one starts or stops only that bot's poller.
    from the command line (on a terminal it is asked for and not shown):
 
    ```sh
-   axe bot channel telegram connect cos --token-file ~/cos-token
+   axe bot channel telegram connect atlas --token-file ~/atlas-token
    ```
 
    The server checks the token with Telegram (`getMe`), stores it sealed and
    prints a one-time pairing link, valid 10 minutes:
 
    ```
-   cos: telegram @cos_bot pairing; chats []; ...
-   pair: open https://t.me/cos_bot?start=Xb3... on the phone with your Telegram account and tap Start
+   atlas: telegram @atlas_bot pairing; chats []; ...
+   pair: open https://t.me/atlas_bot?start=Xb3... on the phone with your Telegram account and tap Start
    ```
 
 3. Open the link and tap **Start**. The bot answers "Connected to axe bot
-   cos." Your private chat with it is allowlisted and the channel is
+   atlas." Your private chat with it is allowlisted and the channel is
    `active`.
 
 The first pairing makes that Telegram account the **owner** of this axe
@@ -52,12 +52,12 @@ pass `--take-over`, which deletes it so axe can poll).
 | Command | Effect |
 |---|---|
 | `axe bot channel telegram status` | Owner, and each channel: state, `@handle`, chats, ops bot, options, last error |
-| `axe bot channel telegram pair cos` | A new pairing link (new phone, lost chat); same owner check |
-| `axe bot channel telegram set cos --disable` / `--enable` | Stop or start its poller; `--enable` also retries a channel in `error` |
-| `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends the [server notices](../concepts/notifications.md#server-notices) that go to Telegram and alerts for bots with no channel (default: the oldest connected channel) |
-| `axe bot channel telegram set cos --thinking-activity on` | The thinking status line adds what the run is doing now (see [bots](../primitives/bot.md)) |
-| `axe bot channel telegram rotate cos --token-file F` | Replace the token of the same Telegram bot; `--new-bot` switches to another Telegram bot, and you pair again |
-| `axe bot channel telegram rm cos` | Disconnect: stop the poller, delete the channel and its token; the message history stays |
+| `axe bot channel telegram pair atlas` | A new pairing link (new phone, lost chat); same owner check |
+| `axe bot channel telegram set atlas --disable` / `--enable` | Stop or start its poller; `--enable` also retries a channel in `error` |
+| `axe bot channel telegram set atlas --ops` | Make it the ops bot: it sends the [server notices](../concepts/notifications.md#server-notices) that go to Telegram and alerts for bots with no channel (default: the oldest connected channel) |
+| `axe bot channel telegram set atlas --thinking-activity on` | The thinking status line adds what the run is doing now (see [bots](../primitives/bot.md)) |
+| `axe bot channel telegram rotate atlas --token-file F` | Replace the token of the same Telegram bot; `--new-bot` switches to another Telegram bot, and you pair again |
+| `axe bot channel telegram rm atlas` | Disconnect: stop the poller, delete the channel and its token; the message history stays |
 
 A channel's state is `pairing` (waiting for the first `/start`), `active`,
 `disabled`, or `error` with the reason and the fix: an invalid or revoked
@@ -79,7 +79,7 @@ message axe never stored is still delivered with the text Telegram quotes
 ## Scripted installs
 
 `connect` takes the IDs directly instead of pairing:
-`axe bot channel telegram connect cos --owner 123456789 --chat -1001234 --token-file F`
+`axe bot channel telegram connect atlas --owner 123456789 --chat -1001234 --token-file F`
 goes straight to `active` with those chats (default: the owner's private
 chat). An `--owner` that differs from the install's owner is refused; reset
 the owner first (`DELETE /api/owner/identities/telegram`), after which the

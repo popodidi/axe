@@ -41,7 +41,7 @@ test.beforeAll(async () => {
     `The notes are in [this file](${WRITTEN}) and in [the guide](doc:guides/notes.html).`,
     `This one is too long to open: [the whole form](${OVER}). And [a page that is down](${DEAD}).`,
   ].join("\n\n");
-  axe.cliAs({ AXE_ACTOR: "bot:cos" }, "chat", "send", String(chat.id), text);
+  axe.cliAs({ AXE_ACTOR: "bot:cos" }, "chat", "send", String(chat.id), "--long", text);
   app = await electron.launch({
     args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : []), ...galleryArgs],
     env: {

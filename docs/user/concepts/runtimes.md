@@ -114,9 +114,19 @@ If no entry is ready, the task waits for a runtime to recover (run refunded). Wh
 but none will recover on its own (each needs a login or is disabled), the
 task runs on the least-used healthy runtime of another harness with that
 harness's defaults, and the run's rule reads `rule:N (...) failover (...)`
-(`Dispatcher::failover` in `dispatch.rs`). A task pin stays on its harness. A stored session resumes on its own
-runtime while it is healthy; sessions recorded before runtimes resolve to the
-runtime on the default login. Quota, credit, login and provider failures
+(`Dispatcher::failover` in `dispatch.rs`). A task pin stays on its harness.
+
+A task normally resumes its stored session on the same healthy runtime.
+Changing a selection rule alone keeps the session. If the task has its own
+`--use` list, the session can resume when **any** entry fits its runtime,
+even a later fallback. A compatible model or effort change applies on resume.
+If no entry fits, the node picks a fresh session in the same worktree,
+keeping local commits and uncommitted changes. The usual fallback and wait
+rules still apply. A legacy `--agent` pin takes precedence until you clear
+it with `axe task set ID --no-agent`. Sessions recorded before runtimes
+resolve to the runtime on the default login.
+
+Quota, credit, login and provider failures
 (`failure.rs`) mark the runtime limited, needs_login or degraded
 (`<name>/state.json`). A used-up quota limits it until the reset its CLI
 names (Claude Code's `resetsAt`, Antigravity's "Resets in 28h13m47s"), an hour

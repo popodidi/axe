@@ -1,6 +1,15 @@
 // The made-up widgets of the pictures: a few numbers, a bar chart that takes
 // the width it has, and rows. One bundle; the manifest's `defaults` say what is in it.
 export default function mount(root, host) {
+  const { later } = host.getConfig().config;
+  if (!later) return show(root, host);
+  // As one that waits for its data: an empty container, filled when a screen reader has looked already.
+  const inside = root.appendChild(document.createElement("div"));
+  let off;
+  const t = setTimeout(() => (off = show(inside, host)), later);
+  return () => (clearTimeout(t), off?.());
+}
+function show(root, host) {
   const { stats, bars, top, unit = "", note, rows = [], heading } = host.getConfig().config;
   const label = (n) => unit + n.toLocaleString("en-US");
   const most = Math.max(...bars.map((b) => b[1]));

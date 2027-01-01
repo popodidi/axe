@@ -73,11 +73,13 @@ Its actions, each confirmed in a dialog (a refusal stays in the dialog):
   grace you pick (1 hour, 10 minutes, or revoked now). A node that joined
   with its own key signs its requests and needs none.
 - **Reconcile…**, for an offline node (`POST /api/nodes/<id>/reconcile`
-  with a reason): its claimed tasks are escalated and its open runs end, so
-  its bots can move. Refused while it is live.
+  with a reason): its claimed tasks are escalated, its open runs end and
+  its services' API tokens stop working, so its bots can move. Refused while it is live.
 - **Remove…** (`DELETE /api/nodes/<id>`, an optional reason): refused while
   a bot lives on it or it holds open runs; *Force* reconciles its runs and
-  pauses and unbinds its bots.
+  pauses and unbinds its bots. Its services start on another node only once
+  it stopped them, or after at most 60 seconds
+  ([Service](../primitives/service.md#which-node-runs-it)).
 
 ### Speech-to-text
 

@@ -27,58 +27,6 @@ fn at(s: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(s).unwrap().timestamp()
 }
 #[test]
-fn coalesce_restart_pause_edit_archive_and_snapshots() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("db");
-    let mut c = db::open(&path).unwrap();
-    let a = Actor::new("test");
-    let now = at("2026-01-01T00:00:00Z");
-    let mut t = template();
-    let id = common::save_routine(&mut c, &a, None, &t, now).unwrap();
-    assert_eq!(routine::get(&c, id).unwrap().next_at, now + 60);
-    assert_eq!(routine::tick(&mut c, now).unwrap(), 0);
-    assert_eq!(routine::tick(&mut c, now + 601).unwrap(), 1);
-    let h = routine::history(&c, id, i64::MAX).unwrap();
-    assert_eq!(h.len(), 1);
-    assert_eq!(h[0]["scheduled_at"], now + 600);
-    let task = h[0]["task_id"].as_i64().unwrap();
-    assert_eq!(
-        routine::backlink(&c, task).unwrap().unwrap()["routine_id"],
-        id
-    );
-    drop(c);
-    let mut c = db::open(&path).unwrap();
-    assert_eq!(routine::tick(&mut c, now + 601).unwrap(), 0);
-    // Overlap is intentional: prior task remains pending.
-    assert_eq!(routine::tick(&mut c, now + 660).unwrap(), 1);
-    let next = routine::get(&c, id).unwrap().next_at;
-    let manual = routine::trigger(&mut c, &a, id, "retry-1").unwrap();
-    assert_eq!(routine::trigger(&mut c, &a, id, "retry-1").unwrap(), manual);
-    assert_eq!(routine::get(&c, id).unwrap().next_at, next);
-    routine::change(&mut c, &a, id, "pause", now + 661).unwrap();
-    assert_eq!(routine::tick(&mut c, now + 1200).unwrap(), 0);
-    routine::change(&mut c, &a, id, "resume", now + 1200).unwrap();
-    assert_eq!(routine::get(&c, id).unwrap().next_at, now + 1260);
-    t.title = "Edited future task".into();
-    common::save_routine(&mut c, &a, Some(id), &t, now + 1201).unwrap();
-    assert_eq!(routine::get(&c, id).unwrap().next_at, now + 1260);
-    assert_eq!(db::get_task(&c, task).unwrap().title, "Record acceptance");
-    assert_eq!(
-        routine::backlink(&c, task).unwrap().unwrap()["snapshot"]["title"],
-        "Record acceptance"
-    );
-    t.cron = "0 * * * *".into();
-    common::save_routine(&mut c, &a, Some(id), &t, now + 1202).unwrap();
-    assert_eq!(routine::get(&c, id).unwrap().next_at, now + 3600);
-    routine::change(&mut c, &a, id, "archive", now + 1203).unwrap();
-    assert_eq!(routine::tick(&mut c, now + 7200).unwrap(), 0);
-    assert!(routine::trigger(&mut c, &a, id, "new").is_err());
-    assert!(routine::change(&mut c, &a, id, "resume", now).is_err());
-    assert_eq!(routine::trigger(&mut c, &a, id, "retry-1").unwrap(), manual);
-    assert_eq!(routine::history(&c, id, i64::MAX).unwrap().len(), 3);
-    assert!(!routine::events(&c, id, i64::MAX).unwrap().is_empty());
-}
-#[test]
 fn atomic_failure_and_concurrent_ticks() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("db");

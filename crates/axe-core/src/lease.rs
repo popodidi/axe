@@ -19,6 +19,10 @@
 //!   is renewed while the node's link is up ([`renew`]); past its expiry
 //!   the run is fenced ([`sweep`]): it ends `fenced`, its token is revoked
 //!   and its wakes go back to the queue for the next dispatch.
+//! - **left**: the node of a service lease was removed ([`leave_services`]).
+//!   Nothing renews it, and nobody gets the service until the node said that
+//!   it stopped it ([`crate::service::left`]) or the lease ran out
+//!   ([`expire_left`]): by then the node has stopped it by itself.
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -220,7 +224,7 @@ pub fn nack(conn: &Connection, kind: &str, work: &str, fence: i64) -> Result<boo
 /// `node` holds it.
 pub fn check(conn: &Connection, kind: &str, work: &str, node: &str, fence: i64) -> Result<()> {
     match get(conn, kind, work)? {
-        Some(l) if l.fence == fence && l.node == node => Ok(()),
+        Some(l) if l.fence == fence && l.node == node && l.state != LEFT => Ok(()),
         _ => Err(StaleFence {
             kind: kind.to_string(),
             work: work.to_string(),
@@ -249,9 +253,9 @@ pub fn take(
     Ok(())
 }
 
-/// Whether a node other than `node` holds a lease on `(kind, work)`.
+/// Whether a node other than `node`, or one that was removed, holds a lease on `(kind, work)`.
 pub fn held_elsewhere(conn: &Connection, kind: &str, work: &str, node: &str) -> Result<bool> {
-    Ok(get(conn, kind, work)?.is_some_and(|l| l.node != node))
+    Ok(get(conn, kind, work)?.is_some_and(|l| l.node != node || l.state == LEFT))
 }
 
 /// Drops node `node`'s lease on `(kind, work)`.
@@ -262,9 +266,49 @@ pub fn release(conn: &Connection, kind: &str, work: &str, node: &str) -> Result<
     )? == 1)
 }
 
-/// Drops every lease node `node` holds (reconciliation).
+/// Drops every lease node `node` holds (reconciliation), but not what a
+/// removed node [left](LEFT).
 pub fn release_node(conn: &Connection, node: &str) -> Result<usize> {
-    Ok(conn.execute("DELETE FROM work_leases WHERE node_id=?1", [node])?)
+    Ok(conn.execute(
+        "DELETE FROM work_leases WHERE node_id=?1 AND state<>?2",
+        [node, LEFT],
+    )?)
+}
+
+/// The state of a service lease whose node was removed.
+pub const LEFT: &str = "left";
+
+/// Node `node` is removed: it may still run its services, so its leases on
+/// them stay as long as they would without another word to it.
+pub fn leave_services(conn: &Connection, node: &str) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE work_leases SET state=?3 WHERE work_kind=?1 AND node_id=?2",
+        params![SERVICE, node, LEFT],
+    )?)
+}
+
+/// The server has one more word for the removed node `node` (its process of
+/// `generation`), which counts its self-fence from it: what it [left](LEFT)
+/// is held until `until`.
+pub fn extend_left(conn: &Connection, node: &str, generation: &str, until: i64) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE work_leases SET expires_at=?5
+          WHERE work_kind=?1 AND node_id=?2 AND generation=?3 AND state=?4",
+        params![SERVICE, node, generation, LEFT, until],
+    )?)
+}
+
+/// Drops the [`LEFT`] leases that ran out by `now`, and returns their
+/// services. Also right after the server's start: no removed node comes back
+/// to take its services again.
+pub fn expire_left(conn: &Connection, now: i64) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare_cached(
+            "DELETE FROM work_leases WHERE work_kind=?1 AND state=?2 AND expires_at <= ?3
+              RETURNING work_id",
+        )?
+        .query_map(params![SERVICE, LEFT, now], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// SQL: task lease `l` is backed by its node's claim on the task, or by
@@ -577,7 +621,8 @@ pub fn reattach(
 /// its lease is renewed for `ttl` seconds, or a new one is taken (a fresh
 /// fence) when the service has none. `None` while another node holds it:
 /// the service moved and its old node has not stopped it yet (or has not
-/// answered for [`run_ttl`] seconds: [`sweep`] then fences it). Store doc
+/// answered for [`run_ttl`] seconds: [`sweep`] then fences it), or a node
+/// that was removed [left](LEFT) it, whatever its name. Store doc
 /// ST-2 B: services run under the same leases and fences as runs.
 pub fn hold_service(
     conn: &Connection,
@@ -588,7 +633,7 @@ pub fn hold_service(
     ttl: i64,
 ) -> Result<Option<i64>> {
     match get(conn, SERVICE, name)? {
-        Some(l) if l.node == node => {
+        Some(l) if l.node == node && l.state != LEFT => {
             conn.execute(
                 "UPDATE work_leases SET expires_at=?3, generation=?4, state='running'
                   WHERE work_kind=?1 AND work_id=?2",

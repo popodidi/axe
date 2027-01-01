@@ -31,6 +31,18 @@ socket show it to you as to its members) and cannot post in it (403). It
 wakes the other bot on every message (`bot_wake = all`), and its answer
 wakes the asker there, in that chat's own context.
 
+## Chats on a wide screen
+
+In the phone app, open a thread on a tablet or unfolded phone to read it beside
+its chat. In a wider window the **Bots** list stays on the left. Narrow the
+window to read one conversation at a time. Each message box keeps its draft.
+Opening a thread keeps your place in the chat. Back closes the thread, then
+leaves the chat. It skips earlier choices made in the same pane.
+
+Drag the divider to give either side more room. The app remembers the split
+on this device. Double-tap the divider to reset it. With VoiceOver or TalkBack,
+adjust **Bots list width** or **Thread width**.
+
 ## Threads
 
 A plain message (`axe chat send 7 'text'`) suits ordinary conversation. A
@@ -83,6 +95,14 @@ owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
 /api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
+## Send from a keyboard on the phone
+
+With the cursor in the message box, press **Command+Return** on iPhone or iPad
+or **Ctrl+Enter** on Android to send. This works in a chat, in a thread and
+when starting a thread. When you edit a sent message, the shortcut saves it.
+Return alone starts a new line. If you are choosing characters, finish that
+first, then press the shortcut.
+
 ## Dictate on the phone
 
 In the phone app, the microphone in the message box writes down what you say.
@@ -126,19 +146,27 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 
 | Command | What it does |
 |---|---|
-| `axe chat new --with bot:cos --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
-| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`) |
+| `axe chat new --with bot:atlas --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
+| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`, `--long`: [Long messages](#long-messages)) |
 | `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use (`--thread-title TITLE` names a new thread; [Threads](#threads)) |
 | `axe chat send --new-thread 7 'text'` | Atomically post a root message in direct chat 7, open its thread, and wake bots only in the thread (`--thread-title TITLE` optional) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
 | `axe chat log 7 --after 812` | Read a chat, oldest first (`--before`, `--limit`, `--json`); a line starting with `  \| ` continues the message above it |
-| `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`; with either, the text is optional: `axe chat edit 7 812 --clear-buttons`). Two values are `ID TEXT` (`axe chat edit 812 'new text'` in an `axe_chat` run), or `CHAT ID` with a button flag when the second is a number |
+| `axe chat edit 7 812 'new text'` | Edit one of your messages (`--buttons`, `--clear-buttons`, `--long`; with a button flag, the text is optional: `axe chat edit 7 812 --clear-buttons`). Two values are `ID TEXT` (`axe chat edit 812 'new text'` in an `axe_chat` run), or `CHAT ID` with a button flag when the second is a number |
 | `axe chat react 7 812 👍` / `axe chat rm 7 812` | React to a message; delete one of yours (its record is kept) |
 | `axe chat file 7 812` | Download a message's attachment (`812/2` for the second) |
 | `axe chat list` / `axe chat show 7` | Your chats (you see all of them; a bot only its own) with status (`idle`, `queued`, `working`, `archived`) and unread count; one chat with its members |
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept); a bot may rename and archive/unarchive its own owner direct chat and its threads |
 | `axe chat prune` | List threads nobody wrote in (opened, no message, no bot context); `--apply` deletes them (owner only), `--json` |
+
+## Long messages
+
+A bot's text to the owner has at most 700 characters. `axe chat send` and
+`axe chat edit` refuse a longer one, send nothing and tell the bot to shorten
+it. With `--long` it goes out: for when you asked for detail. Messages between
+bots, your own messages and attached files have no such limit
+(`check_length` in `crates/axe/src/cli.rs`).
 
 ## Client
 

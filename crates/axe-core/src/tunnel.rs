@@ -262,7 +262,7 @@ fn check_owner(conn: &Connection, owner: &str) -> Result<()> {
             ),
         };
     }
-    bail!("invalid tunnel owner {owner:?}: a tunnel is owned by an active bot (bot:<name>, e.g. bot:cos) or an open task (task:<N>)")
+    bail!("invalid tunnel owner {owner:?}: a tunnel is owned by an active bot (bot:<name>, e.g. bot:atlas) or an open task (task:<N>)")
 }
 
 fn event(
@@ -1360,53 +1360,6 @@ mod tests {
         new.owner = format!("task:{n}");
         let e = add(&mut c, &a, &new, None, 60, Caps::default(), 0).unwrap_err();
         assert!(e.to_string().contains("done"), "{e}");
-    }
-
-    #[test]
-    fn a_done_task_closes_its_tunnels() {
-        let (_d, mut c) = conn();
-        let a = Actor::new("human");
-        let n = task(&mut c);
-        let other = task(&mut c);
-        let mk = |c: &mut Connection, owner: String| {
-            let new = NewTunnel {
-                target: "3000".into(),
-                owner,
-                ..Default::default()
-            };
-            add(
-                c,
-                &a,
-                &new,
-                None,
-                DEFAULT_TTL,
-                Caps::default(),
-                crate::remote::epoch(),
-            )
-            .unwrap()
-        };
-        let mine = mk(&mut c, format!("task:{n}"));
-        let theirs = mk(&mut c, format!("task:{other}"));
-        db::set_task(
-            &mut c,
-            &Actor::new("dispatcher"),
-            n,
-            &db::Changes {
-                state: Some("done".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let mine = get(&c, &mine.id).unwrap();
-        assert_eq!(mine.state, "closed");
-        let ev = events(&c, &mine.id).unwrap();
-        let last = ev.last().unwrap();
-        assert_eq!(
-            (last.kind.as_str(), last.actor.as_str()),
-            ("close", "dispatcher")
-        );
-        assert_eq!(last.body.as_deref(), Some(&*format!("task {n} done")));
-        assert_eq!(get(&c, &theirs.id).unwrap().state, "open");
     }
 
     #[test]

@@ -29,7 +29,9 @@ import {
   type BotView,
   type FormState,
   type FormSubmitted,
+  type Ask,
   type Goal,
+  type GoalEvent,
   type StatsData,
   type StatsQuery,
   type Tunnel,
@@ -85,6 +87,7 @@ import {
   type NodeMetricsQuery,
   type RunKey,
   type RunsQuery,
+  type AsksQuery,
   type GoalsQuery,
   type RoutinesQuery,
   type ServicesQuery,
@@ -870,6 +873,19 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
     const r = await this.request<unknown>("GET", `/api/runtimes${query([["node", q.node || undefined]])}`, undefined, signal);
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
+  }
+
+  /** Escalations and cards in a window (the server's default is 7 days). */
+  async listAsks(q?: AsksQuery, signal?: AbortSignal): Promise<Result<Ask[]>> {
+    const at = query([["since", q?.since || undefined], ["unrated", q?.unrated ? 1 : undefined], ["bot", q?.bot || undefined], ["label", q?.label || undefined]]);
+    const r = await this.request<unknown>("GET", `/api/asks${at}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as Ask[]) : [] } : r;
+  }
+
+  /** The latest entries in a goal's trajectory, newest first. */
+  async goalProgress(name: string, signal: AbortSignal): Promise<Result<GoalEvent[]>> {
+    const r = await this.request<GoalEvent[]>("GET", `/api/goals/${encodeURIComponent(name)}/events?trajectory=1&limit=10`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? r.value.reverse() : [] } : r;
   }
 
   /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */

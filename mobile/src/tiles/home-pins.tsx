@@ -6,7 +6,7 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
 import type { PanGesture } from "react-native-gesture-handler";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { usePane } from "../pane";
 import { useGlances, usePinNames, type PinName } from "../hooks";
 import type { PinChange } from "../pins";
 import { openPin } from "../links";
@@ -144,9 +144,8 @@ function One({ pin, at, name, glance, grip, held, arranging, inSight, moving, on
 
 export function HomePins({ pins, inSight, moving, arranging, onArrange, onHolding }: { pins: readonly Pin[]; /** Home is what the owner looks at. */ inSight: boolean; /** The tiles are not scrolled away. */ moving: boolean; arranging: boolean; onArrange: (on: boolean) => void; onHolding: (on: boolean) => void }) {
   const window = useWindowDimensions();
-  const insets = useSafeAreaInsets();
   const scale = useTileScale();
-  const width = window.width - insets.left - insets.right - 2 * EDGE;
+  const width = usePane().width - 2 * EDGE;
   const grid = useMemo(() => gridOf(width, window.fontScale), [width, window.fontScale]);
   const lay = useCallback((p: readonly Pin[]) => layOut(p, grid), [grid]);
   const nameOf = usePinNames(pins, inSight);

@@ -549,6 +549,9 @@ impl Server {
             .unwrap_or_else(|| panic!("unexpected server output {line:?}"))
             .to_string();
         seed_keys(&db, token);
+        // What the CLI keeps (`.docs`) stays in the test's folder.
+        let logs = format!("log_dir = {:?}\n", dir.join("client-logs"));
+        std::fs::write(dir.join("client.toml"), logs).unwrap();
         let node_token_file = dir.join("node.token");
         std::fs::write(&node_token_file, format!("{NODE_TOKEN}\n")).unwrap();
         Server {
@@ -649,10 +652,7 @@ impl Server {
                 "AXE_ADMISSION_HOLD",
                 self.db.with_file_name("admission-hold.json"),
             )
-            .env(
-                "AXE_CONFIG",
-                self.config.with_file_name("client-missing.toml"),
-            )
+            .env("AXE_CONFIG", self.db.with_file_name("client.toml"))
             .env_remove("AXE_DB")
             .env_remove("AXE_ACTOR")
             .env_remove("AXE_SESSION")

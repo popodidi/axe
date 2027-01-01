@@ -47,8 +47,8 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "chat-bfront-desk" }
 - extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
-# An iPhone reads an empty box as its label and its placeholder, both the same.
-- tapOn: "Message front-desk.*"
+# Said once, also by an iPhone, which adds the placeholder to an empty box's label.
+- tapOn: "Message front-desk"
 - inputText: "Who rings the school?"
 - tapOn: "Send"
 - extendedWaitUntil: { notVisible: "Start a conversation with front-desk", timeout: 10000 }
@@ -93,7 +93,7 @@ appId: io.axeos.mobile.edge
 - inputText: "load"
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
 - tapOn: { id: "result-widget-calendar-load", point: "50%,15%" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 20-widget-sheet-large
 # Pinned from its menu, and reached from the bar of the first pin.
@@ -105,10 +105,11 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "tab-widget:axe.pulse" }, timeout: 10000 }
 - repeat: { times: 4, commands: [{ swipe: { start: "85%,93%", end: "15%,93%", duration: 400 } }] }
 - tapOn: { id: "tab-widget:calendar-load" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 21-widget-pin-large
 - tapOn: "Close"
+- runFlow: { file: overviews.yaml, env: { SIZE: "large" } }
 - runScript: { file: scene.js, env: { SCENE: "tiles" } }
 - extendedWaitUntil: { visible: "Services, .*payments.*", timeout: 15000 }
 - waitForAnimationToEnd: { timeout: 5000 }

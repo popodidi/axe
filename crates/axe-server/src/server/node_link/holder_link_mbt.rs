@@ -24,11 +24,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
-use axe_core::remote;
-use axe_model::coverage::Coverage;
+use axe_model::coverage::{Coverage, Declared};
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::parts::{End, Kind, Work};
-use axe_model::system::{self, Ask, Call, Listed, Msg, Passed, Step, System, Tick, NODES};
+use axe_model::system::{self, Ask, Call, Listed, Msg, Passed, Step, System, Tick, LAST, NODES};
 use axe_model::{Node, Secs};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -42,8 +41,9 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`System::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 342;
+const SEED: u64 = 164;
 const STEPS: u64 = 180;
+const TITLE: &str = "Holder and Link";
 type Answer = Box<dyn FnOnce(Value) + Send>;
 
 /// The server's side of one connection, as its loop would hold it.
@@ -55,7 +55,7 @@ struct Wire {
     offers: BTreeMap<(Work, i64), Answer>,
 }
 
-struct Rig {
+pub(super) struct Rig {
     beside: Beside<Box<System>>,
     wires: [Option<Wire>; NODES],
     /// A link let in and not connected yet.
@@ -93,10 +93,10 @@ fn kind_name(k: Kind) -> &'static str {
 }
 
 impl Rig {
-    fn new() -> Rig {
+    pub(super) fn new(model: System) -> Rig {
         clock::set(Some(BEGIN));
         Rig {
-            beside: Beside::new(Box::new(System::new())),
+            beside: Beside::new(Box::new(model)),
             wires: [None, None],
             dialled: [None, None],
             old: [None, None],
@@ -172,7 +172,8 @@ impl Rig {
     /// The node answered a frame: the loop's part of it.
     fn answered(&mut self, n: Node, job: Option<Answer>, answer: Value) {
         let st = Arc::clone(self.st());
-        remote::heartbeat(&st.conn(), NODE[n], &self.generation[n]).unwrap();
+        let w = self.wires[n].as_ref().unwrap();
+        super::heartbeat(&st, &w.link).unwrap();
         if let Some(reply) = job {
             reply(answer);
         }
@@ -206,6 +207,7 @@ impl Rig {
     fn hang_up(&mut self, n: Node) {
         if let Some(w) = self.wires[n].take() {
             let st = self.st();
+            st.push.parted(&w.link.connection);
             let mut relay = st.relay.lock().unwrap();
             if relay
                 .get(NODE[n])
@@ -239,7 +241,8 @@ impl Rig {
             ),
             Ask::Claim => (
                 "claim",
-                json!({"task": self.tasks[c.work.1], "claim": format!("dispatch:{}", c.id)}),
+                json!({"task": self.tasks[c.work.1], "claim": format!("dispatch:{}", c.id),
+                    "max_runs": self.model.most}),
             ),
             Ask::Start => (
                 "prepare",
@@ -280,6 +283,16 @@ impl Rig {
                         b["api_error"] = json!({"class": axe_core::failure::QUOTA_EXHAUSTED,
                             "retry_at": BEGIN + again as i64});
                     }
+                    End::Moved => {
+                        b["code"] = json!(1);
+                        b["api_error"] = json!({"class": axe_core::failure::QUOTA_EXHAUSTED,
+                            "retry_at": BEGIN + LAST as i64});
+                        b["quota_fallback"] = json!(true);
+                    }
+                    End::NoLogin => {
+                        b["code"] = json!(1);
+                        b["api_error"] = json!({"class": axe_core::failure::AUTH_INVALID});
+                    }
                     End::Drained => (b["code"], b["drained"]) = (json!(null), json!(true)),
                     End::Stopped => (b["code"], b["aborted"]) = (json!(null), json!(true)),
                     End::NodeStopped => {
@@ -294,7 +307,15 @@ impl Rig {
                 json!({"task": self.tasks[c.work.1], "claim": claim(), "wait": 1,
                     "note": "no runtime"}),
             ),
-            Ask::Block | Ask::Notice => unreachable!("not made up"),
+            Ask::Block | Ask::Skip => (
+                if c.ask == Ask::Skip {
+                    "pre_check_done"
+                } else {
+                    "block"
+                },
+                json!({"task": self.tasks[c.work.1], "claim": claim(), "note": "n"}),
+            ),
+            Ask::Notice => unreachable!("not made up"),
         };
         b["fence"] = json!(number);
         json!({"dispatcher": NODE[n], "generation": self.generation[n],
@@ -356,7 +377,12 @@ impl Rig {
                 seen.services[w.1] = Some((node, number, until));
             }
         }
-        for (s, known) in seen.known.iter_mut().enumerate() {
+        let declared = if self.model.only_tasks {
+            0
+        } else {
+            SERVICE.len()
+        };
+        for (s, known) in seen.known.iter_mut().enumerate().take(declared) {
             *known = self.service(&self.st().conn(), s).1;
         }
         for (n, sent) in seen.sent.iter_mut().enumerate() {
@@ -484,7 +510,9 @@ impl Rig {
                 self.owner(step)?;
                 if let Step::Remove(n, force) = *step {
                     if self.model.removes(n, force) {
-                        (self.wires[n], self.old[n]) = (None, None);
+                        self.old[n] = None;
+                        let wire = self.wires[n].iter_mut();
+                        wire.for_each(|w| w.offers.clear());
                     }
                 }
             }
@@ -492,6 +520,19 @@ impl Rig {
         let mut want: [Vec<Msg>; NODES] = Default::default();
         for (n, m) in self.model.take(step) {
             want[n].push(m);
+        }
+        for n in 0..NODES {
+            // Its loop ends when a removed node said its last word.
+            let p = &self.model.nodes[n];
+            let (parts, open) = (p.removed, p.link.open());
+            let waits = |w: &Wire| self.st().push.dismissed(&w.link.connection);
+            let waits = self.wires[n].as_ref().is_some_and(waits);
+            if parts && waits != open {
+                return Err(format!("the server waits for removed node {n}: {waits}"));
+            }
+            if parts && !open {
+                self.hang_up(n);
+            }
         }
         for (n, want) in want.iter().enumerate() {
             let got = self.take_frames(n);
@@ -532,7 +573,14 @@ impl Subject for Rig {
 
     fn end(&mut self) -> Result<(), String> {
         let said = |e: String| format!("then, with every node back and all said: {e}");
-        for _ in 0..4 {
+        // What a removed node left goes on for as long as a hold lasts.
+        let left = |rig: &Rig| rig.model.hold.values().any(|h| h.name() == "left");
+        let (mut calm, mut waited) = (0, 0);
+        while calm < 4 {
+            match left(self) && waited < 16 {
+                true => waited += 1,
+                false => calm += 1,
+            }
             for _ in 0..500 {
                 let Some(s) = self.model.calm() else { break };
                 self.checked(&s).map_err(|e| said(format!("{s}: {e}")))?;
@@ -561,12 +609,109 @@ fn the_loop_waits_as_long_as_the_model() {
     assert_eq!(axe_core::lease::RUN_TTL as u64, system::GRACE);
 }
 
-fn number(var: &str) -> Option<u64> {
+/// A task waits: the one node it may run on refused it a moment ago. Each
+/// change that lets it run elsewhere counts in the server's next pass, at the
+/// same instant, and not when that wait or the kept plan is over.
+#[test]
+fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
+    use axe_core::db::{apply_changes, Actor, Changes};
+    use axe_core::rule::{self, parse_uses};
+
+    type Change = fn(&Rig);
+    fn set(rig: &Rig, f: impl FnOnce(&mut Changes)) {
+        let mut c = Changes::default();
+        f(&mut c);
+        let done = rig.write(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            apply_changes(&tx, &Actor::new("human"), rig.tasks[0], &c, None)?;
+            Ok(tx.commit()?)
+        });
+        done.unwrap();
+    }
+    fn ruled(rig: &Rig) {
+        let new = json!({"match": {"label": "here"}, "use": [{"node": NODE[0],
+            "harness": "claude-code"}]});
+        let new = serde_json::from_value(new).unwrap();
+        let done = rig.write(|c| rule::add(c, &Actor::new("human"), &new));
+        done.unwrap();
+        set(rig, |c| c.add_labels = vec!["here".into()]);
+    }
+    let cases: [(&str, Change, Change); 6] = [
+        (
+            "its bot may use one more node",
+            |rig| rig.allow(&[NODE[0]]).unwrap(),
+            |rig| rig.allow(&NODE).unwrap(),
+        ),
+        (
+            "it goes to a bot that may use another node",
+            |rig| rig.allow(&[NODE[0]]).unwrap(),
+            |rig| set(rig, |c| c.owner = Some(format!("bot:{}", BOT[1]))),
+        ),
+        (
+            "it asks for no node any more",
+            |rig| set(rig, |c| c.node = Some(NODE[0].into())),
+            |rig| set(rig, |c| c.node = Some("none".into())),
+        ),
+        ("its own list names another node", ruled, |rig| {
+            set(rig, |c| {
+                c.uses = Some(parse_uses(&["nb/claude-code"]).unwrap())
+            })
+        }),
+        ("its rule is gone", ruled, |rig| {
+            let done = rig.write(|c| {
+                let id = rule::list(c)?[0].id;
+                rule::remove(c, &Actor::new("human"), id)
+            });
+            done.unwrap();
+        }),
+        ("its rule does not match any more", ruled, |rig| {
+            set(rig, |c| c.remove_labels = vec!["here".into()]);
+        }),
+    ];
+    let mut late = vec![];
+    for (what, before, change) in cases {
+        let mut rig = Rig::new(System::of_tasks(2));
+        for n in 0..NODES {
+            rig.take(&Step::Dial(n)).unwrap();
+            rig.take(&Step::Connect(n)).unwrap();
+            while rig.model.can(&Step::Hear(n)) {
+                rig.take(&Step::Hear(n)).unwrap();
+            }
+        }
+        // From here on the model is not asked: it has no rules.
+        before(&rig);
+        let others = "UPDATE tasks SET state='done' WHERE id<>?1";
+        let id = rig.tasks[0];
+        rig.write(|c| Ok(c.execute(others, [id])?)).unwrap();
+        clock::set(Some(BEGIN + 1));
+        let st = Arc::clone(rig.st());
+        let pass = || crate::server::scheduler::pass(&st).unwrap();
+        let on = |rig: &Rig| rig.leases().iter().find(|l| l.0 == "task").map(|l| l.2);
+        pass();
+        assert_eq!(on(&rig), Some(0), "{what}: first");
+        let jobs = &mut rig.wires[0].as_mut().unwrap().jobs;
+        let mut jobs = std::iter::from_fn(|| jobs.try_recv().ok());
+        let offer = jobs.find(|j| j.query["kind"] == "dispatch_task");
+        (offer.expect("the offer").reply)(json!({"status": "busy", "telemetry": room()}));
+        pass();
+        pass();
+        assert_eq!(on(&rig), None, "{what}: before");
+        change(&rig);
+        pass();
+        if on(&rig) != Some(1) {
+            late.push(what);
+        }
+    }
+    assert!(late.is_empty(), "it still waits: {late:#?}");
+}
+
+pub(super) fn number(var: &str) -> Option<u64> {
     std::env::var(var).ok().and_then(|v| v.parse().ok())
 }
 
-/// The sequences of one seed; what they reached, or the one that failed.
-fn run(seed: u64, cases: u64) -> Coverage {
+/// The sequences of one seed on `model`; what they reached, or the one that
+/// failed.
+pub(super) fn run(seed: u64, cases: u64, model: fn() -> System) -> Coverage {
     let mut all = Coverage::default();
     let config = Config {
         seed,
@@ -576,7 +721,11 @@ fn run(seed: u64, cases: u64) -> Coverage {
         tries: u64::MAX,
     };
     clock::set(Some(BEGIN));
-    let r = explore(config, Rig::new, |rig: Rig| all.merge(&rig.model.cov));
+    let r = explore(
+        config,
+        || Rig::new(model()),
+        |rig: Rig| all.merge(&rig.model.cov),
+    );
     clock::set(None);
     if let Err(f) = r {
         panic!("the server and the model disagree\n{f}");
@@ -584,20 +733,21 @@ fn run(seed: u64, cases: u64) -> Coverage {
     all
 }
 
-fn cases() -> u64 {
+pub(super) fn cases() -> u64 {
     std::env::var("AXE_MBT_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600)
 }
 
-/// The report on what `seed` reached, printed and (`AXE_MBT_REPORT`) kept.
-fn report(seed: u64, reached: &Coverage) {
-    let title = format!("Holder and Link, on the server (seed {seed})");
-    let report = reached.report(&title, &system::declared());
+/// The report on what `seed` reached, printed and (`AXE_MBT_REPORT`) kept as
+/// `name`.
+pub(super) fn report(name: &str, title: &str, seed: u64, reached: &Coverage, want: &Declared) {
+    let title = format!("{title}, on the server (seed {seed})");
+    let report = reached.report(&title, want);
     if let Ok(dir) = std::env::var("AXE_MBT_REPORT") {
         std::fs::create_dir_all(&dir).unwrap();
-        let file = format!("holder-link-{seed}.md");
+        let file = format!("{name}-{seed}.md");
         std::fs::write(Path::new(&dir).join(file), &report).unwrap();
     }
     println!("{report}");
@@ -607,9 +757,10 @@ fn report(seed: u64, reached: &Coverage) {
 /// must really have happened.
 #[test]
 fn a_task_a_bot_and_a_service_are_each_held_by_one_node() {
-    let reached = run(SEED, cases());
-    report(SEED, &reached);
-    let missing = reached.missing(&system::declared());
+    let reached = run(SEED, cases(), System::new);
+    let want = system::declared();
+    report("holder-link", TITLE, SEED, &reached, &want);
+    let missing = reached.missing(&want);
     assert!(missing.is_empty(), "never happened: {missing:#?}");
 }
 
@@ -618,6 +769,7 @@ fn a_task_a_bot_and_a_service_are_each_held_by_one_node() {
 fn another_seed_agrees_too() {
     let seed = number("AXE_MBT_SEED").or_else(|| number("PROPTEST_RNG_SEED"));
     if let Some(seed) = seed.filter(|s| *s != SEED) {
-        report(seed, &run(seed, cases()));
+        let reached = run(seed, cases(), System::new);
+        report("holder-link", TITLE, seed, &reached, &system::declared());
     }
 }

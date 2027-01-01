@@ -18,14 +18,19 @@ app's own process (`src/session.ts`).
 ```sh
 npm ci
 npm run typecheck
-npm test                 # unit and whole-app screen tests, on a made-up server
+npm test                 # unit and whole-app screen tests, on a server the shared models play,
+                         # and the app's connection, data and message box beside them (needs
+                         # rustc and `rustup target add wasm32-unknown-unknown`)
+npm run e2e              # one story with a real axe (AXE_BIN, or a debug build of this checkout):
+                         # what is so, what the phone was told and what it shows, step by step
 npm run bundle           # what CI bundles, iOS and Android
 engine/hermes.sh /tmp/hermes && npm run engine -- /tmp/hermes
 ```
 
 The last line builds the JavaScript engine that React Native ships and runs the
 shared packages in it (`engine/`). CI runs all of these on a pull request that
-touches `mobile/` or a shared package.
+touches `mobile/` or a shared package; the story runs with Desktop's end-to-end
+suite, which builds an axe.
 
 ## Run it on a phone or emulator
 
@@ -61,6 +66,24 @@ The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
 
+## Wide windows
+
+At 640 points between the safe edges a thread fits beside its chat. At 1,000
+the Bots list stays on the left too. Drag a divider to move it, double-tap to
+reset it, or adjust **Bots list width** or **Thread width** with a screen reader.
+The phone keeps the list width in points and the thread's share of the rest.
+
+Links and search open `/chat/[id]`. For a thread, `parent` names its chat even
+before the list arrives, or `root` names the message where a new thread will
+start. When panes fit side by side, choosing in one changes the current page's
+params, including on the home page. The list, chat and thread each have their
+own place in `src/panes.tsx`. Back and the edge swipe close the thread first,
+then leave the chat, even after folding. Earlier choices in the same pane are
+skipped. On a narrow phone a new choice still pushes a page.
+
+`modules/fold/` reports a reserved division on iOS 27.1 and later and a
+separating or occluding fold on Android. No divider moves over it.
+
 ## Bots
 
 The home screen lists the bots. Holding one opens its menu; its page
@@ -88,6 +111,14 @@ the thread and wakes the bot only there, in one step. Until that has worked the
 text stays in the box with one key, so trying again never makes a second thread
 (`src/writing.ts`). Where a thread can start, and the command, are Desktop's
 rules, in `packages/client-core/src/commands.ts`.
+
+## Hardware keyboard
+
+Command+Return on iPhone and iPad and Ctrl+Enter on Android press **Send** or
+**Save** in the focused message box. Return alone adds a line. The view around
+the box (`modules/send-command/`) checks for unfinished text from the input
+method and leaves it in place. The button and the shortcut share the action in
+`src/ui/composer.tsx`.
 
 ## Dictation
 
@@ -121,10 +152,9 @@ built-in ones it draws, then those bots made, with who made each.
 
 ## Overviews
 
-Tasks, Fleet, Runs, Services and Pulse open from search in the same sheet as a
-link, and full screen from a pin above the chats (`src/tiles/`, `src/pins.ts`;
-the list is the server's: [Pins](../docs/user/reference/api.md#pins)). All but
-Pulse, which has its own view, are described once in `packages/client-core`
+An overview opens from search or a link in a sheet, and full screen from a
+pin above the chats (`src/tiles/`, `src/pins.ts`, [Pins](../docs/user/reference/api.md#pins)).
+Tasks, Fleet, Runs and Services are described once in `packages/client-core`
 (`widgets.ts`): what to read, the filters and the blocks to draw.
 `src/item/widget.tsx` reads that live while the sheet is in sight, and
 `src/item/blocks.tsx` has one native component for each type of block. A block
@@ -132,6 +162,14 @@ type without one does not compile, nor does a widget with its own view on
 Desktop that `src/links.ts` neither shows nor calls "desktop-only". Both apps
 test the blocks on one sample (`widget-sample.ts`): the same words and the same
 things to press.
+
+Pulse, Goals, Attention and Cost & Usage have their own views. The last three
+use the same blocks for their tiles and pages (`src/tiles/overviews.tsx`), with
+the daily chart in `src/tiles/cost.tsx`. Desktop and the phone share the queue,
+budget and cost rules in `packages/client-core` (`overviews.ts`, `cost.ts`).
+Opening a goal reads its ten latest progress entries. A link such as
+`[Spend](widget:axe.cost)` opens the built-in view even on a phone that does
+not run widgets from the store.
 
 ## Widgets bots make
 
@@ -149,6 +187,13 @@ read as untrusted by `packages/client-core/src/glance.ts` and drawn by
 The page is in sight only once it is drawn: the phone looks at the pixels of the
 web view (`onDrawn`), since WebKit reports a page's text before it paints it.
 The sheet grows with the page's height, which the phone measures too.
+
+A page can also never start: iOS now and then holds WebKit's processes for
+minutes, and WebKit has no limit for that. One that shows nothing in its time is
+loaded again by itself, then the sheet says so with a Reload button and still
+opens the widget when it comes. On Android the page has a second script
+(`FRESH`) without which web views before 138 can give a screen reader an empty
+page.
 
 It is somebody else's code, so its page is closed by the phone itself, in
 `modules/closed-web-view/`: a WKWebView or Android WebView with no network, no

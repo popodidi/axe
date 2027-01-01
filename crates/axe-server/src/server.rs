@@ -5,7 +5,7 @@
 use axe_core::telemetry::job;
 use axe_core::telemetry::names::Job;
 use axe_core::test_timer::timer;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ use crate::iam;
 use crate::messaging;
 use crate::node_bind;
 use crate::node_metrics;
-use crate::notification::notices::{self, Delivery};
+use crate::notification::notices::{self, About, Delivery};
 use crate::remote;
 use crate::routine;
 use crate::schedule;
@@ -115,8 +115,21 @@ impl Default for Signal {
 }
 
 impl Signal {
-    /// Records a committed change on `topics` and wakes every waiter.
+    /// Records a committed change on `topics` and wakes every waiter. When
+    /// the notification log moved since the last one, it is a change of the
+    /// Inbox too, and the chat streams look for notification frames
+    /// ([`chat_hub::NOTIFICATIONS`]).
     fn bump(&self, topics: &Topics) {
+        let g = crate::notification::GENERATION.load(Ordering::Relaxed);
+        let moved = self.notified.swap(g, Ordering::Relaxed) != g;
+        let noted;
+        let topics = match moved && !topics.is_empty() {
+            true => {
+                noted = topics.clone().with(Topic::Inbox);
+                &noted
+            }
+            false => topics,
+        };
         let seq = self.notifier.bump(topics);
         // Two bumps may send out of order: keep the highest, and publish
         // it to the chat hub under the same lock, so its clients see the
@@ -131,21 +144,22 @@ impl Signal {
             }
             newer
         });
-        self.nudge_notifications();
+        if moved {
+            self.hub
+                .publish(chat_hub::CHATS, chat_hub::NOTIFICATIONS.into());
+        }
     }
     /// Topics changed strictly after `seen`, or [`Topics::all`] when an
     /// unclassified change happened after `seen`.
     fn topics_since(&self, seen: u64) -> Topics {
         self.notifier.topics_since(seen)
     }
-    /// Tells the chat streams to look for notification frames when the log
-    /// moved since the last look ([`chat_hub::NOTIFICATIONS`]). After every
-    /// write, and from the node watch loop for writes no request made.
+    /// [`Signal::bump`] for a write to the notification log no request made,
+    /// if there was one.
     fn nudge_notifications(&self) {
         let g = crate::notification::GENERATION.load(Ordering::Relaxed);
-        if self.notified.swap(g, Ordering::Relaxed) != g {
-            self.hub
-                .publish(chat_hub::CHATS, chat_hub::NOTIFICATIONS.into());
+        if self.notified.load(Ordering::Relaxed) != g {
+            self.bump(&Topics::of([Topic::Inbox]));
         }
     }
     fn current(&self) -> u64 {
@@ -196,6 +210,9 @@ struct State {
     cost: axe_core::usage::CostCache,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
+    /// The runtime alerts Telegram did not take, which are in the Inbox, and
+    /// when each was last tried ([`runtime_alert`]).
+    untaken: Mutex<HashMap<String, Instant>>,
     /// When each node in `admission` was last heard (`node_seen`).
     heard: Mutex<HashMap<String, crate::node_watch::Heard>>,
     /// Each node's current pause episode of task admission, by node id.
@@ -1216,7 +1233,7 @@ fn runtime_config_view(
             &push,
             &plan,
             &res,
-            task,
+            task.map(|id| (id, &layers)),
             config.max_resumes,
             now,
         )?),
@@ -1247,7 +1264,7 @@ fn runtime_config_view(
 
 /// What becomes of work no tuple can run now (`axe rule explain`):
 /// `then` is `resume` (a task's session goes on, on `runtime` of `node`,
-/// whatever its entries), `escalate` (`node` is offered the task, has no
+/// if its own `--use` allows it), `escalate` (`node` is offered the task, has no
 /// runtime for any entry and escalates it, `Dispatcher::missing`) or `wait`;
 /// `nodes`, each node it may go to with its `state`; and `fits`, whether any
 /// entry has a runtime on them by their last reports.
@@ -1256,7 +1273,7 @@ fn unplaced(
     push: &[String],
     plan: &axe_core::placement::Plan,
     res: &scheduler::Resolved,
-    task: Option<i64>,
+    task: Option<(i64, &crate::runtime_config::Layers)>,
     max_resumes: Option<u64>,
     now: i64,
 ) -> Result<serde_json::Value> {
@@ -1282,7 +1299,7 @@ fn unplaced(
     // The node it is offered to, which escalates only tasks (a bot's wakes
     // wait there).
     let offered = nodes.iter().find(|(_, s)| s.view.live && s.view.room);
-    let (Some(id), Some((node, seen))) = (task, offered) else {
+    let (Some((id, layers)), Some((node, seen))) = (task, offered) else {
         return Ok(v);
     };
     // As the node resumes it (`Dispatcher::admit_claimed`).
@@ -1292,7 +1309,8 @@ fn unplaced(
         let list = seen.view.runtimes.as_deref().unwrap_or_default();
         crate::runtime::resolve_listed(list, &s.agent)
             .filter(|r| {
-                crate::runtime::listed_runs(r, None, now)
+                layers.task_allows_resume(|u| crate::runtime::listed_serves(r, u))
+                    && crate::runtime::listed_runs(r, None, now)
                     && !crate::runtime::listed_limits(r)
                         .iter()
                         .any(|l| l.holds(plan.model_on(node, r, None).as_deref(), now))
@@ -1318,10 +1336,30 @@ fn lease_kind(task: bool) -> &'static str {
     }
 }
 
+/// What each runtime of node `node`'s report `runtimes` is, by its Inbox
+/// group.
+fn reported_states(node: &str, runtimes: &serde_json::Value) -> Vec<(String, String)> {
+    let list = runtimes["list"].as_array().into_iter().flatten();
+    list.filter_map(|r| {
+        let (name, state) = (r["name"].as_str()?, r["state"].as_str()?);
+        let group = axe_core::notification::inbox::runtime_group(node, name);
+        Some((group, state.to_string()))
+    })
+    .collect()
+}
+
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
     fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
         crate::core::Axe::runtime_names(self)
+    }
+
+    fn runtime_states(&self) -> HashMap<String, String> {
+        let reports = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        reports
+            .iter()
+            .flat_map(|(node, (report, _))| reported_states(node, &report["runtimes"]))
+            .collect()
     }
 
     fn cost_cache(&self) -> &axe_core::usage::CostCache {
@@ -2564,6 +2602,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         rc: Arc::default(),
         cost: Default::default(),
         admission: Mutex::default(),
+        untaken: Mutex::default(),
         heard: Mutex::default(),
         pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
@@ -3390,6 +3429,8 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
         }
         ["api", "chats", ..] => Topics::of([Topic::Chats]),
         ["api", "pins", ..] => Topics::of([Topic::Pins]),
+        // A chat's read mark moves with its group.
+        ["api", "inbox", ..] => Topics::of([Topic::Inbox, Topic::Chats]),
         ["api", "bots"] => Topics::of([Topic::Bots, Topic::Node]),
         ["api", "bots", name]
         | ["api", "bots", name, "rename" | "archive" | "unarchive" | "pause" | "resume" | "stop" | "reset" | "channels"
@@ -4478,7 +4519,7 @@ fn file_name_param(n: &str) -> String {
 /// `GET /api/docs/file?path=P[&version=V]&download=1`: the doc's stored
 /// bytes as a file named after its last path segment (the portal's Export,
 /// task 2853), with the same read rights as the JSON read. A folder has no
-/// single file to export.
+/// single file to export. Always the whole file: `have` is the JSON read's.
 fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let caller = access::caller_of(st, req);
     let call = axe_service::Request {
@@ -4488,7 +4529,7 @@ fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16
         query: req
             .query
             .iter()
-            .filter(|(_, v)| !v.is_empty())
+            .filter(|(k, v)| !v.is_empty() && *k != "have")
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         body: json!({}),
@@ -5030,6 +5071,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             // nothing for it): `node` for a visible change, `runtimes` when
             // the listed ones changed (runtime cards close on it).
             let mut topics: Vec<Topic> = Vec::new();
+            // The runtimes whose state changed: the Inbox shows it on a row.
+            let mut moved: BTreeSet<String> = BTreeSet::new();
             {
                 let id = remote::field(&b, "id")?.to_string();
                 let new = &b["admission"];
@@ -5037,6 +5080,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 let old = a.get(&id);
                 if old.is_none_or(|(old, _)| old["runtimes"] != new["runtimes"]) {
                     topics.push(Topic::Runtimes);
+                    let was = old.map(|(old, _)| reported_states(&id, &old["runtimes"]));
+                    let was = was.unwrap_or_default();
+                    let is = reported_states(&id, &new["runtimes"]);
+                    let gone = was.iter().filter(|r| !is.contains(r));
+                    let came = is.iter().filter(|r| !was.contains(r));
+                    moved.extend(gone.chain(came).map(|(group, _)| group.clone()));
                 }
                 if old.is_none_or(|(old, at)| {
                     at.elapsed() > admission::REPORT_STALE || !admission::same_view(old, new)
@@ -5045,6 +5094,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 }
                 a.insert(id.clone(), (new.clone(), Instant::now()));
                 st.heard(&id);
+            }
+            for group in &moved {
+                axe_core::notification::inbox::changed(&st.conn(), group)?;
             }
             if let Err(e) = notices::reported(
                 &mut st.conn(),
@@ -5663,7 +5715,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
             service::check_notice(&st.conn(), &n, id.as_deref(), &scope)?;
             let mut done = serde_json::to_value(service::notify(&mut st.conn(), &n)?)?;
             if let Some(text) = done["owner_text"].as_str().map(String::from) {
-                done["owner"] = owner_alert(st, &n.bot, &text);
+                done["owner"] = server_notice(st, &n.bot, About::Services(&n.services), &text);
             }
             ok(200, &done)
         }
@@ -5674,19 +5726,23 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
 
 /// Best effort. The existing caller throttles count delivery on either surface.
 fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
-    server_notice(st, bot, None, text)
+    server_notice(st, bot, About::Server, text)
 }
 
-fn server_notice(st: &State, bot: &str, node: Option<&str>, text: &str) -> serde_json::Value {
+fn server_notice(st: &State, bot: &str, about: About, text: &str) -> serde_json::Value {
     let dest = match notices::destination(&st.conn()) {
         Ok(d) => d,
         Err(e) => return json!({"sent": false, "reason": format!("{e:#}")}),
     };
-    if dest == Delivery::Telegram {
+    let banner = dest != Delivery::Telegram;
+    let result = writing(|| notices::owner(&mut st.conn(), about, text, banner));
+    st.changes.nudge_notifications();
+    if !banner {
+        if let Err(e) = result {
+            axe_core::warn!("axe server: notice not logged: {e:#}");
+        }
         return telegram_alert(st, bot, text);
     }
-    let result = writing(|| notices::owner(&mut st.conn(), node, text));
-    st.changes.nudge_notifications();
     let desktop = match result {
         Ok(()) => json!({"sent":true}),
         Err(e) => json!({"sent":false, "reason":format!("{e:#}")}),
@@ -5775,8 +5831,13 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     }
 }
 
+/// An alert that comes again within this time is the same one, tried again.
+const UNTAKEN: Duration = Duration::from_secs(60);
+
 /// A login started in Telegram answers that chat, irrespective of the
-/// notice destination. Recovery still retires any earlier Desktop warning.
+/// notice destination; the Inbox has the answer too. Recovery still retires
+/// any earlier Desktop warning. The node sends an alert that Telegram did not
+/// take every few seconds: it is logged the first time.
 fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_json::Value> {
     use crate::core::Axe;
     use axe_core::runtime_views::{alert_text, Clock};
@@ -5784,20 +5845,38 @@ fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_
     let dest = notices::destination(&st.conn())?;
     let origin = st.telegram.as_ref().and_then(|gw| gw.take_login_origin(b));
     let desktop = origin.is_none() && dest != Delivery::Telegram;
-    let text = if desktop && b["class"] != crate::runtime::CREDIT_OK {
+    let text = if b["class"] != crate::runtime::CREDIT_OK {
         let routing = st.routing(b["node"].as_str())?;
         let clock = Clock::new("", remote::epoch());
         Some(alert_text(b, &routing, None, &clock))
     } else {
         None
     };
-    let sent = notices::runtime(&mut st.conn(), node, b, text.as_deref())?;
+    let of = format!("{node} {} ", b["runtime"]);
+    let alert = format!("{of}{b}");
+    let untaken = || st.untaken.lock().unwrap_or_else(|e| e.into_inner());
+    let again = {
+        let mut tried = untaken();
+        // After it worked, the same alert is news.
+        let over =
+            |k: &String| b["state"] == crate::runtime::OK && *k != alert && k.starts_with(&of);
+        tried.retain(|k, at| at.elapsed() < UNTAKEN && !over(k));
+        !desktop && tried.contains_key(&alert)
+    };
+    let sent = !again && notices::runtime(&mut st.conn(), node, b, text.as_deref(), desktop)?;
     st.changes.nudge_notifications();
     if desktop && dest == Delivery::Desktop {
         return Ok(json!({"sent":sent}));
     }
     let telegram = match &st.telegram {
-        Some(gw) => gw.runtime_alert(st, b, origin)?,
+        Some(gw) => {
+            let taken = gw.runtime_alert(st, b, origin);
+            match &taken {
+                Err(_) if !desktop => drop(untaken().insert(alert, Instant::now())),
+                _ => drop(untaken().remove(&alert)),
+            }
+            taken?
+        }
         None => json!({"sent": false, "reason": "telegram is not configured on this server"}),
     };
     Ok(if desktop {
@@ -6199,7 +6278,7 @@ fn node_watch_tick(st: &State, leased: &mut HashMap<String, bool>) {
                 axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
                 continue;
             }
-            let told = server_notice(st, "", Some(id), &text);
+            let told = server_notice(st, "", About::Node(id), &text);
             axe_core::info!("axe server: node alert: {text} ({told})");
         }
     }
@@ -6275,6 +6354,31 @@ fn prune_node_metrics(st: &State) {
     }
     if raw + rolled > 0 {
         axe_core::info!("axe server: pruned {raw} node samples and {rolled} rollups");
+    }
+}
+
+/// Drops notifications past their time, giving the writer up between batches.
+fn prune_notifications(st: &State) {
+    use axe_core::notification::inbox;
+    let (runtimes, now) = (axe_service::Host::runtime_states(st), remote::epoch());
+    let mut dropped = 0;
+    while !st.stop.load(Ordering::SeqCst) {
+        match inbox::prune(&mut st.conn(), &runtimes, now, inbox::PRUNE_BATCH) {
+            Ok(n) => {
+                dropped += n;
+                if n < inbox::PRUNE_BATCH {
+                    break;
+                }
+            }
+            Err(e) => {
+                axe_core::warn!("notifications prune: {e:#}");
+                break;
+            }
+        }
+    }
+    if dropped > 0 {
+        st.changes.nudge_notifications();
+        axe_core::info!("axe server: dropped {dropped} old notifications");
     }
 }
 
@@ -6363,6 +6467,7 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
             let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
             if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {
                 prune_node_metrics(st);
+                prune_notifications(st);
                 last_prune = Some(Instant::now());
             }
         });

@@ -3,6 +3,7 @@ import type { ConnState } from "@axe-os/client-core";
 import { useId, type ReactNode } from "react";
 import { Pressable, StyleSheet, useWindowDimensions, View, type PressableProps } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { useWindowControls } from "../pane";
 import { GUTTER, useTheme, type Theme } from "../theme";
 import { Glyph, warningIcon } from "./glyphs";
 import { T } from "./text";
@@ -71,10 +72,11 @@ export function Round({ icon, label, onPress, testID }: { icon: Icon; label: str
 }
 
 /** A pushed screen's header, as high at every text size, as the system's own is: back, the title over its second line, and Search where it is offered. No line under it. */
-export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void }) {
+export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }: { title: string; subtitle?: string; onBack?: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void }) {
+  const floating = useWindowControls();
   return (
-    <View style={s.header}>
-      <Round icon={headerIcons.back} label="Back" testID="back" onPress={onBack} />
+    <View style={[s.header, floating && { paddingLeft: 24 + controlHeight.touch }]}>
+      {onBack ? <Round icon={headerIcons.back} label="Back" testID="back" onPress={onBack} /> : <View style={s.balance} />}
       <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
         <View style={s.titleLine}>
           <T weight="600" numberOfLines={1} allowFontScaling={false} accessibilityRole="header" style={s.shrink}>
@@ -182,7 +184,7 @@ const s = StyleSheet.create({
   action: { minHeight: 54, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 12 },
   soft: { flexDirection: "row", gap: 12 },
   tabs: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
-  tab: { minHeight: controlHeight.touch, justifyContent: "center" },
+  tab: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   round: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
