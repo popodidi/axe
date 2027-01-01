@@ -3012,6 +3012,9 @@ impl Dispatcher {
         let now = Instant::now();
         self.fence_services();
         self.follow_services(now);
+        // At once: one may have no fence any more, and the rest of this tick
+        // may wait past the self-fence time.
+        *self.store.push.live.lock().unwrap() = self.services.live();
         // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);
@@ -3092,7 +3095,8 @@ impl Dispatcher {
         }
     }
 
-    /// ST-2 B: services running under a lease fence stop once the server
+    /// ST-2 B: services another node may run ([`crate::push::Push::keeps`]),
+    /// those under a lease fence among them, stop once the server
     /// has been out of reach for the self-fence time, before their leases
     /// lapse on the server and their nodes may run them.
     /// The watcher thread kills them even while this loop is blocked on the

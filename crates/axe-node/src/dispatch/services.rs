@@ -1011,6 +1011,10 @@ fn start(
 ) -> Option<Result<(Child, PathBuf)>> {
     let token = service_token(minter, svc);
     let (key, fenced) = (svc.key(), svc.fence.is_some());
+    if let Some(push) = push {
+        // Its last process is gone: a fence is not for that one any more.
+        push.live.lock().unwrap().remove(&key);
+    }
     if push.is_some_and(|p| p.lapsed() && !p.keeps(&key, fenced)) {
         return None;
     }

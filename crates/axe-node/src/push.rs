@@ -439,7 +439,7 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     }
 }
 
-/// Kills the live bot runs and the services under a lease fence, the server
+/// Kills the live bot runs, and the services another node may run, the server
 /// silent for `silent`.
 fn fence(push: &Push, silent: Duration) {
     fence_services(push, silent);
@@ -461,7 +461,8 @@ fn fence(push: &Push, silent: Duration) {
     }
 }
 
-/// Kills the services under a lease fence, the server silent for `silent`.
+/// Kills the services another node may run ([`Push::keeps`]), the server
+/// silent for `silent`.
 fn fence_services(push: &Push, silent: Duration) {
     let pids: Vec<(String, u32)> = push
         .live

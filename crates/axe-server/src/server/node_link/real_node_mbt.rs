@@ -2135,6 +2135,10 @@ const STORIES: &[(&str, Story)] = &[
         wakes_connected,
     ),
     ("a node that sleeps for a moment", naps),
+    (
+        "a bot on one node, its node long cut off and asleep",
+        alone_through_an_outage,
+    ),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
     ("told to stop, its last answer lost", stopped_unanswered),
@@ -3027,7 +3031,7 @@ fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
 /// A bot may use one node, and its owner lets it use another. The node gets
 /// the list that says so while its loop waits for an answer, and is cut off:
 /// a service with its first number in that list, or not in it any more, ends
-/// before the other node may run it, and one it still has to itself goes on.
+/// before the other node may run it.
 fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     let n = 0;
     let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
@@ -3110,6 +3114,32 @@ fn wakes_connected(rig: &mut Rig) -> Result<(), String> {
     is!(asks(rig) && !rig.serves(n, s) && rig.serves(1 - n, s));
     rig.live(30)?;
     is!(rig.serves(n, 1) && !rig.serves(n, s));
+    Ok(())
+}
+
+/// A bot may use one node only, which is cut off for minutes and asleep for
+/// some: its services go on as they are.
+fn alone_through_an_outage(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    let pids = |rig: &Rig| -> Vec<Pid> {
+        let all = rig.b.model.at[n].services.values();
+        all.map(|p| p.pid).collect()
+    };
+    let before = pids(rig);
+    is!(before.len() == SERVICES);
+    rig.all(Step::Silent(n))?;
+    rig.live(100)?;
+    rig.step(&Do::Freeze(n, true))?;
+    rig.beside(n, 100)?;
+    rig.step(&Do::Thaw(n))?;
+    rig.live(20)?;
+    is!(pids(rig) == before);
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    is!(pids(rig) == before && before.iter().all(|p| alive(*p)));
     Ok(())
 }
 
