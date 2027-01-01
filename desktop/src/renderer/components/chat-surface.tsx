@@ -71,6 +71,7 @@ import { CHAT, FindContext, useChatFinds, useFind, useFindSource, type FindScope
 import { FindBar, useFindBar } from "../find/find-bar";
 import type { FindSource } from "../find/surface";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
+import { useHudStore } from "../hud-store";
 import { useHubMessages as useMessages } from "../hub-client";
 import { hubFindMessages, hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
@@ -1036,11 +1037,18 @@ export function ChatSurface({
   const threadError = threadErrorState.id === shownThreadId ? threadErrorState.message : "";
   const archivingThread = shownThreadId !== null && archivingThreadId === shownThreadId;
 
+  const hud = useHudStore();
   useEffect(() => {
     if (!editingTitle) return;
     titleInputRef.current?.focus();
     titleInputRef.current?.select();
   }, [editingTitle]);
+
+  useEffect(() => {
+    if (threadArchived && shownThreadId !== null && hud.getState().reply?.chat === shownThreadId) {
+      hud.getState().replyTo(shownThreadId, null);
+    }
+  }, [threadArchived, shownThreadId, hud]);
 
   const setThreadError = (message: string) => setThreadErrorState({ id: shownThreadId, message });
 

@@ -178,6 +178,28 @@ describe("Reply", () => {
     await app.user.click(screen.getByRole("button", { name: "Close thread" }));
     await eventually(() => expect(app.hud.getState().reply).toBeNull());
   });
+
+  it("drops a thread quote reply when the thread is archived so Escape closes the pane", async () => {
+    const { app } = await ready();
+    await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply in thread" }));
+    const pane = await screen.findByRole("region", { name: "Thread" });
+    const threadBox = () => document.querySelector<HTMLElement>('[data-composer="thread"]')!;
+    await eventually(() => expect(threadBox()).toBeTruthy());
+    await app.user.type(threadBox(), "first in thread{Enter}");
+    const inPane = () => [...pane.querySelectorAll<HTMLElement>("article")].find((a) => a.textContent?.includes("first in thread"));
+    await eventually(() => expect(inPane()).toBeTruthy());
+
+    await app.user.click(within(inPane()!).getByRole("button", { name: "Reply" }));
+    await within(pane).findByTestId("reply-chip");
+    expect(app.hud.getState().reply).not.toBeNull();
+
+    await app.user.click(await within(pane).findByTestId("thread-archive-btn"));
+    await within(pane).findByTestId("thread-archived-badge");
+    await eventually(() => expect(app.hud.getState().reply).toBeNull());
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("region", { name: "Thread" })).toBeNull());
+  });
 });
 
 describe("snippetOf", () => {
