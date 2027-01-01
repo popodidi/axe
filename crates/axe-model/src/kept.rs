@@ -41,6 +41,8 @@ pub(crate) const SKIPPED: &str = "its time came while it ran, and its run ended 
 pub(crate) const HELD: &str = "its time came while its node drains: no run yet";
 pub(crate) const OFF_BETWEEN: &str = "it is turned off between two runs";
 pub(crate) const GOES_ON: &str = "a crash loop goes on, and its owner knows";
+pub(crate) const TAKEN: &str =
+    "its node drains and stops all but its run by the clock: that is turned off, and ends";
 pub(crate) const MADE_LATE: &str = "its process ends: made to, its time was over";
 pub(crate) const TOLD_LATE: &str = "its process ends: told to, its time was over";
 pub(crate) const TIMED_BADLY: &str = "its process ends: badly, it runs by the clock";
@@ -775,6 +777,7 @@ impl Whole {
             ""
         };
         let (timed, anew) = (c.spec.plan.is_some(), c.then.is_some());
+        let taken = timed && !c.on && ended.is_none();
         let what = match how {
             How::Well | How::Badly if timed => format!("{}, {}", how.name(), asked(c)),
             _ => format!("{}{late}", how.name()),
@@ -793,6 +796,9 @@ impl Whole {
             }
             if timed && skipped {
                 self.sys.cov.join(SKIPPED);
+            }
+            if taken && self.sys.nodes[n].halted {
+                self.sys.cov.join(TAKEN);
             }
         }
         // Its loop may see that only after it read its next list, or heard
@@ -1061,6 +1067,7 @@ pub fn declared() -> Declared {
         OLD_RUN,
         SKIPPED,
         HELD,
+        TAKEN,
         OFF_BETWEEN,
         GOES_ON,
         "its time came while it ran: no run",

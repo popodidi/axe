@@ -39,7 +39,7 @@ const fn story(
     }
 }
 
-const STORIES: [Story; 15] = [
+const STORIES: [Story; 16] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
         let p = &w.sys.nodes[n];
         match (c.doing.state, p.draining || p.halted) {
@@ -67,6 +67,16 @@ const STORIES: [Story; 15] = [
             false if !c.alive() => vec![Do::All(Step::Drain(n, true))],
             true if c.is_due(w.sys.now) => vec![Do::All(Step::Later(4))],
             _ => w.until(c.doing.next),
+        }
+    }),
+    story(kept::TAKEN, WILLING, 4, |w, n, s, c| {
+        let p = &w.sys.nodes[n];
+        match (c.alive(), p.draining) {
+            (true, false) => vec![Do::All(Step::Halt(n))],
+            (true, true) if p.halted => vec![Do::All(Step::Turn(s, false))],
+            (true, true) => vec![Do::All(Step::Later(4))],
+            (false, true) => vec![Do::All(Step::Drain(n, false))],
+            (false, false) => w.until(c.doing.next),
         }
     }),
     story(kept::MADE_LATE, STUBBORN, 4, |w, _, _, c| w.runs_out(c)),
@@ -198,12 +208,17 @@ impl Whole {
         if !v.there || !(is(t.kind) || changed) {
             return vec![all(Step::Declare(s, t.kind, n))];
         }
+        let p = &self.sys.nodes[n];
+        let ends = t.end == kept::TAKEN && p.halted && care.is_some_and(Care::alive);
+        if ends && !v.on {
+            return on;
+        }
         if !v.on {
             return vec![all(Step::Turn(s, true))];
         }
-        let p = &self.sys.nodes[n];
         let over = care.is_some_and(|c| c.doing.state == State::Exited);
-        let waits = t.end == kept::HELD || (t.end == kept::ENDED_DRAIN && over && !p.halted);
+        let waits = [kept::HELD, kept::TAKEN].contains(&t.end)
+            || (t.end == kept::ENDED_DRAIN && over && !p.halted);
         if p.draining && !waits {
             return vec![all(Step::Drain(n, false))];
         }
