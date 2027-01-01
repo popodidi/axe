@@ -688,17 +688,19 @@ fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
         clock::set(Some(BEGIN + 1));
         let st = Arc::clone(rig.st());
         let pass = || crate::server::scheduler::pass(&st).unwrap();
-        let held = |rig: &Rig| rig.leases().iter().any(|l| l.0 == "task");
+        let on = |rig: &Rig| rig.leases().iter().find(|l| l.0 == "task").map(|l| l.2);
         pass();
-        assert!(held(&rig), "{what}: not offered at all");
-        let job = rig.wires[0].as_mut().unwrap().jobs.try_recv();
-        (job.expect("the offer").reply)(json!({"status": "busy", "telemetry": room()}));
+        assert_eq!(on(&rig), Some(0), "{what}: first");
+        let jobs = &mut rig.wires[0].as_mut().unwrap().jobs;
+        let mut jobs = std::iter::from_fn(|| jobs.try_recv().ok());
+        let offer = jobs.find(|j| j.query["kind"] == "dispatch_task");
+        (offer.expect("the offer").reply)(json!({"status": "busy", "telemetry": room()}));
         pass();
         pass();
-        assert!(!held(&rig), "{what}: it does not wait");
+        assert_eq!(on(&rig), None, "{what}: before");
         change(&rig);
         pass();
-        assert!(held(&rig), "{what}: it still waits");
+        assert_eq!(on(&rig), Some(1), "{what}: after");
     }
 }
 

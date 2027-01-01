@@ -3233,21 +3233,19 @@ fn allowed_while_it_waits(rig: &mut Rig) -> Result<(), String> {
         rig.flow(|_, _| false)?;
     }
     is!(rig.b.model.nodes.iter().all(|p| p.link.connected()));
-    rig.step(&Do::Freeze(n, false))?;
     rig.all(Step::Pass)?;
     is!(rig.b.model.hold[&t].node() == Some(n));
+    // All gets through but its claim, until the offer is over.
     for _ in 0..10 {
+        rig.flow(|m, d| m.asks(d, t, Ask::Claim))?;
         rig.all(Step::Later(1))?;
         rig.all(Step::Pass)?;
     }
-    rig.step(&Do::Thaw(n))?;
-    rig.flow(|_, _| false)?;
-    rig.all(Step::Pass)?;
     is!(rig.b.model.nodes[n].link.connected());
     is!(rig.b.model.hold[&t].node().is_none());
     rig.all(Step::Allow)?;
     rig.all(Step::Pass)?;
-    is!(rig.b.model.hold[&t].node().is_some());
+    is!(rig.b.model.hold[&t].node() == Some(1 - n));
     rig.live(10)?;
     is!(rig.runs(t).is_some());
     Ok(())
