@@ -114,6 +114,8 @@ pub struct Serves {
     pub number: Option<i64>,
     /// It was told to stop.
     pub stopping: bool,
+    /// When it was seen to start.
+    since: Secs,
 }
 
 /// One node's machine.
@@ -829,11 +831,15 @@ impl Whole {
                     }
                 }
                 // What the list does not name, it stops: one it may have lost
-                // before it heard of that, as soon as its loop looks.
+                // before it heard of that, as soon as its loop looks. One it
+                // has by a number is its own again.
                 self.untold.retain(|(m, s), away| {
-                    let same = |t: &Told| t.service == *s && t.on && t.number.is_none();
                     let runs = at.services.get(s).is_some_and(|p| p.number.is_none());
-                    *m != n || list.iter().any(same) || (*away && runs)
+                    match list.iter().find(|t| t.service == *s && t.on) {
+                        _ if *m != n => true,
+                        Some(t) => t.number.is_none(),
+                        None => *away && runs,
+                    }
                 });
                 let old = std::mem::replace(&mut at.declared, list);
                 if !at.unread && !at.unsure && !at.leaves() {
@@ -1305,6 +1311,7 @@ impl Whole {
                 pid,
                 number: number.flatten().filter(|_| !free),
                 stopping: false,
+                since: self.sys.now,
             };
             at.rests.remove(&work.1);
             let old = at.services.insert(work.1, new);
@@ -1493,8 +1500,12 @@ impl Whole {
                     }
                 }
                 for s in r.stopped.keys() {
+                    // It may have said that, and read the next list, which
+                    // starts the service, before anybody looked.
+                    let now = self.sys.now;
+                    let next = |p: &Serves| r.seq < at.seq && p.since == now;
                     need!(
-                        !at.services.contains_key(s),
+                        at.services.get(s).is_none_or(next),
                         "node {n} says service {s} does not run, but it does"
                     );
                 }
