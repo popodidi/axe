@@ -116,6 +116,19 @@ pub fn limit_malloc_arenas() {
     }
 }
 
+/// Gives freed memory that glibc keeps back to the system (a no-op
+/// elsewhere). glibc does it by itself only for memory at the end of an
+/// arena, so what a burst of requests freed below one small live block stays
+/// with the process (task 7154). Takes a few ms per 100 MiB.
+pub fn release_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes the allocator's own locks and returns only
+    // pages no allocation uses.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 /// Names of the server's long-lived threads, the `thread` label of
 /// `axe_thread_cpu_seconds_total`. Other threads count as `other` while
 /// they live.
@@ -1074,5 +1087,38 @@ impl Metrics {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn freed_memory_goes_back_to_the_system() {
+        fn resident_mib() -> usize {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
+            line.split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+                / 1024
+        }
+        // Small blocks, and one in 256 stays: glibc alone returns none of it.
+        let mut blocks: Vec<Option<Vec<u8>>> =
+            (0..128 * 1024).map(|_| Some(vec![1; 1024])).collect();
+        for (i, b) in blocks.iter_mut().enumerate() {
+            if i % 256 != 0 {
+                *b = None;
+            }
+        }
+        let freed = resident_mib();
+        release_freed_memory();
+        let released = resident_mib();
+        assert!(released + 64 < freed, "{freed} MiB, then {released} MiB");
+        drop(blocks);
     }
 }

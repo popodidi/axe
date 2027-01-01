@@ -6394,6 +6394,7 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
     let mut last_prune: Option<Instant> = None;
+    let mut last_release = Instant::now();
     // Not at start: rows from before the upgrade carry no time, and a node
     // resend in flight across the restart (backoff up to 10 s) needs its row.
     let mut next_replays = Instant::now() + Duration::from_secs(300);
@@ -6476,6 +6477,10 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                 prune_node_metrics(st);
                 prune_notifications(st);
                 last_prune = Some(Instant::now());
+            }
+            if last_release.elapsed() >= Duration::from_secs(60) {
+                crate::metrics::release_freed_memory();
+                last_release = Instant::now();
             }
         });
         std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
