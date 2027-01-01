@@ -127,7 +127,7 @@ const PictureTile = memo(function PictureTile({
         onLongPress={hold}
         style={({ pressed }) => [s.tile, box, { backgroundColor: theme.surface2 }, pressed && s.pressed]}
       >
-        {state.uri && (
+        {state.uri ? (
           <Image
             testID="picture-image"
             source={{ uri: state.uri }}
@@ -137,6 +137,8 @@ const PictureTile = memo(function PictureTile({
             onError={() => setBroken(true)}
             style={StyleSheet.absoluteFill}
           />
+        ) : (
+          <View testID="picture-loading" style={StyleSheet.absoluteFill} />
         )}
       </Pressable>
     );
