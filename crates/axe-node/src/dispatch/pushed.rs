@@ -262,6 +262,6 @@ impl Dispatcher {
 
     /// Bot run `run` ended.
     pub(super) fn unwatch_bot(&self, run: i64) {
-        self.store.push.pids.lock().unwrap().remove(&run);
+        self.store.push.ended(run);
     }
 }

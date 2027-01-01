@@ -222,6 +222,13 @@ impl Push {
         *self.services.lock().unwrap() = Some(d);
     }
 
+    /// Bot run `run` is over, and the loop knows how it ended. A mark the
+    /// self-fence set since would keep the loop awake for good.
+    pub fn ended(&self, run: i64) {
+        self.pids.lock().unwrap().remove(&run);
+        self.fenced.lock().unwrap().remove(&run);
+    }
+
     /// Whether service `key` goes on after the self-fence time: it runs
     /// without a fence, and the last list leaves it to this node alone.
     pub fn keeps(&self, key: &str, fenced: bool) -> bool {
@@ -436,14 +443,9 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
 /// silent for `silent`.
 fn fence(push: &Push, silent: Duration) {
     fence_services(push, silent);
-    let pids: Vec<(i64, u32)> = push
-        .pids
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(r, p)| (*r, *p))
-        .collect();
-    for (run, pid) in pids {
+    // Held until all are marked: none of a run that is over ([`Push::ended`]).
+    let pids = push.pids.lock().unwrap();
+    for (&run, &pid) in pids.iter() {
         if !push.fenced.lock().unwrap().insert(run) {
             continue;
         }
@@ -522,6 +524,24 @@ mod tests {
         p.reconnected();
         p.telemetry(json!({"tasks_free": 0}));
         assert_eq!(drain(&p), 1);
+    }
+
+    #[test]
+    fn a_run_fenced_as_it_ends_leaves_no_mark() {
+        use std::os::unix::process::CommandExt;
+        let p = Push::default();
+        let mut run = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        p.pids.lock().unwrap().insert(1, run.id());
+        p.silent_for(SELF_FENCE);
+        p.heard(Moment::now());
+        assert!(!run.wait().unwrap().success());
+        assert_eq!(p.fenced.lock().unwrap().len(), 1);
+        p.ended(1);
+        assert!(p.fenced.lock().unwrap().is_empty());
     }
 
     #[test]
