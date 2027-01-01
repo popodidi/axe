@@ -2091,7 +2091,7 @@ impl Whole {
             let next = self.tells();
             let sum: u64 = out.iter().map(|o| o.0).sum();
             let mut next: Vec<_> = out.iter_mut().filter(|o| next.contains(&o.1)).collect();
-            let each = 3 * sum / (next.len() as u64).max(1);
+            let each = 8 * sum / (next.len() as u64).max(1);
             next.iter_mut().for_each(|o| o.0 += each);
         }
         out

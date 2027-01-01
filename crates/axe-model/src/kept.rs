@@ -473,9 +473,13 @@ impl Whole {
             }
         }
         for (s, c) in &after {
-            let due = before.get(s).and_then(|c| c.due);
-            if c.due != due {
+            let was = before.get(s);
+            if c.due != was.and_then(|c| c.due) {
                 self.just_planned(n, *s);
+            }
+            // It may have run already, and been told to stop, unseen.
+            if was.is_some_and(|b| b.is_due(now) && !b.alive() && b != c) {
+                self.unclear(n, *s);
             }
         }
         let all: Vec<usize> = after.into_keys().collect();
@@ -528,7 +532,7 @@ impl Whole {
         let behind = &mut self.at[n].keeps.behind;
         match draining {
             true => behind.values_mut().for_each(|until| *until = free + LOOK),
-            false => behind.retain(|_, until| *until > free),
+            false => behind.retain(|_, until| *until + LOOK > free),
         }
         let mut skipped = vec![];
         for (s, (c, _)) in &mut self.sys.nodes[n].care {
@@ -654,7 +658,9 @@ impl Whole {
         if !fits(self) && self.sys.nodes[n].halted && self.at[n].keeps.may_run() {
             self.halts(n, false);
         }
-        let behind = self.at[n].keeps.behind.remove(&s).is_some();
+        let free = self.at[n].free;
+        let behind = self.at[n].keeps.behind.remove(&s);
+        let behind = behind.is_some_and(|until| until > free);
         self.at[n].keeps.skipped.remove(&s);
         let known = !behind && !self.at[n].keeps.unclear.contains_key(&s);
         let drains = self.at[n].keeps.drains.iter().all(|d| d.0);
@@ -833,16 +839,18 @@ impl Whole {
                 let Some(c) = self.care(n, *s).filter(|_| clear && d.process == runs) else {
                     continue;
                 };
-                // One that ended for good stays so while its node stops its
-                // services, whatever it is to be next.
-                let fits = c.is_said(d, on, now) || (halted && d.state == State::Exited);
+                // While its node stops its services, one that ended for good
+                // or waits for its time stays so, whatever it is to be next.
+                let rests = [State::Exited, State::Scheduled].contains(&d.state);
+                let is = c.is_said(d, on, now);
+                let fits = is || (halted && rests);
                 need!(
                     fits,
                     "node {n} says that service {s} is {d:?}, and it reads {:?}",
                     c.spec
                 );
                 // Nor can anybody tell then which one it has.
-                if halted && d.state == State::Exited {
+                if halted && (d.state == State::Exited || !is) {
                     continue;
                 }
                 let timed = d.state == State::Scheduled;
@@ -857,7 +865,9 @@ impl Whole {
                 continue;
             }
             let vague = self.at[n].keeps.vague.contains_key(s);
+            let behind = self.at[n].keeps.behind.contains_key(s);
             let Some(c) = self.care(n, *s) else { continue };
+            c.ran_first(d);
             if vague && clear {
                 c.loops_since(d.looping);
             }
@@ -868,6 +878,14 @@ impl Whole {
                 let last = c.doing.failures + 1 == d.failures;
                 let at = d.started.filter(|at| last && (due..=now).contains(at));
                 let at = at.unwrap_or(due);
+                c.fails_to_start(&PACE, at);
+            }
+            // Nor that it made up for a run that was missed.
+            let once = d.refused && d.failures == c.doing.failures + 1;
+            let made = d
+                .started
+                .filter(|_| behind && once && c.doing.next == d.next);
+            if let (Some(at), false, Some(_)) = (made, c.spec.sound, c.spec.plan) {
                 c.fails_to_start(&PACE, at);
             }
             // A try that fails is never seen: only this says it came too soon.

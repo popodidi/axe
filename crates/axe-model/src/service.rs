@@ -257,6 +257,9 @@ pub struct Care {
     /// It starts then: after a pause, or by the clock.
     pub due: Option<Secs>,
     ever: bool,
+    /// Nor does anybody know whether it did: its node may have had that from
+    /// the server.
+    perhaps: bool,
     alerted: bool,
     /// When its process started, and its crash loop, by a clock that stands
     /// still while its node's machine sleeps.
@@ -282,6 +285,7 @@ impl Care {
             fails: 0,
             due: None,
             ever: false,
+            perhaps: false,
             alerted: false,
             since: None,
             loops: None,
@@ -589,6 +593,7 @@ impl Care {
         };
         (self.since, self.loops) = (d.started, d.looping);
         self.ever = d.started.is_some() || d.failures > 0;
+        self.perhaps = !self.alive() && d.failures == 0 && d.restarts == 0;
         // That many at least.
         self.fails = u32::from(d.state == State::Waiting || d.looping.is_some());
         let timed = self.spec.plan.is_some();
@@ -597,6 +602,14 @@ impl Care {
             State::Scheduled => timed,
             State::Waiting | State::Starting => !timed,
             _ => true,
+        }
+    }
+
+    /// What its node says once it runs: whether it ever had before.
+    pub fn ran_first(&mut self, d: &Doing) {
+        let runs = self.alive() && d.process == self.doing.process;
+        if runs && std::mem::take(&mut self.perhaps) && d.restarts + 1 == self.doing.restarts {
+            self.doing.restarts = d.restarts;
         }
     }
 
