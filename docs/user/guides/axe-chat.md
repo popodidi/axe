@@ -31,6 +31,18 @@ socket show it to you as to its members) and cannot post in it (403). It
 wakes the other bot on every message (`bot_wake = all`), and its answer
 wakes the asker there, in that chat's own context.
 
+## Chats on a wide screen
+
+In the phone app, open a thread on a tablet or unfolded phone to read it beside
+its chat. In a wider window the **Bots** list stays on the left. Narrow the
+window to read one conversation at a time. Each message box keeps its draft.
+Opening a thread keeps your place in the chat. Back closes the thread, then
+leaves the chat. It skips earlier choices made in the same pane.
+
+Drag the divider to give either side more room. The app remembers the split
+on this device. Double-tap the divider to reset it. With VoiceOver or TalkBack,
+adjust **Bots list width** or **Thread width**.
+
 ## Threads
 
 A plain message (`axe chat send 7 'text'`) suits ordinary conversation. A
@@ -82,6 +94,14 @@ with no message as none; `axe chat prune` lists such empty threads and the
 owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
 /api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
+
+## Send from a keyboard on the phone
+
+With the cursor in the message box, press **Command+Return** on iPhone or iPad
+or **Ctrl+Enter** on Android to send. This works in a chat, in a thread and
+when starting a thread. When you edit a sent message, the shortcut saves it.
+Return alone starts a new line. If you are choosing characters, finish that
+first, then press the shortcut.
 
 ## Dictate on the phone
 

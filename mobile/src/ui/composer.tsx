@@ -3,14 +3,16 @@ import { parseLeadingSlashCommand, replyingTo, THREAD_COMMAND, THREAD_PLACEHOLDE
 import type { ChatMessage } from "@axe-os/api-types";
 import { actionIcons, controlHeight, headerIcons } from "@axe-os/tokens";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useContext, useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { AppState, Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { SendCommand } from "../../modules/send-command";
 import type { Voice } from "../dictation";
 import { useDictation, useDraft, useReply, useThreadMode } from "../hooks";
+import { EditorFocus } from "../pane";
 import { session } from "../session";
 import { useTheme } from "../theme";
 import type { Box as At } from "../writing";
-import { Microphone, VoiceLine, VoiceNote } from "./dictation";
+import { canSendVoice, Microphone, VoiceLine, VoiceNote } from "./dictation";
 import { Glyph, sendIcon, useScale } from "./glyphs";
 import { boxName } from "./field";
 import { T } from "./text";
@@ -81,9 +83,12 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
   }, [voice, mic, text]);
   const words = voice && voice.words.end > voice.words.start ? voice.words : null;
   const hint = voice ? VOICE_STATE[voice.phase] : placeholder;
+  const editing = useContext(EditorFocus);
   const field = (
     <TextInput
       key="field"
+      onFocus={() => editing(true)}
+      onBlur={() => editing(false)}
       ref={input}
       accessibilityLabel={hint === label ? boxName(label, text) : label}
       placeholder={hint}
@@ -105,7 +110,13 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
     </TextInput>
   );
   return (
-    <View style={[s.box, { backgroundColor: theme.surface1, borderColor: voice?.phase === "recording" ? theme.statusDanger : theme.borderColor }]}>
+    <SendCommand
+      title={button}
+      onSendCommand={() => {
+        if (voice ? canSendVoice(voice) : ready) onSend();
+      }}
+      style={[s.box, { backgroundColor: theme.surface1, borderColor: voice?.phase === "recording" ? theme.statusDanger : theme.borderColor }]}
+    >
       {chips.map((chip) => (
         <View key={chip.id} style={s.chip} testID={chip.id}>
           <View style={s.fill} accessible accessibilityLabel={chip.text === undefined ? chip.title : `${chip.title}: ${chip.text}`} accessibilityLiveRegion="polite">
@@ -166,7 +177,7 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
         </View>
       )}
       {voice && <VoiceLine voice={voice} onSend={onSend} />}
-    </View>
+    </SendCommand>
   );
 }
 

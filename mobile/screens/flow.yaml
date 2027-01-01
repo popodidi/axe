@@ -36,7 +36,27 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }
 - assertVisible: "3 replies"
 - takeScreenshot: 5-thread-${MODE}
+# The same walk on a tablet or unfolded phone. A reserved hinge has no grip.
+- runFlow:
+    when:
+      visible: "Thread width.*"
+    commands:
+      - assertVisible: ".*Why was checkout slow.*"
+      - assertVisible: ".*bookings keep working.*"
+      - takeScreenshot: chat-and-thread-${MODE}
+- runFlow:
+    when:
+      visible: "Bots list width.*"
+    commands:
+      - assertVisible: { id: "chat-c2" }
+      - takeScreenshot: bots-chat-and-thread-${MODE}
 - tapOn: "Back"
+# Where a thread fits beside its chat, Back leaves the chat open.
+- runFlow:
+    when:
+      visible: { id: "thread-button" }
+    commands:
+      - tapOn: { id: "back" }
 # A held bot, its page, and what a change asks. The dark walk meets the same bots.
 - longPressOn: { id: "chat-c2" }
 - extendedWaitUntil: { visible: "Archive.*", timeout: 10000 }

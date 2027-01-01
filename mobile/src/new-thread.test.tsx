@@ -87,6 +87,19 @@ test("Send starts one thread and opens it; Back returns to the chat, its box emp
   expect(screen.getAllByText("Plan January")).toHaveLength(1);
 });
 
+test("the keyboard starts a thread and sends the next message inside it", async () => {
+  await open();
+  await fireEvent.press(toggle());
+  await type("Plan January");
+  await fireEvent(box(), "sendCommand");
+  await opened("Plan January");
+  const reply = getBox("Reply in thread");
+  await fireEvent.changeText(reply, "First week");
+  await fireEvent(reply, "sendCommand");
+  await waitFor(() => expect(server.messages().at(-1)).toMatchObject({ chat_id: threads()[0]!.id, text: "First week" }));
+  expect(starts()).toHaveLength(1);
+});
+
 test("a second tap while it starts sends nothing more, and nothing can be switched", async () => {
   await open();
   await fireEvent.press(toggle());

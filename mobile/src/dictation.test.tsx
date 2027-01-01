@@ -130,12 +130,13 @@ test("Cancel drops the words and keeps what was typed", async () => {
   expect(draft()).toBe("Hello");
 });
 
-test("Send waits for the last words and sends one text message", async () => {
+test.each(["button", "keyboard"])("Send from the %s waits for the last words and sends one text message", async (from) => {
   await open();
   await type("Hello");
   await listen();
   await hear("dear");
-  await press("Send");
+  if (from === "keyboard") await fireEvent(box(), "sendCommand");
+  else await press("Send");
   expect(sent()).toHaveLength(0);
   await hear("dear all", true);
   await end();

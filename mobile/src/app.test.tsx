@@ -181,6 +181,36 @@ test("a message is written, sent and shown once", async () => {
   expect(posted()).toEqual(["How did December go?", "And January?"]);
 });
 
+test("the keyboard sends the whole draft once and leaves the next one alone while Send is off", async () => {
+  await openLedger();
+  await fireEvent.changeText(box(), "  ");
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("  ");
+  let done = () => {};
+  server.wait = (url) => (url.endsWith("/messages") ? new Promise<void>((go) => (done = go)) : undefined);
+  await fireEvent.changeText(box(), "January\nFebruary");
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("");
+  await fireEvent.changeText(box(), "March");
+  expect(button("Send")).toBeDisabled();
+  await fireEvent(box(), "sendCommand");
+  expect(box().props.value).toBe("March");
+  await act(async () => done());
+  await waitFor(() => expect(posted()).toEqual(["How did December go?", "January\nFebruary"]));
+});
+
+test("the keyboard saves an edit and leaves the draft underneath it", async () => {
+  await openLedger();
+  await fireEvent.changeText(box(), "A draft");
+  await hold(101);
+  await pick("Edit");
+  const edit = await findBox("Edit message");
+  await fireEvent.changeText(edit, "How did the year go?");
+  await fireEvent(edit, "sendCommand");
+  expect(await screen.findByText("How did the year go?")).toBeTruthy();
+  expect(box().props.value).toBe("A draft");
+});
+
 test("a send whose answers are lost, then sent again, is there once", async () => {
   await openLedger();
   server.mute = true;
