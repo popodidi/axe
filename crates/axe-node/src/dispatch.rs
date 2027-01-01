@@ -744,6 +744,10 @@ impl Dispatcher {
         down_states(&rts, None, now)
     }
 
+    fn runtime_layers(&self, subject: Value) -> Result<runtime_config::Layers> {
+        self.store.request("runtime_layers", subject)
+    }
+
     /// The resolved config's stored layers for a task or bot
     /// (`runtime_layers`), resolved with this node's `limits`.
     fn runtime_config(
@@ -751,10 +755,10 @@ impl Dispatcher {
         subject: Value,
         limits: runtime_config::Limits,
     ) -> Result<RuntimeConfig> {
-        let layers = self
-            .store
-            .request::<runtime_config::Layers>("runtime_layers", subject)?;
-        Ok(RuntimeConfig::resolve(&layers, limits))
+        Ok(RuntimeConfig::resolve(
+            &self.runtime_layers(subject)?,
+            limits,
+        ))
     }
 
     /// This node's run limits for a task with `labels` and `owner`.
@@ -2080,12 +2084,16 @@ impl Dispatcher {
         let profile = self.profile(task.id);
         let now = now_unix();
         // The runtime the stored session resumes on, or why it starts fresh.
-        let config = self.runtime_config(json!({"task":task.id}), limits)?;
+        let layers = self.runtime_layers(json!({"task":task.id}))?;
+        let config = RuntimeConfig::resolve(&layers, limits);
         let mut fallback = None;
         let resume_on = resume.as_ref().and_then(|session| {
             let rt = self.runtimes.resolve(&session.agent);
             fallback = match rt {
                 None => Some("stored agent no longer exists".to_string()),
+                Some(rt) if !layers.task_allows_resume(|u| rt.serves(u)) => {
+                    Some(format!("task --use excludes stored runtime {}", rt.name))
+                }
                 Some(_)
                     if limits
                         .max_resumes

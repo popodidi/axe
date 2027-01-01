@@ -476,6 +476,61 @@ fn a_stored_session_resumes_on_its_own_runtime() {
 }
 
 #[test]
+fn compatible_task_uses_and_a_changed_rule_keep_the_session() {
+    let rig = Rig::new(&[("claude-1", CLAUDE, ""), ("codex-1", CODEX, "")]);
+    let (inherited, list, model, effort) = (rig.add(), rig.add(), rig.add(), rig.add());
+    std::fs::write(rig.out().join("pending"), "").unwrap();
+    rig.dispatch();
+
+    // Codex would win a fresh pick for both the rule and the list.
+    rig.set_rule(&["codex"]);
+    let set = |id: i64, entries: &[&str]| {
+        let id = id.to_string();
+        let mut args = vec!["task", "set", id.as_str()];
+        for &entry in entries {
+            args.extend(["--use", entry]);
+        }
+        rig.srv.ok(&args);
+    };
+    set(list, &["codex", "claude-code"]);
+    set(model, &["claude-code:opus"]);
+    set(effort, &["claude-code::high"]);
+    std::fs::remove_file(rig.out().join("pending")).unwrap();
+    for id in [inherited, list, model, effort] {
+        rig.wake(id);
+    }
+    rig.dispatch();
+    for id in [inherited, list, model, effort] {
+        let runs = rig.starts(id);
+        assert_eq!(runs[1]["mode"], "resume");
+        assert_eq!(runs[1]["agent"], "claude-1");
+        assert_eq!(runs[1]["session_id"], runs[0]["session_id"]);
+    }
+    assert_eq!(rig.starts(model)[1]["use"], "claude-code:opus");
+    assert_eq!(rig.starts(effort)[1]["use"], "claude-code::high");
+}
+
+#[test]
+fn unavailable_task_use_waits_instead_of_resuming_an_excluded_session() {
+    let rig = Rig::new(&[("claude-1", CLAUDE, ""), ("codex-1", CODEX, LIMITED)]);
+    std::fs::write(rig.out().join("pending"), "").unwrap();
+    let id = rig.add();
+    rig.dispatch();
+    assert_eq!(rig.starts(id)[0]["agent"], "claude-1");
+
+    // Neither the override nor its rule fallback has a healthy runtime.
+    rig.set_rule(&["codex"]);
+    rig.srv
+        .ok(&["task", "set", &id.to_string(), "--use", "codex"]);
+    rig.wake(id);
+    rig.dispatch();
+    assert_eq!(rig.starts(id).len(), 1);
+    let task = rig.task(id);
+    assert_eq!(task.state, "pending");
+    assert!(task.not_before.is_some());
+}
+
+#[test]
 fn a_bot_session_from_before_runtimes_still_resumes() {
     let rig = Rig::new(&[("claude-1", CLAUDE, "")]);
     let f = rig.out().join("bot.json");

@@ -358,9 +358,9 @@ reaches the owner's connected client (Axe Desktop) with the verified bot
 and run id attached ([Remote control](../reference/api.md#remote-control)).
 When at least one Axe Desktop with Remote control enabled is connected, the
 server reports those eligible clients on `bot_claim` (never for task runs):
-the node injects the `rc` protocol block into the bot run's system prompt
-and exports `AXE_RC_CLIENT` when exactly one eligible client is connected.
-The block is a one-page cheat sheet of the commands. A bot the owner always
+the node includes the `rc` lines of the bot protocol (pointing at
+`axe skill show desktop`) and exports `AXE_RC_CLIENT` when exactly one eligible
+client is connected. A bot the owner always
 allows, or the one giving [the tour](../guides/desktop.md#the-tour), also gets
 what the window shows as its run starts, in the run's prompt.
 Desktop enforces three consent scopes locally: an ungranted call waits up to

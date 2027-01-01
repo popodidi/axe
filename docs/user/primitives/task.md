@@ -4,10 +4,9 @@ description: "A unit of work with a spec and a state, carried by one agent sessi
 ---
 
 A task is a piece of work: a spec and a state, with an owner, labels
-and repos. The node gives it
-one agent session that carries it from spec to `done` and is resumed every
-time the task comes back, so the agent keeps its context across holds and
-waits. Every change is an event in the task's log.
+and repos. The node normally resumes the same agent session across holds
+and waits, so the agent keeps its context. Every change is an event in the
+task's log.
 
 ## When to use it
 
@@ -37,7 +36,7 @@ the workflow: axe has no pipelines.
 | `axe task approve ID --sha SHA --scope SCOPE` | Your decision: resume a held task |
 | `axe task wait ID --for 15m --note …` / `--on IDS` | Wait for a time or other tasks, then resume on its own |
 | `axe task deps ID` | Show or edit prerequisites |
-| `axe task set ID --use codex:gpt-5:high` / `--no-use` | Pick the harness, model and effort of its runs (repeat `--use` for fallbacks; the matching rule's entries follow); `axe rule explain --task ID` shows it |
+| `axe task set ID --use codex:gpt-5:high` / `--no-use` | Pick the harness, model and effort. Repeat `--use` for fallbacks. The matching rule's entries follow. If the task's own list excludes the stored runtime, the next run [starts fresh in the same worktree](../concepts/runtimes.md) unless `--agent` is pinned. `axe rule explain --task ID` shows the choices |
 | `axe task add --title T --node mac` / `axe task set ID --node mac` | Run it on one of its owner's allowed nodes (before its first run; `none` clears). Its first run pins it to the node that took it (`pinned_node` in `axe task show`), and it stays there |
 | `axe task set ID --unpin-node --reset-session` | Move a started task off its pinned node (for one that is offline: after 15 minutes it is escalated naming this): its session and worktree there are abandoned, and its next run starts fresh on the first allowed node that fits |
 | `axe task set ID --no-agent` | Clear a legacy `--agent` pin so `--use` and selection rules pick the runtime (refused while a node claim is live; preserves state and spec; API: `PATCH /api/tasks/{id}` with `{"clear_agent": true}`) |

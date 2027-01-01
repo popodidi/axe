@@ -1686,6 +1686,11 @@ fn explain_says_a_task_no_entry_fits_will_be_escalated() {
     let (text, u) = explained(&srv, pinned);
     assert!(text.contains("resumes its session on ok"), "{text}");
     assert_eq!(u["then"], "resume", "{u}");
+
+    // The task's own override rules out that session too.
+    srv.ok(&["task", "set", &pinned.to_string(), "--use", "codex"]);
+    let (_, u) = explained(&srv, pinned);
+    assert_eq!(u["then"], "escalate", "{u}");
 }
 
 /// A task whose node is full, draining or offline really waits, whether an

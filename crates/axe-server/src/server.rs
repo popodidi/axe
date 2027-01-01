@@ -1233,7 +1233,7 @@ fn runtime_config_view(
             &push,
             &plan,
             &res,
-            task,
+            task.map(|id| (id, &layers)),
             config.max_resumes,
             now,
         )?),
@@ -1264,7 +1264,7 @@ fn runtime_config_view(
 
 /// What becomes of work no tuple can run now (`axe rule explain`):
 /// `then` is `resume` (a task's session goes on, on `runtime` of `node`,
-/// whatever its entries), `escalate` (`node` is offered the task, has no
+/// if its own `--use` allows it), `escalate` (`node` is offered the task, has no
 /// runtime for any entry and escalates it, `Dispatcher::missing`) or `wait`;
 /// `nodes`, each node it may go to with its `state`; and `fits`, whether any
 /// entry has a runtime on them by their last reports.
@@ -1273,7 +1273,7 @@ fn unplaced(
     push: &[String],
     plan: &axe_core::placement::Plan,
     res: &scheduler::Resolved,
-    task: Option<i64>,
+    task: Option<(i64, &crate::runtime_config::Layers)>,
     max_resumes: Option<u64>,
     now: i64,
 ) -> Result<serde_json::Value> {
@@ -1299,7 +1299,7 @@ fn unplaced(
     // The node it is offered to, which escalates only tasks (a bot's wakes
     // wait there).
     let offered = nodes.iter().find(|(_, s)| s.view.live && s.view.room);
-    let (Some(id), Some((node, seen))) = (task, offered) else {
+    let (Some((id, layers)), Some((node, seen))) = (task, offered) else {
         return Ok(v);
     };
     // As the node resumes it (`Dispatcher::admit_claimed`).
@@ -1309,7 +1309,8 @@ fn unplaced(
         let list = seen.view.runtimes.as_deref().unwrap_or_default();
         crate::runtime::resolve_listed(list, &s.agent)
             .filter(|r| {
-                crate::runtime::listed_runs(r, None, now)
+                layers.task_allows_resume(|u| crate::runtime::listed_serves(r, u))
+                    && crate::runtime::listed_runs(r, None, now)
                     && !crate::runtime::listed_limits(r)
                         .iter()
                         .any(|l| l.holds(plan.model_on(node, r, None).as_deref(), now))

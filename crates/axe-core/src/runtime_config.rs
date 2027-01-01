@@ -67,6 +67,24 @@ pub struct Layers {
 }
 
 impl Layers {
+    /// `Some([])` when all the task's entries name other nodes.
+    fn own_task_uses(&self) -> Option<&[Use]> {
+        self.uses
+            .as_ref()
+            .filter(|u| u.source == "task")
+            .map(|u| u.uses.as_slice())
+    }
+
+    /// A task's own `--use` can rule out its stored session. A legacy
+    /// `--agent` pin takes precedence, and inherited choices never force
+    /// a restart. Check the projected layer before rule fallbacks are added.
+    pub fn task_allows_resume(&self, serves: impl Fn(&Use) -> bool) -> bool {
+        self.task_agent.is_some()
+            || self
+                .own_task_uses()
+                .is_none_or(|uses| uses.iter().any(serves))
+    }
+
     /// Task `id`'s stored layers: the rule matching it, its agent pin.
     pub fn of_task(conn: &Connection, id: i64) -> Result<Layers> {
         Self::of_task_on(conn, id, None)
@@ -272,7 +290,7 @@ impl RuntimeConfig {
             session_agent: l.session.clone(),
             uses: rule.map_or_else(default_uses, |r| r.uses.clone()),
             rule_uses: rule.map(|r| r.uses.clone()),
-            task_uses: Vec::new(),
+            task_uses: l.own_task_uses().unwrap_or_default().to_vec(),
             why: rule_key.clone(),
             rule_key,
             max_runs: limits.max_runs,
@@ -289,9 +307,6 @@ impl RuntimeConfig {
             }
             c.uses = uses.clone();
             c.rule_uses = Some(uses);
-            if u.source == "task" {
-                c.task_uses = u.uses.clone();
-            }
             c.rule_key = format!("{} > {}", u.key(), c.rule_key);
             c.why = c.rule_key.clone();
         }
@@ -375,6 +390,27 @@ mod tests {
             model: m.map(Into::into),
             effort: e.map(Into::into),
         }
+    }
+
+    #[test]
+    fn only_the_tasks_own_applicable_entries_restrict_resume() {
+        let allows = |source: &str, entry: &str, pin: Option<&str>| {
+            Layers {
+                uses: Some(UseLayer {
+                    source: source.into(),
+                    uses: vec![Use::rule_entry(entry)],
+                }),
+                task_agent: pin.map(String::from),
+                ..Default::default()
+            }
+            .on(Some("node:here"))
+            .task_allows_resume(|u| u.fits_runtime("codex-1", "codex", &[]))
+        };
+        assert!(allows("task", "codex-1", None));
+        assert!(!allows("task", "codex-2", None));
+        assert!(!allows("task", "other/codex", None));
+        assert!(allows("routine 1", "claude-code", None));
+        assert!(allows("task", "claude-code", Some("codex-1")));
     }
 
     /// default -> rule -> use -> task, one row each.

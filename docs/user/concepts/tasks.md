@@ -11,8 +11,10 @@ as `--owner bot:<name>` from a shell; see [Task](../primitives/task.md)),
 and optionally `repos` and
 free-form `labels` (`--owner`, `--repo`, `--label` on
 `axe task add` and `axe task set`): who, where and what. Once
-dispatched, one agent session carries it from start to `done` and is resumed
-on every later run ([one agent per task](../../../docs/design/one-agent-per-task.md)).
+dispatched, a task normally resumes the same agent session on later runs
+([one agent per task](../../../docs/design/one-agent-per-task.md)).
+[Changing the task's `--use` list](runtimes.md) can start a fresh session
+in the same worktree.
 There are no pipelines or transitions in code: the spec is the workflow, and the
 agent's own instructions (skills, `AGENTS.md`) say how to work a task. Every
 mutation appends to an event log (`axe task log ID`), so a resumed session can see
