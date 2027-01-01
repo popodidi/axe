@@ -3,7 +3,7 @@ import { VOICE_STATE } from "@axe-os/client-core";
 import { actionIcons, controlHeight, headerIcons } from "@axe-os/tokens";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Animated, Easing, Linking, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
-import type { Languages } from "../../modules/dictation";
+import type { Language, Languages } from "../../modules/dictation";
 import { NO_ENGINE, type Note, type Voice } from "../dictation";
 import { session } from "../session";
 import { useStill } from "../tiles/graph";
@@ -97,7 +97,7 @@ export function VoiceLine({ voice, onSend }: { voice: Voice; onSend: () => void 
   );
 }
 
-/** The languages ready on this phone, near the finger that asked for them. */
+/** The languages this phone can use, near the finger that asked for them. */
 function LanguageMenu({ box, now, at, onClose }: { box: Box; now?: string; at: number; onClose: () => void }) {
   const [known, setKnown] = useState<Languages | null>(null);
   const { height } = useWindowDimensions();
@@ -108,14 +108,28 @@ function LanguageMenu({ box, now, at, onClose }: { box: Box; now?: string; at: n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (!known) return null;
-  const all = [...(known.all ?? [known.phone])].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = (languages: Language[]) => [...languages].sort((a, b) => a.name.localeCompare(b.name));
+  const all = sorted(known.all ?? [known.phone]);
   return (
     <Menu label="Language" at={Math.min(at, height)} over={at - controlHeight.touch / 2} side="left" onClose={onClose}>
       <T size="sub" color="textTertiary" style={s.heading}>
-        Languages this phone understands by itself. Add more in the phone's settings.
+        {known.reserved ? "Dictation stays on this iPhone." : "Languages this phone understands by itself. Add more in the phone's settings."}
       </T>
       {all.map((l) => (
         <MenuItem key={l.id} icon={l.id === now ? check : []} label={l.name} selected={l.id === now} onPress={() => void session.dictation.choose(box, l.id)} />
+      ))}
+      {!!known.reserved?.length && (
+        <>
+          <T size="sub" color="textTertiary" style={s.heading}>
+            Release a language to let iOS remove it when no app needs it.
+          </T>
+          {sorted(known.reserved).map((l) => (
+            <MenuItem key={l.id} icon={headerIcons.close} label={`Release ${l.name}`} onPress={() => void session.dictation.release(box, l)} />
+          ))}
+        </>
+      )}
+      {known.reserved && sorted(known.more).map((l) => (
+        <MenuItem key={l.id} icon={actionIcons.chevronDown} label={l.name} note="Download from Apple" onPress={() => session.dictation.offerDownload(box, l)} />
       ))}
     </Menu>
   );
@@ -126,26 +140,22 @@ const check = [["path", { d: "M3.5 8.5 6.5 11.5 12.5 4.5" }]] as const;
 export function VoiceNote({ note }: { note: Note }) {
   const [menu, setMenu] = useState<number | null>(null);
   const { text, action, box } = note;
-  const [help, go] =
-    action === "settings"
-      ? ["Open Settings", () => void Linking.openSettings()]
-      : action === "language"
-        ? ["Choose a language", (y: number) => setMenu(y)]
-        : action
-          ? [`Download ${action.download.name}`, () => void session.dictation.download(box, action.download)]
-          : [];
+  const button = (label: string, go: (y: number) => void) => (
+    <Pressable accessibilityRole="button" onPress={(e) => go(e.nativeEvent.pageY)} style={({ pressed }) => [s.action, pressed && s.pressed]}>
+      <T size="sub" weight="600" color="accentBlue" maxFontSizeMultiplier={2}>
+        {label}
+      </T>
+    </Pressable>
+  );
   return (
     <View style={s.note} testID="voice-note">
       <T size="sub" color="textSecondary" accessibilityLiveRegion="polite" maxFontSizeMultiplier={text === NO_ENGINE ? WORDS : 2}>
         {text}
       </T>
-      {go && (
-        <Pressable accessibilityRole="button" onPress={(e) => go(e.nativeEvent.pageY)} style={({ pressed }) => [s.action, pressed && s.pressed]}>
-          <T size="sub" weight="600" color="accentBlue" maxFontSizeMultiplier={2}>
-            {help}
-          </T>
-        </Pressable>
-      )}
+      {action === "settings" && button("Open Settings", () => void Linking.openSettings())}
+      {action === "cancel" && button("Cancel download", () => session.dictation.cancelDownload())}
+      {typeof action === "object" && button(action.retry ? "Retry download" : `Download ${action.download.name}`, () => void session.dictation.download(box, action.download))}
+      {(action === "language" || note.choose) && button("Choose a language", setMenu)}
       {menu !== null && <LanguageMenu box={box} at={menu} onClose={() => setMenu(null)} />}
     </View>
   );

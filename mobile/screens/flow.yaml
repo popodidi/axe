@@ -41,6 +41,16 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "voice-button" }
 - extendedWaitUntil: { visible: { id: "voice-note|voice-line" }, timeout: 15000 }
 - takeScreenshot: 44-dictation-${MODE}
+# On iOS a missing model can be chosen here. Stop before any download.
+- runFlow:
+    when:
+      platform: iOS
+      visible: "Choose a language"
+    commands:
+      - tapOn: "Choose a language"
+      - extendedWaitUntil: { visible: "Dictation stays on this iPhone.", timeout: 15000 }
+      - takeScreenshot: 45-languages-${MODE}
+      - tapOn: { point: "98%,50%" }
 - tapOn: "Back"
 - tapOn: { id: "thread-21" }
 - extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }

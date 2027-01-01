@@ -113,7 +113,7 @@ first, then press the shortcut.
 In the phone app, the microphone in the message box writes down what you say.
 
 1. Tap the microphone. The first time, the phone asks to allow it, and an
-   iPhone also asks about speech recognition.
+   iPhone before iOS 26 also asks about speech recognition.
 2. Speak. The words appear where the cursor is, in gray italics while they may
    still change. A level meter shows that the phone hears you, and what you
    typed stays.
@@ -133,12 +133,23 @@ works on the phone itself, and never an online service instead. That needs:
 | iPhone | A language that iOS recognizes without the network |
 | Android | Android 12 or later, with on-device speech recognition |
 
-Without it the app says so, and you can type as before. On Android 13 or later,
-a language the phone can fetch has a **Download** button; the phone downloads it,
-not Axe. It listens in the
-phone's language; tap the language's name beside the meter to choose another of
-those ready on the phone. Android 12 does not list them, so there it is always
-the phone's.
+Without it the app says so, and you can type as before. It listens in the
+phone's language. Tap the language beside the meter to choose another.
+
+On **iOS 26 or later**, you can also choose a language the iPhone can download.
+If your language is missing, tap **Choose a language** above the message box.
+Tap **Download** to get the speech model from Apple. You can cancel and try
+again. When it is ready, tap the microphone to start. To give up the space,
+choose **Release** in the language menu. iOS decides when to remove files
+that other apps may also use.
+
+The languages depend on the phone. For Mandarin, choose **Chinese (Taiwan)**
+or **Chinese (China mainland)**. For Cantonese, choose **Cantonese (Hong Kong)**.
+With Traditional Chinese or Taiwan set on the iPhone, Mandarin gives Traditional
+characters.
+
+On Android 13 or later, a language the phone can fetch has a **Download**
+button. Android 12 does not list languages, so there it is always the phone's.
 
 If you refused the microphone, tap **Open Settings** above the message box and allow
 it for Axe.

@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Dictate in more languages on iPhone.** On iOS 26 or later, the phone app uses Apple's newer on-device speech recognition. You can download a language from the message box and release it later. With Traditional Chinese or Taiwan set, Mandarin gives Traditional characters. See [Dictate on the phone](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#dictate-on-the-phone).
 - **Connect the phone with a link.** Open the one-time link from `axe token pair` or paste it in the app, check the server address and tap **Connect**. There is no key to type. See [Connect from a link](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#5b-a-local-node-on-a-remote-server).
 - **Goals, Cost & Usage and Attention on the phone.** Open them from Search, a message link or a pin above the chats. Read a goal’s progress and budget, tap a day for its estimated spend or see which tasks and cards are waiting for you.
 - **Search beside the time on iPhone Duo.** When the status bar runs down the side and has room, Search moves there. In a conversation, tap Threads above it to see all threads. A dot marks unread replies.
