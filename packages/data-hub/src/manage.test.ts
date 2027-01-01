@@ -29,11 +29,11 @@ describe("the management views", () => {
     const { t, hub } = open();
     for (const v of VIEWS) hub.subscribe(v, () => {});
     await flush();
-    expect(VIEWS.map((v) => hub.snapshot(v))).toEqual([
-      { ...VIEWS[0], status: "ready", detail: bot, error: null },
-      { ...VIEWS[1], status: "ready", detail: node, error: null },
-      { ...VIEWS[2], status: "ready", log: ["up"], error: null },
-      { ...VIEWS[3], status: "ready", rules: [rule], error: null },
+    expect(VIEWS.map((v) => hub.snapshot(v))).toMatchObject([
+      { ...VIEWS[0], status: "ready", detail: bot, error: null, stale: false },
+      { ...VIEWS[1], status: "ready", detail: node, error: null, stale: false },
+      { ...VIEWS[2], status: "ready", log: ["up"], error: null, stale: false },
+      { ...VIEWS[3], status: "ready", rules: [rule], error: null, stale: false },
     ]);
     expect(t.getNodeLogs).toHaveBeenCalledWith("studio", 50, expect.anything());
   });

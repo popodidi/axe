@@ -7,7 +7,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-6px);
-  max-width: var(--profile-pill-max);
+  max-width: calc(var(--profile-pill-max) * 2);
   height: var(--chrome-button);
   padding: 0 var(--space-10px);
   border: 0;
@@ -22,6 +22,30 @@
 .pill[aria-expanded="true"] {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+.syncText {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.syncText[data-tone="blocked"] {
+  color: var(--status-warning);
+}
+.menuNotice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  padding: var(--space-2px) 0;
+  white-space: normal;
+  line-height: 1.35;
+}
+.menuNoticeTitle {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.menuNoticeDetail {
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
 }
 .row {
   display: flex;
@@ -55,9 +79,22 @@
 .dot[data-active] {
   background: var(--live);
 }
+.dot[data-sync="updating"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--space-2px) var(--text-tertiary);
+}
+.dot[data-sync="offline"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--space-2px) var(--status-warning);
+}
+.dot[data-sync="blocked"] {
+  background: var(--status-warning);
+}
 .dot[data-phase="switching"] {
   background: var(--status-info);
+  box-shadow: none;
 }
 .dot[data-phase="failed"] {
   background: var(--status-warning);
+  box-shadow: none;
 }

@@ -184,13 +184,13 @@ test("offline it says so once, keeps no answer to older words, and goes on when 
   await act(async () => void session.hub.touch({ kind: "chats.search", q: "calendar", limit: 50 }, { force: true }));
   await act(async () => server.drop());
   await rest(8000);
-  expect(await screen.findByText(/Can't reach/)).toBeTruthy();
+  expect(await screen.findByText(/Offline/)).toBeTruthy();
   expect(rows()).toEqual(found);
   await type("checkout");
   expect(rows()).toEqual([]);
   expect(screen.queryByText("Loading…")).toBeNull();
   server.up = true;
-  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => session.retry());
   await rest(2000);
   await waitFor(() => expect(rows()).toEqual(["t21"]));
   expect(input().props.value).toBe("checkout");

@@ -58,7 +58,7 @@ import { useBotActions } from "./bot-actions";
 import { ChatRail } from "./chat-rail";
 import { ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
-import { blocking, ConnStateView } from "./conn-state";
+import { ConnStateView } from "./conn-state";
 import { FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
@@ -487,13 +487,8 @@ export function Hud({
     [store],
   );
 
-  // What the bot is doing shows above the composer; the header keeps only the connection.
-  const status =
-    conn.status === "reconnecting" ? (
-      <span className={styles.meta} data-tone="warning" role="status">
-        Reconnecting…
-      </span>
-    ) : null;
+  // Connection state lives beside the server name in the top-right bar, not in the chat header.
+  const status = null;
 
   const docked = form === "side";
   const closeTitlePopover = useCallback(
@@ -660,7 +655,13 @@ export function Hud({
 
   let body;
   let showsChat = false;
-  if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings && (() => onSettings())} />;
+  const blocked =
+    conn.status === "unauthorized" ||
+    conn.status === "client_too_old" ||
+    conn.status === "server_too_old" ||
+    conn.status === "use_stable";
+  if (blocked || (conn.status === "offline" && !chats.data) || (!connected && !chats.data))
+    body = <ConnStateView state={conn} onSettings={onSettings && (() => onSettings())} />;
   else if (chats.isError)
     body = (
       <div className={styles.empty} role="alert">

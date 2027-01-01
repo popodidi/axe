@@ -213,9 +213,9 @@ test("missing, refused and offline say so in Desktop's words, and a retry loads 
   await act(async () => server.drop());
   await tap("late");
   await act(async () => jest.advanceTimersByTime(30_000));
-  expect(await screen.findByText("Can't reach axe.example.com")).toBeTruthy();
+  expect(await screen.findByText(/Offline/)).toBeTruthy();
   server.up = true;
-  await fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]);
+  await act(async () => session.retry());
   expect(await screen.findByText("Outcome")).toBeTruthy();
 });
 

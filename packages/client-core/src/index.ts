@@ -29,6 +29,7 @@ export * from "./run-text";
 export * from "./runs";
 export * from "./same";
 export * from "./server-link";
+export * from "./sync-label";
 export * from "./store-utils";
 export * from "./store-widgets";
 export * from "./task-node";

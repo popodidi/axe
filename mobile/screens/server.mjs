@@ -149,6 +149,18 @@ const SCENES = {
     doc.content = doc.content.replace('"percent":72', '"percent":81');
     fake.touch("docs");
   },
+  "sync-drop": () => {
+    fake.up = false;
+    fake.drop();
+  },
+  "sync-up": () => {
+    fake.up = true;
+  },
+  "sync-old-app": () => {
+    fake.up = true;
+    fake.minProtocol = 99;
+    fake.drop();
+  },
 };
 
 /** What was uploaded, and whether it says where it was taken: the camera's note with its list of the place, or Adobe's with a latitude. */
@@ -191,7 +203,7 @@ const http = createServer(async (req, res) => {
   res.end(today(await r.text()));
 });
 new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
-  const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)) };
+  const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)), close: () => ws.terminate() };
   ws.on("close", () => (peer.readyState = 3));
   fake.sockets.push({ url: req.url, headers: req.headers, ws: peer });
   fake.greet(req.url);

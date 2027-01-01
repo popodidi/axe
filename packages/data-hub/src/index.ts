@@ -1,4 +1,5 @@
 export { AxeDataHub, DEFAULT_COALESCE_MS, DEFAULT_FRESH_MS, DEFAULT_HISTORY_LIMIT, DEFAULT_LINGER_MS, DEFAULT_SEARCH_LIMIT } from "./hub";
+export { OFFLINE_SHOW_MS, SyncTracker, UPDATING_SHOW_MS } from "./sync";
 export type { CanvasResourceSpec } from "./hub";
 export { applyViewPatch, computePatch, DIFF_THRESHOLD, viewKey } from "./diff";
 export {
@@ -44,7 +45,14 @@ export type {
   HubActionResult,
   HubClock,
   HubEvent,
+  HubLink,
   HubOptions,
+  LinkState,
+  LinkStatus,
+  SyncPhase,
+  SyncReason,
+  SyncState,
+  ViewFreshness,
   NodeDetailSnapshot,
   NodeLogsSnapshot,
   NodesListDiff,

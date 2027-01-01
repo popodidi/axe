@@ -63,7 +63,7 @@ const cov = new Coverage("chat-surface", {
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
 });
 
-const blocked = (m: Model) => ["offline", "unauthorized", "client_too_old", "server_too_old"].includes(m.conn);
+const blocked = (m: Model) => ["unauthorized", "client_too_old", "server_too_old"].includes(m.conn);
 const open = (m: Model) => m.form !== "hidden";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>

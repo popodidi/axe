@@ -1,5 +1,5 @@
 /** Pulse on the phone, as a tile and in full: its rules are client-core's, shared with Desktop. */
-import { pulseFilter, pulseGraph, pulseLists, pulseOf, pulsePageReads, pulseReads, pulseStats, plural, PULSE_DONE, tileParts, TILE_ROOM, type Action, type Pulse, type PulseData, type PulseEnd } from "@axe-os/client-core";
+import { pulseFilter, pulseGraph, pulseLists, pulseOf, pulsePageReads, pulseReads, pulseStats, plural, PULSE_DONE, syncAgo, tileParts, TILE_ROOM, type Action, type Pulse, type PulseData, type PulseEnd } from "@axe-os/client-core";
 import { pulseRuntimes, pulseSchedules } from "@axe-os/client-core/pulse-lists";
 import type { PinSize } from "@axe-os/api-types";
 import type { TasksListSnapshot } from "@axe-os/data-hub";
@@ -40,14 +40,17 @@ const says = (p: Pulse) => ({
 
 /** `moving`: the tile itself is on the screen, not scrolled away. */
 export function PulseTile({ size, width, inSight, moving, label }: { size: PinSize; width: number; inSight: boolean; moving: boolean; label: (words: string) => void }) {
-  const connected = useSession().conn.status === "connected";
+  const { conn, sync } = useSession();
+  const offline = sync.phase === "offline";
+  const connected = !offline && conn.status === "connected";
   const d = useWidgetData(reads, NONE, inSight) as PulseData;
   const now = useNow(inSight ? 60_000 : null);
   const scale = useTileScale();
   const p = useMemo(() => pulseOf(d), [d]);
   const { escalated, queued } = says(p);
-  const live = p.runs === null ? "–" : connected ? `${plural(p.runs, "run")} live` : `Last known · ${plural(p.runs, "run")}`;
-  const words = p.state === "loading" ? "Loading…" : p.state === "error" ? "Couldn’t load" : [p.runs === null ? "" : live, escalated, queued].filter(Boolean).join(", ");
+  const live = p.runs === null ? "–" : connected ? `${plural(p.runs, "run")} live` : plural(p.runs, "run");
+  const age = offline && sync.updatedAt ? syncAgo(sync.updatedAt, now) : "";
+  const words = p.state === "loading" ? "Loading…" : p.state === "error" ? "Couldn’t load" : [p.runs === null ? "" : live, escalated, queued, age].filter(Boolean).join(", ");
   useEffect(() => label(words), [label, words]);
   const parts = useMemo(() => {
     if (size !== "large") return [];
@@ -80,13 +83,18 @@ export function PulseTile({ size, width, inSight, moving, label }: { size: PinSi
           <View style={s.name}>
             <Mark size={12.5} />
             <Title text="Pulse" />
+            {!!age && (
+              <T size="small" color="textTertiary" numberOfLines={1} maxFontSizeMultiplier={MOST}>
+                {age}
+              </T>
+            )}
           </View>
           <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} color={p.runs ? "textPrimary" : "textTertiary"} style={s.number}>
             {size === "small" && connected ? (p.runs === null ? "–" : `${p.runs} live`) : live}
           </T>
           {under}
         </View>
-        {wide > 0 && p.state === "ready" && <SmallGraph d={d} p={p} width={wide} height={room} moving={moving && connected} />}
+        {wide > 0 && p.state === "ready" && !offline && <SmallGraph d={d} p={p} width={wide} height={room} moving={moving && connected} />}
       </View>
       {parts.length > 0 && (
         <View style={{ marginTop: 8 }}>

@@ -7,7 +7,8 @@
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, ROLE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
-import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { BotExpect, HubAction, HubActionResult, RunKey, SyncState, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+export type { SyncState };
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { DocCommentWrite, DocCommentResult } from "@axe-os/client-core/doc-comments";
 import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
@@ -66,6 +67,9 @@ export type AxeApi = {
   onTerminal?(cb: (event: TerminalEvent) => void): () => void;
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
+  getSyncState?(): Promise<SyncState>;
+  onSyncState?(cb: (s: SyncState) => void): () => void;
+  networkChanged?(): void;
   getWindowState?(): Promise<WindowState>;
   onWindowState?(cb: (s: WindowState) => void): () => void;
   onChatEvent(cb: (e: BridgeEvent) => void): () => void;
@@ -379,6 +383,9 @@ export const CH = {
   terminalEvent: "axe:terminal-event",
   getState: "axe:get-state",
   state: "axe:state",
+  getSyncState: "axe:get-sync-state",
+  syncState: "axe:sync-state",
+  networkChanged: "axe:network-changed",
   getWindowState: "axe:get-window-state",
   windowState: "axe:window-state",
   event: "axe:event",

@@ -18,7 +18,7 @@ import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile,
 import { HomePins } from "./tiles/home-pins";
 import { Dot, Glyph, Mark, plusIcon, useScale } from "./ui/glyphs";
 import { Menu, MenuItem } from "./ui/menu";
-import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
+import { Action, ConnNote, connLabel, Fade, Notice, SyncLine } from "./ui/parts";
 import { T } from "./ui/text";
 
 const ROW = 60;
@@ -43,10 +43,11 @@ function Threads({ parent, total, known, now, selected }: { selected?: number; p
 }
 
 /** What a row shows, in the list and lit above its menu. */
-function Face({ item, subtitle, unread, working, time }: { item: ChatRailItem; subtitle: string; unread: number; working: boolean; time: string }) {
+function Face({ item, subtitle, unread, working, offline, time }: { item: ChatRailItem; subtitle: string; unread: number; working: boolean; offline: boolean; time: string }) {
+  const liveWorking = working && !offline;
   return (
     <>
-      <Tile name={item.label} working={working} />
+      <Tile name={item.label} working={liveWorking} />
       <View style={s.fill}>
         <T size="row" numberOfLines={1} maxFontSizeMultiplier={MOST} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "textPrimary" : "textSecondary"}>
           {item.label}
@@ -56,7 +57,7 @@ function Face({ item, subtitle, unread, working, time }: { item: ChatRailItem; s
         </T>
       </View>
       <View style={s.side}>
-        {unread > 0 ? <Unread n={unread} /> : working ? <Mark working /> : null}
+        {unread > 0 ? <Unread n={unread} /> : liveWorking ? <Mark working /> : null}
         <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST}>
           {time}
         </T>
@@ -96,7 +97,7 @@ function BotMenu({ b, at, onClose, children }: { b: BotSummary; at: { y: number;
   );
 }
 
-function ChatRow({ item, bot: b, chats, now, selected }: { selected?: number; item: ChatRailItem; /** The bot it is the chat of; held, the row offers its menu. */ bot: BotSummary | undefined; chats: Chat[]; now: number }) {
+function ChatRow({ item, bot: b, chats, now, selected, offline }: { selected?: number; item: ChatRailItem; /** The bot it is the chat of; held, the row offers its menu. */ bot: BotSummary | undefined; chats: Chat[]; now: number; offline: boolean }) {
   const theme = useTheme();
   const choose = useContext(Choose);
   const current = selected === item.chatId;
@@ -143,8 +144,8 @@ function ChatRow({ item, bot: b, chats, now, selected }: { selected?: number; it
       </Pressable>
     );
 
-  const subtitle = notSent ? `${notSent} ${notSent === 1 ? "message" : "messages"} not sent yet` : chatSubtitle(item);
-  const face = <Face item={item} subtitle={subtitle} unread={unread} working={working} time={time} />;
+  const subtitle = notSent ? `${notSent} ${notSent === 1 ? "message" : "messages"} not sent yet` : chatSubtitle(item, offline);
+  const face = <Face item={item} subtitle={subtitle} unread={unread} working={working} offline={offline} time={time} />;
   return (
     <View>
       <View ref={row} collapsable={false} style={[s.chat, { minHeight: ROW * scale }, current && { backgroundColor: theme.surface1 }]}>
@@ -198,7 +199,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
   const sideSearch = useContext(SideSearch);
   const bar = (sideSearch ? 0 : BAR) * useScale(1.4);
   const under = Math.max(bottom, 12);
-  const { conn, server } = useSession();
+  const { conn, server, sync } = useSession();
   const [signIn, setSignIn] = useState(false);
   const now = useNow();
   const chats = useView({ kind: "chats.summary" });
@@ -282,39 +283,44 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
     </Pressable>
   );
   const ground = [s.ground, { backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }];
-  const status = conn.status !== "connected" && <Dot color={dot} />;
+  const offline = sync.phase === "offline";
   return (
     <SafeAreaView style={s.fill} edges={["top"]}>
       <View style={[s.bar, floating && { paddingLeft: 24 + controlHeight.touch }]}>
         {top ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
-            <T size="title" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.3} style={s.shrink}>
-              {conn.host}
-            </T>
-            {status}
-            <Glyph icon={actionIcons.chevronDown} size={19} />
-          </Pressable>
+          <View style={s.topHead}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
+              <T size="title" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.3} style={s.shrink}>
+                {conn.host}
+              </T>
+              <Glyph icon={actionIcons.chevronDown} size={19} />
+            </Pressable>
+            <SyncLine align="left" />
+          </View>
         ) : (
-          <>
-            {pins ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Bots, ${count}`} accessibilityHint="Goes to the top" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={s.title}>
-                {heading}
-              </Pressable>
-            ) : (
-              <View style={s.title}>{heading}</View>
-            )}
-            {!arranging && (
-              <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
-                {pins ? status : <Dot color={dot} />}
-                <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
-                  {conn.host}
-                </T>
-                <Glyph icon={actionIcons.chevronDown} size={15} />
-              </Pressable>
-            )}
-            {archived}
-            {plus}
-          </>
+          <View style={s.scrolledWrap}>
+            <View style={s.scrolledRow}>
+              {pins ? (
+                <Pressable accessibilityRole="button" accessibilityLabel={`Bots, ${count}`} accessibilityHint="Goes to the top" onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={s.title}>
+                  {heading}
+                </Pressable>
+              ) : (
+                <View style={s.title}>{heading}</View>
+              )}
+              {!arranging && (
+                <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
+                  {!pins && sync.phase === "live" && <Dot color={dot} />}
+                  <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
+                    {conn.host}
+                  </T>
+                  <Glyph icon={actionIcons.chevronDown} size={15} />
+                </Pressable>
+              )}
+              {archived}
+              {plus}
+            </View>
+            <SyncLine align="left" />
+          </View>
         )}
         {arranging && (
           <Pressable testID="arrange-done" accessibilityRole="button" onPress={() => setArranging(false)} style={({ pressed }) => [s.done, { backgroundColor: theme.surface3 }, pressed && s.pressed]}>
@@ -362,7 +368,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
           renderItem={({ item: l }) => (
             <View pointerEvents={arranging ? "none" : "auto"} style={arranging && s.dimmed}>
               {"item" in l ? (
-                <ChatRow selected={selected} item={l.item} bot={by.get(railBot(l.item) ?? "")} chats={chats?.chats ?? []} now={now} />
+                <ChatRow selected={selected} item={l.item} bot={by.get(railBot(l.item) ?? "")} chats={chats?.chats ?? []} now={now} offline={offline} />
               ) : (
                 <View style={s.section}>
                   <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
@@ -409,6 +415,9 @@ const s = StyleSheet.create({
   shrink: { flexShrink: 1 },
   pressed: { opacity: 0.6 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
+  topHead: { flex: 1, alignItems: "flex-start" },
+  scrolledWrap: { flex: 1 },
+  scrolledRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   heading: { flexDirection: "row", alignItems: "center" },
   plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignItems: "center", justifyContent: "center" },

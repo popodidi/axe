@@ -190,7 +190,8 @@ describe("AxeDataHub operations views", () => {
     expect(late!.services).toEqual([]);
 
     refuse = true;
-    expect(await hub.readNow(spec)).toMatchObject({ status: "error", error: "down" });
+    // A failed refresh never removes data or replaces it with an error; it marks the view stale.
+    expect(await hub.readNow(spec)).toMatchObject({ status: "ready", services: [], error: null, stale: true });
     hub.setConnected(false);
     expect(await hub.readNow(spec)).toBeNull();
   });
@@ -276,7 +277,7 @@ describe("AxeDataHub operations views", () => {
     expect(getRuntimes.mock.calls.map(([q]) => q)).toEqual([{ node: "a" }, { node: "b" }, {}]);
     expect(Object.values(last).map((s) => s.view?.runtimes[0]?.name)).toEqual(["a", "b", "default"]);
     expect(last.a).toMatchObject({ kind: "runtimes.list", node: "a", status: "ready" });
-    expect(last.plain).toEqual({ kind: "runtimes.list", status: "ready", view: expect.anything(), error: null });
+    expect(last.plain).toMatchObject({ kind: "runtimes.list", status: "ready", view: expect.anything(), error: null, stale: false });
 
     // A change reads every node again; one that fails leaves the others.
     down.add("b");
@@ -284,7 +285,8 @@ describe("AxeDataHub operations views", () => {
     hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["runtimes"] });
     await flush();
     expect(getRuntimes).toHaveBeenCalledTimes(6);
-    expect([last.a!.status, last.b!.status, last.plain!.status]).toEqual(["ready", "error", "ready"]);
+    expect([last.a!.status, last.b!.status, last.plain!.status]).toEqual(["ready", "ready", "ready"]);
+    expect([last.a!.stale, last.b!.stale, last.plain!.stale]).toEqual([false, true, false]);
 
     // A retry asks for every node still watched.
     down.clear();

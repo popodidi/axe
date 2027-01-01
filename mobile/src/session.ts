@@ -8,11 +8,12 @@ import { ServerLink, type ConnState } from "@axe-os/client-core";
 import type { DocCommentWrite } from "@axe-os/client-core/doc-comments";
 import { botWrites } from "@axe-os/client-core/bot-manage";
 import { refusals } from "@axe-os/client-core/writes";
-import { AxeDataHub, type HubAction, type HubEvent } from "@axe-os/data-hub";
+import { AxeDataHub, type HubAction, type SyncState } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { Alert, AppState, type AppStateStatus } from "react-native";
 import { speech } from "../modules/dictation";
+import { watchNetwork } from "../modules/network";
 import { version } from "../package.json";
 import { Dictation } from "./dictation";
 import { forgetFiles } from "./files-kept";
@@ -32,6 +33,7 @@ export type SessionState = {
   ready: boolean;
   server: Server | null;
   conn: ConnState;
+  sync: SyncState;
 };
 
 const STORE = "axe.server";
@@ -48,19 +50,6 @@ export const SERVER = "server";
 
 /** How long a message may take over the socket after the server has it. */
 const SETTLE_MS = 2_000;
-
-const HUB_EVENTS = new Set<string>([
-  "resync",
-  "topics_changed",
-  "message",
-  "message_updated",
-  "message_deleted",
-  "chat_changed",
-  "chat_removed",
-  "thread_created",
-  "read_cursor_updated",
-  "context_state_changed",
-] satisfies HubEvent["type"][]);
 
 /** Android asks for the microphone without a reason. */
 const explain = () =>
@@ -116,7 +105,7 @@ export class Session {
         clientVersion: version,
       },
     );
-    this.hub = new AxeDataHub({ transport: this.link, connected: false });
+    this.hub = new AxeDataHub({ link: this.link, pauseInBackground: true, connected: false });
     this.attachments = new Attachments(store, this.upload, () => this.link.state.maxBlobBytes);
     this.writing = new Writing(
       store,
@@ -135,18 +124,16 @@ export class Session {
       if (!r.ok) this.hub.touch("pins", { force: true });
       return r;
     });
-    this.snapshot = { ready: false, server: null, conn: this.link.state };
+    this.snapshot = { ready: false, server: null, conn: this.link.state, sync: this.hub.getSyncState() };
+    this.hub.subscribeSync((sync) => this.set({ sync }));
     this.link.onState((conn) => {
       // Connected again: another key, or a newer server.
       const back = conn.status === "connected" && this.snapshot.conn.status !== "connected";
       if (back) this.refused.forget(SERVER);
-      this.hub.setPrincipal(conn.principal);
-      this.hub.setConnected(conn.status === "connected" || conn.status === "reconnecting");
       this.set({ conn });
       if (back) this.catchUp();
     });
     this.link.onEvent((e) => {
-      if (HUB_EVENTS.has(e.type)) this.hub.applyEvent(e as HubEvent);
       if (e.type === "message" && flagsOf(e.message).idempotency_key) this.writing.arrived(e.chat_id, [e.message]);
     });
   }
@@ -189,6 +176,9 @@ export class Session {
     this.set({ ready: true, server });
     if (server) this.use(server);
     AppState.addEventListener("change", (s) => this.onAppState(s));
+    watchNetwork(() => {
+      if (this.snapshot.server) this.hub.networkChanged();
+    });
   }
 
   private use(server: Server) {
@@ -263,7 +253,11 @@ export class Session {
   desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);
   openOnDesktop = (clientId: string, target: string) => this.link.openOnDesktop(clientId, target);
 
-  retry = () => void this.link.retry();
+  retry = () => this.hub.retry();
+
+  networkChanged = () => {
+    if (this.snapshot.server) this.hub.networkChanged();
+  };
 
   onAppState(s: AppStateStatus) {
     if (s === "background") this.dictation.leave();
@@ -271,10 +265,10 @@ export class Session {
     // `inactive` is a glance at the app switcher or a system prompt: the socket stays.
     if (s === "background" && !this.away) {
       this.away = true;
-      if (this.snapshot.server) this.link.pause();
+      if (this.snapshot.server) this.hub.setForeground(false);
     } else if (s === "active" && this.away) {
       this.away = false;
-      if (this.snapshot.server && this.snapshot.conn.status !== "unauthorized") void this.link.start();
+      if (this.snapshot.server) this.hub.setForeground(true);
     }
   }
 }

@@ -1,0 +1,32 @@
+# Quiet sync states (live, updating, offline, details, update needed), in the app as flow.yaml leaves it.
+appId: io.axeos.mobile.edge
+---
+- launchApp
+- extendedWaitUntil: { visible: "ledger", timeout: 240000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 60-sync-live-${MODE}
+# Drop the server: after 2 s "Updating…" appears under the title, after 5 s "Offline · updated …".
+- runScript: { file: scene.js, env: { SCENE: "sync-drop" } }
+- extendedWaitUntil: { visible: "Updating…", timeout: 10000 }
+- takeScreenshot: 61-sync-updating-${MODE}
+- extendedWaitUntil: { visible: "Offline.*", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 62-sync-offline-home-${MODE}
+# Open a chat while offline: line stays under the chat title.
+- tapOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: "Offline.*", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 63-sync-offline-chat-${MODE}
+# Tap the sync line to open Server details.
+- tapOn: { id: "sync-line" }
+- extendedWaitUntil: { visible: "Try now", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 64-sync-details-${MODE}
+# Blocked state: update the app.
+- runScript: { file: scene.js, env: { SCENE: "sync-old-app" } }
+- tapOn: { id: "try-now" }
+- extendedWaitUntil: { visible: "Update the app", timeout: 10000 }
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "Update the app", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 65-sync-blocked-${MODE}

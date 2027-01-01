@@ -482,7 +482,7 @@ test("Pulse labels last known work during an outage and goes live again", async 
   expect(screen.getByLabelText("Last known runs: 4")).toBeTruthy();
   expect(screen.getByTestId("row-418")).toBeTruthy();
   server.up = true;
-  await press("Retry");
+  await act(async () => session.retry());
   await rest(3000);
   expect(await screen.findByLabelText("Runs live: 4")).toBeTruthy();
 });

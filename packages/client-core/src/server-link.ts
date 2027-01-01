@@ -94,7 +94,7 @@ import {
   type ServicesQuery,
   type TasksListQuery,
 } from "@axe-os/data-hub";
-import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
+import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, compatRangeOf, maxBlobBytes, mobileCompatRefusal } from "./protocol";
 import { sttFrom } from "./stt";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };
@@ -132,8 +132,12 @@ export type ConnState = {
   /** The Axe versions the server works with (`desktop_compat`); null or
    * absent: unbounded (Desktop's `desktop-compat.ts`). */
   desktopCompat?: DesktopRange | null;
+  /** The Axe Mobile versions the server works with (`mobile_compat`); null or absent: unbounded. */
+  mobileCompat?: DesktopRange | null;
   /** Plain-language detail for a non-happy state. */
   detail?: string;
+  /** Timestamp (ms since epoch) of the next scheduled reconnect attempt, or null. */
+  nextTryAt?: number | null;
   /** `unauthorized` with no API key stored for the server (an imported
    * profile signs in again): the client says "Sign in", not "rejected". */
   keyless?: boolean;
@@ -176,6 +180,10 @@ export type LinkDeps<R extends LinkReply = LinkReply, B = string> = {
    * bot's wake line reads `via axe_desktop_app <version>`. */
   clientVersion?: string;
   timers?: Timers;
+  /** Wall clock in ms (defaults to `Date.now`). */
+  now?: () => number;
+  /** Uniform random in `[0, 1)` for reconnect backoff jitter (defaults to `Math.random`). */
+  random?: () => number;
   /** Request timeout. */
   timeoutMs?: number;
   /** How often the link pings the chat socket. */
@@ -249,7 +257,17 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
 
   constructor(cfg: LinkConfig, deps: LinkDeps<R, B>) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
+    this.deps = {
+      timers: realTimers,
+      now: () => Date.now(),
+      random: () => Math.random(),
+      timeoutMs: 15_000,
+      heartbeatMs: HEARTBEAT_MS,
+      deadMs: DEAD_MS,
+      wakeMs: WAKE_MS,
+      clientVersion: "",
+      ...deps,
+    };
     this.state = this.blank("connecting");
   }
 
@@ -277,16 +295,22 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** Whether the client connects to this server; null: it does. */
   protected refusal(ver: ServerVersion): LinkRefusal | null {
     const c = compat(ver);
-    if (c.ok) return null;
     const { host } = this.state;
-    return c.reason === "client_too_old"
-      ? { status: c.reason, detail: `${host} needs a newer Axe. Update the app.` }
-      : { status: c.reason, detail: `${host} runs Axe ${ver.version}, which is too old for this app (protocol ${c.have}, ${MIN_SERVER_PROTOCOL} needed). Update the server.` };
+    if (!c.ok) {
+      return c.reason === "client_too_old"
+        ? { status: c.reason, detail: `${host} needs a newer Axe. Update the app.` }
+        : { status: c.reason, detail: `${host} runs Axe ${ver.version}, which is too old for this app (protocol ${c.have}, ${MIN_SERVER_PROTOCOL} needed). Update the server.` };
+    }
+    if (this.deps.client === "axe_mobile_app") {
+      return mobileCompatRefusal(ver, host, this.deps.clientVersion);
+    }
+    return null;
   }
 
   /** More of what the server's version says. */
-  protected facts(_ver: ServerVersion): Partial<ConnState> {
-    return {};
+  protected facts(ver: ServerVersion): Partial<ConnState> {
+    const mobileCompat = compatRangeOf(ver.mobile_compat);
+    return mobileCompat ? { mobileCompat } : {};
   }
 
   /** More query parameters for the chat socket. */
@@ -364,6 +388,9 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     this.epoch++;
     this.clearTimer();
     this.closeWs();
+    if (this.state.nextTryAt !== null && this.state.nextTryAt !== undefined) {
+      this.state = { ...this.state, nextTryAt: null };
+    }
   }
 
   /** Closes the socket while nobody looks (a phone's background). The next
@@ -422,6 +449,29 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     }
   }
 
+  /** The device's network changed (e.g. Wi-Fi to mobile data): drop any stale
+   * socket or backoff timer and reconnect at once. */
+  networkChanged() {
+    if (this.stopped) return;
+    const st = this.state.status;
+    if (st === "unauthorized" || st === "client_too_old" || st === "server_too_old" || st === "use_stable") return;
+    this.clearTimer();
+    this.attempt = 0;
+    this.clearBeat();
+    this.onSocketEnd();
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      this.dropped = true;
+      if (ws.terminate) ws.terminate();
+      else ws.close(1000);
+    } else if (this.last !== null) {
+      this.dropped = true;
+    }
+    this.epoch++;
+    void this.connect(this.epoch);
+  }
+
   /** Closes the socket (if any) and stops its heartbeat. */
   protected closeWs() {
     this.clearBeat();
@@ -477,8 +527,11 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected schedule(epoch: number) {
     if (this.stopped || epoch !== this.epoch) return;
     this.clearTimer();
-    const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]!;
+    const base = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]!;
+    const jitter = Math.round(base * 0.25 * Math.max(0, Math.min(1, this.deps.random())));
+    const ms = base + jitter;
     this.attempt++;
+    this.set({ nextTryAt: this.deps.now() + ms });
     this.timer = this.deps.timers.setTimeout(() => {
       this.timer = null;
       void this.connect(epoch);
@@ -568,8 +621,8 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       this.epoch++;
     }
     // No key at all (an imported profile: keys stay with the app that made them).
-    if (status === "unauthorized" && !this.cfg.bearerToken) this.set({ status, keyless: true, detail: this.noKey() });
-    else this.set({ ...more, status, detail, keyless: undefined });
+    if (status === "unauthorized" && !this.cfg.bearerToken) this.set({ status, keyless: true, detail: this.noKey(), nextTryAt: null });
+    else this.set({ ...more, status, detail, keyless: undefined, nextTryAt: null });
   }
 
   /** A write retried on network errors and 5xx with the same body (and so
@@ -589,7 +642,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
 
   protected async connect(epoch: number) {
     if (epoch !== this.epoch || this.stopped) return;
-    this.set({ status: this.dropped ? "reconnecting" : "connecting", detail: undefined });
+    this.set({ status: this.dropped ? "reconnecting" : "connecting", detail: undefined, nextTryAt: null });
     let health: R;
     try {
       health = await this.raw("GET", "/healthz");
@@ -673,7 +726,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
           if (this.last === null) this.last = f.last;
           this.attempt = 0;
           this.dropped = false;
-          this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined });
+          this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined, nextTryAt: null });
           this.onHello(ws);
           if (resumed) this.emit(gap ? { type: "resync", gap } : { type: "resync" });
           if (f.notifications) {

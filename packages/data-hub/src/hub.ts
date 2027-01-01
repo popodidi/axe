@@ -47,6 +47,7 @@ import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from ".
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
 import { TOPIC_PACE_MS, viewsOf } from "./topics";
+import { SyncTracker } from "./sync";
 import type {
   AxeTransport,
   BlobMetaSnapshot,
@@ -65,7 +66,10 @@ import type {
   HubActionResult,
   HubClock,
   HubEvent,
+  HubLink,
   HubOptions,
+  LinkState,
+  SyncState,
   NodeDetailSnapshot,
   NodeLogsSnapshot,
   NodesListSnapshot,
@@ -134,6 +138,26 @@ const realClock: HubClock = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+const HUB_EVENTS = new Set<string>([
+  "resync",
+  "topics_changed",
+  "message",
+  "message_updated",
+  "message_deleted",
+  "chat_changed",
+  "chat_removed",
+  "thread_created",
+  "read_cursor_updated",
+  "context_state_changed",
+] satisfies HubEvent["type"][]);
+
+type SliceFreshness = {
+  /** Timestamp of the last successful load (never overwritten by `STALE`). */
+  lastLoadedAt?: number;
+  /** The last refresh failed while keeping previously loaded data. */
+  failedRefresh?: boolean;
+};
+
 type ThreadCounts = NonNullable<Chat["thread_summary"]>;
 
 type EntityRecord<T> = {
@@ -142,7 +166,7 @@ type EntityRecord<T> = {
   liveRev: number;
 };
 
-type RefRecord = {
+type RefRecord = SliceFreshness & {
   data: ResolvedRef | null | undefined;
   updatedAt: number;
   rev: number;
@@ -152,7 +176,7 @@ type RefRecord = {
   lastUnobservedAt: number | null;
 };
 
-type ResourceSearchSlice = {
+type ResourceSearchSlice = SliceFreshness & {
   key: string;
   q: string;
   kinds?: SearchKind[];
@@ -180,7 +204,7 @@ type InFlight = {
   promise: Promise<void>;
 };
 
-type ChatsListSlice = {
+type ChatsListSlice = SliceFreshness & {
   /** The last complete answer included archived conversations. */
   archived?: boolean;
   ids: number[];
@@ -192,7 +216,7 @@ type ChatsListSlice = {
   refCount: number;
 };
 
-type MessagesSlice = {
+type MessagesSlice = SliceFreshness & {
   chatId: number;
   limit: number;
   ids: number[];
@@ -215,7 +239,7 @@ type MessagesSlice = {
   lastUnobservedAt: number | null;
 };
 
-type SearchSlice = {
+type SearchSlice = SliceFreshness & {
   key: string;
   q: string;
   chatKind: ChatSearchKind | null;
@@ -232,7 +256,7 @@ type SearchSlice = {
   lastUnobservedAt: number | null;
 };
 
-type ThreadSlice = {
+type ThreadSlice = SliceFreshness & {
   key: string;
   parentChatId: number;
   q: string;
@@ -250,7 +274,7 @@ type ThreadSlice = {
   lastUnobservedAt: number | null;
 };
 
-type NamedListSlice = {
+type NamedListSlice = SliceFreshness & {
   names: string[];
   status: ViewStatus;
   error: string | null;
@@ -261,7 +285,7 @@ type NamedListSlice = {
   refCount: number;
 };
 
-type SingleDocSlice<T> = {
+type SingleDocSlice<T> = SliceFreshness & {
   data: T | null;
   status: ViewStatus;
   error: string | null;
@@ -271,7 +295,7 @@ type SingleDocSlice<T> = {
   refCount: number;
 };
 
-type FormRecord = {
+type FormRecord = SliceFreshness & {
   formId: string;
   data: FormState | undefined;
   status: ViewStatus;
@@ -284,7 +308,7 @@ type FormRecord = {
   lastUnobservedAt: number | null;
 };
 
-type NodeSttSlice = {
+type NodeSttSlice = SliceFreshness & {
   node: string;
   data: SttView | null;
   status: ViewStatus;
@@ -331,7 +355,7 @@ export type CanvasResourceSpec = Extract<
   | { kind: "stats.flow" }
 > | (Extract<ViewSpec, { kind: "runtimes.list" }> & { node: string });
 
-type CanvasViewSlice = {
+type CanvasViewSlice = SliceFreshness & {
   key: string;
   spec: CanvasResourceSpec;
   data: unknown;
@@ -478,7 +502,18 @@ function threadsKey(parentChatId: number, q: string, archived: boolean, limit: n
 
 export class AxeDataHub {
   private readonly transport: AxeTransport;
+  private readonly link: HubLink | null;
+  private readonly pauseInBackground: boolean;
   private readonly clock: HubClock;
+  private readonly sync: SyncTracker;
+  private syncListeners = new Set<(state: SyncState) => void>();
+  private offLinkState: (() => void) | null = null;
+  private offLinkEvent: (() => void) | null = null;
+  private inFront = true;
+  private pausedByBackground = false;
+  private pendingNetworkChange = false;
+  private wasOffline = false;
+  private activeFetches = 0;
   private readonly freshMs: {
     chats: number;
     messages: number;
@@ -598,10 +633,14 @@ export class AxeDataHub {
   private disposed = false;
 
   constructor(opts: HubOptions) {
-    this.transport = opts.transport;
+    const transport = opts.transport ?? opts.link;
+    if (!transport) throw new Error("AxeDataHub requires either `transport` or `link`");
+    this.transport = transport;
+    this.link = opts.link ?? null;
+    this.pauseInBackground = opts.pauseInBackground ?? false;
     this.clock = opts.clock ?? realClock;
-    this.connected = opts.connected ?? true;
-    this.principal = opts.principal ?? "owner";
+    this.connected = opts.connected ?? (this.link ? this.link.state.status === "connected" || this.link.state.status === "reconnecting" : true);
+    this.principal = opts.principal ?? this.link?.state.principal ?? "owner";
     this.freshMs = { ...DEFAULT_FRESH_MS, ...opts.freshMs };
     this.coalesceMs = opts.coalesceMs ?? DEFAULT_COALESCE_MS;
     this.topicPaceMs = opts.topicPaceMs ?? TOPIC_PACE_MS;
@@ -611,6 +650,117 @@ export class AxeDataHub {
     this.maxUnobservedRefs = opts.maxUnobservedRefs ?? 500;
     this.maxUnobservedForms = opts.maxUnobservedForms ?? 50;
     this.maxUnobservedNodeStt = opts.maxUnobservedNodeStt ?? 10;
+    this.sync = new SyncTracker(this.clock, this.connected, (next) => {
+      for (const cb of this.syncListeners) cb(next);
+      const offline = next.phase === "offline";
+      if (offline !== this.wasOffline) {
+        this.wasOffline = offline;
+        this.notifyAll();
+      }
+    });
+    if (this.link) {
+      this.offLinkState = this.link.onState((s) => this.onLinkState(s));
+      this.offLinkEvent = this.link.onEvent((e) => {
+        if (HUB_EVENTS.has(e.type)) this.applyEvent(e as HubEvent);
+      });
+      this.onLinkState(this.link.state);
+    }
+  }
+
+  /** Current quiet sync state (visibility delays applied by the hub). */
+  getSyncState(): SyncState {
+    return this.sync.current;
+  }
+
+  /** Subscribes to quiet `SyncState` transitions. */
+  subscribeSync(cb: (state: SyncState) => void): () => void {
+    this.syncListeners.add(cb);
+    return () => void this.syncListeners.delete(cb);
+  }
+
+  /** Sets the number of unsent messages waiting to send (shown in `SyncState.waiting`). */
+  setWaiting(count: number): void {
+    this.sync.setWaiting(count);
+  }
+
+  /** Tells the hub whether the app is in front (foreground/focused) or in the background. */
+  setForeground(inFront: boolean): void {
+    if (this.disposed) return;
+    const prev = this.inFront;
+    this.inFront = inFront;
+    if (!this.link) return;
+    if (!inFront) {
+      if (this.pauseInBackground && !this.pausedByBackground) {
+        this.pausedByBackground = true;
+        this.sync.setPaused(true);
+        this.link.pause();
+      }
+      return;
+    }
+    if (this.pausedByBackground) {
+      this.pausedByBackground = false;
+      this.sync.setPaused(false);
+      const changed = this.pendingNetworkChange;
+      this.pendingNetworkChange = false;
+      if (this.link.state.status !== "unauthorized") {
+        if (changed) this.link.networkChanged();
+        else void this.link.start();
+      }
+      return;
+    }
+    if (this.link.state.status !== "unauthorized") {
+      if (this.pendingNetworkChange) {
+        this.pendingNetworkChange = false;
+        this.link.networkChanged();
+      } else if (!prev || this.link.state.status !== "connecting") {
+        this.link.wake();
+      }
+    }
+  }
+
+  /** Tells the hub the device's network changed (e.g. Wi-Fi to mobile data): reconnects at once. */
+  networkChanged(): void {
+    if (this.disposed || !this.link || this.sync.isBlocked) return;
+    if (this.pausedByBackground) {
+      this.pendingNetworkChange = true;
+      return;
+    }
+    this.link.networkChanged();
+  }
+
+  /** Retries the server connection immediately (user's "Try now" / "Retry"). */
+  retry(): void {
+    if (this.disposed || !this.link) return;
+    this.pausedByBackground = false;
+    this.sync.setPaused(false);
+    void this.link.retry();
+  }
+
+  private onLinkState(s: LinkState): void {
+    if (this.disposed) return;
+    this.setPrincipal(s.principal);
+    this.setConnected(s.status === "connected" || s.status === "reconnecting");
+    this.sync.onLinkState(s);
+  }
+
+  private beginFetch(): () => void {
+    this.activeFetches++;
+    this.sync.onRefreshing(this.activeFetches);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.activeFetches = Math.max(0, this.activeFetches - 1);
+      this.sync.onRefreshing(this.activeFetches);
+    };
+  }
+
+  private recordLoaded(slice: SliceFreshness & { updatedAt: number }, at: number): void {
+    if (at > 0) {
+      slice.lastLoadedAt = at;
+      slice.failedRefresh = false;
+      this.sync.onDataUpdated(at);
+    }
   }
 
   /** Current epoch (increments on `reset()` and WS `resync`). */
@@ -735,6 +885,8 @@ export class AxeDataHub {
     if (connected && !was) {
       this.rereadFailed();
       this.refreshSubscribed(false);
+    } else if (!connected && was) {
+      this.notifyAll();
     }
   }
 
@@ -978,6 +1130,8 @@ export class AxeDataHub {
     }
 
     // Notify all active subscriptions with cleared snapshots
+    this.activeFetches = 0;
+    this.sync.reset(this.connected);
     this.notifyAll();
 
     // If still connected (e.g. hard reset without disconnect), fetch cold views
@@ -990,6 +1144,12 @@ export class AxeDataHub {
   dispose(): void {
     this.disposed = true;
     this.epoch++;
+    this.offLinkState?.();
+    this.offLinkEvent?.();
+    this.offLinkState = null;
+    this.offLinkEvent = null;
+    this.sync.dispose();
+    this.syncListeners.clear();
     this.abortAllInFlight();
     this.clearTimers();
     this.subs.clear();
@@ -1437,6 +1597,7 @@ export class AxeDataHub {
       }
       case "message": {
         this.applyIncomingMessage(e.message, e.parent_chat_id, e.root_message_id);
+        this.sync.onDataUpdated(this.clock.now());
         if (Array.isArray(e.message.attachments) && e.message.attachments.length > 0) {
           this.invalidateResourceSearches();
         }
@@ -1446,6 +1607,7 @@ export class AxeDataHub {
       case "message_deleted": {
         const seq = ++this.liveSeq;
         this.upsertMessage(e.message, seq);
+        this.sync.onDataUpdated(this.clock.now());
         this.notifyMessages(e.chat_id);
         // A bot that waited to answer it no longer does, and nothing else tells.
         if (e.type === "message_deleted") this.touch("chats", { force: true });
@@ -2053,11 +2215,14 @@ export class AxeDataHub {
     }
 
     const promise = (async () => {
+      const endFetch = this.beginFetch();
       let res: Result<Chat[]>;
       try {
         res = await this.transport.listChats(controller.signal, archived);
       } catch (e) {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      } finally {
+        endFetch();
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
       let again = false;
@@ -2067,8 +2232,14 @@ export class AxeDataHub {
       }
 
       if (!res.ok) {
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
         this.notifyChatsSummary();
         return;
@@ -2103,7 +2274,9 @@ export class AxeDataHub {
       slice.ids = nextIds;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      const loadedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyChatsAndSearches();
       if (again) this.touch("chats", { force: true });
@@ -2136,11 +2309,14 @@ export class AxeDataHub {
     }
 
     const promise = (async () => {
+      const endFetch = this.beginFetch();
       let res: Result<ChatMessage[]>;
       try {
         res = await this.transport.listMessages(chatId, { limit: slice.limit }, controller.signal);
       } catch (e) {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
+      } finally {
+        endFetch();
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
       let again = false;
@@ -2164,8 +2340,14 @@ export class AxeDataHub {
       }
 
       if (!res.ok) {
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
         this.notifyMessages(chatId);
         return;
@@ -2195,7 +2377,9 @@ export class AxeDataHub {
       slice.hasMore = res.value.length >= slice.limit;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = again ? STALE : this.clock.now();
+      const loadedAt = this.clock.now();
+      slice.updatedAt = again ? STALE : loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyMessages(chatId);
       if (again && slice.refCount > 0) void this.fetchMessages(chatId, slice.limit, true);
@@ -2333,10 +2517,16 @@ export class AxeDataHub {
       if (slice.inFlight?.controller === controller) slice.inFlight = null;
 
       if (!res.ok) {
-        slice.ids = [];
-        slice.next = null;
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.ids = [];
+          slice.next = null;
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
         this.notifySearch(key);
         return;
@@ -2359,7 +2549,9 @@ export class AxeDataHub {
       slice.next = res.value.next;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = this.clock.now();
+      const loadedAt = this.clock.now();
+      slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifySearch(key);
       // Also notify chats.summary in case normalized chat metadata updated
@@ -2537,6 +2729,10 @@ export class AxeDataHub {
           slice.refused = res.status === 403;
           slice.rev++;
           this.notifyBots();
+        } else if (!slice.failedRefresh) {
+          slice.failedRefresh = true;
+          slice.rev++;
+          this.notifyBots();
         }
         return;
       }
@@ -2572,6 +2768,7 @@ export class AxeDataHub {
       slice.error = null;
       slice.refused = false;
       slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyBots();
     })();
@@ -2615,6 +2812,10 @@ export class AxeDataHub {
           slice.error = res.error;
           slice.rev++;
           this.notifyNodes();
+        } else if (!slice.failedRefresh) {
+          slice.failedRefresh = true;
+          slice.rev++;
+          this.notifyNodes();
         }
         return;
       }
@@ -2636,6 +2837,7 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyNodes();
     })();
@@ -2679,6 +2881,10 @@ export class AxeDataHub {
           slice.error = res.error;
           slice.rev++;
           this.notifyRuntimes();
+        } else if (!slice.failedRefresh) {
+          slice.failedRefresh = true;
+          slice.rev++;
+          this.notifyRuntimes();
         }
         return;
       }
@@ -2687,6 +2893,7 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyRuntimes();
     })();
@@ -2741,6 +2948,7 @@ export class AxeDataHub {
       rec.status = "ready";
       rec.error = null;
       rec.updatedAt = loadedAt;
+      this.recordLoaded(rec, loadedAt);
       rec.rev++;
       this.notifyForm(formId);
     })();
@@ -2779,8 +2987,14 @@ export class AxeDataHub {
       const loadedAt = this.settle(slice, controller, () => this.fetchNodeStt(node, false));
 
       if (!res.ok) {
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
         this.notifyNodeStt(node);
         return;
@@ -2790,6 +3004,7 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyNodeStt(node);
     })();
@@ -3127,10 +3342,16 @@ export class AxeDataHub {
       }
 
       if (!res.ok) {
-        slice.ids = [];
-        slice.next = null;
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.ids = [];
+          slice.next = null;
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
         this.notifyThreads(key);
         return;
@@ -3152,7 +3373,9 @@ export class AxeDataHub {
       slice.next = res.value.next;
       slice.status = "ready";
       slice.error = null;
-      slice.updatedAt = again ? STALE : this.clock.now();
+      const loadedAt = this.clock.now();
+      slice.updatedAt = again ? STALE : loadedAt;
+      this.recordLoaded(slice, loadedAt);
       slice.rev++;
       this.notifyThreads(key);
       this.notifyChatsSummary();
@@ -3909,7 +4132,64 @@ export class AxeDataHub {
 
   // ---- Projections & Notifications ---------------------------------------
 
+  private freshnessOf(slice: (SliceFreshness & { updatedAt: number }) | undefined): { updatedAt: number | null; stale: boolean } {
+    if (!slice) return { updatedAt: null, stale: false };
+    const updatedAt = slice.lastLoadedAt ?? (slice.updatedAt > 0 ? slice.updatedAt : null);
+    const stale = updatedAt !== null && (Boolean(slice.failedRefresh) || !this.connected || this.sync.isOffline);
+    return { updatedAt, stale };
+  }
+
+  private sliceFor(spec: ViewSpec): (SliceFreshness & { updatedAt: number }) | undefined {
+    switch (spec.kind) {
+      case "chats.summary":
+        return this.chatsList;
+      case "chats.search":
+        return this.chatSearches.get(searchKey(spec.q, spec.limit, spec.chatKind ?? null));
+      case "chat.threads":
+        return this.chatThreads.get(threadsKey(spec.parentChatId, spec.q ?? "", spec.archived ?? false, spec.limit));
+      case "search.resources":
+        return this.resourceSearches.get(resourceSearchKey(spec));
+      case "chat.messages":
+        return this.messagesByChat.get(spec.chatId);
+      case "bots.list":
+        return this.botsList;
+      case "nodes.list":
+        return this.nodesList;
+      case "runtimes.list":
+        return isCanvasResourceSpec(spec) ? this.canvasViews.get(canvasKey(spec)) : this.runtimesSlice;
+      case "form.detail":
+        return this.forms.get(spec.formId);
+      case "node.stt":
+        return this.nodeSttMap.get(spec.node);
+      case "docs.list":
+        return this.canvasViews.get(viewKey(spec));
+      case "refs.batch":
+      case "run.log":
+        return undefined;
+      default:
+        return isCanvasResourceSpec(spec) ? this.canvasViews.get(canvasKey(spec)) : undefined;
+    }
+  }
+
   private project(spec: ViewSpec): ViewSnapshot {
+    const snap = this.projectInner(spec);
+    if (spec.kind === "refs.batch") {
+      let latest: number | null = null;
+      let anyFailed = false;
+      for (const r of spec.refs) {
+        const rec = this.refs.get(r);
+        if (!rec) continue;
+        const at = rec.lastLoadedAt ?? (rec.updatedAt > 0 ? rec.updatedAt : null);
+        if (at !== null && (latest === null || at > latest)) latest = at;
+        if (rec.failedRefresh) anyFailed = true;
+      }
+      const stale = latest !== null && (anyFailed || !this.connected || this.sync.isOffline);
+      return { ...snap, updatedAt: latest, stale };
+    }
+    return { ...snap, ...this.freshnessOf(this.sliceFor(spec)) };
+  }
+
+  private projectInner(spec: ViewSpec): ViewSnapshot {
     switch (spec.kind) {
       case "chats.summary": {
         const chats: Chat[] = [];
@@ -4565,12 +4845,20 @@ export class AxeDataHub {
         slice.loadingMore = false;
         slice.status = "ready";
         slice.error = null;
-        slice.updatedAt = this.clock.now();
+        const loadedAt = this.clock.now();
+        slice.updatedAt = loadedAt;
+        this.recordLoaded(slice, loadedAt);
         slice.rev++;
       } else {
         slice.loadingMore = false;
-        slice.status = "error";
-        slice.error = res.error;
+        if (slice.updatedAt === 0) {
+          slice.status = "error";
+          slice.error = res.error;
+        } else {
+          slice.status = "ready";
+          slice.error = null;
+          slice.failedRefresh = true;
+        }
         slice.rev++;
       }
       this.notifyResourceSearch(slice.key);
@@ -4836,8 +5124,11 @@ export class AxeDataHub {
 
   /** An unobserved slice missed a change: whoever subscribes or resumes next
    * fetches it again instead of reading it as fresh. */
-  private markStale(slice: { updatedAt: number; inFlight: InFlight | null }): void {
-    if (slice.updatedAt > 0) slice.updatedAt = STALE;
+  private markStale(slice: SliceFreshness & { updatedAt: number; inFlight: InFlight | null }): void {
+    if (slice.updatedAt > 0) {
+      slice.lastLoadedAt = slice.updatedAt;
+      slice.updatedAt = STALE;
+    }
     if (slice.inFlight) slice.inFlight.missed = true;
   }
 
@@ -5059,7 +5350,13 @@ export class AxeDataHub {
     const epoch = this.epoch;
     const startSeq = this.liveSeq;
     const promise = (async () => {
-      const res = await call;
+      const endFetch = this.beginFetch();
+      let res: Result<unknown>;
+      try {
+        res = await call;
+      } finally {
+        endFetch();
+      }
       if (this.disposed || epoch !== this.epoch || slice.inFlight?.controller !== controller) return;
       const loadedAt = this.settle(slice, controller, () => this.fetchCanvasView(spec, false));
       slice.errorStatus = res.ok ? undefined : res.status;
@@ -5069,11 +5366,17 @@ export class AxeDataHub {
         slice.error = null;
         slice.refused = false;
         slice.updatedAt = loadedAt;
+        this.recordLoaded(slice, loadedAt);
         slice.rev++;
-      } else {
+      } else if (res.status === 403 || res.status === 404 || slice.updatedAt === 0) {
         slice.status = "error";
         slice.error = res.error;
         slice.refused = res.status === 403 || res.status === 404;
+        slice.rev++;
+      } else {
+        slice.status = "ready";
+        slice.error = null;
+        slice.failedRefresh = true;
         slice.rev++;
       }
       this.notifyCanvasView(slice.key);

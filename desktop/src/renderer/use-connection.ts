@@ -4,9 +4,16 @@
  * directly in Main's `AxeDataHub`.
  */
 import { useEffect, useState } from "react";
-import type { AxeApi, ConnState } from "../shared/ipc";
+import type { AxeApi, ConnState, SyncState } from "../shared/ipc";
 import { useAxe } from "./api";
 import { useHudStore } from "./hud-store";
+
+export const INITIAL_SYNC: SyncState = {
+  phase: "live",
+  updatedAt: null,
+  waiting: 0,
+  nextTryAt: null,
+};
 
 export const INITIAL: ConnState = {
   status: "connecting",
@@ -37,6 +44,29 @@ export function watchConnection(api: Pick<AxeApi, "getState" | "onState">, set: 
     settled = true;
     off();
   };
+}
+
+export function useSyncState(): SyncState {
+  const api = useAxe();
+  const [sync, setSync] = useState<SyncState>(INITIAL_SYNC);
+  useEffect(() => {
+    let settled = false;
+    const off = api.onSyncState?.((s) => {
+      settled = true;
+      setSync(s);
+    });
+    void api.getSyncState?.().then((s) => {
+      if (!settled && s) setSync(s);
+    });
+    const onOnline = () => api.networkChanged?.();
+    if (typeof window !== "undefined") window.addEventListener("online", onOnline);
+    return () => {
+      settled = true;
+      off?.();
+      if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
+    };
+  }, [api]);
+  return sync;
 }
 
 export function useConnection(): ConnState {

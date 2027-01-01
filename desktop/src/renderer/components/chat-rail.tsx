@@ -27,6 +27,7 @@ import { ActionMenu, IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
+import { useSyncState } from "../use-connection";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
@@ -1546,6 +1547,7 @@ export function ChatRail({
   onNewBot?: () => void;
   onClose?: () => void;
 }) {
+  const sync = useSyncState();
   const [retainedUnread, setRetainedUnread] = useState<RetainedUnreadThread | null>(() =>
     nextRetainedUnreadThread(null, { profileId, activeThread, chats }),
   );
@@ -1870,8 +1872,10 @@ export function ChatRail({
     const hasThreads = itemHasThreads(item);
     const isExpanded = itemExpanded(item);
     const totalUnread = item.unread + (isExpanded ? 0 : item.threadUnread);
+    const offline = sync.phase === "offline";
     const working = item.state === "working" || item.threadWorking > 0;
-    const subtitle = chatSubtitle(item);
+    const liveWorking = working && !offline;
+    const subtitle = chatSubtitle(item, offline);
     const menu = about && botActions ? botActions.items(about, "menu") : [];
 
     return (
@@ -1899,14 +1903,14 @@ export function ChatRail({
             title={item.label}
             onClick={() => actions.open?.()}
           >
-            <BotMonogram name={item.label} size="rail" working={working} selected={selected || activeAncestor} />
+            <BotMonogram name={item.label} size="rail" working={liveWorking} selected={selected || activeAncestor} />
             <span className={styles.textCol}>
               <span className={styles.label}>{item.label}</span>
               <span className={styles.subtitle}>{subtitle}</span>
             </span>
             <span className={styles.trailCol}>
               <span className={styles.trailTop}>
-                {working && (
+                {liveWorking && (
                   <span className={styles.working} aria-label="Working">
                     <WorkingGlyph />
                   </span>

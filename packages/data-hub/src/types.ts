@@ -71,6 +71,61 @@ export type HubClock = {
   clearTimeout(handle: unknown): void;
 };
 
+export type SyncPhase = "live" | "updating" | "offline" | "blocked";
+export type SyncReason = "signed_out" | "update_app" | "update_server";
+
+export type SyncState = {
+  phase: SyncPhase;
+  /** When what you see was last true (ms since epoch), or null if never loaded. */
+  updatedAt: number | null;
+  /** Unsent messages waiting to send. */
+  waiting: number;
+  /** Timestamp (ms since epoch) of the next scheduled reconnect attempt, or null. */
+  nextTryAt: number | null;
+  /** Why the connection is blocked (only when `phase === "blocked"`). */
+  reason?: SyncReason;
+};
+
+export type LinkStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "unauthorized"
+  | "client_too_old"
+  | "server_too_old"
+  | "use_stable";
+
+export type LinkState = {
+  status: LinkStatus;
+  host: string;
+  principal: string;
+  detail?: string;
+  nextTryAt?: number | null;
+  keyless?: boolean;
+};
+
+/** The server connection that `AxeDataHub` owns when passed via `HubOptions.link`. */
+export type HubLink = AxeTransport & {
+  readonly state: LinkState;
+  onState(cb: (s: LinkState) => void): () => void;
+  onEvent(cb: (e: { type: string; [k: string]: unknown }) => void): () => void;
+  start(): void | Promise<void>;
+  stop(): void;
+  pause(): void;
+  wake(): void;
+  retry(): void | Promise<void>;
+  networkChanged(): void;
+};
+
+/** Common freshness metadata on every view snapshot. */
+export type ViewFreshness = {
+  /** When this view's data was last updated from the server (ms since epoch), or null if never loaded. */
+  updatedAt?: number | null;
+  /** True when the view has data that may be out of date (offline or last refresh failed). */
+  stale?: boolean;
+};
+
 /** Injected transport that talks to the axe server (ClientBridge in Main, fetch in Web). */
 export type AxeTransport = {
   listChats(signal?: AbortSignal, archived?: boolean): Promise<Result<Chat[]>>;
@@ -301,14 +356,14 @@ export type ViewSpec =
 
 export type ViewStatus = "idle" | "loading" | "ready" | "error";
 
-export type ChatsSummarySnapshot = {
+export type ChatsSummarySnapshot = ViewFreshness & {
   kind: "chats.summary";
   status: ViewStatus;
   chats: Chat[];
   error: string | null;
 };
 
-export type ChatsSearchSnapshot = {
+export type ChatsSearchSnapshot = ViewFreshness & {
   kind: "chats.search";
   q: string;
   chatKind: ChatSearchKind | null;
@@ -319,7 +374,7 @@ export type ChatsSearchSnapshot = {
   error: string | null;
 };
 
-export type ChatThreadsSnapshot = {
+export type ChatThreadsSnapshot = ViewFreshness & {
   kind: "chat.threads";
   parentChatId: number;
   q: string;
@@ -331,7 +386,7 @@ export type ChatThreadsSnapshot = {
   error: string | null;
 };
 
-export type ChatMessagesSnapshot = {
+export type ChatMessagesSnapshot = ViewFreshness & {
   kind: "chat.messages";
   chatId: number;
   status: ViewStatus;
@@ -341,7 +396,7 @@ export type ChatMessagesSnapshot = {
   error: string | null;
 };
 
-export type RefsBatchSnapshot = {
+export type RefsBatchSnapshot = ViewFreshness & {
   kind: "refs.batch";
   status: ViewStatus;
   /** `undefined` = still loading; `null` = lookup failed; `ResolvedRef` = resolved (found or not found). */
@@ -349,7 +404,7 @@ export type RefsBatchSnapshot = {
   error: string | null;
 };
 
-export type BotsListSnapshot = {
+export type BotsListSnapshot = ViewFreshness & {
   kind: "bots.list";
   status: ViewStatus;
   bots: BotSummary[];
@@ -358,14 +413,14 @@ export type BotsListSnapshot = {
   refused?: boolean;
 };
 
-export type NodesListSnapshot = {
+export type NodesListSnapshot = ViewFreshness & {
   kind: "nodes.list";
   status: ViewStatus;
   nodes: NodeSummary[];
   error: string | null;
 };
 
-export type RuntimesListSnapshot = {
+export type RuntimesListSnapshot = ViewFreshness & {
   kind: "runtimes.list";
   node?: string;
   status: ViewStatus;
@@ -373,7 +428,7 @@ export type RuntimesListSnapshot = {
   error: string | null;
 };
 
-export type FormDetailSnapshot = {
+export type FormDetailSnapshot = ViewFreshness & {
   kind: "form.detail";
   formId: string;
   status: ViewStatus;
@@ -382,7 +437,7 @@ export type FormDetailSnapshot = {
   error: string | null;
 };
 
-export type BotDetailSnapshot = {
+export type BotDetailSnapshot = ViewFreshness & {
   kind: "bot.detail";
   bot: string;
   status: ViewStatus;
@@ -390,7 +445,7 @@ export type BotDetailSnapshot = {
   error: string | null;
 };
 
-export type NodeDetailSnapshot = {
+export type NodeDetailSnapshot = ViewFreshness & {
   kind: "node.detail";
   node: string;
   status: ViewStatus;
@@ -398,7 +453,7 @@ export type NodeDetailSnapshot = {
   error: string | null;
 };
 
-export type NodeLogsSnapshot = {
+export type NodeLogsSnapshot = ViewFreshness & {
   kind: "node.logs";
   node: string;
   lines?: number;
@@ -407,14 +462,14 @@ export type NodeLogsSnapshot = {
   error: string | null;
 };
 
-export type RulesListSnapshot = {
+export type RulesListSnapshot = ViewFreshness & {
   kind: "rules.list";
   status: ViewStatus;
   rules: Rule[];
   error: string | null;
 };
 
-export type NodeSttSnapshot = {
+export type NodeSttSnapshot = ViewFreshness & {
   kind: "node.stt";
   node: string;
   status: ViewStatus;
@@ -422,7 +477,7 @@ export type NodeSttSnapshot = {
   error: string | null;
 };
 
-export type SearchResourcesSnapshot = {
+export type SearchResourcesSnapshot = ViewFreshness & {
   kind: "search.resources";
   status: ViewStatus;
   q: string;
@@ -433,7 +488,7 @@ export type SearchResourcesSnapshot = {
   error: string | null;
 };
 
-export type DocDetailSnapshot = {
+export type DocDetailSnapshot = ViewFreshness & {
   kind: "doc.detail";
   path: string;
   version?: string;
@@ -444,7 +499,7 @@ export type DocDetailSnapshot = {
   refused?: boolean;
 };
 
-export type DocLogSnapshot = {
+export type DocLogSnapshot = ViewFreshness & {
   kind: "doc.log";
   path: string;
   status: ViewStatus;
@@ -452,7 +507,7 @@ export type DocLogSnapshot = {
   error: string | null;
 };
 
-export type DocCommentsSnapshot = {
+export type DocCommentsSnapshot = ViewFreshness & {
   kind: "doc.comments";
   path: string;
   version?: string;
@@ -462,7 +517,7 @@ export type DocCommentsSnapshot = {
 };
 
 /** Docs under one path prefix (`GET /api/docs?prefix=`), refreshed on `Topic::Docs`. */
-export type DocsListSnapshot = {
+export type DocsListSnapshot = ViewFreshness & {
   kind: "docs.list";
   prefix: string;
   status: ViewStatus;
@@ -470,7 +525,7 @@ export type DocsListSnapshot = {
   error: string | null;
 };
 
-export type BlobMetaSnapshot = {
+export type BlobMetaSnapshot = ViewFreshness & {
   kind: "blob.meta";
   sha256: string;
   status: ViewStatus;
@@ -478,7 +533,7 @@ export type BlobMetaSnapshot = {
   error: string | null;
 };
 
-export type TaskDetailSnapshot = {
+export type TaskDetailSnapshot = ViewFreshness & {
   kind: "task.detail";
   taskId: number;
   status: ViewStatus;
@@ -486,7 +541,7 @@ export type TaskDetailSnapshot = {
   error: string | null;
 };
 
-export type TaskEventsSnapshot = {
+export type TaskEventsSnapshot = ViewFreshness & {
   kind: "task.events";
   taskId: number;
   status: ViewStatus;
@@ -494,7 +549,7 @@ export type TaskEventsSnapshot = {
   error: string | null;
 };
 
-export type TaskRunsSnapshot = {
+export type TaskRunsSnapshot = ViewFreshness & {
   kind: "task.runs";
   taskId: number;
   status: ViewStatus;
@@ -502,7 +557,7 @@ export type TaskRunsSnapshot = {
   error: string | null;
 };
 
-export type RunMetaSnapshot = {
+export type RunMetaSnapshot = ViewFreshness & {
   kind: "run.meta";
   source: RunSource;
   runId: number;
@@ -511,7 +566,7 @@ export type RunMetaSnapshot = {
   error: string | null;
 };
 
-export type RunLogSnapshot = {
+export type RunLogSnapshot = ViewFreshness & {
   kind: "run.log";
   source: RunSource;
   runId: number;
@@ -545,7 +600,7 @@ export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label
 /** One row of `runs.list`: a task run or a bot run, tagged by `source`. */
 export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: "bot" });
 
-export type RunsListSnapshot = {
+export type RunsListSnapshot = ViewFreshness & {
   kind: "runs.list";
   source?: "task" | "bot";
   bot?: string;
@@ -557,7 +612,7 @@ export type RunsListSnapshot = {
   error: string | null;
 };
 
-export type AsksListSnapshot = {
+export type AsksListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "asks.list";
   since?: string;
@@ -583,7 +638,7 @@ export type GoalsQuery = { state?: string; bot?: string; label?: string };
 export type RoutinesQuery = { owner?: string; label?: string };
 
 /** Services without their env, command or paths (`ServiceSummary`), by name. */
-export type ServicesListSnapshot = {
+export type ServicesListSnapshot = ViewFreshness & {
   kind: "services.list";
   owner?: string;
   label?: string;
@@ -592,7 +647,7 @@ export type ServicesListSnapshot = {
   error: string | null;
 };
 
-export type ServiceLogsSnapshot = {
+export type ServiceLogsSnapshot = ViewFreshness & {
   kind: "service.logs";
   name: string;
   lines?: number;
@@ -601,7 +656,7 @@ export type ServiceLogsSnapshot = {
   error: string | null;
 };
 
-export type NodeMetricsSnapshot = {
+export type NodeMetricsSnapshot = ViewFreshness & {
   kind: "node.metrics";
   node?: string;
   range?: NodeMetricsRange;
@@ -610,7 +665,7 @@ export type NodeMetricsSnapshot = {
   error: string | null;
 };
 
-export type GoalsListSnapshot = {
+export type GoalsListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "goals.list";
   state?: string;
@@ -622,7 +677,7 @@ export type GoalsListSnapshot = {
 };
 
 /** Routines without their task spec or pre-check (`RoutineSummary`), newest first. */
-export type RoutinesListSnapshot = {
+export type RoutinesListSnapshot = ViewFreshness & {
   kind: "routines.list";
   owner?: string;
   label?: string;
@@ -636,7 +691,7 @@ export type TasksListQuery = { state?: string; owner?: string; label?: string; n
 
 export type TasksListSort = "updated" | "created" | "id";
 
-export type TasksListSnapshot = {
+export type TasksListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "tasks.list";
   state?: string;
@@ -654,14 +709,14 @@ export type TasksListSnapshot = {
   error: string | null;
 };
 
-export type TunnelsListSnapshot = {
+export type TunnelsListSnapshot = ViewFreshness & {
   kind: "tunnels.list";
   status: ViewStatus;
   tunnels: Tunnel[];
   error: string | null;
 };
 
-export type TunnelsDetailSnapshot = {
+export type TunnelsDetailSnapshot = ViewFreshness & {
   kind: "tunnels.detail";
   tunnelId: string;
   status: ViewStatus;
@@ -670,7 +725,7 @@ export type TunnelsDetailSnapshot = {
 };
 
 /** The pinned widgets and docs, in order. */
-export type PinsListSnapshot = {
+export type PinsListSnapshot = ViewFreshness & {
   kind: "pins.list";
   status: ViewStatus;
   /** Null until the server answered, and once `ready` on a server without a pin list. */
@@ -678,7 +733,7 @@ export type PinsListSnapshot = {
   error: string | null;
 };
 
-export type StatsCostSnapshot = {
+export type StatsCostSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "stats.cost";
   since?: string;
@@ -690,7 +745,7 @@ export type StatsCostSnapshot = {
   error: string | null;
 };
 
-export type StatsHistorySnapshot = {
+export type StatsHistorySnapshot = ViewFreshness & {
   kind: "stats.history";
   since?: string;
   until?: string;
@@ -699,7 +754,7 @@ export type StatsHistorySnapshot = {
   error: string | null;
 };
 
-export type StatsAttentionSnapshot = {
+export type StatsAttentionSnapshot = ViewFreshness & {
   kind: "stats.attention";
   since?: string;
   until?: string;
@@ -712,7 +767,7 @@ export type StatsAttentionSnapshot = {
   error: string | null;
 };
 
-export type StatsFlowSnapshot = {
+export type StatsFlowSnapshot = ViewFreshness & {
   kind: "stats.flow";
   since?: string;
   until?: string;
@@ -846,7 +901,7 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                   ? RulesListSnapshot
                                                   : never;
 
-export type ChatsSummaryDiff = {
+export type ChatsSummaryDiff = ViewFreshness & {
   kind: "chats.summary";
   status: ViewStatus;
   error: string | null;
@@ -855,7 +910,7 @@ export type ChatsSummaryDiff = {
   order: number[];
 };
 
-export type ChatsSearchDiff = {
+export type ChatsSearchDiff = ViewFreshness & {
   kind: "chats.search";
   q: string;
   chatKind: ChatSearchKind | null;
@@ -868,7 +923,7 @@ export type ChatsSearchDiff = {
   order: number[];
 };
 
-export type ChatThreadsDiff = {
+export type ChatThreadsDiff = ViewFreshness & {
   kind: "chat.threads";
   parentChatId: number;
   q: string;
@@ -882,7 +937,7 @@ export type ChatThreadsDiff = {
   order: number[];
 };
 
-export type ChatMessagesDiff = {
+export type ChatMessagesDiff = ViewFreshness & {
   kind: "chat.messages";
   chatId: number;
   status: ViewStatus;
@@ -893,7 +948,7 @@ export type ChatMessagesDiff = {
   remove: number[];
 };
 
-export type RefsBatchDiff = {
+export type RefsBatchDiff = ViewFreshness & {
   kind: "refs.batch";
   status: ViewStatus;
   error: string | null;
@@ -901,7 +956,7 @@ export type RefsBatchDiff = {
   remove: string[];
 };
 
-export type BotsListDiff = {
+export type BotsListDiff = ViewFreshness & {
   kind: "bots.list";
   status: ViewStatus;
   error: string | null;
@@ -912,7 +967,7 @@ export type BotsListDiff = {
   order: string[];
 };
 
-export type NodesListDiff = {
+export type NodesListDiff = ViewFreshness & {
   kind: "nodes.list";
   status: ViewStatus;
   error: string | null;
@@ -1111,7 +1166,12 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                     : Result<unknown>;
 
 export type HubOptions = {
-  transport: AxeTransport;
+  /** Transport for server requests; defaults to `link` when `link` is given. */
+  transport?: AxeTransport;
+  /** Server connection owned by the hub (state, events, foreground/background, network change). */
+  link?: HubLink;
+  /** Close the socket while the app is in the background (true on phone, false on Desktop). */
+  pauseInBackground?: boolean;
   clock?: HubClock;
   /** Whether the server connection is live initially (default: true). */
   connected?: boolean;

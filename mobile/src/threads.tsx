@@ -80,12 +80,15 @@ export function ThreadActions({ chat, onProblem }: { chat: Chat; onProblem: (pro
 /** `inset`: the room before its name, where the dot of an unread one sits. */
 export function ThreadRow({ t, now, inset = GUTTER, manage = false, selected = false, context, onPress }: { selected?: boolean; t: Chat; now: number; inset?: number; /** Held, it offers what Desktop's row does. */ manage?: boolean; /** In Archived, the chat it belongs to. */ context?: string; onPress: () => void }) {
   const theme = useTheme();
-  const me = useSession().conn.principal;
+  const { conn, sync } = useSession();
+  const me = conn.principal;
+  const offline = sync.phase === "offline";
   const [menu, setMenu] = useState<number | null>(null);
   const [problem, setProblem] = useState("");
   const scale = useScale();
   const unread = t.unread > 0;
   const working = botState(t.status) === "working";
+  const liveWorking = working && !offline;
   const title = isThread(t) ? displayThreadTitle(t) : chatTitle(t, me);
   const time = ago(t.updated_at, now);
   const held = manage && !isReadOnly(t, me);
@@ -95,7 +98,7 @@ export function ThreadRow({ t, now, inset = GUTTER, manage = false, selected = f
         accessibilityState={{ selected }}
         testID={isThread(t) ? `thread-${t.id}` : `archived-chat-${t.id}`}
         accessibilityRole="button"
-        accessibilityLabel={[title, context ?? (t.archived_at && "Archived"), working && "Working", unread && `${t.unread} unread`, time].filter(Boolean).join(", ")}
+        accessibilityLabel={[title, context ?? (t.archived_at && "Archived"), working && (offline ? "Was working" : "Working"), unread && `${t.unread} unread`, time].filter(Boolean).join(", ")}
         accessibilityActions={held ? [{ name: "longpress", label: isThread(t) ? "Thread actions" : "Chat actions" }] : undefined}
         onAccessibilityAction={held ? () => setMenu(200) : undefined}
         onPress={onPress}
@@ -114,7 +117,7 @@ export function ThreadRow({ t, now, inset = GUTTER, manage = false, selected = f
             Archived
           </T>
         )}
-        {working && <Mark working />}
+        {liveWorking && <Mark working />}
         {unread && <Unread n={t.unread} />}
         <T size="sub" color="textTertiary" maxFontSizeMultiplier={MOST} weight={unread ? "600" : "400"}>
           {time}

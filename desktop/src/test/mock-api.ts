@@ -177,6 +177,8 @@ export class MockApi implements AxeApi {
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
+  private syncState: import("../shared/ipc").SyncState = { phase: "live", updatedAt: null, waiting: 0, nextTryAt: null };
+  private syncCbs = new Set<(s: import("../shared/ipc").SyncState) => void>();
   private windowStateCbs = new Set<(s: WindowState) => void>();
   /** Native window chrome state (macOS windowed default: inset traffic lights). */
   windowState: WindowState = { fullscreen: false, trafficLightsInset: true };
@@ -611,6 +613,11 @@ export class MockApi implements AxeApi {
     for (const cb of this.stateCbs) cb(this.state);
   }
 
+  setSync(patch: Partial<import("../shared/ipc").SyncState>) {
+    this.syncState = { ...this.syncState, ...patch };
+    for (const cb of this.syncCbs) cb(this.syncState);
+  }
+
   setWindowState(patch: Partial<WindowState>) {
     const fullscreen = patch.fullscreen ?? this.windowState.fullscreen;
     const trafficLightsInset = patch.trafficLightsInset ?? !fullscreen;
@@ -732,6 +739,14 @@ export class MockApi implements AxeApi {
     this.stateCbs.add(cb);
     return () => void this.stateCbs.delete(cb);
   }
+  async getSyncState() {
+    return this.syncState;
+  }
+  onSyncState(cb: (s: import("../shared/ipc").SyncState) => void) {
+    this.syncCbs.add(cb);
+    return () => void this.syncCbs.delete(cb);
+  }
+  networkChanged() {}
   async getWindowState() {
     return { ...this.windowState };
   }

@@ -163,6 +163,8 @@ attach light
 attach dark
 walk tiles.yaml light log-tiles-light 720
 walk tiles.yaml dark log-tiles-dark 720
+walk sync.yaml light log-sync-light 720
+walk sync.yaml dark log-sync-dark 720
 # The last pictures are worth having whatever the break-out says.
 held=0
 walk breakout.yaml light log-breakout 720 || held=$?
@@ -170,5 +172,6 @@ control after
 [ "$held" != 0 ] || node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"} || held=$?
 large
 walk large.yaml light log-large 720
+walk sync.yaml light log-sync-large 720 large
 attach light large
 exit "$held"

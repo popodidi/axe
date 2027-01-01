@@ -1068,7 +1068,7 @@ impl App {
             Build::Newer => Some("client_too_old"),
             Build::Older => Some("server_too_old"),
             Build::Release => (self.program == Program::Edge).then_some("use_stable"),
-            Build::Strict => (self.program == Program::Release).then_some("server_too_old"),
+            Build::Strict => matches!(self.program, Program::Release | Program::Phone).then_some("server_too_old"),
         }
     }
 
@@ -3559,6 +3559,7 @@ impl App {
         {
             (false, Some("ready")) => Ok(true),
             (true, Some("error")) => Ok(false),
+            (true, Some("ready")) if matches!(v["stale"], Json::Bool(true)) => Ok(false),
             (true, _) => Err(format!(
                 "it could not load {view}, and says {}",
                 v["status"]

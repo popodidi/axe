@@ -12,7 +12,7 @@ import { NEW_SIZE, pinOf } from "../pins";
 import { session } from "../session";
 import { GUTTER, useTheme, type Theme } from "../theme";
 import { chevronIcon, Dot, Glyph, pinIcon } from "../ui/glyphs";
-import { ConnNote, Soft } from "../ui/parts";
+import { ConnNote, Soft, SyncLine } from "../ui/parts";
 import { MONO, T } from "../ui/text";
 
 export type Sheet = {
@@ -100,6 +100,7 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
               {line.words}
             </T>
           )}
+          <SyncLine align="left" />
         </View>
         {items.length > 0 && !low && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
         <IconButton icon={headerIcons.close} label="Close" onPress={close} />

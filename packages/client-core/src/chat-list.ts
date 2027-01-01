@@ -131,18 +131,19 @@ export const THREAD_PAGE_SIZE = 50;
 export const canManageThread = (t: Chat, me: string) => !isReadOnly(t, me) && !t.archived_at;
 
 /** Honest second-line context subtitle derived strictly from real chat/thread metadata. */
-export function chatSubtitle(item: ChatRailItem): string {
+export function chatSubtitle(item: ChatRailItem, offline = false): string {
   if (item.bot !== null) return item.paused ? "Paused" : "Start a chat";
   const working = item.state === "working" || item.threadWorking > 0;
+  const workWord = offline ? "Was working" : "Working…";
   if (item.threadTotal > 0) {
-    if (working) return `Working… · ${pluralThreads(item.threadTotal)}`;
+    if (working) return `${workWord} · ${pluralThreads(item.threadTotal)}`;
     if (item.paused) return `${pluralThreads(item.threadTotal)} · Paused`;
     if (item.threadUnread > 0) return `${pluralThreads(item.threadTotal)} · ${item.threadUnread} unread`;
     return `${pluralThreads(item.threadTotal)} · Idle`;
   }
-  if (working) return "Working…";
+  if (working) return workWord;
   if (item.paused) return "Paused";
-  if (item.state === "waiting") return "Waiting to start";
+  if (item.state === "waiting") return offline ? "Was waiting" : "Waiting to start";
   return "Idle";
 }
 
