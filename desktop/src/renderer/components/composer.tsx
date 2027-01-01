@@ -247,8 +247,9 @@ export function Composer({
   const drafts = useDraftStore();
   const profileId = useProfileId();
   const contextKey = chatId !== null ? draftKey(profileId, me, chatId) : null;
-  const activeContextRef = useRef(contextKey);
+  const activeContextRef = useRef<string | null>(contextKey);
   activeContextRef.current = contextKey;
+  useEffect(() => () => { activeContextRef.current = "__unmounted__"; }, []);
   const shared = useChatDraft(contextKey);
   const cancelled = useHud((s) => s.cancelRecording);
   // A draft thread's composer takes focus as it opens (task 3826).
@@ -652,11 +653,11 @@ export function Composer({
           },
         );
         if (outcome.outcome === "needs_input") {
-          setNote(outcome.note);
+          if (activeContextRef.current === contextKey) setNote(outcome.note);
           return;
         }
         if (outcome.outcome === "unavailable") {
-          setError(outcome.error);
+          if (activeContextRef.current === contextKey) setError(outcome.error);
           return;
         }
         if (replyTo && chatId !== null) hud.getState().replyTo(chatId, null);
@@ -702,7 +703,7 @@ export function Composer({
       if (contextKey && chatId !== null) {
         drafts.getState().clearAfterSend(contextKey, profileId, api, chatId, hud);
         if (stillHere) lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
-      } else {
+      } else if (stillHere) {
         localKey.current = null;
         localAttempts.current.clear();
         setLocalFiles((p) => (releaseOwnedPreviews(p, hud), []));
