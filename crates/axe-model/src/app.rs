@@ -1068,7 +1068,8 @@ impl App {
             Build::Newer => Some("client_too_old"),
             Build::Older => Some("server_too_old"),
             Build::Release => (self.program == Program::Edge).then_some("use_stable"),
-            Build::Strict => matches!(self.program, Program::Release | Program::Phone).then_some("server_too_old"),
+            Build::Strict => matches!(self.program, Program::Release | Program::Phone)
+                .then_some("server_too_old"),
         }
     }
 

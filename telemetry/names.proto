@@ -796,6 +796,9 @@ enum Channel {
   CHANNEL_END_LIVE = 164 [(name) = "end-live"];
   CHANNEL_LIVE_TEXT = 165 [(name) = "live-text"];
   CHANNEL_WINDOW_CLOSED = 166 [(name) = "window-closed"];
+  CHANNEL_GET_SYNC_STATE = 167 [(name) = "get-sync-state"];
+  CHANNEL_SYNC_STATE = 168 [(name) = "sync-state"];
+  CHANNEL_NETWORK_CHANGED = 169 [(name) = "network-changed"];
 }
 
 // What you did to the data the window shows.
