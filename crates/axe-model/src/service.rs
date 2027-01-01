@@ -598,6 +598,14 @@ impl Care {
         self.perhaps = !self.alive() && d.failures == 0 && d.restarts == 0;
         // That many at least.
         self.fails = u32::from(d.state == State::Waiting || d.looping.is_some());
+        let over = self
+            .spec
+            .plan
+            .is_some_and(|p| self.age(now) >= Some(p.most));
+        if over && d.state == State::Running {
+            // It was told to stop since then.
+            (self.stops, self.late) = (Some(0), true);
+        }
         let timed = self.spec.plan.is_some();
         match d.state {
             State::Exited => !timed && self.spec.restart != Restart::Always,
