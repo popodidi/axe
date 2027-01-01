@@ -416,10 +416,13 @@ fn tell_read(sink: &dyn EventSink, chat: i64, seq: i64) {
     });
 }
 
+/// The events newly read, and each chat whose read mark moved.
+type NewlyRead = (Vec<i64>, Vec<(i64, Mark)>);
+
 /// Marks `groups` read up to event `upto`, inside the caller's transaction:
 /// the events newly read, and each chat whose read mark moved, with from
 /// where to where.
-fn read_in(tx: &Transaction, groups: &[String], upto: i64) -> Result<(Vec<i64>, Vec<(i64, Mark)>)> {
+fn read_in(tx: &Transaction, groups: &[String], upto: i64) -> Result<NewlyRead> {
     let ids = mark(
         tx,
         OWNER,

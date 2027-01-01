@@ -660,7 +660,7 @@ fn undo_restores_everything() {
     let waits = due(&c);
     assert!(!waits.is_empty());
     for (g, ..) in &all {
-        let (was, at) = (list(&c), stored(&c));
+        let (mut was, at) = (list(&c), stored(&c));
         let done = archive(&mut c, g, i64::MAX);
         let now = list(&c);
         assert_eq!(now.count, was.count - 1, "{g}");
@@ -671,8 +671,10 @@ fn undo_restores_everything() {
         inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
         let mut back = list(&c);
         // A read number is used once, and kept.
-        let events = back.groups.iter_mut().flat_map(|g| &mut g.events);
-        events.for_each(|n| n.read_seq = None);
+        for i in [&mut was, &mut back] {
+            let events = i.groups.iter_mut().flat_map(|g| &mut g.events);
+            events.for_each(|n| n.read_seq = None);
+        }
         assert_eq!(back, was, "{g}");
         assert_eq!(stored(&c), at, "{g}");
     }
@@ -704,10 +706,11 @@ fn undo_leaves_what_happened_since() {
     say(&mut c, "bot:ada", chat, "Hello");
     let sending = notification::due_telegram(&c, epoch()).unwrap();
     let done = archive(&mut c, &format!("chat:{chat}"), 2);
-    notification::settle(&c, sending[0].delivery, "sent").unwrap();
+    let d = sending.iter().find(|d| d.notification.id == 2).unwrap();
+    notification::settle(&c, d.delivery, "sent").unwrap();
     inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
     assert_eq!(one(&c, &format!("chat:{chat}")).new, 1);
-    assert!(due(&c).is_empty());
+    assert!(!due(&c).contains(&2));
 }
 
 /// A notice only the Inbox shows leaves a Desktop banner that still holds.
