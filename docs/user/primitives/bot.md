@@ -101,7 +101,9 @@ watch on the task (`axe bot watch`), then a label subscription (owned events
 included, `--owned-wake`), then `--all`. An event the watch does not wake on
 falls through to the label rules. The wake lands in the matching
 subscription's context, so a task watched from a chat reports back to that
-chat only. An escalation with no card yet also wakes a bot that has a
+chat only. A `new` or `done` ride-along never starts a run: it waits for the
+next `background` run that starts for another reason; a chat's run leaves it
+waiting. An escalation with no card yet also wakes a bot that has a
 pinned Telegram board to post one;
 for a watched task, that nudge goes to the watch's context too, due with its
 pending task-event batch, so one run there handles both and the owner gets
