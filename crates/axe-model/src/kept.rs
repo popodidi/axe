@@ -1,0 +1,753 @@
+//! Services only, on real nodes: [`crate::service`] as it is seen from
+//! outside, in place of the nodes that [`crate::services`] plays itself.
+//!
+//! What a node was told, what its processes do and what it says drive a
+//! [`Care`] of each of its services, and that says whether the node may do
+//! what it was seen to do, and what it still has to. Where nobody outside
+//! can tell what the node knows (its loop waits for an answer, it was long
+//! unheard, a drain is on its way to it), its own next word counts once, and
+//! the rules go on from there.
+//!
+//! It leaves out: why a service could not start; the exact second, where the
+//! node's loop may look a moment later.
+use crate::coverage::Declared;
+use crate::node::{Do, Serves, Whole, LOOK, PAUSE, STOP_AFTER};
+use crate::service::{Alert, Care, Doing, Event, How, Pace, State};
+use crate::services::{KINDS, RUNS, TIMED, WAITS};
+use crate::system::{Process, Report, Step, System, NODES, SELF_FENCE, SERVICES};
+use crate::{Node, Secs};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How the real nodes go about their services when there is nothing else
+/// (their config).
+pub const PACE: Pace = Pace {
+    grace: STOP_AFTER,
+    pause: 1,
+    longest: PAUSE,
+    stable: 20,
+    quick: 2,
+    patience: 30,
+};
+/// A node knows by then whether it drains.
+const KNOWN: Secs = 12;
+
+/// What is noted of a node's services beside their [`Care`].
+#[derive(Debug, Clone)]
+pub(crate) struct Keeps {
+    /// What its last list said that had been heard of each.
+    pub was: BTreeMap<usize, Doing>,
+    /// The processes the test told to end, and whether well.
+    pub ends: BTreeMap<usize, bool>,
+    /// When the last of each did.
+    ended: BTreeMap<usize, Secs>,
+    /// The alerts it has to send, and those it sent of a crash loop that
+    /// still goes on.
+    says: Vec<(usize, Alert)>,
+    said: BTreeMap<(usize, bool), Secs>,
+    /// Nobody can tell what it does for these, until it says so.
+    unclear: BTreeSet<usize>,
+    /// How often these failed in a row is not known.
+    vague: BTreeSet<usize>,
+    /// Whether it drains, and stops its services for that: all it may take
+    /// for true now, and for how long it could have heard the last of it.
+    drains: BTreeSet<(bool, bool)>,
+    last: (bool, bool),
+    heard: Secs,
+}
+
+impl Default for Keeps {
+    fn default() -> Keeps {
+        Keeps {
+            was: BTreeMap::new(),
+            ends: BTreeMap::new(),
+            ended: BTreeMap::new(),
+            says: vec![],
+            said: BTreeMap::new(),
+            unclear: BTreeSet::new(),
+            vague: BTreeSet::new(),
+            drains: BTreeSet::from([(false, false)]),
+            last: (false, false),
+            heard: 0,
+        }
+    }
+}
+
+impl Keeps {
+    fn may_halt(&self) -> bool {
+        self.drains.iter().any(|d| d.1)
+    }
+
+    fn may_run(&self) -> bool {
+        self.drains.iter().any(|d| !d.1)
+    }
+}
+
+type Res<T = ()> = Result<T, String>;
+
+macro_rules! need {
+    ($cond:expr, $($why:tt)+) => {
+        if !$cond {
+            return Err(format!($($why)+));
+        }
+    };
+}
+
+impl Doing {
+    /// The same, but for a moment; `vague`: nor is it known how often it
+    /// failed in a row.
+    pub fn like(&self, o: &Doing, vague: bool) -> bool {
+        let near = |a: Option<Secs>, b: Option<Secs>| match (a, b) {
+            (Some(a), Some(b)) => a.abs_diff(b) <= LOOK + PAUSE,
+            (a, b) => a == b,
+        };
+        let same = |d: &Doing| (d.state, d.process, d.exit, d.refused);
+        let counts = |d: &Doing| (d.restarts, d.failures);
+        same(self) == same(o)
+            && counts(self) == counts(o)
+            && near(self.started, o.started)
+            && near(self.finished, o.finished)
+            && near(self.next, o.next)
+            && (vague || (near(self.looping, o.looping) && near(self.again, o.again)))
+    }
+}
+
+impl Whole {
+    /// One with services only.
+    pub fn of_services() -> Whole {
+        let mut w = Whole::new();
+        w.sys = System::of_services();
+        w.sys.real = true;
+        w
+    }
+
+    fn care(&mut self, n: Node, s: usize) -> Option<&mut Care> {
+        self.sys.nodes[n].care.get_mut(&s).map(|c| &mut c.0)
+    }
+
+    /// Nobody can tell any more what `n` does for `s`.
+    fn unclear(&mut self, n: Node, s: usize) {
+        let keeps = &mut self.at[n].keeps;
+        keeps.unclear.insert(s);
+        keeps.vague.insert(s);
+        keeps.says.retain(|a| a.0 != s);
+    }
+
+    /// `n` hears something that may make it stop services: of one whose
+    /// process just ended by itself, nobody knows which it saw first.
+    pub(crate) fn hears(&mut self, n: Node) {
+        let now = self.sys.now;
+        let just = self.at[n].keeps.ended.iter().filter(|e| *e.1 + 1 >= now);
+        let just: Vec<usize> = just.map(|e| *e.0).collect();
+        just.into_iter().for_each(|s| self.unclear(n, s));
+    }
+
+    /// Whether `n` keeps `s` to itself however long it is unheard: its last
+    /// list named it, to run without a number.
+    fn is_own(&self, n: Node, s: usize) -> bool {
+        let numbered = self.sys.nodes[n]
+            .care
+            .get(&s)
+            .is_some_and(|c| c.1.is_some());
+        let told = self.at[n].wants(s);
+        !numbered && told.is_some_and(|t| t.number.is_none())
+    }
+
+    /// Nor for any of its services; `lost`: but those it has to itself.
+    pub(crate) fn all_unclear(&mut self, n: Node, lost: bool) {
+        let care = self.sys.nodes[n].care.keys();
+        let of = care.filter(|s| !lost || !self.is_own(n, **s));
+        let of: Vec<usize> = of.copied().collect();
+        of.into_iter().for_each(|s| self.unclear(n, s));
+    }
+
+    /// `n` was unheard for too long: it knows nothing any more of what it
+    /// does not have to itself (`of`: of that one).
+    pub(crate) fn forgets_lost(&mut self, n: Node, of: Option<usize>) -> bool {
+        let all = self.sys.nodes[n].care.keys().copied();
+        let lost = all.filter(|s| of.is_none_or(|of| of == *s) && !self.is_own(n, *s));
+        let lost: Vec<usize> = lost.collect();
+        let care = &mut self.sys.nodes[n].care;
+        let before = care.len();
+        care.retain(|s, _| !lost.contains(s));
+        let keeps = &mut self.at[n].keeps;
+        keeps.says.retain(|a| care.contains_key(&a.0));
+        keeps.said.retain(|a, _| care.contains_key(&a.0));
+        care.len() < before
+    }
+
+    /// The loop of `n` waits for an answer: what ends now, it sees later.
+    pub(crate) fn slows(&mut self, n: Node) {
+        let care = self.sys.nodes[n].care.iter();
+        let turns = care.filter(|(_, c)| c.0.turns(&PACE, self.sys.now));
+        let turns: Vec<usize> = turns.map(|(s, _)| *s).collect();
+        turns.into_iter().for_each(|s| self.unclear(n, s));
+    }
+
+    /// The test may end service `s` of `n`: its node does not, just then.
+    pub(crate) fn may_end(&self, n: Node, s: usize) -> bool {
+        let care = self.sys.nodes[n].care.get(&s);
+        care.is_none_or(|c| !c.0.is_late(self.sys.now + LOOK))
+    }
+
+    /// What [`Whole::steps`] has, and what else can be done to services:
+    /// more to those that do something, and to their nodes.
+    pub(crate) fn service_steps(&self, out: &mut Vec<(u64, Do)>) {
+        let sys = &self.sys;
+        let waits = |s: usize| sys.services[s].there && sys.situation(s) == WAITS;
+        let does = |n: Node| {
+            let care = sys.nodes[n].care.values();
+            let mut does = care.filter(|c| !matches!(c.0.doing.state, State::Stopped));
+            1 + 2 * u64::from(does.next().is_some())
+        };
+        let is = |s: usize, what: &str| sys.situation(s) == what;
+        let runs = |s: usize| 1 + 4 * u64::from(is(s, RUNS) || is(s, TIMED));
+        let none = (0..NODES).all(|n| self.at[n].services.is_empty());
+        // One that runs by the clock is to come to its end.
+        let lasts = |s: usize| if is(s, TIMED) { 10 } else { 1 };
+        // In parts of four.
+        for (w, d) in out.iter_mut() {
+            *w = match *d {
+                Do::Fail(_, s) => 60 / lasts(s),
+                Do::Break(n) | Do::HalfBreak(n) | Do::Kill(n) => 3 * does(n),
+                Do::Leave(n) | Do::Halt(n) | Do::Freeze(n, _) => 2 * does(n),
+                Do::All(s) => match s {
+                    Step::Pass => 80,
+                    Step::Later(4 | 15) => 24.max(4 * *w),
+                    Step::Turn(s, on) => match (on, waits(s)) {
+                        (true, _) => 60,
+                        (_, true) => 1,
+                        _ => 12 * runs(s),
+                    },
+                    Step::Move(s, _) if waits(s) => 1,
+                    Step::Move(s, _) => 6 * runs(s),
+                    Step::Silent(n) | Step::Drain(n, true) => 3 * does(n),
+                    // What is gone for good leaves little to see.
+                    Step::Remove(n, _) if sys.now > 250 => 2 * does(n),
+                    Step::Remove(..) => 1,
+                    _ => 4 * *w,
+                },
+                _ => 4 * *w,
+            };
+            if none && Whole::helps(d) {
+                *w *= 3;
+            }
+        }
+        for n in 0..NODES {
+            out.push((3 * does(n), Do::All(Step::Halt(n))));
+            for s in 0..SERVICES {
+                out.push((20 / lasts(s), Do::EndsWell(n, s)));
+                let often = match (sys.services[s].there, waits(s)) {
+                    (false, _) => 16,
+                    (_, true) => 0,
+                    _ => 2 * runs(s),
+                };
+                let all = (0..KINDS.len()).map(|k| Do::All(Step::Declare(s, k, n)));
+                out.extend(all.map(|d| (often, d)));
+            }
+        }
+        for s in (0..SERVICES).filter(|s| !waits(*s)) {
+            out.extend([(6, Do::All(Step::Same(s))), (6, Do::All(Step::Delete(s)))]);
+        }
+    }
+
+    /// The program of `n` is another one, or none.
+    pub(crate) fn forgets(&mut self, n: Node) {
+        self.at[n].keeps = Keeps::default();
+        let p = &mut self.sys.nodes[n];
+        let now = (p.draining, p.draining && p.halts);
+        p.care.clear();
+        p.listed.clear();
+        p.halted = false;
+        // It is told when it connects.
+        let keeps = &mut self.at[n].keeps;
+        keeps.drains.insert(now);
+        keeps.last = now;
+    }
+
+    /// The services that run are the central model's too.
+    pub(crate) fn mirror(&mut self, n: Node) {
+        if !self.sys.only_services {
+            return;
+        }
+        let of = |(s, p): (&usize, &Serves)| {
+            let p = Process {
+                process: p.pid,
+                number: p.number,
+                stopping: p.stopping,
+            };
+            (*s, p)
+        };
+        self.sys.nodes[n].services = self.at[n].services.iter().map(of).collect();
+    }
+
+    /// After anything was done for `s`: its alerts are the node's to send.
+    fn noted(&mut self, n: Node, s: usize) {
+        let Some(c) = self.sys.nodes[n].care.get_mut(&s).map(|c| &mut c.0) else {
+            return;
+        };
+        let keeps = &mut self.at[n].keeps;
+        if c.fails == 0 && c.doing.looping.is_none() {
+            keeps.said.retain(|of, _| of.0 != s);
+            keeps.says.retain(|a| a.0 != s);
+            if !keeps.unclear.contains(&s) {
+                keeps.vague.remove(&s);
+            }
+        }
+        for a in std::mem::take(&mut c.says) {
+            let clear = !keeps.vague.contains(&s);
+            if clear && !keeps.said.contains_key(&(s, a.owner)) {
+                keeps.says.push((s, a));
+            }
+        }
+        match (c.doing.state, c.due) {
+            (State::Waiting, Some(at)) => {
+                let longer = match keeps.vague.contains(&s) {
+                    true => PACE.longest,
+                    false => 0,
+                };
+                self.at[n].rests.insert(s, at + longer);
+            }
+            _ => drop(self.at[n].rests.remove(&s)),
+        }
+    }
+
+    /// The loop of `n` read its last list.
+    pub(crate) fn lists(&mut self, n: Node) {
+        if !self.sys.only_services {
+            return;
+        }
+        let now = self.sys.now;
+        let list = self.at[n].declared.clone();
+        let was = self.at[n].keeps.was.clone();
+        let keeps = &self.at[n].keeps;
+        let either = keeps.may_halt() && keeps.may_run();
+        let p = &mut self.sys.nodes[n];
+        let before: Vec<Care> = p.care.values().map(|c| c.0.clone()).collect();
+        System::follows(p, list, &was, now);
+        let changed = before != p.care.values().map(|c| c.0.clone()).collect::<Vec<_>>();
+        let all: Vec<usize> = p.care.keys().copied().collect();
+        if changed && either {
+            self.all_unclear(n, false);
+        }
+        all.into_iter().for_each(|s| self.noted(n, s));
+    }
+
+    /// `n` stops its services for a drain, or runs them again.
+    fn halts(&mut self, n: Node, on: bool) {
+        let now = self.sys.now;
+        let p = &mut self.sys.nodes[n];
+        if p.halted == on {
+            return;
+        }
+        p.halted = on;
+        match on {
+            true => p.care.values_mut().for_each(|c| c.0.halted(now)),
+            false => System::follows(p, self.at[n].declared.clone(), &BTreeMap::new(), now),
+        }
+        let all: Vec<usize> = self.sys.nodes[n].care.keys().copied().collect();
+        all.into_iter().for_each(|s| self.noted(n, s));
+    }
+
+    /// Time goes by for `n`, if its loop is free.
+    fn passes(&mut self, n: Node) {
+        let now = self.sys.now;
+        let at = &self.at[n];
+        let draining = at.keeps.drains.iter().any(|d| d.0);
+        let sure = at.keeps.drains.len() == 1;
+        let mut skipped = vec![];
+        for (s, (c, _)) in &mut self.sys.nodes[n].care {
+            c.passes(&PACE, now);
+            let skips = c.spec.plan.is_some() && c.alive() && c.is_due(now);
+            if skips && !draining {
+                c.plans(now);
+                skipped.push(*s);
+            } else if skips && !sure {
+                self.at[n].keeps.unclear.insert(*s);
+            }
+        }
+        // One its list does not name is forgotten once it is gone.
+        let p = &mut self.sys.nodes[n];
+        let listed = &p.listed;
+        let here = |s: &usize| listed.iter().any(|t| t.service == *s);
+        p.care.retain(|s, c| here(s) || c.0.alive());
+        for _ in skipped {
+            self.sys.cov.join("its time came while it ran: no run");
+        }
+        let all: Vec<usize> = self.sys.nodes[n].care.keys().copied().collect();
+        all.into_iter().for_each(|s| self.noted(n, s));
+    }
+
+    /// Whether a node is to drain may have changed: it is on its way there.
+    pub(crate) fn drains_told(&mut self) {
+        let mut new = vec![];
+        for (n, (p, at)) in self.sys.nodes.iter().zip(&mut self.at).enumerate() {
+            let drains = (p.draining, p.draining && p.halts);
+            let keeps = &mut at.keeps;
+            if keeps.last != drains {
+                (keeps.last, keeps.heard) = (drains, 0);
+                keeps.drains.insert(drains);
+                new.push(n);
+            }
+        }
+        new.into_iter().for_each(|n| self.hears(n));
+    }
+
+    /// One second passed.
+    pub(crate) fn second_of_services(&mut self) {
+        if !self.sys.only_services {
+            return;
+        }
+        self.drains_told();
+        for n in 0..NODES {
+            let p = &self.sys.nodes[n];
+            let here = p.link.open() && !p.link.silent && self.at[n].linked == Some(p.conn);
+            let (goes, busy) = (self.at[n].goes(), self.at[n].busy);
+            let silence = self.sys.now - self.at[n].heard;
+            let keeps = &mut self.at[n].keeps;
+            let drains = keeps.last;
+            keeps.heard += Secs::from(here && goes);
+            if keeps.heard >= KNOWN {
+                keeps.drains = BTreeSet::from([drains]);
+            }
+            if !self.at[n].on() || self.at[n].leaves() {
+                continue;
+            }
+            if self.at[n].keeps.drains.len() == 1 {
+                self.halts(n, drains.1);
+            }
+            if silence >= SELF_FENCE {
+                self.all_unclear(n, true);
+            }
+            if silence > SELF_FENCE && goes && !busy {
+                self.forgets_lost(n, None);
+            }
+            if goes && !busy {
+                self.passes(n);
+            }
+        }
+    }
+
+    /// Process `pid` of service `s` is there, and reads as `version`.
+    pub fn service_up(&mut self, n: Node, s: usize, pid: u64, version: u32) -> Res {
+        if !self.sys.only_services || self.at[n].leaves() || self.sys.nodes[n].removed {
+            return Ok(());
+        }
+        let now = self.sys.now;
+        let fits = |w: &mut Whole| {
+            let c = w.care(n, s);
+            c.is_some_and(|c| c.is_due(now) && !c.alive() && c.spec.version == version)
+        };
+        if !fits(self) && self.at[n].unread {
+            self.numbers(n);
+        }
+        if !fits(self) && self.sys.nodes[n].halted && self.at[n].keeps.may_run() {
+            self.halts(n, false);
+        }
+        let known = !self.at[n].keeps.unclear.contains(&s);
+        let drains = self.at[n].keeps.drains.iter().all(|d| d.0);
+        let Some(c) = self.care(n, s) else {
+            return Err(format!(
+                "service {s} starts on node {n}, which was not told of it"
+            ));
+        };
+        if known {
+            need!(
+                c.on,
+                "service {s} starts on node {n}, which was told to leave it off"
+            );
+            need!(
+                c.is_due(now),
+                "service {s} starts on node {n} at {now}; it is {} and was to start at {:?}",
+                c.doing.state.name(),
+                c.due
+            );
+            need!(
+                c.spec.version == version,
+                "service {s} starts on node {n} as version {version}, not {:?}",
+                c.spec
+            );
+        }
+        let timed = c.spec.plan.is_some() && known;
+        need!(
+            !(timed && drains),
+            "service {s} starts by the clock on node {n}, which drains"
+        );
+        let was = c.doing.state;
+        c.runs_as(version);
+        c.starts(pid, now);
+        if known {
+            self.sys
+                .cov
+                .join(format!("its process starts: {}", was.name()));
+        }
+        self.noted(n, s);
+        Ok(())
+    }
+
+    /// The process of service `s` on `n` is gone: whether that is what was
+    /// to happen.
+    pub(crate) fn service_gone(&mut self, n: Node, s: usize, stubborn: bool) -> Res<bool> {
+        let ended = self.at[n].keeps.ends.remove(&s);
+        if !self.sys.only_services {
+            return Ok(false);
+        }
+        if self.at[n].leaves() {
+            let timed = self.care(n, s).is_some_and(|c| c.spec.plan.is_some());
+            return Ok(ended.is_some() || timed);
+        }
+        let now = self.sys.now;
+        // Long unheard, it forgets what it has a number for.
+        let silent = self.at[n].forgot || now - self.at[n].heard >= SELF_FENCE;
+        if ended.is_none() && silent && self.forgets_lost(n, Some(s)) {
+            return Ok(false);
+        }
+        if let Some(c) = self.care(n, s) {
+            c.passes(&PACE, now);
+        }
+        let told = |w: &mut Whole| w.care(n, s).is_none_or(|c| c.stops.is_some());
+        if ended.is_none() && !told(self) && self.at[n].unread {
+            self.numbers(n);
+        }
+        // Nobody saw when it heard of the drain.
+        let unseen = ended.is_none() && !told(self) && self.at[n].keeps.may_halt();
+        if unseen {
+            self.halts(n, true);
+        }
+        let known = !unseen && !self.at[n].keeps.unclear.contains(&s);
+        let Some(c) = self.care(n, s) else {
+            return Ok(ended.is_some());
+        };
+        let how = match (ended, c.stops) {
+            (Some(true), _) => How::Well,
+            (Some(false), _) => How::Badly,
+            (None, Some(at)) if stubborn => {
+                need!(
+                    now - at >= PACE.grace || !known,
+                    "node {n} killed service {s} {} s after it told it to stop",
+                    now - at
+                );
+                How::Killed
+            }
+            (None, Some(_)) => How::Told,
+            // Its number is another one, or void.
+            (None, None) => {
+                self.unclear(n, s);
+                return Ok(false);
+            }
+        };
+        let late = if c.is_over() {
+            ", its time was over"
+        } else {
+            ""
+        };
+        c.gone(how, &PACE, now);
+        if known {
+            let what = format!("its process ends: {}{late}", how.name());
+            self.sys.cov.join(what);
+        }
+        // Its loop may see that only after it read its next list, or heard
+        // that it is to drain.
+        if self.at[n].busy || self.at[n].keeps.drains.len() > 1 {
+            self.unclear(n, s);
+        }
+        if ended.is_some() {
+            self.at[n].keeps.ended.insert(s, now);
+        }
+        self.noted(n, s);
+        Ok(true)
+    }
+
+    /// `n` says `r` of its services.
+    pub(crate) fn service_said(&mut self, n: Node, r: &Report) -> Res {
+        if !self.sys.only_services || self.at[n].leaves() || self.sys.nodes[n].removed {
+            return Ok(());
+        }
+        let now = self.sys.now;
+        let at = &self.at[n];
+        let read = !at.unread && !at.unsure && r.seq == at.seq && r.seq > 0;
+        let clear = read && at.keeps.drains.len() == 1;
+        for (s, d) in &r.doing {
+            if d.looping.is_none() {
+                // The one it told of is over.
+                self.at[n].keeps.said.retain(|of, _| of.0 != *s);
+            }
+            let unclear = self.at[n].keeps.unclear.contains(s);
+            let may_halt = self.at[n].keeps.may_halt();
+            let on = self.at[n].wants(*s).is_some();
+            if unclear {
+                // It may have said that a moment before its process ended.
+                let runs = self.at[n].services.get(s).map(|p| p.pid);
+                if clear && d.process == runs {
+                    if let Some(c) = self.care(n, *s) {
+                        c.is_said(d, on, now);
+                        self.at[n].keeps.unclear.remove(s);
+                        self.noted(n, *s);
+                    }
+                }
+                continue;
+            }
+            let vague = self.at[n].keeps.vague.contains(s);
+            let Some(c) = self.care(n, *s) else { continue };
+            // Nobody sees it try to start, but it says how often it did.
+            while !c.spec.sound && !c.alive() && c.is_due(now) && c.doing.failures < d.failures {
+                let at = c.due.expect("it is due");
+                c.fails_to_start(&PACE, at);
+            }
+            let waits = c.doing.state == State::Waiting && d.state == State::Waiting;
+            if waits && c.doing.failures == d.failures {
+                if let (Some(said), Some(from)) = (d.again, c.due) {
+                    need!(
+                        said >= from,
+                        "node {n} says it starts service {s} at {said}, not {from} or later"
+                    );
+                    if vague || !c.spec.sound {
+                        (c.due, c.doing.again) = (Some(said), Some(said));
+                        c.loops_since(d.looping);
+                    }
+                }
+            }
+            let off = d.state == State::Stopped && c.on && !c.alive();
+            let off = off || (d.state == State::Stopping && c.stops.is_none());
+            self.noted(n, *s);
+            if off && may_halt {
+                self.halts(n, true);
+            }
+        }
+        Ok(())
+    }
+
+    /// Request `id` of `n` tells of crash loop `a`.
+    pub fn service_alert(&mut self, n: Node, id: u64, a: Alert) -> Res {
+        let calls = &mut self.sys.nodes[n].calls;
+        let c = calls.iter_mut().find(|c| c.id == id).expect("just made");
+        c.alert = Some(a);
+        let s = c.work.1;
+        if self.at[n].leaves() || self.sys.nodes[n].removed {
+            return Ok(());
+        }
+        if !self.at[n].busy {
+            self.passes(n);
+        }
+        let now = self.sys.now;
+        let keeps = &self.at[n].keeps;
+        let who = if a.owner { "its owner" } else { "its bot" };
+        if let Some(since) = keeps.said.get(&(s, a.owner)) {
+            need!(
+                *since == a.since,
+                "node {n} tells {who} of the crash loop of service {s} since {}, and told of the one since {since}",
+                a.since
+            );
+            return Ok(());
+        }
+        let due = keeps
+            .says
+            .iter()
+            .any(|(of, b)| (*of, b.owner) == (s, a.owner));
+        // Nobody saw it try, or can tell how often it failed.
+        let c = self.sys.nodes[n].care.get(&s);
+        let unseen = keeps.vague.contains(&s) || c.is_none_or(|c| !c.0.spec.sound);
+        need!(
+            (due || unseen) && a.since <= now,
+            "node {n} tells {who} of a crash loop of service {s} since {}, which is {c:?}",
+            a.since
+        );
+        if due {
+            self.sys.cov.join(format!("its node tells {who}"));
+        }
+        let keeps = &mut self.at[n].keeps;
+        keeps.says.retain(|(of, b)| (*of, b.owner) != (s, a.owner));
+        if c.is_some_and(|c| c.0.fails > 0 || unseen) {
+            keeps.said.insert((s, a.owner), a.since);
+        }
+        Ok(())
+    }
+
+    /// What `n` still has to do for its services, as in [`Whole::owes`].
+    pub(crate) fn service_duties(&self, n: Node) -> Vec<(String, Secs, bool)> {
+        let mut out = vec![];
+        let (at, p) = (&self.at[n], &self.sys.nodes[n]);
+        if at.leaves() || at.unsure || at.unread {
+            return out;
+        }
+        let now = self.sys.now;
+        let sure = at.keeps.drains.len() == 1;
+        let drains = at.keeps.drains.iter().any(|d| d.0);
+        let here = at.linked.is_some() && !p.link.silent;
+        for (s, (c, _)) in &p.care {
+            if at.keeps.unclear.contains(s) || (at.forgot && !self.is_own(n, *s)) {
+                continue;
+            }
+            if c.alive() && c.stops.is_some() {
+                out.push((
+                    format!("end service {s}, told to stop"),
+                    LOOK + STOP_AFTER,
+                    true,
+                ));
+            }
+            let rests = at.rests.get(s).is_some_and(|t| *t >= now);
+            let held = match c.spec.plan {
+                Some(_) => drains,
+                None => !sure,
+            };
+            let due = c.is_due(now) && !c.alive() && !rests && !held;
+            if due && c.spec.sound {
+                let what = format!("start service {s}, due at {:?}", c.due);
+                out.push((what, LOOK, true));
+            } else if due && here {
+                let what = format!("try to start service {s} again, due at {:?}", c.due);
+                out.push((what, LOOK, true));
+            }
+            let said = at.report.as_ref().and_then(|r| r.doing.get(s));
+            let vague = at.keeps.vague.contains(s);
+            let right = said.is_some_and(|d| d.like(&c.doing, vague));
+            if here && sure && !right && !due {
+                let d = &c.doing;
+                let what = format!("say that service {s} is {d:?}, and not {said:?}");
+                out.push((what, LOOK, true));
+            }
+        }
+        if here {
+            for (s, a) in &at.keeps.says {
+                let who = if a.owner { "its owner" } else { "its bot" };
+                let what = format!(
+                    "tell {who} of the crash loop of service {s} since {}",
+                    a.since
+                );
+                out.push((what, LOOK, true));
+            }
+        }
+        out
+    }
+}
+
+/// What the pinned seed must reach: whatever its node does for a service was
+/// judged, and every fault met one that ran.
+pub fn declared() -> Declared {
+    let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let starts = [State::Starting, State::Waiting, State::Scheduled];
+    let ends = [How::Well, How::Badly, How::Told, How::Killed];
+    let late = ", its time was over";
+    let all = starts.map(|s| format!("its process starts: {}", s.name()));
+    let mut joins: Vec<String> = all.into();
+    joins.extend(ends.map(|h| format!("its process ends: {}", h.name())));
+    joins.extend([How::Told, How::Killed].map(|h| format!("its process ends: {}{late}", h.name())));
+    joins.extend(own(&["its node tells its bot", "its node tells its owner"]));
+    joins.extend(Event::ALL.map(|e| format!("those who follow it hear: {}", e.name())));
+    Declared {
+        faults: own(&[
+            "connection breaks under its work: service",
+            "connection half breaks under its work: service",
+            "network goes silent under its work: service",
+            "node asleep under its work: service",
+            "node dies under its work: service",
+            "node drained under its work: service",
+            "node paused under its work: service",
+            "node removed under its work: service",
+            "node stopped under its work: service",
+            "node updated under its work: service",
+            "server restarts under its work: service",
+        ]),
+        joins,
+        ..Declared::default()
+    }
+}

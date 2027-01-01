@@ -1159,8 +1159,15 @@ impl System {
         let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
         let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
         let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
-        for some in 0..(1u32 << (gone + NODES)) {
+        // Connections of real nodes may end in the same second, and nobody
+        // knows which one the server saw first.
+        let turns = self.real && self.ended.iter().any(|e| e.0 != self.ended[0].0);
+        let tries = 1u32 << (gone + NODES);
+        for some in 0..tries << u32::from(turns) {
             let mut s = self.clone();
+            if some >= tries {
+                s.ended.sort_by_key(|e| std::cmp::Reverse(e.0));
+            }
             let mut told: [Vec<Msg>; NODES] = Default::default();
             for (i, (n, side)) in std::mem::take(&mut s.ended).into_iter().enumerate() {
                 if side.news || some & (1 << i) != 0 {

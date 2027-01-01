@@ -101,6 +101,17 @@ pub enum How {
     Killed,
 }
 
+impl How {
+    pub fn name(self) -> &'static str {
+        match self {
+            How::Well => "well",
+            How::Badly => "badly",
+            How::Told => "told to",
+            How::Killed => "made to",
+        }
+    }
+}
+
 /// What its node says of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Doing {
@@ -247,6 +258,10 @@ pub struct Care {
     pub due: Option<Secs>,
     ever: bool,
     alerted: bool,
+    /// When its process started, and its crash loop, by a clock that stands
+    /// still while its node's machine sleeps.
+    since: Option<Secs>,
+    loops: Option<Secs>,
     /// What its bot is to hear, and did not yet.
     pub says: Vec<Alert>,
 }
@@ -267,6 +282,8 @@ impl Care {
             due: None,
             ever: false,
             alerted: false,
+            since: None,
+            loops: None,
             says: vec![],
         };
         let before = was.copied().unwrap_or(c.doing);
@@ -397,7 +414,7 @@ impl Care {
 
     /// Its process is gone.
     pub fn gone(&mut self, how: How, pace: &Pace, now: Secs) {
-        let ran = now - self.doing.started.unwrap_or(now);
+        let ran = now - self.since.unwrap_or(now);
         let told = self.stops.take().is_some();
         let late = std::mem::take(&mut self.late);
         self.doing.process = None;
@@ -461,7 +478,7 @@ impl Care {
         let at = now + self.pause(pace);
         (self.doing.state, self.doing.again, self.due) = (State::Waiting, Some(at), Some(at));
         if self.fails >= pace.quick && self.doing.looping.is_none() {
-            self.doing.looping = Some(now);
+            (self.doing.looping, self.loops) = (Some(now), Some(now));
             self.says.push(Alert {
                 owner: false,
                 since: now,
@@ -472,11 +489,28 @@ impl Care {
     /// Its node looks at it. `holds`: it starts nothing by the clock now;
     /// `process`: the number of the next one. True: it started.
     pub fn look(&mut self, pace: &Pace, holds: bool, process: u64, now: Secs) -> bool {
-        let ran = self
-            .doing
-            .started
-            .filter(|_| self.alive())
-            .map(|at| now - at);
+        self.passes(pace, now);
+        if self.alive() && self.stops.is_some_and(|at| now - at >= pace.grace) {
+            self.gone(How::Killed, pace, now);
+        }
+        let timed = self.spec.plan.is_some();
+        if !self.is_due(now) || (timed && holds) {
+            return false;
+        }
+        let starts = !self.alive();
+        match starts {
+            true if self.spec.sound => self.starts(process, now),
+            true => self.fails_to_start(pace, now),
+            // One that still runs takes the place of this time's.
+            false => self.plans(now),
+        }
+        starts && self.spec.sound
+    }
+
+    /// What comes of time alone: a run by the clock is over, a crash loop
+    /// ends, or its owner hears of it.
+    pub fn passes(&mut self, pace: &Pace, now: Secs) {
+        let ran = self.since.filter(|_| self.alive()).map(|at| now - at);
         if let (Some(p), Some(ran), None) = (self.spec.plan, ran, self.stops) {
             // It says that it runs until it is gone.
             if ran >= p.most {
@@ -486,48 +520,107 @@ impl Care {
         if self.spec.plan.is_none() && self.fails > 0 && ran.is_some_and(|ran| ran >= pace.stable) {
             self.calm();
         }
-        if let Some(since) = self.doing.looping.filter(|_| self.on && !self.alerted) {
-            if now - since >= pace.patience {
+        let since = self.doing.looping.filter(|_| self.on && !self.alerted);
+        if let (Some(since), Some(at)) = (since, self.loops) {
+            if now - at >= pace.patience {
                 self.alerted = true;
                 self.says.push(Alert { owner: true, since });
             }
         }
-        if self.alive() && self.stops.is_some_and(|at| now - at >= pace.grace) {
-            self.gone(How::Killed, pace, now);
-        }
-        let timed = self.spec.plan;
-        let due = self.due.is_some_and(|at| at <= now);
-        if !(due && self.on) || (timed.is_some() && holds) {
-            return false;
-        }
-        let starts = !self.alive();
-        if starts && self.spec.sound {
-            self.doing.restarts += u64::from(self.ever && timed.is_none());
-            self.doing.process = Some(process);
-            (self.doing.state, self.doing.refused) = (State::Running, false);
-            (self.doing.started, self.doing.again, self.due) = (Some(now), None, None);
-            self.ever = true;
-        } else if starts {
-            self.doing.refused = true;
-            self.doing.failures += 1;
-            match timed {
-                Some(_) => {
-                    (self.doing.started, self.doing.finished) = (Some(now), Some(now));
-                    self.doing.exit = None;
-                }
-                // Whatever its policy: it never ran.
-                None => {
-                    (self.ever, self.fails) = (true, self.fails + 1);
-                    self.pauses(pace, now);
-                }
+    }
+
+    /// It starts now, or skips this time.
+    pub fn is_due(&self, now: Secs) -> bool {
+        self.on && self.due.is_some_and(|at| at <= now)
+    }
+
+    pub fn starts(&mut self, process: u64, now: Secs) {
+        self.doing.restarts += u64::from(self.ever && self.spec.plan.is_none());
+        self.doing.process = Some(process);
+        (self.doing.state, self.doing.refused) = (State::Running, false);
+        (self.doing.started, self.doing.again, self.due) = (Some(now), None, None);
+        (self.since, self.ever) = (Some(now), true);
+        self.plans(now);
+    }
+
+    pub fn fails_to_start(&mut self, pace: &Pace, now: Secs) {
+        self.doing.refused = true;
+        self.doing.failures += 1;
+        match self.spec.plan {
+            Some(_) => {
+                (self.doing.started, self.doing.finished) = (Some(now), Some(now));
+                self.doing.exit = None;
+                self.plans(now);
+            }
+            // Whatever its policy: it never ran.
+            None => {
+                (self.ever, self.fails) = (true, self.fails + 1);
+                self.pauses(pace, now);
             }
         }
-        if let Some(p) = timed {
-            // One that still runs takes the place of this time's.
+    }
+
+    /// By the clock, its next time is the first one after this.
+    pub fn plans(&mut self, now: Secs) {
+        if let Some(p) = self.spec.plan {
             self.doing.next = Some(after(p.every, now));
             self.due = self.doing.next;
         }
-        starts && self.spec.sound
+    }
+
+    /// Nobody could tell what its node does for it: now it says `d`.
+    pub fn is_said(&mut self, d: &Doing, on: bool, now: Secs) {
+        (self.doing, self.on, self.late) = (*d, on && d.state != State::Stopped, false);
+        self.stops = (d.state == State::Stopping).then_some(now);
+        self.then = self.then.filter(|_| d.process.is_some());
+        self.due = match d.state {
+            State::Starting => Some(now),
+            State::Waiting => d.again,
+            _ => d.next,
+        };
+        (self.since, self.loops) = (d.started, d.looping);
+        self.ever = d.started.is_some() || d.failures > 0;
+        self.fails = u32::from(d.failures > 0 || d.looping.is_some());
+    }
+
+    /// Its process says which of its versions it is.
+    pub fn runs_as(&mut self, version: u32) {
+        if let Some(next) = self.then.take_if(|t| t.version == version) {
+            self.spec = next;
+        }
+    }
+
+    /// It is told to stop for a run that took too long.
+    pub fn is_over(&self) -> bool {
+        self.late
+    }
+
+    /// Its time is over by then, or it was told to stop.
+    pub fn is_late(&self, by: Secs) -> bool {
+        let most = self.spec.plan.map(|p| p.most);
+        let over = most.zip(self.since).is_some_and(|(m, at)| at + m <= by);
+        self.stops.is_some() || over
+    }
+
+    /// Something is to change just now, by time alone.
+    pub fn turns(&self, pace: &Pace, now: Secs) -> bool {
+        let calms = self.since.is_some_and(|at| now == at + pace.stable);
+        self.is_due(now) || self.is_late(now) || (self.fails > 0 && calms)
+    }
+
+    /// Its crash loop began then.
+    pub fn loops_since(&mut self, at: Option<Secs>) {
+        if self.doing.looping != at {
+            (self.doing.looping, self.loops) = (at, at);
+        }
+    }
+
+    /// Its node's machine slept so long: but for the clock on the wall, no
+    /// time went by there.
+    pub fn slept(&mut self, long: Secs) {
+        for at in [&mut self.since, &mut self.loops, &mut self.stops] {
+            *at = at.map(|at| at + long);
+        }
     }
 }
 

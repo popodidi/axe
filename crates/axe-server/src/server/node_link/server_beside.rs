@@ -3,7 +3,7 @@
 //! It does to the server what the owner and the agents do in a step, reads
 //! what the server says to a node as the model says it, and compares the
 //! database with the model.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::DerefMut;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -396,6 +396,18 @@ pub fn alert_key(s: usize, a: &axe_model::service::Alert) -> String {
     format!("{}:{kind}:{}", SERVICE[s], BEGIN + a.since as i64)
 }
 
+/// And back: which service, and what of it.
+pub fn alert(key: &str) -> Option<(usize, axe_model::service::Alert)> {
+    let parts: Vec<&str> = key.split(':').collect();
+    let [name, kind @ ("crash" | "escalate"), at] = parts[..] else {
+        return None;
+    };
+    let since = (at.parse::<i64>().ok()? - BEGIN) as Secs;
+    let owner = kind == "escalate";
+    let s = SERVICE.iter().position(|n| *n == name)?;
+    Some((s, axe_model::service::Alert { owner, since }))
+}
+
 /// The server and the model: the central one, or one on top of it.
 pub struct Beside<M> {
     pub model: M,
@@ -414,6 +426,8 @@ pub struct Beside<M> {
     pub keys: BTreeMap<u64, (Work, String)>,
     /// The claim that has each task, by its number.
     pub claims: BTreeMap<(usize, i64), String>,
+    /// The services that are declared without a key.
+    pub keyless: BTreeSet<usize>,
 }
 
 impl<M: DerefMut<Target = System>> Beside<M> {
@@ -434,6 +448,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             known: BTreeMap::new(),
             keys: BTreeMap::new(),
             claims: BTreeMap::new(),
+            keyless: BTreeSet::new(),
         }
     }
 
@@ -500,6 +515,17 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         };
         let only = list.iter().filter(|_| self.model.only_services);
         only.filter_map(of).collect()
+    }
+
+    /// What a node says that it does for each service.
+    pub fn say(&self, all: &Value) -> BTreeMap<usize, Doing> {
+        let of = |(name, s): (&String, &Value)| {
+            let i = SERVICE.iter().position(|n| n == name)?;
+            let s: service::Status = serde_json::from_value(s.clone()).unwrap();
+            Some((i, doing(&s)?))
+        };
+        let only = all.as_object().filter(|_| self.model.only_services);
+        only.into_iter().flatten().filter_map(of).collect()
     }
 
     /// A frame to a node, as the model says it.
@@ -711,9 +737,10 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             format!("{heard:?}"),
             format!("{:?}", want.collect::<BTreeMap<_, _>>()),
         )?;
-        // It is woken for one that lost its node too: that is no alert.
+        // It is woken for one that lost its node too, and before its node
+        // stops: that is no alert.
         let sql = "SELECT key FROM bot_wakes WHERE key LIKE 'service:%'
-                      AND key NOT LIKE '%:unbound:%' ORDER BY key";
+                      AND key NOT LIKE '%:unbound:%' AND key NOT LIKE '%:stop:%' ORDER BY key";
         let mut q = conn.prepare_cached(sql).unwrap();
         let got: Vec<String> = q
             .query_map([], |r| r.get(0))
@@ -1053,7 +1080,8 @@ impl<M: DerefMut<Target = System>> Beside<M> {
 
     /// The owner declares service `s`.
     fn declares(&self, s: usize, spec: &Spec, on: Option<Node>) -> Result<(), String> {
-        let new = written(SERVICE[s], spec);
+        let mut new = written(SERVICE[s], spec);
+        new.api_token = !self.keyless.contains(&s);
         let mut body = json!({"service": new, "owner": format!("bot:{}", BOT[0])});
         if let Some(n) = on {
             body["node"] = json!(NODE[n]);

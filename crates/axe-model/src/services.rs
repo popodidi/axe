@@ -16,7 +16,7 @@ use crate::coverage::Declared;
 use crate::holder::State as Hold;
 use crate::parts::{Kind, Work};
 use crate::service::{events, Alert, Care, Doing, Event, How, Pace, Plan, Restart, Spec, State};
-use crate::system::{Call, Process, Step, System, Told, NODES, SERVICES};
+use crate::system::{Call, Peer, Process, Step, System, Told, NODES, SERVICES};
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,11 +74,11 @@ pub const SITUATIONS: [&str; 8] = [
     OFF,
     WAITS,
 ];
-const RUNS: &str = "running";
+pub(crate) const RUNS: &str = "running";
 const STOPPING: &str = "stopping";
-const TIMED: &str = "running by the clock";
+pub(crate) const TIMED: &str = "running by the clock";
 const OFF: &str = "off";
-const WAITS: &str = "not with its node yet";
+pub(crate) const WAITS: &str = "not with its node yet";
 
 /// What can happen to it.
 pub const MEETS: [&str; 13] = [
@@ -88,8 +88,8 @@ pub const MEETS: [&str; 13] = [
     SAME,
     MOVED,
     DELETED,
-    "its node is cut off",
-    "its node sleeps",
+    CUT,
+    SLEEPS,
     DIES,
     DRAINS,
     HALTS,
@@ -102,7 +102,9 @@ const CHANGED: &str = "it is changed";
 const SAME: &str = "it is declared as it was";
 const MOVED: &str = "it is moved";
 const DELETED: &str = "it is deleted";
-const DIES: &str = "its node dies";
+pub(crate) const CUT: &str = "its node is cut off";
+pub(crate) const SLEEPS: &str = "its node sleeps";
+pub(crate) const DIES: &str = "its node dies";
 const DRAINS: &str = "its node drains";
 const HALTS: &str = "its node drains and stops it";
 const GONE: &str = "its node is removed";
@@ -148,13 +150,19 @@ impl System {
         let now = self.now;
         let p = &mut self.nodes[n];
         p.applied = seq;
+        System::follows(p, list, was, now);
+        self.tend(n);
+    }
+
+    /// What a list means to each service of `p`.
+    pub(crate) fn follows(p: &mut Peer, list: Vec<Told>, was: &BTreeMap<usize, Doing>, now: Secs) {
         for t in list.iter().filter(|_| !p.halted) {
             let (spec, asked) = t.reads.expect("with services only");
             let of = was.get(&t.service);
-            let (care, number) = p
-                .care
-                .entry(t.service)
-                .or_insert_with(|| (Care::new(spec, t.on, of, asked, now), t.number));
+            let (care, number) = p.care.entry(t.service).or_insert_with(|| {
+                let care = Care::new(spec, t.on, of, asked, now);
+                (care, t.number)
+            });
             let anew = number.is_some() && t.number.is_some() && *number != t.number;
             care.told(spec, t.on, anew, now);
             // One that stops has its old number until it is gone.
@@ -168,8 +176,9 @@ impl System {
                 care.lost(now);
             }
         }
+        let here = |s: &usize| list.iter().any(|t| t.service == *s);
+        p.care.retain(|s, (c, _)| here(s) || c.alive());
         p.listed = list;
-        self.tend(n);
     }
 
     /// The process of service `s` on `n` is gone.
@@ -329,15 +338,25 @@ impl System {
         }
     }
 
+    /// The services that are on `n`, or are to be.
+    fn on(&self, n: Node) -> Vec<usize> {
+        let here = |s: &usize| {
+            let v = &self.services[*s];
+            v.there && (v.on_node == Some(n) || self.nodes[n].services.contains_key(s))
+        };
+        (0..SERVICES).filter(here).collect()
+    }
+
+    /// `what` is about to happen to the services of `n`.
+    pub(crate) fn meet_on(&mut self, n: Node, what: &'static str) {
+        let of = self.on(n).into_iter();
+        let new: Vec<_> = of.map(|s| (s, self.situation(s), what)).collect();
+        self.met.0.extend(new);
+    }
+
     /// `step` is about to happen to some services.
     pub(crate) fn meets(&mut self, step: &Step) {
-        let on = |n: Node| {
-            let here = |s: &usize| {
-                let v = &self.services[*s];
-                v.there && (v.on_node == Some(n) || self.nodes[n].services.contains_key(s))
-            };
-            (0..SERVICES).filter(here).collect::<Vec<_>>()
-        };
+        let on = |n: Node| self.on(n);
         let (of, what) = match *step {
             Step::Turn(s, true) => (vec![s], ON),
             Step::Turn(s, false) => (vec![s], TURNED_OFF),
@@ -345,8 +364,8 @@ impl System {
             Step::Same(s) => (vec![s], SAME),
             Step::Move(s, n) if self.may_still_run(s, n).is_none() => (vec![s], MOVED),
             Step::Delete(s) => (vec![s], DELETED),
-            Step::Silent(n) => (on(n), MEETS[6]),
-            Step::Sleep(n) => (on(n), MEETS[7]),
+            Step::Silent(n) => (on(n), CUT),
+            Step::Sleep(n) => (on(n), SLEEPS),
             Step::Crash(n) => (on(n), DIES),
             Step::Drain(n, true) => (on(n), DRAINS),
             Step::Halt(n) => (on(n), HALTS),
@@ -433,8 +452,10 @@ impl System {
         let said = v.seen.and_then(|s| s.doing);
         // One that fails again and again always has something new to say.
         let says = p.unheard();
+        // Of a real node, a moment is not looked at.
+        let same = |d: Doing| d == c.doing || (self.real && d.like(&c.doing, true));
         need!(
-            said == Some(c.doing) || says,
+            said.is_some_and(same) || says,
             "the server takes service {i} to be {said:?}, not {:?}",
             c.doing
         );
@@ -528,6 +549,15 @@ impl System {
         }
     }
 
+    /// How many services of `n` do what does not last long: more is to happen
+    /// to those.
+    fn rare(&self, n: Node) -> u64 {
+        let brief =
+            |s: &usize| [TIMED, STOPPING, State::Exited.name()].contains(&self.situation(*s));
+        let here = |s: &usize| self.nodes[n].care.contains_key(s);
+        (0..SERVICES).filter(here).filter(brief).count() as u64
+    }
+
     /// Every step that can be taken now, with its weight.
     pub(crate) fn service_steps(&self) -> Vec<(u64, Step)> {
         let unread = self.nodes.iter().any(|p| !p.link.idle() && !p.link.silent);
@@ -543,18 +573,19 @@ impl System {
         for n in 0..NODES {
             let p = &self.nodes[n];
             let dial = if p.link.open() { 1 } else { 60 };
+            let rare = 4 * self.rare(n);
             all.extend([
-                (1, Step::Silent(n)),
-                (1, Step::Sleep(n)),
+                (1 + rare, Step::Silent(n)),
+                (1 + rare, Step::Sleep(n)),
                 (8, Step::Back(n)),
                 (dial, Step::Dial(n)),
                 (80, Step::Connect(n)),
                 (60, Step::Read(n, true)),
                 (60, Step::Hear(n)),
                 (60, Step::HearOld(n)),
-                (2, Step::Crash(n)),
-                (2, Step::Drain(n, true)),
-                (2, Step::Halt(n)),
+                (2 + rare, Step::Crash(n)),
+                (2 + rare, Step::Drain(n, true)),
+                (2 + rare, Step::Halt(n)),
                 (12, Step::Drain(n, false)),
                 (30, Step::Tell(n)),
             ]);
@@ -567,25 +598,38 @@ impl System {
                     (8, Step::Stopped(n, s)),
                     (3, Step::Ends(n, s, true)),
                     (8, Step::Ends(n, s, false)),
-                    (3, Step::ServiceKey(n, s)),
-                    (2, Step::Move(s, n)),
+                    (6, Step::ServiceKey(n, s)),
+                    (
+                        if self.situation(s) == TIMED { 12 } else { 2 },
+                        Step::Move(s, n),
+                    ),
                     (3, Step::MoveSure(s, n)),
                 ]);
                 let often = if self.services[s].there { 1 } else { 3 };
                 all.extend((0..KINDS.len()).map(|k| (often, Step::Declare(s, k, n))));
             }
             if self.now > 60 {
-                all.push((3, Step::Remove(n, true)));
+                all.push((2 + rare, Step::Remove(n, true)));
             }
         }
         all.extend((0..NODES).map(|n| (40, Step::Alone(n))));
         all.push((if self.now > 30 { 6 } else { 1 }, Step::Allow));
         for s in 0..SERVICES {
             all.extend([
-                (3, Step::Turn(s, false)),
+                (
+                    if self.situation(s) == RUNS { 3 } else { 6 },
+                    Step::Turn(s, false),
+                ),
                 (8, Step::Turn(s, true)),
                 (2, Step::Same(s)),
-                (2, Step::Delete(s)),
+                (
+                    if [RUNS, OFF].contains(&self.situation(s)) {
+                        1
+                    } else {
+                        3
+                    },
+                    Step::Delete(s),
+                ),
             ]);
         }
         all.retain(|(_, s)| self.can(s));
@@ -638,7 +682,7 @@ pub fn declared() -> Declared {
         (ran, vec![timed, waits, ended, stops, off]),
         (waits, vec![timed, ran, off]),
         (ended, vec![timed, ran, off]),
-        (stops, vec![timed, ran, waits, off]),
+        (stops, vec![timed, ran, off]),
         (off, vec![timed, ran, waits]),
     ];
     let said = |(from, to): (&str, Vec<&str>)| {
