@@ -232,8 +232,9 @@ Node task sessions have `AXE_ACTOR=agent`, `AXE_SESSION`, `AXE_TASK`,
 which ends with the run: writes are recorded as the run's own actor (naming
 another is refused), and the node's routes and `axe token` are refused.
 A run controls only its own bot (a task run: the bot that owns its task).
-It may wake and message another bot that is open to local bots (the `axe
-bot add` default); an owner-only bot (`--owner-only`) takes neither. A 403
+It may message another bot that is open to local bots (the `axe bot add`
+default, via `axe chat send`; waking another bot is refused); an owner-only bot
+(`--owner-only`) refuses messages from other bots too. A 403
 naming `missing_perm` on another bot is that bot's policy, not a fault: ask
 the owner for `axe bot access allow <bot> <you>` instead of retrying. `--owner-ref "msg #873"`
 on a goal, bot or label change names the owner's message behind it: optional and

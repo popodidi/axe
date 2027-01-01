@@ -76,7 +76,7 @@ regenerate it from the repository root with
 
 The URL is the state, so a link reproduces what you see: each view has its
 own path and its selected item is a path segment (`/tasks`, `/tasks/12`,
-`/bots/cos`, `/routines/9`, `/stats/cost` for a Stats tab); filters, tabs, a task stacked over an
+`/bots/atlas`, `/routines/9`, `/stats/cost` for a Stats tab); filters, tabs, a task stacked over an
 item and pane scroll are query parameters (`lib/route.ts`). Each view keeps
 only the parameters it owns (`viewParams`): switching views keeps only
 `?server=`, and another view's or an unknown parameter is dropped. The
