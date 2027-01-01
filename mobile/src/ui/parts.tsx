@@ -62,10 +62,10 @@ export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: reado
 }
 
 /** A round button with an icon alone. */
-export function Round({ icon, label, onPress, testID }: { icon: Icon; label: string; onPress: () => void; testID?: string }) {
+export function Round({ icon, label, onPress, testID, size = controlHeight.touch }: { icon: Icon; size?: number; label: string; onPress: () => void; testID?: string }) {
   const theme = useTheme();
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { width: size, height: size, borderRadius: size / 2, backgroundColor: theme.surface1 }, pressed && s.pressed]}>
       <Glyph icon={icon} color="textPrimary" size={20} />
     </Pressable>
   );
@@ -187,7 +187,7 @@ const s = StyleSheet.create({
   tab: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
-  round: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  round: { alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
   titles: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: controlHeight.touch },
   titleLine: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },

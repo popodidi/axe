@@ -6,7 +6,7 @@ import { BackHandler, I18nManager, Keyboard, KeyboardAvoidingView, Platform, Sty
 import { GestureDetector, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back, previousChat } from "./back";
-import { columns, DEFAULT, MIN, page, statusControls, type Column, type Split } from "./columns";
+import { columns, DEFAULT, MIN, page, statusControls, STATUS_SIZE, type Column, type Split } from "./columns";
 import { Handle, useDivider, type Divider } from "./divider";
 import { Home } from "./home";
 import { useAttended, useView } from "./hooks";
@@ -79,7 +79,7 @@ function ThreadsButton({ id }: { id: number }) {
   const unread = summary?.chats.find((chat) => chat.id === id)?.thread_summary?.unread ?? 0;
   return (
     <View>
-      <Round icon={actionIcons.thread} label={unread ? `Threads, ${unread} unread` : "Threads"}
+      <Round size={STATUS_SIZE} icon={actionIcons.thread} label={unread ? `Threads, ${unread} unread` : "Threads"}
         onPress={() => router.push({ pathname: "/threads/[id]", params: { id } })} />
       {unread > 0 && <View pointerEvents="none" style={s.dot}><Dot color="accentBlue" size={7} /></View>}
     </View>
@@ -109,7 +109,7 @@ export function Panes({ id, parent, home, inline, conversation }: {
   const rail = list ?? (id === null ? chat : undefined);
   // A chat always occupies the same slot, even when it becomes the parent.
   const chatId = parent ?? id;
-  const controls = statusControls(fold, width, height - bottom, right, !!chatId);
+  const controls = statusControls(fold, width, height - bottom, right);
   const main = id !== null && (!parent || replies || editing === parent) ? chat : undefined;
   const side = parent ? replies ?? (main ? undefined : chat) : undefined;
   const viewing = main ? chatId ?? 0 : 0;
@@ -164,8 +164,12 @@ export function Panes({ id, parent, home, inline, conversation }: {
         </SideSearch.Provider>
         {controls && focused && (
           <View style={[s.controls, { top: controls.top }, I18nManager.isRTL ? { start: controls.right } : { end: controls.right }]}>
-            {!!chatId && <ThreadsButton id={chatId} />}
-            <Round icon={actionIcons.search} label="Search" onPress={openSearch} />
+            {!!chatId ? (
+              <ThreadsButton id={chatId} />
+            ) : (
+              <View accessible={false} pointerEvents="none" style={{ height: STATUS_SIZE }} />
+            )}
+            <Round size={STATUS_SIZE} icon={actionIcons.search} label="Search" onPress={openSearch} />
           </View>
         )}
         <Handle divider={bots} active={!!drag.list || hover === "list"} />

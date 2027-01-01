@@ -257,13 +257,21 @@ test("one Search follows the status items and Threads opens the parent chat's th
   await report(180);
   expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
   expect(screen.queryByLabelText(/^Threads(,|$)/)).toBeNull();
-  expect(screen.getAllByLabelText("Search")).toHaveLength(1);
+  const checkSearch = () => {
+    const search = screen.getByLabelText("Search");
+    expect(search.parent?.children.indexOf(search)).toBe(1);
+  };
+  checkSearch();
+  const slot = screen.getByLabelText("Search").parent?.children[0];
+  expect(slot).toHaveStyle({ height: 48 });
+  expect(slot).toHaveProp("pointerEvents", "none");
+  expect(slot).toHaveProp("accessible", false);
   await report(0);
   expect(screen.getByRole("search", { name: "Search" })).toBeTruthy();
   await report(180);
   await fireEvent.press(screen.getByTestId("chat-c2"));
   await findBox("Message harbor");
-  expect(screen.getAllByLabelText("Search")).toHaveLength(1);
+  checkSearch();
   await fireEvent.press(await screen.findByLabelText("Threads, 1 unread"));
   await fireEvent.press(await screen.findByTestId("thread-21"));
   await findBox("Reply in thread");

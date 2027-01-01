@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **iPhone Duo.** Threads and Search line up with the time and battery ring on both screens. Search stays in place on Home, with an empty space above it for Threads.
 - **Rename and unarchive threads on the phone.** Hold a thread or tap its title. The archive button beside Search opens archived chats and threads from all bots. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **More in Pulse on the phone.** Filter by bot, see the last 14 days of activity, check services and routines and read each model’s limit under the account quota. Tap a routine for its latest task.
 - **Read and discuss docs on the phone.** Jump to a Markdown heading, read earlier versions, follow and reply to comments, and share the file you are reading. See [Docs](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
