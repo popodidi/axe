@@ -708,6 +708,15 @@ impl Whole {
         }
     }
 
+    /// What `n` does shows that its loop read its last list, though the
+    /// connection that brought it may be gone.
+    fn has_read(&mut self, n: Node) {
+        match self.at[n].unsure {
+            true => self.lists(n),
+            false => self.numbers(n),
+        }
+    }
+
     /// Process `pid` of service `s` is there, and reads as `version`.
     pub fn service_up(&mut self, n: Node, s: usize, pid: u64, version: u32) -> Res {
         if !self.sys.only_services || self.at[n].leaves() || self.sys.nodes[n].removed {
@@ -719,7 +728,7 @@ impl Whole {
             c.is_some_and(|c| c.is_due(now) && !c.alive() && c.spec.version == version)
         };
         if !fits(self) && self.at[n].unread {
-            self.numbers(n);
+            self.has_read(n);
         }
         if !fits(self) && self.sys.nodes[n].halted && self.at[n].keeps.may_run() {
             self.halts(n, false);
@@ -821,7 +830,7 @@ impl Whole {
         }
         let told = |w: &mut Whole| w.care(n, s).is_none_or(|c| c.stops.is_some());
         if ended.is_none() && !told(self) && self.at[n].unread {
-            self.numbers(n);
+            self.has_read(n);
         }
         // Nobody saw when it heard of the drain.
         let unseen = ended.is_none() && !told(self) && self.at[n].keeps.may_halt();
@@ -1104,12 +1113,12 @@ impl Whole {
         let drains = at.keeps.drains.iter().any(|d| d.0);
         let here = at.linked.is_some() && !p.link.silent;
         for (s, (c, _)) in &p.care {
-            // Its loop looks once in a request that nobody answers. It sees
+            // Its loop looks once in two requests that nobody answers. It sees
             // that the process is gone, and starts another the next time.
             let always = c.spec.restart == Restart::Always && c.spec.plan.is_none();
             if p.link.silent && self.is_own(n, *s) && always && c.on && !c.alive() {
                 let what = format!("start service {s} again, which it has to itself");
-                out.push((what, 2 * UNANSWERED + LOOK, false));
+                out.push((what, 4 * UNANSWERED + LOOK, false));
             }
             if at.keeps.unclear.contains_key(s) || (at.forgot && !self.is_own(n, *s)) {
                 continue;
