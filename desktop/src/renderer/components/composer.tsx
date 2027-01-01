@@ -247,6 +247,8 @@ export function Composer({
   const drafts = useDraftStore();
   const profileId = useProfileId();
   const contextKey = chatId !== null ? draftKey(profileId, me, chatId) : null;
+  const activeContextRef = useRef(contextKey);
+  activeContextRef.current = contextKey;
   const shared = useChatDraft(contextKey);
   const cancelled = useHud((s) => s.cancelRecording);
   // A draft thread's composer takes focus as it opens (task 3826).
@@ -658,20 +660,23 @@ export function Composer({
           return;
         }
         if (replyTo && chatId !== null) hud.getState().replyTo(chatId, null);
-        touched.current = true;
-        refsRef.current = [];
-        setText("");
-        editor.current?.clear();
+        const stillHere = activeContextRef.current === contextKey;
+        if (stillHere) {
+          touched.current = true;
+          refsRef.current = [];
+          setText("");
+          editor.current?.clear();
+        }
         if (contextKey && chatId !== null) {
           drafts.getState().clearAfterSend(contextKey, profileId, api, chatId, hud);
-          lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
+          if (stillHere) lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
         } else {
           localKey.current = null;
           localAttempts.current.clear();
           setLocalFiles((p) => (releaseOwnedPreviews(p, hud), []));
         }
         // Last: clearing the editor clears the note.
-        if (outcome.note) setNote(outcome.note);
+        if (stillHere && outcome.note) setNote(outcome.note);
         return;
       }
       const to = chatId ?? (await create!());
@@ -687,13 +692,16 @@ export function Composer({
         }),
       );
       if (replyTo) hud.getState().replyTo(to, null);
-      touched.current = true;
-      refsRef.current = [];
-      setText("");
-      editor.current?.clear();
+      const stillHere = activeContextRef.current === contextKey;
+      if (stillHere) {
+        touched.current = true;
+        refsRef.current = [];
+        setText("");
+        editor.current?.clear();
+      }
       if (contextKey && chatId !== null) {
         drafts.getState().clearAfterSend(contextKey, profileId, api, chatId, hud);
-        lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
+        if (stillHere) lastAppliedRev.current = drafts.getState().entries[contextKey]?.textRev ?? lastAppliedRev.current;
       } else {
         localKey.current = null;
         localAttempts.current.clear();
@@ -701,7 +709,7 @@ export function Composer({
         onCreated?.(to);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Not sent");
+      if (activeContextRef.current === contextKey) setError(e instanceof Error ? e.message : "Not sent");
     } finally {
       if (contextKey && chatId !== null) drafts.getState().setSending(contextKey, false);
       else setLocalSending(false);
