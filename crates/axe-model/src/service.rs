@@ -267,8 +267,8 @@ pub struct Care {
     /// still while its node's machine sleeps.
     since: Option<Secs>,
     loops: Option<Secs>,
-    /// For how long that machine slept since its process started.
-    slept: Secs,
+    /// When that machine slept, and for how long.
+    naps: Vec<(Secs, Secs)>,
     calms: u32,
     /// What its bot is to hear, and did not yet.
     pub says: Vec<Alert>,
@@ -293,7 +293,7 @@ impl Care {
             alerted: false,
             since: None,
             loops: None,
-            slept: 0,
+            naps: vec![],
             calms: 0,
             says: vec![],
         };
@@ -551,7 +551,7 @@ impl Care {
         self.doing.process = Some(process);
         (self.doing.state, self.doing.refused) = (State::Running, false);
         (self.doing.started, self.doing.again, self.due) = (Some(now), None, None);
-        (self.since, self.slept, self.ever) = (Some(now), 0, true);
+        (self.since, self.ever) = (Some(now), true);
         self.plans(now);
     }
 
@@ -587,12 +587,6 @@ impl Care {
             self.spec = self.then.take().unwrap_or(self.spec);
         }
         self.alerted &= d.looping == self.doing.looping;
-        if d.process.is_none() || d.process != self.doing.process {
-            self.slept = 0;
-        }
-        if d.looping != self.doing.looping {
-            self.loops = d.looping;
-        }
         (self.doing, self.on, self.late) = (*d, on && d.state != State::Stopped, false);
         // Nobody knows for how long already.
         self.stops = (d.state == State::Stopping).then_some(0);
@@ -602,7 +596,7 @@ impl Care {
             State::Waiting => d.again,
             _ => d.next,
         };
-        self.since = d.started.map(|at| at + self.slept);
+        (self.since, self.loops) = (self.awake(d.started), self.awake(d.looping));
         self.ever = d.started.is_some() || d.failures > 0;
         // Nor does a run by the clock that could not start count as one.
         let none = d.failures == 0 || d.refused;
@@ -635,8 +629,7 @@ impl Care {
         if std::mem::take(&mut self.perhaps) && d.restarts + 1 == self.doing.restarts {
             self.doing.restarts = d.restarts;
         }
-        let said = d.started.map(|at| at + self.slept);
-        self.since = self.since.min(said.or(self.since));
+        self.since = self.since.min(self.awake(d.started).or(self.since));
     }
 
     /// It is known how often it failed in a row: `calms` is a count of how
@@ -678,17 +671,26 @@ impl Care {
     /// Its crash loop began then.
     pub fn loops_since(&mut self, at: Option<Secs>) {
         if self.doing.looping != at {
-            (self.doing.looping, self.loops, self.alerted) = (at, at, false);
+            (self.doing.looping, self.loops, self.alerted) = (at, self.awake(at), false);
         }
     }
 
-    /// Its node's machine slept so long: but for the clock on the wall, no
+    /// `at`, a time on the wall, by the clock that stands still meanwhile.
+    fn awake(&self, at: Option<Secs>) -> Option<Secs> {
+        let slept = |at: Secs| -> Secs {
+            let since = self.naps.iter().filter(|n| n.0 >= at);
+            since.map(|n| n.1).sum()
+        };
+        at.map(|at| at + slept(at))
+    }
+
+    /// Its node's machine slept since then, for so long: but for the clock on the wall, no
     /// time went by there.
-    pub fn slept(&mut self, long: Secs) {
+    pub fn slept(&mut self, from: Secs, long: Secs) {
         for at in [&mut self.since, &mut self.loops, &mut self.stops] {
             *at = at.map(|at| at + long);
         }
-        self.slept += long;
+        self.naps.push((from, long));
     }
 }
 

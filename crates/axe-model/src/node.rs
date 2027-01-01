@@ -687,7 +687,7 @@ impl Whole {
                 let long = now - m.heard >= SELF_FENCE;
                 if asleep {
                     let care = self.sys.nodes[n].care.values_mut();
-                    care.for_each(|c| c.0.slept(now - since));
+                    care.for_each(|c| c.0.slept(since, now - since));
                 }
                 self.sys.cov.join(if long { LAPSED } else { NAP });
             }
