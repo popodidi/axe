@@ -628,9 +628,6 @@ fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
         });
         done.unwrap();
     }
-    fn uses(rig: &Rig, to: &str) {
-        set(rig, |c| c.uses = Some(parse_uses(&[to]).unwrap()));
-    }
     fn ruled(rig: &Rig) {
         let new = json!({"match": {"label": "here"}, "use": [{"node": NODE[0],
             "harness": "claude-code"}]});
@@ -655,11 +652,11 @@ fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
             |rig| set(rig, |c| c.node = Some(NODE[0].into())),
             |rig| set(rig, |c| c.node = Some("none".into())),
         ),
-        (
-            "its own list names another node",
-            |rig| uses(rig, "na/claude-code"),
-            |rig| uses(rig, "nb/claude-code"),
-        ),
+        ("its own list names another node", ruled, |rig| {
+            set(rig, |c| {
+                c.uses = Some(parse_uses(&["nb/claude-code"]).unwrap())
+            })
+        }),
         ("its rule is gone", ruled, |rig| {
             let done = rig.write(|c| {
                 let id = rule::list(c)?[0].id;
@@ -671,6 +668,7 @@ fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
             set(rig, |c| c.remove_labels = vec!["here".into()]);
         }),
     ];
+    let mut late = vec![];
     for (what, before, change) in cases {
         let mut rig = Rig::new(System::of_tasks(2));
         for n in 0..NODES {
@@ -700,8 +698,11 @@ fn a_waiting_task_is_offered_as_soon_as_it_may_run_elsewhere() {
         assert_eq!(on(&rig), None, "{what}: before");
         change(&rig);
         pass();
-        assert_eq!(on(&rig), Some(1), "{what}: after");
+        if on(&rig) != Some(1) {
+            late.push(what);
+        }
     }
+    assert!(late.is_empty(), "it still waits: {late:#?}");
 }
 
 pub(super) fn number(var: &str) -> Option<u64> {
