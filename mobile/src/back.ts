@@ -7,5 +7,6 @@ export const back = () => (router.canGoBack() ? router.back() : router.replace("
 export function previousChat(stack: NavigationState | undefined, id: number | null) {
   if (!id) return;
   const before = stack?.routes[stack.index - 1];
-  if ((before?.name === "chat/[id]" || before?.name === "index") && Number((before.params as { id?: string } | undefined)?.id) === id) return before.key;
+  const params = before?.params as { id?: string; inline?: string } | undefined;
+  if ((before?.name === "chat/[id]" || (before?.name === "index" && params?.inline)) && Number(params?.id) === id) return before.key;
 }

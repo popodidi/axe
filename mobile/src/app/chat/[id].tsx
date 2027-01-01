@@ -180,7 +180,9 @@ function Reactions({ mine, onPick }: { mine: string | undefined; onPick: (emoji:
  * With `bot`, the chat with a bot that has none yet: the first send makes it too.
  */
 export default function ChatScreen({ home = false }: { home?: boolean }) {
-  const params = useLocalSearchParams<Choice & { inline?: string }>();
+  const route = useLocalSearchParams<Choice & { inline?: string }>();
+  // Expo Router copies path params to the anchor of a cold link.
+  const params: typeof route = home && !route.inline ? { id: "" } : route;
   const id = !params.id ? null : params.bot ? 0 : Number(params.id);
   const summary = useView(id ? { kind: "chats.summary" } : null);
   const parent = params.root ? id : summary?.chats.find((c) => c.id === id)?.parent_chat_id ?? (Number(params.parent) || null);

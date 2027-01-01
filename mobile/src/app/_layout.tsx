@@ -1,3 +1,4 @@
+import { useReducedMotion } from "../chat-motion";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
@@ -11,6 +12,9 @@ import { Division, Pane } from "../pane";
 import { session } from "../session";
 import { DETENTS, PINS_DETENTS } from "../sheet-size";
 import { useTheme } from "../theme";
+
+// A cold chat link needs the same Back destination as a tap on Home.
+export const unstable_settings = { anchor: "index" };
 
 /** A link can open over any screen. Leave a saved server and its drafts alone. */
 function WhileConnected() {
@@ -26,6 +30,7 @@ function WhileConnected() {
 }
 
 export default function Layout() {
+  const reduced = useReducedMotion();
   const theme = useTheme();
   const [fold, setFold] = useState<Fold>();
   const { width, height } = useWindowDimensions();
@@ -50,6 +55,7 @@ export default function Layout() {
       <Division.Provider value={fold}>
         <Pane.Provider value={column}>
           <Stack screenOptions={({ route }) => ({ headerShown: false, contentStyle: { backgroundColor: theme.bg, ...(route.name !== "chat/[id]" && route.name !== "index" && margins) } })}>
+            <Stack.Screen name="chat/[id]" options={reduced ? { animation: "fade", animationDuration: 120 } : {}} />
             <Stack.Screen name="search" options={{ animation: "fade" }} />
             <Stack.Screen name="open" options={sheet(DETENTS)} />
             <Stack.Screen name="rename-thread" options={sheet(DETENTS)} />

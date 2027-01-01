@@ -329,6 +329,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
         <FlatList
           ref={list}
           testID="home"
+          scrollsToTop={visible}
           keyboardShouldPersistTaps={selected === undefined ? "never" : "handled"}
           data={waits ? [] : lines}
           extraData={arranging}

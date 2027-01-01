@@ -1,8 +1,11 @@
+import { colors } from "@axe-os/tokens";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import { renderRouter } from "expo-router/testing-library";
+import { renderRouter, testRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
-import { Dimensions } from "react-native";
+import { AccessibilityInfo, Dimensions, I18nManager, StyleSheet } from "react-native";
+import { withTiming } from "react-native-reanimated";
+import * as layout from "./columns";
 import { session } from "./session";
 import { findBox, getBox } from "./test/box";
 import { NOW, Server } from "./test/server";
@@ -34,6 +37,17 @@ afterEach(async () => {
   await resize(original.width);
   mockRight = 0;
   jest.useRealTimers();
+});
+
+test("the chat sheet covers Home behind the keyboard only when the list is hidden", async () => {
+  await resize(1200);
+  await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("chat-c2", undefined, { timeout: 4000 }));
+  await findBox("Message harbor");
+  const background = () => StyleSheet.flatten(screen.getByTestId("conversation-sheet").props.style).backgroundColor;
+  expect(background()).toBeUndefined();
+  await resize(820);
+  expect([colors.light.bg, colors.dark.bg]).toContain(background());
 });
 
 test("a thread link becomes three panes and folds back without losing either draft", async () => {
@@ -319,4 +333,72 @@ test("Archived stays in reach while Search is beside the status items", async ()
   await waitFor(() => expect(screen.queryByLabelText(/^Slow checkout, Archived/)).toBeNull());
   await fireEvent.press(screen.getByTestId("thread-21"));
   expect(await findBox("Reply in thread")).toBeTruthy();
+});
+
+test("ten visits return to the same Home with no chat behind it", async () => {
+  await resize(820);
+  const app = await renderRouter("./src/app");
+  const home = await screen.findByTestId("home", undefined, { timeout: 4000 });
+  const keys = () => app.getRouterState()!.routes[0].state!.routes.map((route) => route.key);
+  const initial = keys();
+  for (let i = 0; i < 10; i++) {
+    await fireEvent.press(await screen.findByTestId("chat-c2"));
+    await fireEvent.press(await screen.findByTestId("back"));
+    expect(await screen.findByTestId("home") === home).toBe(true);
+    expect(keys()).toEqual(initial);
+    expect(testRouter.canGoBack()).toBe(false);
+  }
+});
+
+test("a cold chat link has Home underneath before Back", async () => {
+  await resize(820);
+  const app = await renderRouter("./src/app", { initialUrl: "/chat/2" });
+  await findBox("Message harbor", { timeout: 4000 });
+  const routes = app.getRouterState()!.routes[0].state!.routes;
+  expect(routes.map(({ name }) => name)).toEqual(["index", "chat/[id]"]);
+  await fireEvent.press(screen.getByTestId("back"));
+  await screen.findByTestId("home");
+  expect(app.getRouterState()!.routes[0].state!.routes.map(({ key }) => key)).toEqual([routes[0].key]);
+});
+
+test.each([false, true])("Back interrupts an inline chat, reduced motion %s", async (reduced) => {
+  const controls = jest.spyOn(layout, "statusControls").mockReturnValue({ top: 180, right: 4 });
+  const preference = jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduced);
+  const timing = jest.mocked(withTiming);
+  const normal = timing.getMockImplementation()!;
+  const viewing = jest.spyOn(session.hub, "setViewing");
+  const rtl = I18nManager.isRTL;
+  I18nManager.isRTL = true;
+  timing.mockImplementation(() => 0.5 as never);
+  try {
+    await resize(820);
+    await renderRouter("./src/app");
+    const home = await screen.findByTestId("home");
+    await fireEvent.press(await screen.findByTestId("chat-c2"));
+    const messages = await screen.findByTestId("messages");
+    expect(home.props.scrollsToTop).toBe(false);
+    await fireEvent.press(screen.getByTestId("back"));
+    expect(home.props.scrollsToTop).toBe(true);
+    expect(timing).toHaveBeenLastCalledWith(0, expect.objectContaining({ duration: reduced ? 120 : 250 }), expect.any(Function));
+    expect(screen.queryByTestId("messages")).toBeNull();
+    expect(screen.getByTestId("home") === home).toBe(true);
+    let page = messages.parent;
+    while (page && !page.props.accessibilityElementsHidden) page = page.parent;
+    expect(viewing).toHaveBeenLastCalledWith([]);
+    expect(page?.props.pointerEvents).toBe("none");
+    expect(StyleSheet.flatten(page?.props.style)).toMatchObject({
+      opacity: reduced ? 0.5 : 1, transform: [{ translateX: reduced ? 0 : -410 }],
+    });
+    await fireEvent.press(screen.getByTestId("chat-c1"));
+    await findBox("Message ledger");
+    expect(timing).toHaveBeenLastCalledWith(1, expect.anything(), expect.any(Function));
+    await resize(390);
+    expect(getBox("Message ledger")).toBeTruthy();
+  } finally {
+    viewing.mockRestore();
+    I18nManager.isRTL = rtl;
+    timing.mockImplementation(normal);
+    preference.mockRestore();
+    controls.mockRestore();
+  }
 });
