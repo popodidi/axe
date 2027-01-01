@@ -756,12 +756,12 @@ const BOT_LISTS = ["repos", "add_labels", "remove_labels", "allow_nodes", "disal
 /** The bot settings a client may change: the fields it names, no other. */
 const botEdit = (v: unknown): BotEdit => {
   const r = record(v, "edit");
-  const out: Record<string, unknown> = optBool(r, ["stop"]);
+  const out: Record<string, unknown> = optBool(r, ["stop", "old_node_stopped"]);
   for (const k of BOT_TEXTS) if (r[k] !== undefined) out[k] = text(r[k], k, TEXT_CAP);
   for (const k of BOT_LISTS) if (r[k] !== undefined) out[k] = names(r[k], k);
   const runs = optId(r.max_concurrent_runs, "max_concurrent_runs");
   if (runs !== undefined) out.max_concurrent_runs = runs;
-  if (!Object.keys(out).some((k) => k !== "stop" && k !== "owner_ref")) throw new InvalidPayload("edit: nothing to change");
+  if (!Object.keys(out).some((k) => k !== "stop" && k !== "old_node_stopped" && k !== "owner_ref")) throw new InvalidPayload("edit: nothing to change");
   return out as BotEdit;
 };
 /** What an edit was made from. */
@@ -1941,7 +1941,7 @@ const hubActionValidators: HubActionValidators = {
   drainNode: (r) => ({ type: "drainNode", node: validate.nodeStt(r.node)[0], ...optBool(r, ["stopServices"]) }),
   undrainNode: (r) => ({ type: "undrainNode", node: validate.nodeStt(r.node)[0] }),
   migrateNode(r) {
-    return { type: "migrateNode", node: validate.nodeStt(r.node)[0], to: validate.nodeStt(r.to)[0], why: required(r.why, "why", ROLE_CAP), ...optBool(r, ["dryRun", "stop"]) };
+    return { type: "migrateNode", node: validate.nodeStt(r.node)[0], to: validate.nodeStt(r.to)[0], why: required(r.why, "why", ROLE_CAP), ...optBool(r, ["dryRun", "stop", "oldNodeStopped"]) };
   },
   labelNode: (r) => ({ type: "labelNode", node: validate.nodeStt(r.node)[0], add: names(r.add, "add"), remove: names(r.remove, "remove") }),
   rotateNodeKey(r) {

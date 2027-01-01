@@ -196,6 +196,7 @@ pub(super) fn submit_on(
 pub(super) fn kick(st: &State, id: &str) {
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(slot) = relay.remove(id) {
+        st.live.link(id, false);
         drop(relay);
         st.push.disconnected(id, &slot.connection);
         st.changes.bump(&Topics::of([Topic::Node]));
@@ -208,6 +209,7 @@ pub(super) fn kick(st: &State, id: &str) {
 pub(super) fn dismiss(st: &State, id: &str) {
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     let Some(slot) = relay.remove(id) else { return };
+    st.live.link(id, false);
     drop(relay);
     if relay_ids(st, id) {
         let (ttl, now) = (axe_core::lease::run_ttl(), remote::epoch());
@@ -522,6 +524,7 @@ where
                 sender,
             },
         );
+        st.live.link(&link.id, true);
         // A push node gets work again once it tells its room (`scheduler.rs`).
         st.push.connected(
             &link.id,
@@ -543,6 +546,7 @@ where
         .is_some_and(|s| s.connection == link.connection)
     {
         relay.remove(&link.id);
+        st.live.link(&link.id, false);
         drop(relay);
         st.push.disconnected(&link.id, &link.connection);
         // Stored at once: this node's lease runs out from here.

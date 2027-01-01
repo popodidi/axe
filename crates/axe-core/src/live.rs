@@ -78,6 +78,8 @@ struct Inner {
     samples: Vec<(String, Sample)>,
     /// Token id to its last use.
     uses: HashMap<i64, i64>,
+    /// The nodes connected now.
+    linked: BTreeSet<String>,
 }
 
 /// The newer values of one database.
@@ -105,7 +107,32 @@ pub fn of(conn: &Connection) -> Option<Arc<Live>> {
     lock(registry()).get(path)?.upgrade()
 }
 
+/// Whether node `id` is connected to the server of `conn`'s database. With no
+/// [`Live`] open: whether its lease runs.
+pub fn linked(conn: &Connection, id: &str) -> Result<bool> {
+    match of(conn) {
+        Some(live) => Ok(live.linked(id)),
+        None => Ok(crate::remote::leases(conn)?
+            .iter()
+            .any(|(n, until)| n == id && *until > crate::remote::epoch())),
+    }
+}
+
 impl Live {
+    /// Whether node `id` is connected.
+    pub(crate) fn linked(&self, id: &str) -> bool {
+        lock(&self.inner).linked.contains(id)
+    }
+
+    /// Node `id`'s link came `up` or ended.
+    pub fn link(&self, id: &str, up: bool) {
+        let mut inner = lock(&self.inner);
+        match up {
+            true => inner.linked.insert(id.to_string()),
+            false => inner.linked.remove(id),
+        };
+    }
+
     /// Opens the live values of `conn`'s database for a server that starts
     /// at `now`. A stored expiry past a whole lease from now belongs to a
     /// node that was up when the last server died: it has one lease from now

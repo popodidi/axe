@@ -600,6 +600,7 @@ impl Host for Db {
         _: &str,
         _: &str,
         _: bool,
+        _: bool,
     ) -> Result<Vec<axe_core::node_bind::BotMove>, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }

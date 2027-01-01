@@ -1144,6 +1144,8 @@ mod tests {
         Service {
             node: None,
             fence: None,
+            waiting: None,
+            may_still_run: None,
             bot: "b".into(),
             home: "b".into(),
             owner: None,

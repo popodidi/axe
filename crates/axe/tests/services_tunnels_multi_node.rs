@@ -18,6 +18,8 @@
 //!   node, when the node is removed, and when its lease lapses.
 //! - ST-1 A: services never float: disallowing their node leaves them
 //!   unbound, and the bot is told how the owner moves them.
+//! - A service does not leave a node that is away and was never told that
+//!   another one may run it, until the owner says that it stopped there.
 //! - ST-2 B, partition: a real node that loses the server for the
 //!   self-fence time kills the services it runs under a fence (a bot on
 //!   two nodes), keeps the others (single-node parity), and runs them again
@@ -394,6 +396,125 @@ fn a_moved_service_runs_on_one_node_and_stale_reports_change_nothing() {
         (t["state"].clone(), t["node"].clone()),
         (json!("open"), json!("a"))
     );
+}
+
+/// Node `a` is away (it has no link here) and was told to run the services of
+/// a bot that lived on it alone: it may run them for good. Every way to move
+/// one says so and changes nothing; the owner's word moves it.
+#[test]
+fn a_service_leaves_a_node_that_may_keep_it_only_on_the_owners_word() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let srv = start(&base, &[]);
+    let (a, b) = two_nodes(&srv, &base);
+    let set = |name: &str, owner: &str, more: &[&str]| {
+        let mut args = vec!["service", "set", name, "--owner", owner];
+        args.extend(["--command", "sleep 30"]);
+        args.extend(more);
+        srv.run(&args)
+    };
+    let said = |o: std::process::Output| {
+        assert!(!o.status.success());
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    };
+    let gets = |n: &Node, name: &str| n.report(&srv, json!({}), json!({})).contains_key(name);
+    assert!(set("ys", "bot:y", &[]).status.success());
+    assert!(a.report(&srv, json!({}), json!({})).contains_key("ys"));
+    a.report(&srv, json!({"ys": running(7)}), json!({}));
+    assert_eq!(service(&srv, "ys")["may_still_run"], "a");
+
+    // The bot moves, alone or with all of its node.
+    let refused = |e: &str| {
+        for part in [
+            "node a is not connected",
+            "ys",
+            "axe node rm a",
+            "--old-node-stopped",
+        ] {
+            assert!(e.contains(part), "{part}: {e}");
+        }
+    };
+    refused(&said(
+        srv.run(&["bot", "set", "y", "--node", "b", "--why", "t"]),
+    ));
+    let plan = |more: &[&str]| {
+        let mut args = vec!["node", "migrate", "a", "--to", "b", "--why", "t"];
+        args.extend(["--dry-run", "--json"]);
+        args.extend(more);
+        let v: Value = serde_json::from_slice(&srv.run(&args).stdout).unwrap();
+        let of = v["bots"].as_array().unwrap().iter();
+        of.cloned().find(|m| m["bot"] == "y").unwrap()
+    };
+    let ask = plan(&[]);
+    assert_eq!(ask["may_still_run"], json!(["ys"]), "{ask}");
+    let named = |m: &Value| m["problems"].to_string().contains("--old-node-stopped");
+    assert!(named(&ask), "{ask}");
+    let sure = plan(&["--old-node-stopped"]);
+    assert_eq!(sure["may_still_run"], json!(["ys"]), "still said: {sure}");
+    assert!(!named(&sure), "{sure}");
+
+    // A second node is allowed, and the service alone moves.
+    srv.ok(&["bot", "set", "y", "--allow-node", "b", "--why", "t"]);
+    refused(&said(set("ys", "bot:y", &["--node", "b"])));
+    let path = "/api/services/ys";
+    let body = json!({"owner": "bot:y", "command": "sleep 30", "restart": "always", "node": "b"});
+    let (s, v) = call(&srv, "PUT", path, TOKEN, Some(body.clone()));
+    assert_eq!((s, &v["code"]), (409, &json!("node_may_still_run")), "{v}");
+    assert_eq!((&v["node"], &v["services"]), (&json!("a"), &json!(["ys"])));
+    // Gone and declared anew is the same service to that node.
+    srv.ok(&["service", "rm", "ys"]);
+    refused(&said(set("ys", "bot:y", &["--node", "b"])));
+    // Where it is, it can be declared as often as one likes.
+    assert!(set("ys", "bot:y", &["--node", "a"]).status.success());
+    assert!(!gets(&b, "ys"), "nothing moved");
+
+    // Only the owner knows; its bot does not.
+    let mut sure = body;
+    sure["old_node_stopped"] = json!(true);
+    let bot = run_token(&srv, "y", "b");
+    let (s, v) = call(&srv, "PUT", path, &bot, Some(sure.clone()));
+    assert_eq!(s, 403, "{v}");
+    assert!(!gets(&b, "ys"), "a bot's word moves nothing");
+    let (s, v) = call(&srv, "PUT", path, TOKEN, Some(sure));
+    assert_eq!(s, 200, "{v}");
+    assert!(gets(&b, "ys"), "the owner's word moves it at once");
+    assert!(service(&srv, "ys").get("waiting").is_none());
+}
+
+/// A node that knows that another one may run the service stops it by itself:
+/// it moves with no question, and says what it waits for meanwhile.
+#[test]
+fn a_service_leaves_a_node_that_knows_it_is_shared_unasked_and_says_why_it_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let srv = start(&base, &[]);
+    let (a, b) = two_nodes(&srv, &base);
+    let set = |node: &str| {
+        srv.ok(&[
+            "service",
+            "set",
+            "xs",
+            "--owner",
+            "bot:x",
+            "--command",
+            "sleep 30",
+            "--node",
+            node,
+        ]);
+    };
+    set("a");
+    let fence = a.report(&srv, json!({}), json!({}))["xs"]["fence"].clone();
+    a.report(&srv, json!({"xs": running(7)}), json!({ "xs": fence }));
+    assert!(service(&srv, "xs").get("may_still_run").is_none());
+    set("b");
+    assert!(!b.report(&srv, json!({}), json!({})).contains_key("xs"));
+    let why = service(&srv, "xs")["waiting"].to_string();
+    assert!(
+        why.contains("node a may still run it, for a minute"),
+        "{why}"
+    );
+    let list = srv.ok(&["service", "list", "--all"]);
+    assert!(list.contains("waiting: node a"), "{list}");
 }
 
 /// S2b: notices only from the node that runs the services.

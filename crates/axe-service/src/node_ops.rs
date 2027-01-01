@@ -58,6 +58,8 @@ pub struct Migrate {
     pub why: String,
     pub dry_run: bool,
     pub stop: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub old_node_stopped: bool,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,10 @@ struct MigrateBody {
     dry_run: bool,
     #[serde(default)]
     stop: bool,
+    /// The owner says that the node runs the bots' services no more, though
+    /// it is not connected.
+    #[serde(default)]
+    old_node_stopped: bool,
     #[serde(flatten)]
     who: Who,
 }
@@ -426,7 +432,9 @@ pub static MIGRATE: Op = Op {
             return Err(ServiceError::bad_request("why must not be empty"));
         }
         let actor = call.caller.writer(b.who.actor, b.who.session);
-        let plan = call.host.node_migrate_plan(&from, &to, b.stop)?;
+        let plan = call
+            .host
+            .node_migrate_plan(&from, &to, b.stop, b.old_node_stopped)?;
         let blocked = plan.iter().any(|p| !p.ok);
         let mut out = node_bind::Migration {
             from,
@@ -450,6 +458,7 @@ pub static MIGRATE: Op = Op {
             let e = bot::Edit {
                 node: Some(to.clone()),
                 stop: b.stop,
+                old_node_stopped: b.old_node_stopped,
                 ..Default::default()
             };
             let edit_why = format!("axe node migrate {from} {to}: {why}");

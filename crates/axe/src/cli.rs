@@ -2666,6 +2666,11 @@ enum NodeCmd {
         /// Stop the bots' live runs to move them (else a live run blocks)
         #[arg(long)]
         stop: bool,
+        /// FROM is not connected, and you know that it no longer runs the
+        /// bots' services. Without it such a move is refused: a service
+        /// could run twice
+        #[arg(long)]
+        old_node_stopped: bool,
         /// Why, for each bot's history and the audit log
         #[arg(long)]
         why: String,
@@ -3298,6 +3303,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             to,
             dry_run,
             stop,
+            old_node_stopped,
             why,
             json,
         } => {
@@ -3309,6 +3315,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                     to: to.clone(),
                     dry_run,
                     stop,
+                    old_node_stopped,
                     why,
                 })?,
             )?;
@@ -5753,6 +5760,11 @@ enum ServiceCmd {
         /// service of a bot allowed on several]. Services never float
         #[arg(long, value_name = "ID")]
         node: Option<String>,
+        /// The node it was on is not connected, and you know that it no
+        /// longer runs it there. Without it such a move is refused: a second
+        /// copy could start. The owner's alone
+        #[arg(long)]
+        old_node_stopped: bool,
     },
     /// Services with their state: a bot's own from a bot ($AXE_BOT), else
     /// every one; --all lists every one, the filters narrow it
@@ -5884,6 +5896,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             unlabel,
             owner,
             node,
+            old_node_stopped,
         } => {
             valid(&name)?;
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -5919,6 +5932,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 label: label.clone(),
                 unlabel: unlabel.clone(),
                 node: node.clone(),
+                old_node_stopped,
             };
             let s: Service = c.send(
                 op::SET.method(),
@@ -6669,6 +6683,11 @@ enum BotCmd {
         /// With --node: stop its live runs to move it
         #[arg(long)]
         stop: bool,
+        /// With --node: the node it leaves is not connected, and you know
+        /// that it no longer runs the bot's services. Without it such a move
+        /// is refused: a service could run twice
+        #[arg(long, requires = "node")]
+        old_node_stopped: bool,
         /// Allow it on another node too (repeatable, in order, after the
         /// ones it has; after --node when both are given: `--node A
         /// --allow-node B` is A then B). Its work runs only on its allowed
@@ -9733,6 +9752,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             home_context,
             node,
             stop,
+            old_node_stopped,
             allow_node,
             disallow_node,
             why,
@@ -9763,6 +9783,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
                 "node":node,"stop":stop});
             // Sent only when given: a runtime-only edit names no other key.
+            if *old_node_stopped {
+                body["old_node_stopped"] = json!(true);
+            }
             if !allow_node.is_empty() {
                 body["allow_nodes"] = json!(allow_node);
             }

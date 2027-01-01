@@ -100,6 +100,11 @@ impl From<anyhow::Error> for ServiceError {
         if let Some(r) = e.downcast_ref::<axe_core::messaging::RateLimited>() {
             return ServiceError::new(429, r.to_string()).with("retry_after", r.retry_after);
         }
+        if let Some(m) = e.downcast_ref::<axe_core::service::MayStillRun>() {
+            return ServiceError::coded(409, "node_may_still_run", m.to_string())
+                .with("node", m.node.clone())
+                .with("services", m.services.clone());
+        }
         let msg = format!("{e:#}");
         let status = if e.to_string() == "dispatcher lease expired" {
             503

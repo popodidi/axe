@@ -304,7 +304,7 @@ describe("hubAction validation", () => {
       createPairingCode: { type: "createPairingCode" },
       drainNode: { type: "drainNode", node: "studio", stopServices: true },
       undrainNode: { type: "undrainNode", node: "studio" },
-      migrateNode: { type: "migrateNode", node: "studio", to: "cloud", why: "moving", dryRun: true, stop: false },
+      migrateNode: { type: "migrateNode", node: "studio", to: "cloud", why: "moving", dryRun: true, stop: false, oldNodeStopped: true },
       labelNode: { type: "labelNode", node: "studio", add: ["gpu"], remove: [] },
       rotateNodeKey: { type: "rotateNodeKey", node: "studio", graceSeconds: 0 },
       reconcileNode: { type: "reconcileNode", node: "studio", note: "disk died" },

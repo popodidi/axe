@@ -92,8 +92,15 @@ export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly s
   return { title: `Remove ${title}?`, description: out.join(" "), confirm: held && force ? "Remove anyway" : "Remove" };
 }
 
+/** What the owner has to know before `services` leave `from`, which is away and may still run them; "" when there are none. */
+export function runsTwice(from: string, services: readonly string[]): string {
+  if (services.length === 0) return "";
+  const one = services.length === 1;
+  return `${from} is offline and may still run ${listed(services)}. If so, ${one ? "it runs" : "they run"} twice until ${from} is back. Only go on if you know that ${one ? "it" : "they"} stopped there.`;
+}
+
 /** A bot that moves: whether it may work on more than one node now, the ones of them it loses by name, and its services, `here` for those on the node it goes to. */
-export type Mover = Pick<BotMove, "bot" | "live_run"> & { wide: boolean; loses: readonly string[]; services: readonly { name: string; here: boolean }[] };
+export type Mover = Pick<BotMove, "bot" | "live_run" | "may_still_run"> & { wide: boolean; loses: readonly string[]; services: readonly { name: string; here: boolean }[] };
 
 /**
  * What moving a node's bots does. Each may work only on `to` afterwards. The
@@ -108,7 +115,9 @@ export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): A
   const along = away.filter((x) => x.along).map((x) => x.name);
   const left = away.filter((x) => !x.along).map((x) => x.name);
   const services = (all: readonly string[]) => (all.length === 1 ? "service" : "services");
+  const twice = runsTwice(from, plan.flatMap((p) => p.may_still_run ?? []));
   const out = [
+    ...(twice ? [twice] : []),
     ...(ends.length > 0 ? [`Ends what ${listed(ends)} ${is(ends.length)} running now.`] : []),
     `${listed(names)} ${s(names.length, "start")} over on ${to} with a fresh session, which cannot be undone, and files ${one ? "it only has" : "they only have"} on ${from} stay there.`,
     ...plan.filter((p) => p.loses.length > 0).map((p) => `${p.bot} may no longer work on ${listed(p.loses)}.`),
@@ -116,7 +125,7 @@ export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): A
     ...(left.length > 0 ? [`The ${services(left)} ${listed(left)} ${s(left.length, "stop")} until set up again on ${to}.`] : []),
     `${one ? "Its" : "Their"} tunnels on ${plan.some((p) => p.loses.length > 0) ? (one ? "the nodes it leaves" : "the nodes they leave") : from} close. Notes, chats and history stay.`,
   ];
-  return { title: `Move ${count(names.length, "bot")} to ${to}?`, description: out.join(" "), confirm: `Move ${one ? names[0]! : count(names.length, "bot")}` };
+  return { title: `Move ${count(names.length, "bot")} to ${to}?`, description: out.join(" "), confirm: twice ? "Move anyway" : `Move ${one ? names[0]! : count(names.length, "bot")}` };
 }
 
 /** A server's words without the commands it hints at: `node x has no runtime for y (axe runtimes add …)`. */

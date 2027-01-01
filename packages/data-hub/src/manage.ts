@@ -63,8 +63,8 @@ type Manage = {
   createPairingCode: [object, PairingCode];
   drainNode: [{ node: string; stopServices?: boolean }, NodeDetail];
   undrainNode: [{ node: string }, NodeDetail];
-  /** Moves its bots to `to`; `dryRun` only says what would move, `stop` ends their live runs first. */
-  migrateNode: [{ node: string; to: string; why: string; dryRun?: boolean; stop?: boolean }, NodeMigration];
+  /** Moves its bots to `to`; `dryRun` only says what would move, `stop` ends their live runs first. `oldNodeStopped`: the owner says that `node`, which is away, runs their services no more. */
+  migrateNode: [{ node: string; to: string; why: string; dryRun?: boolean; stop?: boolean; oldNodeStopped?: boolean }, NodeMigration];
   labelNode: [{ node: string; add: string[]; remove: string[] }, NodeDetail];
   rotateNodeKey: [{ node: string; graceSeconds?: number }, NodeKey];
   /** Closes the runs an offline node left open. */
@@ -179,7 +179,7 @@ export function manageRequest(a: ManageAction, app: string): ManageRequest {
     case "undrainNode":
       return post(node(a.node, "/undrain"));
     case "migrateNode":
-      return post(node(a.node, "/migrate"), { to: a.to, why: a.why, dry_run: a.dryRun ?? false, stop: a.stop ?? false });
+      return post(node(a.node, "/migrate"), { to: a.to, why: a.why, dry_run: a.dryRun ?? false, stop: a.stop ?? false, ...(a.oldNodeStopped ? { old_node_stopped: true } : {}) });
     case "labelNode":
       return { method: "PATCH", path: node(a.node), body: { label: a.add, unlabel: a.remove } };
     case "rotateNodeKey":

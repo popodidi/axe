@@ -8,7 +8,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Task, TaskRun } from "@axe-os/api-types";
+import type { Service, Task, TaskRun } from "@axe-os/api-types";
 import { ToastProvider } from "@axe-os/ui";
 import type { RuntimeReport } from "../shared/api-types";
 import { botOf, MockApi, runtimeOf } from "../test/mock-api";
@@ -189,6 +189,37 @@ describe("what stops work", () => {
     expect(dialog.textContent).toContain("harbor starts over on studio with a fresh session, which cannot be undone");
     await confirm(user, "Move");
     expect(sent(api, "editBot")[1]).toEqual({ type: "editBot", bot: "harbor", edit: { node: "studio", stop: true } });
+  });
+});
+
+describe("a node that is away and may still run a service", () => {
+  const away = () => {
+    const api = server();
+    api.bots.find((b) => b.name === "harbor")!.live_run = null;
+    api.services = [{ name: "web-shop", bot: "harbor", enabled: true, command: "serve", restart: "always", node: "office-mini", status: { state: "running", restarts: 0, failures: 0 }, created_at: "", updated_at: "", may_still_run: "office-mini" } as Service];
+    return api;
+  };
+
+  it("says that it would run twice, and sends the owner's word only after that", async () => {
+    const api = away();
+    const { user } = await open(api, "harbor", "nodes");
+    await user.click(within(pane()).getByRole("radio", { name: "Lives on studio" }));
+    await user.click(await waitFor(() => button("Move…")));
+    expect((await ask()).textContent).toContain("office-mini is offline and may still run web-shop. If so, it runs twice until office-mini is back.");
+    expect(sent(api, "editBot")).toEqual([]);
+    await confirm(user, "Move anyway");
+    expect(sent(api, "editBot")).toEqual([{ type: "editBot", bot: "harbor", edit: { node: "studio", stop: true, old_node_stopped: true } }]);
+  });
+
+  it("no such service: the question and the edit are as before", async () => {
+    const api = away();
+    delete api.services[0]!.may_still_run;
+    const { user } = await open(api, "harbor", "nodes");
+    await user.click(within(pane()).getByRole("radio", { name: "Lives on studio" }));
+    await user.click(await waitFor(() => button("Move…")));
+    expect((await ask()).textContent).not.toContain("may still run");
+    await confirm(user, "Move");
+    expect(sent(api, "editBot")).toEqual([{ type: "editBot", bot: "harbor", edit: { node: "studio", stop: true } }]);
   });
 });
 

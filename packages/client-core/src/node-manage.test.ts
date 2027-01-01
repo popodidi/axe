@@ -1,6 +1,6 @@
 import type { NodeDetail } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
-import { botsOn, changeKeyAsk, drainNodeAsk, fixRunsAsk, moveBotsAsk, removeAsk, removeHeld, withoutHints } from "./node-manage";
+import { botsOn, changeKeyAsk, drainNodeAsk, fixRunsAsk, moveBotsAsk, removeAsk, removeHeld, runsTwice, withoutHints } from "./node-manage";
 
 const node = (over: Partial<NodeDetail> = {}) =>
   ({ name: "workshop", bots: [], archived_bots: [], live_runs: 0, live_bot_runs: 0, services: [], tunnels: 0, keys: 1, pubkey: null, connected: true, ...over }) as NodeDetail;
@@ -65,7 +65,18 @@ describe("what a node's changes say first", () => {
     expect(wide).not.toContain("feed");
   });
 
+  it("move: a service the node may still run is the first thing it says", () => {
+    const held = { bot: "harbor", live_run: null, wide: false, loses: [], services: [{ name: "web-shop", here: false }], may_still_run: ["web-shop"] };
+    const ask = moveBotsAsk("workshop", "mini", [held]);
+    expect(ask.confirm).toBe("Move anyway");
+    expect(ask.description).toMatch(/^workshop is offline and may still run web-shop\. If so, it runs twice until workshop is back\. Only go on if you know that it stopped there\. harbor starts over/);
+    expect(runsTwice("workshop", ["web-shop", "feed"])).toContain("may still run web-shop and feed. If so, they run twice");
+    expect(runsTwice("workshop", [])).toBe("");
+  });
+
   it("leaves the server's command hints out", () => {
+    const refused = "node studio is not connected and may still run service web, so a second copy could start. Connect studio, remove it (`axe node rm studio`), or confirm that it no longer runs there (--old-node-stopped)";
+    expect(withoutHints(refused)).toBe("node studio is not connected and may still run service web, so a second copy could start. Connect studio, remove it, or confirm that it no longer runs there");
     expect(withoutHints("node mini has no runtime for pi (axe runtimes add pi --node mini)")).toBe("node mini has no runtime for pi");
     expect(withoutHints("live run 12 (pass --stop to stop it and move)")).toBe("live run 12");
     expect(withoutHints("bots still live on node mini: harbor; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force")).toBe("bots still live on node mini: harbor; move them or archive them first");

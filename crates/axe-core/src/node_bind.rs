@@ -835,6 +835,11 @@ pub struct BotMove {
     /// Those the target node lacks.
     pub missing: Vec<String>,
     pub live_run: Option<i64>,
+    /// Its services that the node it leaves may still run, as that node is
+    /// not connected: each could run twice after the move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub may_still_run: Vec<String>,
     pub ok: bool,
     pub problems: Vec<String>,
 }
@@ -1551,7 +1556,7 @@ pub fn remove(
         if rest.is_empty() {
             bound.push((b.name, b.archived));
         } else if let Some(old) = set_allowed(&tx, &b.name, &rest)? {
-            crate::service::follow_nodes(&tx, &actor, &b.name, &old, &rest)?;
+            crate::service::follow_nodes(&tx, &actor, &b.name, &old, &rest, false)?;
             // Its other allowed nodes keep it running (G3: never outside them).
             crate::bot::event(
                 &tx,

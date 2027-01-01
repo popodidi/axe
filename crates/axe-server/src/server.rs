@@ -2282,8 +2282,9 @@ impl axe_service::Host for State {
         from: &str,
         to: &str,
         stop: bool,
+        old_node_stopped: bool,
     ) -> Result<Vec<node_bind::BotMove>, axe_service::ServiceError> {
-        nodes_api::migrate_plan(self, from, to, stop).map_err(service_error)
+        nodes_api::migrate_plan(self, from, to, stop, old_node_stopped).map_err(service_error)
     }
 
     fn node_removed(&self, name: &str, now: i64) -> Vec<String> {
@@ -2294,6 +2295,9 @@ impl axe_service::Host for State {
 /// A server error as the service layer carries it: its status as
 /// [`error_response`] would answer it.
 fn service_error(e: anyhow::Error) -> axe_service::ServiceError {
+    if e.is::<crate::service::MayStillRun>() {
+        return e.into();
+    }
     let r = error_response(&e);
     axe_service::ServiceError::new(r.status, format!("{e:#}"))
 }

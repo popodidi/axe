@@ -12,7 +12,7 @@ use super::{
     first_conflict, node_gate, node_link, ok, owner_alert, relay_job, HttpError, Request, Response,
     State,
 };
-use crate::{iam, node_bind, node_identity, node_metrics, remote};
+use crate::{iam, node_bind, node_identity, node_metrics, remote, service};
 
 /// A node as the API returns it: its row ([`node_bind::Node`]) and what the
 /// server holds in memory of it.
@@ -351,6 +351,7 @@ pub(super) fn migrate_plan(
     from: &str,
     to: &str,
     stop: bool,
+    old_node_stopped: bool,
 ) -> Result<Vec<node_bind::BotMove>> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
     if from == to {
@@ -359,7 +360,8 @@ pub(super) fn migrate_plan(
     let target = node_bind::of_dispatcher(to);
     // Read under the connection, checked after it is released (the
     // runtime checks read the node reports and config).
-    let bots: Vec<(crate::bot::Bot, RuntimeConfig)> = {
+    type Planned = (crate::bot::Bot, RuntimeConfig, Option<service::MayStillRun>);
+    let bots: Vec<Planned> = {
         let conn = st.conn();
         node_bind::get(&conn, from).map_err(|e| HttpError(404, format!("{e:#}")))?;
         node_bind::check_target(&conn, &target).map_err(|e| HttpError(409, format!("{e:#}")))?;
@@ -379,12 +381,17 @@ pub(super) fn migrate_plan(
                     }
                 }
             }
-            out.push((b, config));
+            // Of a bot with more nodes they stay where they are, and stop.
+            let held = match b.allowed_nodes().len() {
+                1 => service::held_back(&conn, &b.name, &target)?,
+                _ => None,
+            };
+            out.push((b, config, held));
         }
         out
     };
     let mut plan = vec![];
-    for (b, config) in bots {
+    for (b, config, held) in bots {
         let on = super::runtimes_on_node(st, &target, &config);
         // The runtimes its tuples name (the harness entries are checked as
         // `missing` below).
@@ -422,11 +429,15 @@ pub(super) fn migrate_plan(
         if let (Some(run), false) = (b.live_run, stop) {
             problems.push(format!("live run {run} (pass --stop to stop it and move)"));
         }
+        if let (Some(h), false) = (&held, old_node_stopped) {
+            problems.push(h.to_string());
+        }
         plan.push(node_bind::BotMove {
             bot: b.name,
             runtimes: wants,
             missing,
             live_run: b.live_run,
+            may_still_run: held.map(|h| h.services).unwrap_or_default(),
             ok: problems.is_empty(),
             problems,
         });

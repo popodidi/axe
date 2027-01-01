@@ -19,6 +19,7 @@ import {
   since,
   type TaskGroups,
 } from "@axe-os/client-core";
+import { withoutHints } from "@axe-os/client-core/node-manage";
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
@@ -514,6 +515,7 @@ function serviceRow(s: ServiceSummary, nodes: readonly NodeSummary[], nodesReady
       ["Schedule", s.schedule],
       ["Node", node && nodeName(nodes, placeOf(nodes, nodesReady, node) ?? node)],
       ["State", state],
+      ["Waits", s.waiting && withoutHints(s.waiting)],
       ["Started", clock(time(status.started_at))],
       ["Finished", clock(time(status.finished_at))],
       ["Last exit", status.last_exit],

@@ -487,8 +487,13 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     node,
                     number,
                     until,
+                    keeps,
                     ..
-                } => Some((node, number, "running", until)),
+                } => {
+                    let shared = w.0 == Kind::Service && !keeps;
+                    let state = if shared { "shared" } else { "running" };
+                    Some((node, number, state, until))
+                }
                 Hold::Left {
                     node,
                     number,
@@ -694,17 +699,26 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 .write(|c| bot::change_in(c, &human, BOT[b], "stop", Some("background")))
                 .map(|_| ())
                 .map_err(|e| format!("{e:#}")),
-            Step::Move(s, n) => self
-                .write(|c| {
-                    let spec = service::get(c, SERVICE[s])?.spec;
-                    let d = service::Declare {
-                        node: Some(NODE[n].into()),
-                        ..Default::default()
-                    };
-                    service::declare(c, &human, SERVICE[s], &spec, &d, None)
-                })
-                .map(|_| ())
-                .map_err(|e| format!("{e:#}")),
+            Step::Move(s, n) | Step::MoveSure(s, n) => {
+                let sure = matches!(step, Step::MoveSure(..));
+                let spec = service::get(&self.st().conn(), SERVICE[s]).unwrap().spec;
+                let mut body = json!({"service": spec, "node": NODE[n]});
+                if sure {
+                    body["old_node_stopped"] = json!(true);
+                }
+                let path = format!("/api/services/{}", SERVICE[s]);
+                let r = call(self.st(), "PUT", &path, &body);
+                match (self.model.may_still_run(s, n).filter(|_| !sure), r.status) {
+                    (None, 200..=299) => Ok(()),
+                    (Some(held), 409)
+                        if text(&r).contains("node_may_still_run")
+                            && text(&r).contains(&format!("node {} is not", NODE[held])) =>
+                    {
+                        Ok(())
+                    }
+                    (held, _) => Err(format!("held by {held:?}, answered {}", text(&r))),
+                }
+            }
             Step::Turn(s, on) => self
                 .write(|c| service::set_enabled(c, &human, SERVICE[s], on, None))
                 .map(|_| ())
