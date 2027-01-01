@@ -24,7 +24,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
-use axe_core::remote;
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::parts::{End, Kind, Work};

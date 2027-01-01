@@ -2331,7 +2331,7 @@ impl System {
             return None;
         }
         let now = self.now;
-        let told = Some(now).filter(|_| self.nodes[n].link.connected());
+        let told = self.nodes[n].link.connected().then_some(now);
         // Only what is open is settled at once; an offer runs out.
         let all = self.unresolved(n);
         for w in works().filter(|w| all || w.0 == Kind::Service) {
