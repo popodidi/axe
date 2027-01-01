@@ -825,7 +825,7 @@ impl Whole {
                     None => drop(at.cancels.entry(run).or_default().insert(end)),
                 }
             }
-            Msg::Services { seq, list } => {
+            Msg::Services { seq, list, .. } => {
                 for t in &list {
                     if let Some(f) = t.number {
                         at.void.remove(&(t.service, f));
