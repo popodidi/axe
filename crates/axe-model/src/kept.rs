@@ -140,7 +140,7 @@ impl Whole {
     }
 
     /// Nobody can tell any more what `n` does for `s`.
-    fn unclear(&mut self, n: Node, s: usize) {
+    pub(crate) fn unclear(&mut self, n: Node, s: usize) {
         let calms = self.sys.nodes[n].care.get(&s).map_or(0, |c| c.0.calms());
         let free = self.at[n].free;
         let keeps = &mut self.at[n].keeps;
@@ -616,14 +616,18 @@ impl Whole {
             let unclear = self.at[n].keeps.unclear.contains_key(s);
             let may_halt = self.at[n].keeps.may_halt();
             let on = self.at[n].wants(*s).is_some();
+            let halted = self.sys.nodes[n].halted;
             if unclear {
                 // It may have said that a moment before its process ended.
                 let runs = self.at[n].services.get(s).map(|p| p.pid);
                 let Some(c) = self.care(n, *s).filter(|_| clear && d.process == runs) else {
                     continue;
                 };
+                // One that ended for good stays so while its node stops its
+                // services, whatever it is to be next.
+                let fits = c.is_said(d, on, now) || (halted && d.state == State::Exited);
                 need!(
-                    c.is_said(d, on, now),
+                    fits,
                     "node {n} says that service {s} is {d:?}, and it reads {:?}",
                     c.spec
                 );

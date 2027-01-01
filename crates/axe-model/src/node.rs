@@ -899,6 +899,10 @@ impl Whole {
                 self.hears(n);
                 if skips {
                     self.all_unclear(n, false);
+                    // Nor whether one it is to run is new to it.
+                    let named = self.at[n].declared.iter().map(|t| t.service);
+                    let named: Vec<usize> = named.collect();
+                    named.into_iter().for_each(|s| self.unclear(n, s));
                 }
                 if !self.at[n].busy {
                     self.numbers(n);

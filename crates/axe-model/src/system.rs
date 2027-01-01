@@ -1025,7 +1025,13 @@ impl System {
         }
         let p = &mut self.nodes[n];
         let care = p.care.len();
-        p.care.retain(|_, c| c.1.is_none());
+        // One it runs without a number goes on if its last list says so too.
+        let own = |s| {
+            p.listed
+                .iter()
+                .any(|t| t.service == s && t.on && t.number.is_none())
+        };
+        p.care.retain(|s, c| c.1.is_none() && own(*s));
         p.listed.retain(|t| t.number.is_none());
         let before = p.services.len();
         p.services.retain(|_, s| s.number.is_none());
