@@ -5406,6 +5406,49 @@ fn runtimes_command_shows_the_bots_own_nodes_runtimes() {
     );
 }
 
+/// The node sends an alert again until Telegram takes it: the Inbox has it
+/// once, and it stays read.
+#[test]
+fn an_alert_telegram_does_not_take_is_in_the_inbox_once() {
+    let rig = Rig::new();
+    let alert = |state: &str, class: &str, taken: bool| {
+        if !taken {
+            let mut stub = rig.stub.state.lock().unwrap();
+            let why = "Bad Request: chat not found";
+            stub.fail.insert("sendMessage".into(), why.into());
+        }
+        let body = json!({"runtime":"claude-1","harness":"claude-code","state":state,
+            "class":class,"message":"","until":null});
+        let sent = ureq::post(&format!("{}/api/dispatcher/runtime-alert", rig.srv().url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body);
+        assert_eq!(sent.is_ok(), taken);
+    };
+    let inbox = || {
+        let all = rig.srv().get("/api/inbox");
+        let row = &all["groups"][0];
+        let events = row["events"].as_array().unwrap().len();
+        (events, row["new"].as_i64().unwrap())
+    };
+    alert("needs_login", "auth_invalid", false);
+    // Another alert of the same runtime, tried in turn with it.
+    alert("needs_login", "login_failed", false);
+    assert_eq!(inbox(), (2, 1));
+    rig.srv().ok(&["inbox", "read", "--all"]);
+    for _ in 0..2 {
+        alert("needs_login", "auth_invalid", false);
+        alert("needs_login", "login_failed", false);
+    }
+    assert_eq!(inbox(), (2, 0));
+    // It works, and then not again: that is news.
+    alert("ok", "login_ok", true);
+    alert("needs_login", "auth_invalid", false);
+    alert("needs_login", "auth_invalid", true);
+    assert_eq!(inbox().0, 4);
+    alert("needs_login", "auth_invalid", true);
+    assert_eq!(inbox().0, 5);
+}
+
 #[test]
 fn runtimes_command_and_one_card_per_runtime_alert() {
     let rig = Rig::new();

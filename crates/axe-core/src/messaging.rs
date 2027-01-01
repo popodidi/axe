@@ -3020,15 +3020,7 @@ pub(crate) fn move_read(
     chat: i64,
     seq: i64,
 ) -> Result<Option<(i64, i64)>> {
-    let old: Option<i64> = tx
-        .query_row(
-            "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal=?2
-               AND left_at IS NULL",
-            params![chat, who],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(old) = old else {
+    let Some(old) = read_mark(tx, who, chat)? else {
         return Ok(None);
     };
     let last: i64 = tx.query_row(
@@ -3043,6 +3035,31 @@ pub(crate) fn move_read(
     )?;
     crate::READ_SINK(tx, chat, who, now)?;
     Ok(Some((old, now)))
+}
+
+/// Puts `who`'s read cursor in chat `chat` back to `seq`, inside the caller's
+/// transaction. After it commits, tell the chat ([`CoreEvent::ChatChanged`]):
+/// a client counts what is unread from the whole chat, and takes a read
+/// cursor only forward.
+pub(crate) fn put_read_back(tx: &Transaction, who: &str, chat: i64, seq: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE chat_members SET read_seq=?3 WHERE chat_id=?1 AND principal=?2
+           AND left_at IS NULL AND read_seq>?3",
+        params![chat, who, seq],
+    )?;
+    Ok(())
+}
+
+/// Where `who`'s read cursor in chat `chat` is; `None`: `who` is no member.
+pub(crate) fn read_mark(conn: &Connection, who: &str, chat: i64) -> Result<Option<i64>> {
+    Ok(conn
+        .query_row(
+            "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal=?2
+               AND left_at IS NULL",
+            params![chat, who],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// Changes message `id` of chat `chat`: edit its text or buttons and delete

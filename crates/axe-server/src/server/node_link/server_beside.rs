@@ -159,6 +159,7 @@ pub fn state(path: &Path) -> State {
         rc: Default::default(),
         cost: Default::default(),
         admission: Default::default(),
+        untaken: Default::default(),
         heard: Default::default(),
         pause: Default::default(),
         telegram: None,

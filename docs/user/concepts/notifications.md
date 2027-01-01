@@ -83,6 +83,10 @@ task run gets a 403.
 axe inbox list                    # new first, then earlier; * marks what is new or waits
 axe inbox show service:feed       # one thing's events, newest first; marks nothing read
 axe inbox read chat:4 task:12     # or --all; --upto EVENT leaves what came later new
+axe inbox unread chat:4           # its newest event is new again
+axe inbox archive chat:4 task:12  # put away, read; --upto as above
+axe inbox list --archived         # what you put away
+axe inbox unarchive chat:4        # bring it back
 ```
 
 | Group | Thing | Its events |
@@ -102,13 +106,26 @@ axe inbox read chat:4 task:12     # or --all; --upto EVENT leaves what came late
 - **Reading** names the newest event you saw (`upto`); what came after it stays
   new. Reading a chat's group moves your read cursor in that chat as well. In a
   chat between two bots you have none, so only the events are read.
+- **Marking unread** makes the newest event of a group new again. A chat's read
+  cursor goes back to just before that message. Telegram does not repeat what you
+  have seen.
+- **Archiving** takes a group out of the Inbox up to the newest event you saw
+  (`upto`) and reads it, also one that waits for you. When something new happens,
+  the group is back with only the new events; the older ones stay in the archive.
+  Bringing a group back leaves it read. An app undoes an archive by sending its
+  answer back: what was new is new again, and a chat's read cursor is where it
+  was, unless you read on in the chat meanwhile.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The
   notice that it keeps crashing joins the same row.
 
-What the log does not have, the Inbox does not show: with **Server notices** set
-to **Telegram**, they are not in it.
+- **Old events go by themselves:** 90 days after you read or archived them, or a
+  year after they came if you never did. What still waits for you stays, and so
+  does what you marked unread. The chat or task itself is not touched.
+
+[Server notices](#server-notices) are in the Inbox wherever they are delivered,
+also when Telegram is not set up. Sign-in links are not.
 
 ## Server notices
 
@@ -123,7 +140,9 @@ to the owner on this server, independently of chat and work subscriptions.
   Desktop closes its banner. A nearly-out warning appears once per runtime,
   node and quota window. Repeated node status reports leave one unread
   notice per node.
-- **Telegram** keeps the existing messages and interactive runtime cards.
+- **Telegram** sends messages and interactive runtime cards. In axe the notice is
+  only in the [Inbox](#the-inbox): it raises no banner, and `/api/notifications`
+  does not list it.
   **Both** sends to each destination immediately. The unread fallback below
   never sends a second copy of a server notice.
 
@@ -182,9 +201,12 @@ own app and shows it with **Undo**. See
 | `GET /api/notifications[?principal=&unread=1&after=ID&limit=N]` | `{principal, notifications, cursor: {last, read_seq, unread}}`, newest first (oldest first with `after`) |
 | `GET /api/notifications/{id}` | one |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read` | `{read: [ids]}` |
-| `GET /api/inbox[?before=ID]` | `{count, groups, next}`; each group: `group`, `kind`, `name`, `new`, `waiting`, `state`, `failures`, its newest five `events` and whether it has `more`. `before` (the answer's `next`): the next earlier groups |
-| `GET /api/inbox/events?group=G[&before=ID]` | `{group, events, next}`, 20 at a time, newest first |
+| `GET /api/inbox[?before=ID&archived=1]` | `{count, groups, next}`; each group: `group`, `kind`, `name`, `new`, `waiting`, `state`, `failures`, its newest five `events` and whether it has `more`. `before` (the answer's `next`): the next earlier groups. `archived=1`: the archive; `count` is still the Inbox's |
+| `GET /api/inbox/events?group=G[&before=ID&archived=1]` | `{group, events, next}`, 20 at a time, newest first |
 | `POST /api/inbox/read` | `{"group": "chat:4", "upto": ID}` or `{"all": true, "upto": ID}`; answers `{read: [ids]}` |
+| `POST /api/inbox/unread` | `{"group": "chat:4"}`; answers `{unread: [ids]}`, empty when it had news already |
+| `POST /api/inbox/archive` | `{"group": "chat:4", "upto": ID}`; answers `{group, archived: [ids], read: [ids], mark: {from, to}}`: what it archived, what of it was new, and how far your read cursor in the chat moved |
+| `POST /api/inbox/unarchive` | `{"group": "chat:4"}`, or the answer of an archive to undo it; answers `{unarchived: [ids]}` |
 | `GET /api/notification-sinks`, `POST /api/notification-sinks` | the delivery subscribers: `desktop` (on unless turned off, owner config includes `server_notices`) and `telegram` (`config`: `bot`, `delay_seconds`) |
 
 The owner's chat stream (`GET /api/chat/ws`, `chat_hub.rs`) carries
@@ -193,8 +215,9 @@ read_seq, unread}`); `?after_notif=<id>` replays the unread ones after that
 id (`"replay": true`) after `ready`; then a `{"type":"notification",...}`
 frame for each new one and `{"type":"notification_read","ids":[...],
 "read_seq":N}` whenever any is read. With `?topics=1`, and on `/api/stream`, the
-topic `inbox` says that the Inbox changed: an event, a read, or what one of its
-things is now. A server with the capability `inbox` has all of this.
+topic `inbox` says that the Inbox changed: an event, a read, an archive, or what
+one of its things is now. A chat that is unread again comes whole, as
+`chat_changed`: a read cursor frame only moves forward. A server with the capability `inbox` has all of this.
 
 ## Upgrading
 

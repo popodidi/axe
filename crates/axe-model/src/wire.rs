@@ -500,7 +500,7 @@ pub fn request(ask: &Ask, own: Option<&String>, client: &Client) -> Option<Reque
             let b = map([("with", NAMES[*b].into())]);
             ("POST", "/api/chats/pair".into(), b)
         }
-        Ask::Reach { .. } | Ask::Take { .. } => return None,
+        Ask::Reach { .. } | Ask::Take { .. } | Ask::Unread { .. } => return None,
     };
     if ask.keyed() {
         body.put("client", client.0.as_str());

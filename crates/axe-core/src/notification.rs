@@ -15,7 +15,8 @@
 //! (`group_ref`: [`inbox`]). A row that is `inbox_only` raises no banner: the
 //! list, the cursor and the reads that Desktop follows leave it out.
 //! Each read takes the next `read_seq`, the cursor a stream follows for
-//! reads ([`reads_after`]).
+//! reads ([`reads_after`]). One marked unread again ([`inbox::unread`]) has no
+//! `read_at` but keeps its `read_seq` until the next read.
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{bail, Result};
@@ -79,7 +80,8 @@ const QUESTION_CAP: usize = 600;
 /// Notifications one list returns at most.
 pub const LIST_CAP: i64 = 500;
 
-/// Moves on every write to the log (a new row or a read): the server's
+/// Moves on every write to the log (a new row, a read, an archive, an event
+/// unread again or cleaned up): the server's
 /// streams compare it to know when to look for frames. In-process only;
 /// a rolled back write moves it too, which costs one empty look.
 pub static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -270,11 +272,12 @@ pub fn due_telegram(conn: &Connection, now: i64) -> Result<Vec<Due>> {
 }
 
 /// Records how Telegram delivery `delivery` ended (`sent`, `failed: ...`,
-/// `disabled`); a delivery already settled (read meanwhile) keeps its outcome.
+/// `disabled`). One that was read meanwhile keeps its outcome, unless it was
+/// sent all the same: undoing an archive must not send it twice.
 pub fn settle(conn: &Connection, delivery: i64, outcome: &str) -> Result<()> {
     conn.execute(
         "UPDATE notification_deliveries SET sent_at=?2, outcome=?3
-         WHERE id=?1 AND sent_at IS NULL",
+         WHERE id=?1 AND (sent_at IS NULL OR (outcome='read' AND ?3='sent'))",
         params![delivery, ts(crate::remote::epoch()), outcome],
     )?;
     Ok(())
@@ -376,12 +379,14 @@ pub struct Read {
     pub read_at: String,
 }
 
-/// `principal`'s reads with a `read_seq` after `seq`, in order.
+/// `principal`'s reads with a `read_seq` after `seq`, in order, but for those
+/// unread again since.
 pub fn reads_after(conn: &Connection, principal: &str, seq: i64) -> Result<Vec<Read>> {
     let rows = conn
         .prepare(
             "SELECT id, read_seq, read_at FROM notifications
-             WHERE read_seq>?2 AND principal=?1 AND inbox_only=0 ORDER BY read_seq LIMIT ?3",
+             WHERE read_seq>?2 AND principal=?1 AND inbox_only=0 AND read_at IS NOT NULL
+             ORDER BY read_seq LIMIT ?3",
         )?
         .query_map(params![principal, seq, LIST_CAP], |r| {
             Ok(Read {

@@ -112,6 +112,10 @@ pub enum Ask {
         chat: Id,
         seq: Id,
     },
+    /// The owner marks a chat unread, in the Inbox of another device.
+    Unread {
+        chat: Id,
+    },
     New(Vec<Who>),
     Pair(usize),
     /// Whether one bot may reach another.
@@ -141,6 +145,7 @@ impl Ask {
             Ask::Add { .. } => "add",
             Ask::Remove { .. } => "remove",
             Ask::Read { .. } => "read",
+            Ask::Unread { .. } => "mark unread",
             Ask::New(_) => "new chat",
             Ask::Pair(_) => "pair",
             Ask::Reach { .. } => "reach",
@@ -169,7 +174,8 @@ impl Ask {
             | Ask::Wake { chat, .. }
             | Ask::Add { chat, .. }
             | Ask::Remove { chat, .. }
-            | Ask::Read { chat, .. } => Some(chat),
+            | Ask::Read { chat, .. }
+            | Ask::Unread { chat } => Some(chat),
             _ => None,
         }
     }
@@ -543,6 +549,7 @@ impl Talk {
             Ask::Add { chat, who: m } => (200, Body::Chat(c.add(who, *chat, *m)?)),
             Ask::Remove { chat, who: m } => (200, Body::Chat(c.remove(who, *chat, *m)?)),
             Ask::Read { chat, seq } => (200, Body::Read(c.mark_read(who, *chat, *seq)?)),
+            Ask::Unread { chat } => (200, Body::Read(c.mark_unread(who, *chat)?)),
             Ask::New(with) => (201, Body::Chat(c.create(who, with)?)),
             Ask::Pair(bot) => (200, Body::Chat(c.pair(who, *bot)?)),
             Ask::Reach { from, to, on } => {

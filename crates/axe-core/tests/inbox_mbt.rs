@@ -2,9 +2,11 @@
 //! over the real database: tasks that are escalated, resumed and done,
 //! services that fail and run again, bots that write in the owner's chats,
 //! in a thread and to each other, chats that are muted, and reads from every
-//! side: a group, all, one notification, the chat itself, a reply.
+//! side: a group, all, one notification, the chat itself, a reply. Groups are
+//! archived, brought back, marked unread, an archive is undone at once or much
+//! later, and old events are cleaned up.
 //!
-//! After every step the list must be the model's: which groups, in which
+//! After every step the list and the archive must be the model's: which groups, in which
 //! order, what is new in each, what waits for the owner, the events each
 //! carries; and the owner's read mark in every chat. So a read that names an
 //! older event leaves what came later new, and a group and its chat never
@@ -18,7 +20,7 @@ use axe_core::bot;
 use axe_core::db::{self, Actor, Changes, NewTask};
 use axe_core::messaging::{self as chat, NewChat, NoopSink, Post};
 use axe_core::notification;
-use axe_core::notification::inbox::{self, ReadWhat};
+use axe_core::notification::inbox::{self, ArchiveWhat, Archived, ReadWhat, View};
 use axe_core::service::{self, NewService, Status};
 use axe_core::subscription::{self as sub, Change, Target};
 use proptest::prelude::*;
@@ -73,6 +75,24 @@ enum Action {
         chat: usize,
         on: bool,
     },
+    Archives {
+        nth: usize,
+        back: usize,
+    },
+    /// The archive `back` from the last one, also one undone before.
+    Undoes {
+        back: usize,
+    },
+    Unarchives {
+        nth: usize,
+    },
+    Unreads {
+        nth: usize,
+    },
+    /// The clean-up, that many days from now.
+    Cleans {
+        days: i64,
+    },
 }
 
 const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated", "done"];
@@ -90,6 +110,12 @@ fn action() -> impl Strategy<Value = Action> {
         4 => (0..8usize, 0..4usize).prop_map(|(nth, back)| Action::ReadsGroup { nth, back }),
         1 => (0..5usize).prop_map(|back| Action::ReadsAll { back }),
         1 => (0..CHATS, any::<bool>()).prop_map(|(chat, on)| Action::Mutes { chat, on }),
+        4 => (0..8usize, prop_oneof![3 => Just(0usize), 1 => 1..4usize])
+            .prop_map(|(nth, back)| Action::Archives { nth, back }),
+        3 => prop_oneof![3 => Just(0usize), 1 => 1..3usize].prop_map(|back| Action::Undoes { back }),
+        1 => (0..8usize).prop_map(|nth| Action::Unarchives { nth }),
+        3 => (0..8usize).prop_map(|nth| Action::Unreads { nth }),
+        1 => prop_oneof![Just(80i64), Just(91), Just(366)].prop_map(|days| Action::Cleans { days }),
     ]
 }
 
@@ -101,6 +127,11 @@ struct Event {
     escalated: bool,
     message: i64,
     times: i64,
+    archived: bool,
+    /// The number of its last read, kept when it is unread again.
+    seq: i64,
+    /// That number when its question was settled, if it was archived then.
+    settled: i64,
 }
 
 struct Rig {
@@ -115,6 +146,8 @@ struct Rig {
     marks: Vec<i64>,
     muted: [bool; CHATS],
     log: Vec<Event>,
+    /// Every answer of an archive, for undo.
+    undo: Vec<Archived>,
     _dir: tempfile::TempDir,
 }
 
@@ -228,6 +261,7 @@ impl Rig {
             marks: vec![root, 0, 0, 0],
             muted: [false; CHATS],
             log: vec![],
+            undo: vec![],
             _dir: dir,
         };
         for s in 0..2 {
@@ -237,7 +271,7 @@ impl Rig {
     }
 
     fn log(&mut self, group: String) -> &mut Event {
-        let id = self.log.len() as i64 + 1;
+        let id = self.log.last().map_or(0, |e| e.id) + 1;
         self.log.push(Event {
             id,
             group,
@@ -245,15 +279,21 @@ impl Rig {
             escalated: false,
             message: 0,
             times: 1,
+            archived: false,
+            seq: 0,
+            settled: 0,
         });
         self.log.last_mut().unwrap()
     }
 
     /// Marks what `f` selects read, in the model.
     fn mark(&mut self, f: impl Fn(&Event) -> bool) -> Vec<i64> {
+        let mut seq = self.log.iter().map(|e| e.seq).max().unwrap_or(0);
         let hit = self.log.iter_mut().filter(|e| !e.read && f(e));
         hit.map(|e| {
             e.read = true;
+            seq += 1;
+            e.seq = seq;
             e.id
         })
         .collect()
@@ -324,6 +364,10 @@ impl Rig {
                 let g = format!("task:{id}");
                 if old == "escalated" {
                     self.mark(|e| e.group == g && e.escalated);
+                    let of = self.log.iter_mut().filter(|e| e.group == g);
+                    for e in of.filter(|e| e.escalated && e.archived) {
+                        e.settled = e.seq;
+                    }
                 }
                 if owner && new != "in_progress" {
                     self.mark(|e| e.group == g);
@@ -373,22 +417,17 @@ impl Rig {
                 assert_eq!(got, self.mark(|e| e.id == id));
             }
             Action::ReadsGroup { nth, back } => {
-                let mut groups: Vec<String> = self.log.iter().map(|e| e.group.clone()).collect();
-                groups.sort();
-                groups.dedup();
-                let Some(g) = groups.get(nth) else { return };
-                let mut of = self.log.iter().filter(|e| e.group == *g).rev();
-                let Some(upto) = of.nth(back).map(|e| e.id) else {
+                let Some((g, upto)) = self.pick(nth, back) else {
                     return;
                 };
-                self.reads(std::slice::from_ref(g), Some(g.clone()), upto);
+                self.reads(std::slice::from_ref(&g), Some(g.clone()), upto);
             }
             Action::ReadsAll { back } => {
                 let Some(upto) = self.log.iter().rev().nth(back).map(|e| e.id) else {
                     return;
                 };
                 let shown: Vec<String> = self
-                    .want()
+                    .want(View::Inbox)
                     .into_iter()
                     .filter(|w| w.new > 0)
                     .map(|w| w.group)
@@ -409,6 +448,156 @@ impl Rig {
                         .unwrap();
                 }
                 self.muted[chat] = on;
+            }
+            Action::Archives { nth, back } => {
+                let Some((group, upto)) = self.pick(nth, back) else {
+                    return;
+                };
+                let hit = |e: &Event| e.group == group && e.id <= upto;
+                let mine = (0..BETWEEN).find(|i| self.group(*i) == group);
+                let from = mine.map(|i| self.marks[i]);
+                let read = self.mark(hit);
+                if let Some(i) = mine {
+                    let m = self.log.iter().filter(|e| hit(e)).map(|e| e.message).max();
+                    self.seen(i, m.unwrap());
+                }
+                let mut archived = vec![];
+                for e in self.log.iter_mut().filter(|e| hit(e) && !e.archived) {
+                    e.archived = true;
+                    archived.push(e.id);
+                }
+                let mark = mine.and_then(|i| {
+                    let (from, to) = (from.unwrap(), self.marks[i]);
+                    (to > from).then_some(inbox::Mark { from, to })
+                });
+                let want = Archived {
+                    group: group.clone(),
+                    archived: Some(archived),
+                    read,
+                    mark,
+                };
+                let what = ArchiveWhat { group, upto };
+                let got = inbox::archive(&mut self.conn, &NoopSink, &what).unwrap();
+                assert_eq!(got, want);
+                self.undo.push(got);
+                // The other device, a moment later.
+                let again = inbox::archive(&mut self.conn, &NoopSink, &what).unwrap();
+                assert_eq!((again.archived, again.mark), (Some(vec![]), None));
+            }
+            Action::Undoes { back } => {
+                let Some(what) = self.undo.iter().rev().nth(back).cloned() else {
+                    return;
+                };
+                self.brings_back(&what);
+                self.brings_back(&what);
+            }
+            Action::Unarchives { nth } => {
+                let Some((group, _)) = self.pick(nth, 0) else {
+                    return;
+                };
+                self.brings_back(&Archived {
+                    group,
+                    ..Archived::default()
+                });
+            }
+            Action::Unreads { nth } => {
+                let Some((g, _)) = self.pick(nth, 0) else {
+                    return;
+                };
+                let got = inbox::unread(&mut self.conn, &NoopSink, &g);
+                let of: Vec<usize> = (0..self.log.len())
+                    .filter(|i| self.log[*i].group == g && !self.log[*i].archived)
+                    .collect();
+                let Some(last) = of.last() else {
+                    assert!(got.unwrap_err().to_string().contains("is archived"));
+                    return;
+                };
+                if of.iter().any(|i| !self.log[*i].read) {
+                    assert_eq!(got.unwrap(), Vec::<i64>::new());
+                    return;
+                }
+                let e = &mut self.log[*last];
+                e.read = false;
+                let (id, message) = (e.id, e.message);
+                assert_eq!(got.unwrap(), [id]);
+                if let Some(i) = (0..BETWEEN).find(|i| self.group(*i) == g) {
+                    if self.marks[i] >= message {
+                        let before = self.messages[i].iter().filter(|m| **m < message);
+                        self.marks[i] = before.max().copied().unwrap_or(0);
+                    }
+                }
+            }
+            Action::Cleans { days } => {
+                let now = axe_core::remote::epoch() + days * 86_400;
+                let top = self.log.last().map_or(0, |e| e.id);
+                let seq = self.log.iter().map(|e| e.seq).max().unwrap_or(0);
+                let waits: Vec<String> = self
+                    .tasks
+                    .iter()
+                    .filter(|t| t.1 == "escalated")
+                    .map(|t| format!("task:{}", t.0))
+                    .collect();
+                let had = self.log.len();
+                self.log.retain(|e| {
+                    // What is unread again stays until it is read.
+                    let old = match e.read {
+                        true => days > 90,
+                        false => days > 365 && e.seq == 0,
+                    };
+                    !old || e.id == top || (e.seq == seq && seq > 0) || waits.contains(&e.group)
+                });
+                // In small batches, as the server does it.
+                let mut dropped = 0;
+                loop {
+                    let n = inbox::prune(&mut self.conn, &HashMap::new(), now, 3).unwrap();
+                    dropped += n;
+                    if n < 3 {
+                        break;
+                    }
+                }
+                assert_eq!(dropped, had - self.log.len());
+            }
+        }
+    }
+
+    /// Group number `nth` of the log, and its event `back` from the newest.
+    fn pick(&self, nth: usize, back: usize) -> Option<(String, i64)> {
+        let mut groups: Vec<&String> = self.log.iter().map(|e| &e.group).collect();
+        groups.sort();
+        groups.dedup();
+        let g = groups.get(nth)?;
+        let mut of = self.log.iter().filter(|e| e.group == **g).rev();
+        Some((g.to_string(), of.nth(back)?.id))
+    }
+
+    fn brings_back(&mut self, what: &Archived) {
+        let got = inbox::unarchive(&mut self.conn, &NoopSink, what);
+        if !self.log.iter().any(|e| e.group == what.group) {
+            // Cleaned up since.
+            assert!(got.unwrap_err().to_string().contains("not found"));
+            return;
+        }
+        let mut back = vec![];
+        for e in self.log.iter_mut() {
+            let named = what.archived.as_ref().is_none_or(|a| a.contains(&e.id));
+            if e.group == what.group && e.archived && named {
+                e.archived = false;
+                back.push(e.id);
+            }
+        }
+        assert_eq!(got.unwrap(), back);
+        let mine = (0..BETWEEN).find(|i| self.group(*i) == what.group);
+        if let (Some(i), Some(m), false) = (mine, what.mark, back.is_empty()) {
+            // The owner read on meanwhile: that stays.
+            if self.marks[i] == m.to {
+                self.marks[i] = m.from;
+            }
+        }
+        let seen = mine.map_or(0, |i| self.marks[i]);
+        for e in self.log.iter_mut() {
+            let told = mine.is_some() && e.message <= seen || e.settled == e.seq;
+            if back.contains(&e.id) && what.read.contains(&e.id) && !told {
+                e.read = false;
             }
         }
     }
@@ -439,11 +628,12 @@ impl Rig {
         );
     }
 
-    fn want(&self) -> Vec<Want> {
+    fn want(&self, view: View) -> Vec<Want> {
+        let here = |e: &&Event| e.archived == (view == View::Archive);
         let mut seen = HashSet::new();
         let mut now = vec![];
         let mut earlier = vec![];
-        for e in self.log.iter().rev() {
+        for e in self.log.iter().rev().filter(here) {
             if !seen.insert(&e.group) {
                 continue;
             }
@@ -454,6 +644,7 @@ impl Rig {
                 .log
                 .iter()
                 .rev()
+                .filter(here)
                 .filter(|x| x.group == e.group)
                 .collect();
             let fresh = of.iter().filter(|x| !x.read);
@@ -482,7 +673,7 @@ impl Rig {
                     .collect(),
                 more: of.len() > inbox::NEWEST,
             };
-            match w.new > 0 || w.waiting {
+            match view == View::Inbox && (w.new > 0 || w.waiting) {
                 true => now.push(w),
                 false => earlier.push(w),
             }
@@ -492,9 +683,42 @@ impl Rig {
     }
 
     fn check(&self) {
-        let got = inbox::list(&self.conn, &HashMap::new(), None).unwrap();
-        let want = self.want();
-        assert_eq!(got.count, want.iter().filter(|w| w.new > 0).count() as i64);
+        let news = self.want(View::Inbox).iter().filter(|w| w.new > 0).count();
+        for view in [View::Inbox, View::Archive] {
+            self.check_list(view, news as i64);
+        }
+        // A message before the owner's mark is not news.
+        for (i, m) in self.marks.iter().enumerate().take(BETWEEN) {
+            let g = self.group(i);
+            let new = self.log.iter().filter(|e| e.group == g && !e.read);
+            assert!(new.map(|e| e.message).all(|e| e > *m));
+        }
+        for (i, chat) in self.chats.iter().enumerate() {
+            let mark: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal='owner'",
+                    [chat],
+                    |r| r.get(0),
+                )
+                .optional()
+                .unwrap();
+            let want = (i != BETWEEN).then(|| self.marks[i]);
+            assert_eq!(mark, want, "the owner's mark in chat {i}");
+        }
+        // What the streams follow goes on over an unread event.
+        let reads = notification::reads_after(&self.conn, "owner", 0).unwrap();
+        let mut want: Vec<&Event> = self.log.iter().filter(|e| e.read).collect();
+        want.sort_by_key(|e| e.seq);
+        let want: Vec<_> = want.iter().map(|e| (e.id, e.seq)).collect();
+        let got: Vec<_> = reads.iter().map(|r| (r.id, r.read_seq)).collect();
+        assert_eq!(got, want);
+    }
+
+    fn check_list(&self, view: View, news: i64) {
+        let got = inbox::list(&self.conn, &HashMap::new(), view, None).unwrap();
+        let want = self.want(view);
+        assert_eq!(got.count, news);
         assert_eq!(got.next, None);
         let got: Vec<Want> = got
             .groups
@@ -514,19 +738,6 @@ impl Rig {
             })
             .collect();
         assert_eq!(got, want);
-        for (i, chat) in self.chats.iter().enumerate() {
-            let mark: Option<i64> = self
-                .conn
-                .query_row(
-                    "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal='owner'",
-                    [chat],
-                    |r| r.get(0),
-                )
-                .optional()
-                .unwrap();
-            let want = (i != BETWEEN).then(|| self.marks[i]);
-            assert_eq!(mark, want, "the owner's mark in chat {i}");
-        }
     }
 }
 
