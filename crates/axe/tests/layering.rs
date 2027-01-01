@@ -213,6 +213,11 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "download to a local folder",
     ),
     (
+        "run_doc",
+        "let cfg = config::default_path().and_then(|p| Config::load(&p));",
+        "the local folder that keeps downloaded docs; each read asks the API",
+    ),
+    (
         "run_blob",
         "let _ = std::fs::remove_file(&tmp);",
         "download to a local file",
