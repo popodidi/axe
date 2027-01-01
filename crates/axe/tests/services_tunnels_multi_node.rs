@@ -442,8 +442,8 @@ fn a_service_leaves_a_node_that_may_keep_it_only_on_the_owners_word() {
         args.extend(["--dry-run", "--json"]);
         args.extend(more);
         let v: Value = serde_json::from_slice(&srv.run(&args).stdout).unwrap();
-        let of = v["bots"].as_array().unwrap().iter();
-        of.cloned().find(|m| m["bot"] == "y").unwrap()
+        let mut of = v["bots"].as_array().unwrap().iter();
+        of.find(|m| m["bot"] == "y").cloned().unwrap()
     };
     let ask = plan(&[]);
     assert_eq!(ask["may_still_run"], json!(["ys"]), "{ask}");

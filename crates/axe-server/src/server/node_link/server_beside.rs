@@ -404,6 +404,15 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         })
     }
 
+    /// The bot that owns the services may use node `n` only, and they are
+    /// there. Before anything else happens.
+    pub fn lives_on(&self, n: Node) -> anyhow::Result<()> {
+        self.allow(&[NODE[n]])?;
+        let node = node_bind::of_dispatcher(NODE[n]);
+        self.write(|c| Ok(c.execute("UPDATE services SET node=?1", [&node])?))?;
+        Ok(())
+    }
+
     /// The owner lets the bot that owns the services use `nodes` too.
     pub fn allow_too(&self, nodes: &[&str]) -> anyhow::Result<()> {
         let now = self.st().conn().query_row(
@@ -747,9 +756,11 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 let path = format!("/api/nodes/{}/{verb}", NODE[n]);
                 ok(call(self.st(), "POST", &path, &json!({})))
             }
+            Step::Alone(n) => self.lives_on(n).map_err(|e| format!("{e:#}")),
             Step::Allow => {
                 let there = (0..NODES).filter(|n| !self.model.nodes[*n].removed);
                 let there: Vec<&str> = there.map(|n| NODE[n]).collect();
+                self.st().push.replan();
                 self.allow_too(&there).map_err(|e| format!("{e:#}"))
             }
             Step::Remove(n, force) => {

@@ -604,7 +604,7 @@ fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<
         if enabled {
             waiting = waits_for(node.as_deref(), &holder, &state, connected);
         }
-        may_still_run = Some(holder).filter(|_| !connected && state == "running");
+        may_still_run = (!connected && state == "running").then_some(holder);
     }
     Ok(Service {
         home: home.unwrap_or_else(|| bot.clone()),

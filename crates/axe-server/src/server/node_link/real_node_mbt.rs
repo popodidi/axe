@@ -382,11 +382,7 @@ impl Rig {
     /// there. Before anything else happens.
     fn alone_on(&mut self, n: Node) {
         self.b.model.sys.alone_on(n);
-        self.b.allow(&[NODE[n]]).unwrap();
-        let node = axe_core::node_bind::of_dispatcher(NODE[n]);
-        let sql = "UPDATE services SET node=?1";
-        let done = self.b.write(|c| Ok(c.execute(sql, [&node])?));
-        assert_eq!(done.unwrap(), SERVICES);
+        self.b.lives_on(n).unwrap();
     }
 
     fn path(&self, name: &str) -> PathBuf {
