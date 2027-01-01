@@ -1225,6 +1225,10 @@ most of the bytes, so the portal, the `axe task list` table and `axe task list
 | `all=1&fields=list&since=<cursor>` | The tasks changed after that cursor, with their dependency neighbours (`full: false`); replace them by id. A cursor the server never reached returns the whole list (`full: true`) |
 | `fields=id&q=<text>` | Only the ids of the tasks `q` finds |
 
+A task that waits for its wake time has `wait_reason`, plain text, when the
+change that set the time gave one ([Task](../concepts/tasks.md)). In every
+list it is one line of at most 120 characters, and `…` when there is more.
+
 `since` needs `all=1` and no other filter or `q`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
 

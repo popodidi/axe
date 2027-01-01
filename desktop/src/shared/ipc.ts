@@ -9,6 +9,7 @@ import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, ROLE_CAP, type ChatEditBody
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
 import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
+import type { DocCommentWrite, DocCommentResult } from "@axe-os/client-core/doc-comments";
 import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
 import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
@@ -804,14 +805,7 @@ const optChatKind = (v: unknown): ChatSearchKind | undefined => {
   return v;
 };
 
-export type DocCommentWrite =
-  | { op: "add"; path: string; version: string; body: string; anchor?: import("@axe-os/api-types").CommentAnchor }
-  | { op: "reply"; id: number; body: string }
-  | { op: "resolve" | "reopen"; id: number }
-  | { op: "delete"; id: number; reply?: number }
-  | { op: "ask"; bot: string; note: string };
-
-export type DocCommentResult = import("@axe-os/api-types").DocComment | { removed: number; path: string } | { wake: number };
+export type { DocCommentWrite, DocCommentResult };
 
 /** Validators per invoke channel: each returns the checked arguments. */
 export const validate = {

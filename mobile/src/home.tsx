@@ -9,7 +9,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { heldMenu, useBots, useLiveRuns, useRights } from "./bots";
 import { Connect } from "./connect";
 import { useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
-import { Choose, usePane, useWindowControls } from "./pane";
+import { Choose, SideSearch, usePane, useWindowControls } from "./pane";
 import { session } from "./session";
 import { openNewBot } from "./links";
 import { openSearch } from "./search";
@@ -187,13 +187,16 @@ function ChatRow({ item, bot: b, chats, now, selected }: { selected?: number; it
 /** The pins' first answer is waited for this long, so that the chats need not jump down. */
 const PINS_MS = 600;
 
+const openArchived = () => router.push("/archived");
+
 type Line = { key: string; item: ChatRailItem } | { key: "read-only"; count: number };
 
 export function Home({ selected, visible = true }: { selected?: number; visible?: boolean }) {
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
   const floating = useWindowControls();
-  const bar = BAR * useScale(1.4);
+  const sideSearch = useContext(SideSearch);
+  const bar = (sideSearch ? 0 : BAR) * useScale(1.4);
   const under = Math.max(bottom, 12);
   const { conn, server } = useSession();
   const [signIn, setSignIn] = useState(false);
@@ -268,8 +271,14 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
     </>
   );
   const plus = !gone.has("createBot") && !arranging && (
-    <Pressable testID="new-bot-button" accessibilityRole="button" accessibilityLabel="New bot" onPress={openNewBot} style={({ pressed }) => [s.plus, pressed && s.pressed]}>
+    <Pressable testID="new-bot-button" accessibilityRole="button" accessibilityLabel="New bot" onPress={openNewBot} style={({ pressed }) => [s.plus, sideSearch && s.after, pressed && s.pressed]}>
       <Glyph icon={plusIcon} size={22} color="textPrimary" />
+    </Pressable>
+  );
+  // Where Search is beside the time, no bar at the foot holds it.
+  const archived = sideSearch && !arranging && (
+    <Pressable accessibilityRole="button" accessibilityLabel="Archived" onPress={openArchived} style={({ pressed }) => [s.plus, !!plus && s.beside, pressed && s.pressed]}>
+      <Glyph icon={actionIcons.archive} size={22} color="textPrimary" />
     </Pressable>
   );
   const ground = [s.ground, { backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }];
@@ -303,6 +312,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
                 <Glyph icon={actionIcons.chevronDown} size={15} />
               </Pressable>
             )}
+            {archived}
             {plus}
           </>
         )}
@@ -340,6 +350,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
                       </T>
                     )}
                   </View>
+                  {archived}
                   {plus}
                 </View>
               </>
@@ -374,14 +385,19 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
         />
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}
-        <View style={s.foot} pointerEvents="box-none">
+        {!sideSearch && <View style={s.foot} pointerEvents="box-none">
           {/* Rows fade out behind the bar: none shows below it. */}
           <Fade bottom size={bar + under + 24} solid={under + bar / 2} />
-          <Pressable accessibilityRole="search" accessibilityLabel="Search" onPress={openSearch} style={({ pressed }) => [s.search, ground, { minHeight: bar, borderRadius: bar / 2, marginBottom: under }, pressed && s.pressed]}>
-            <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
-            <T maxFontSizeMultiplier={1.6}>Search</T>
-          </Pressable>
-        </View>
+          <View style={[s.tools, { marginBottom: under }]}>
+            <Pressable accessibilityRole="search" accessibilityLabel="Search" onPress={openSearch} style={({ pressed }) => [s.search, ground, { minHeight: bar, borderRadius: bar / 2 }, pressed && s.pressed]}>
+              <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
+              <T maxFontSizeMultiplier={1.6}>Search</T>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Archived" onPress={openArchived} style={({ pressed }) => [s.archive, ground, { width: bar, height: bar, borderRadius: bar / 2 }, pressed && s.pressed]}>
+              <Glyph icon={actionIcons.archive} size={22} color="textPrimary" />
+            </Pressable>
+          </View>
+        </View>}
       </View>
     </SafeAreaView>
   );
@@ -396,6 +412,8 @@ const s = StyleSheet.create({
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   heading: { flexDirection: "row", alignItems: "center" },
   plus: { width: controlHeight.touch, height: controlHeight.touch, marginLeft: "auto", marginRight: -11, alignItems: "center", justifyContent: "center" },
+  beside: { marginRight: 0 },
+  after: { marginLeft: 0 },
   lit: { position: "absolute", flexDirection: "row", alignItems: "center", gap: GAP, borderRadius: 22, paddingHorizontal: GUTTER - LIT, paddingVertical: 8 },
   why: { paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: 8 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
@@ -407,7 +425,9 @@ const s = StyleSheet.create({
   done: { minHeight: controlHeight.touch, borderRadius: 22, justifyContent: "center", paddingHorizontal: 18 },
   foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
   ground: { borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth, boxShadow: "0 6px 20px rgba(0, 0, 0, 0.08)" },
-  search: { marginHorizontal: GUTTER, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 22 },
+  tools: { marginHorizontal: GUTTER, flexDirection: "row", gap: 12 },
+  archive: { alignItems: "center", justifyContent: "center" },
+  search: { flex: 1, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 22 },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },

@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import { useCompetingGestures, usePanGesture, useTapGesture, type PanGestureConfig, type TapGestureConfig } from "react-native-gesture-handler";
 import { limit } from "./columns";
+import { useRTLStatusBar } from "./pane";
 import { useTheme } from "./theme";
 
 export type Divider = {
@@ -42,6 +43,7 @@ export function useDivider(d: Divider) {
 
 export function Handle({ divider: d, active }: { divider: Divider; active: boolean }) {
   const theme = useTheme();
+  const rtlStrip = useRTLStatusBar();
   if (!d.max) return null;
   return (
     <View
@@ -52,7 +54,7 @@ export function Handle({ divider: d, active }: { divider: Divider; active: boole
       accessibilityValue={{ text: `${Math.round(d.size)} points` }}
       accessibilityActions={[{ name: "increment" }, { name: "decrement" }, { name: "reset", label: "Reset width" }]}
       onAccessibilityAction={({ nativeEvent: { actionName } }) => d.change(actionName === "reset" ? null : limit(d.size + (actionName === "increment" ? 32 : -32), d.max), true)}
-      style={[s.strip, { left: d.x - half }]}
+      style={[s.strip, rtlStrip ? { end: d.x - half } : { left: d.x - half }]}
     >
       <View pointerEvents="none" style={{ height: "100%", width: StyleSheet.hairlineWidth, backgroundColor: theme.borderColor }} />
       {active && <View pointerEvents="none" style={[s.handle, { backgroundColor: theme.textTertiary }]} />}

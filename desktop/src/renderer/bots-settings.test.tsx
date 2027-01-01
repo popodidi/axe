@@ -211,6 +211,26 @@ describe("a node that is away and may still run a service", () => {
     expect(sent(api, "editBot")).toEqual([{ type: "editBot", bot: "harbor", edit: { node: "studio", stop: true, old_node_stopped: true } }]);
   });
 
+  it("keeps the risk apart from what the move does, and says where the bot lives until it moved", async () => {
+    const { user } = await open(away(), "harbor", "nodes");
+    const livesHere = () => [...pane().querySelectorAll("label")].filter((l) => l.textContent.includes("Lives here")).map((l) => within(l).getByRole("radio").getAttribute("aria-label"));
+    expect(livesHere()).toEqual(["Lives on office-mini"]);
+    await user.click(within(pane()).getByRole("radio", { name: "Lives on studio" }));
+    expect(livesHere()).toEqual(["Lives on office-mini"]);
+    await user.click(await waitFor(() => button("Move…")));
+    const dialog = await ask();
+    expect(within(dialog).getByRole("note").textContent).toMatch(/^office-mini is offline .*Only go on if you know that it stopped there\.$/);
+    expect(within(dialog).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "Ends its run in a chat (6m) now.",
+      "harbor starts over on studio with a fresh session, which cannot be undone.",
+      "Files it only has on office-mini stay there.",
+      "Its service web-shop moves along and restarts on studio.",
+      "Its tunnels on office-mini close.",
+      "Notes, chats and history stay.",
+    ]);
+    await confirm(user, "Move anyway");
+  });
+
   it("no such service: the question and the edit are as before", async () => {
     const api = away();
     delete api.services[0]!.may_still_run;

@@ -5646,3 +5646,173 @@ fn a_bots_long_text_to_the_owner_needs_long() {
         assert!(o.status.success(), "{o:?}");
     }
 }
+
+#[test]
+fn a_bot_cannot_send_only_text_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    add_bot(&srv, dir.path(), "b");
+    let own = owner_chat(&srv, "a").to_string();
+    let root: Value =
+        serde_json::from_str(&srv.ok(&["chat", "send", &own, "start", "--json"])).unwrap();
+    let id = root["id"].to_string();
+    let c = Connection::open(&srv.db).unwrap();
+    let token = run_token(&c, "a");
+    let blobs = axe::blob::Store::open(&Default::default(), &srv.db).unwrap();
+    let state = || {
+        // Threads have their own rows in chats.
+        let counts: (i64, i64) = c
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM chats), (SELECT COUNT(*) FROM chat_messages)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        (counts, blobs.list().unwrap().len())
+    };
+    for name in ["note.md", "more.MaRkDoWn", "draft.TXT"] {
+        std::fs::write(dir.path().join(name), name).unwrap();
+    }
+    std::fs::write(dir.path().join("blank"), " \n").unwrap();
+    let before = state();
+    let refused = |args: &[&str], env: &[(&str, &str)]| {
+        let o = srv
+            .cli(&["chat", "send"])
+            .args(args)
+            .current_dir(dir.path())
+            .env("AXE_TOKEN", &token)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(state(), before, "{args:?}: {o:?}");
+        assert!(
+            !o.status.success()
+                && err.contains("nothing was sent")
+                && err.contains("--text-file PATH")
+                && err.contains("one line of text"),
+            "{args:?}: {o:?}"
+        );
+    };
+    let bot = &[("AXE_BOT", "a")];
+    refused(&[&own, "--file", "note.md"], &[("AXE_ACTOR", "bot:a")]);
+    refused(&[&own, "", "--file", "draft.TXT"], &[("AXE_TASK", "1")]);
+    refused(&[&own, " \t", "--file", "more.MaRkDoWn"], bot);
+    refused(&[&own, "--thread", &id, "--file", "note.md"], bot);
+    refused(&[&own, "--new-thread", "--file", "draft.TXT"], bot);
+    refused(&["b", "--file", "note.md", "--file", "draft.TXT"], bot);
+    refused(&["b", "--text-file", "blank", "--file", "note.md"], bot);
+    let context = format!("axe_chat:{own}");
+    let in_chat = &[
+        ("AXE_ACTOR", "bot:a"),
+        ("AXE_BOT", "a"),
+        ("AXE_BOT_CONTEXT", context.as_str()),
+    ];
+    refused(&["--file", "draft.TXT", "--long"], in_chat);
+    for target in ["17", "c17", "axe_chat:17", "b", "bot:b"] {
+        refused(&[target, "--file", "note.md"], in_chat);
+    }
+    refused(
+        &["17", "--file", "draft.TXT"],
+        &[("AXE_TASK", "1"), ("AXE_BOT_CONTEXT", &context)],
+    );
+}
+
+#[test]
+fn chat_send_keeps_captions_in_the_runs_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    let own = owner_chat(&srv, "a");
+    let token = run_token(&Connection::open(&srv.db).unwrap(), "a");
+    std::fs::write(dir.path().join("note.md"), "17").unwrap();
+    std::fs::write(dir.path().join("photo.png"), "photo").unwrap();
+    let send = |args: &[&str], bot: bool, expected: &str| {
+        let mut cmd = srv.cli(&["chat", "send", "--json"]);
+        if bot {
+            cmd.env("AXE_TOKEN", &token).env("AXE_ACTOR", "bot:a");
+        }
+        let o = cmd
+            .args(args)
+            .current_dir(dir.path())
+            .env("AXE_BOT_CONTEXT", chat::context_key(own))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{args:?}: {o:?}");
+        let m: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(m["chat_id"], own);
+        assert_eq!(m["text"], expected);
+        assert_eq!(m["attachments"][0]["name"], "note.md");
+        m
+    };
+    for caption in ["notes", "會議記錄"] {
+        send(&[caption, "--file", "note.md"], true, caption);
+    }
+    send(&[&own.to_string(), "17", "--file", "note.md"], true, "17");
+    send(&["--text-file", "note.md", "--file", "note.md"], true, "17");
+    send(&["17", "--file", "note.md"], false, "17");
+    let mixed = send(
+        &["17", "--file", "note.md", "--file", "photo.png"],
+        true,
+        "17",
+    );
+    let sha = mixed["attachments"][1]["sha256"].as_str().unwrap();
+    send(&["17", "--file", "note.md", "--blob", sha], true, "17");
+}
+
+#[test]
+fn chat_send_distinguishes_message_text_from_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    let own = owner_chat(&srv, "a").to_string();
+    let c = Connection::open(&srv.db).unwrap();
+    let token = run_token(&c, "a");
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("contents of {name}\n")).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let note = file("note.md");
+    let send = |args: &[&str]| -> Value {
+        let mut all = vec![&own[..], "--json"];
+        all.extend_from_slice(args);
+        serde_json::from_str(&send_as(&srv, "a", &token, &all)).unwrap()
+    };
+    let text = send(&["--text-file", &note]);
+    assert_eq!(text["text"], "contents of note.md\n");
+    assert!(text["attachments"].as_array().is_none_or(Vec::is_empty));
+    let captioned = send(&["The notes", "--file", &note]);
+    assert_eq!(captioned["text"], "The notes");
+    assert_eq!(captioned["attachments"][0]["name"], "note.md");
+    for name in ["photo.png", "paper.pdf", "run.sh", "data.bin"] {
+        let m = send(&["--file", &file(name)]);
+        assert_eq!(m["attachments"][0]["name"], name);
+    }
+    let mixed = send(&["--file", &note, "--file", &file("photo.png")]);
+    assert_eq!(mixed["attachments"].as_array().unwrap().len(), 2);
+    let sha = mixed["attachments"][1]["sha256"].as_str().unwrap();
+    let with_blob = send(&["--file", &note, "--blob", sha]);
+    assert_eq!(with_blob["attachments"].as_array().unwrap().len(), 2);
+    srv.ok(&["chat", "send", &own, "--file", &note]);
+}
+
+#[test]
+fn telegram_send_accepts_both_text_file_spellings() {
+    use clap::CommandFactory;
+    for flag in ["--file", "--text-file"] {
+        let args = axe::cli::Cli::command()
+            .try_get_matches_from(["axe", "tg", "send", flag, "note.md"])
+            .unwrap();
+        let send = args
+            .subcommand_matches("tg")
+            .unwrap()
+            .subcommand_matches("send")
+            .unwrap();
+        assert_eq!(
+            send.get_one::<std::path::PathBuf>("file").unwrap(),
+            Path::new("note.md")
+        );
+    }
+}

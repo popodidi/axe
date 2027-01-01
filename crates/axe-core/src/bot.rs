@@ -3070,7 +3070,7 @@ pub fn claim_context_ms(
         "UPDATE bot_contexts SET live_run_id=?1, last_run_at=?2 WHERE id=?3",
         params![run, ts(now), ctx],
     )?;
-    crate::subscription::attach_ride(tx, bot_id, run, now)?;
+    crate::subscription::attach_ride(tx, bot_id, ctx, run, now)?;
     crate::subscription::refresh_batches(tx, bot_id, now)?;
     // A wake for another node waits for a run there (`axe bot wake --node`).
     tx.execute(
@@ -4921,10 +4921,11 @@ pub fn messaging_section(facts: &Facts) -> String {
             s.push_str(&format!(
                 "- Current channel: axe_chat (chat {chat}{title}). This chat is with \
                  {with}. Send with `axe chat send 'text'` (this chat is the default): \
-                 `--file PATH` attaches a file, `--buttons \"Yes=yes,No=no\"` adds buttons \
+                 `--text-file PATH` sends the contents as text. `--file PATH` attaches the file \
+                 (add a line saying what it is). `--buttons \"Yes=yes,No=no\"` adds buttons \
                  (a press arrives as a message), `--ref task:3089` points at something, and \
-                 `widget:<id>` in the text shows that widget live. Text goes in single \
-                 quotes or `--text-file`: in double quotes the shell expands `$`.\n"
+                 `widget:<id>` in the text shows that widget live. Use single quotes for \
+                 text arguments: in double quotes the shell expands `$`.\n"
             ));
             s.push_str(
                 "- A wake line marked `(from bot:<name>, not the owner)` is another bot: \

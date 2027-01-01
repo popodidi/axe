@@ -58,4 +58,4 @@ export { SERVICE_LOG_LINES, serviceCounts, serviceDetail, serviceNodeLabel, serv
 export { stateCounts, tasks, TASKS_ROW_LIMIT, type TasksData } from "./widget-tasks";
 export * from "./pulse";
 export * from "./tile";
-export { PULSE_DONE, pulseGraph, pulseLists, pulseOf, pulseReads, pulseStats, type Pulse, type PulseData, type PulseEnd, type PulseGraph } from "./widget-pulse";
+export { PULSE_DONE, pulseFilter, pulseGraph, pulseLists, pulseOf, pulsePageReads, pulseReads, pulseStats, type Pulse, type PulseData, type PulseEnd, type PulseGraph } from "./widget-pulse";

@@ -5,15 +5,46 @@ import UIKit
 
 public final class DictationModule: Module {
   private var recording: Recording?
+  private var download: Task<Void, Never>?
 
   public func definition() -> ModuleDefinition {
     Name("Dictation")
     Events("onSpeech")
 
-    AsyncFunction("languages") { () -> [String: Any?] in
-      let ready = SFSpeechRecognizer.supportedLocales().filter { SFSpeechRecognizer(locale: $0)?.supportsOnDeviceRecognition == true }
+    AsyncFunction("languages") { () async -> [String: Any] in
       let phone = Locale(identifier: Locale.preferredLanguages.first ?? Locale.current.identifier)
+      if #available(iOS 26, *) {
+        let models = await SpeechModels()
+        return [
+          "on": !models.supported.isEmpty, "phone": named(phone), "all": models.ready.map(named),
+          "more": models.supported.subtracting(models.ready).map(named),
+          "reserved": await AssetInventory.reservedLocales.map(named),
+        ]
+      }
+      let ready = SFSpeechRecognizer.supportedLocales().filter { SFSpeechRecognizer(locale: $0)?.supportsOnDeviceRecognition == true }
       return ["on": !ready.isEmpty, "phone": named(phone), "all": ready.map(named), "more": [[String: String]]()]
+    }
+
+    AsyncFunction("install") { [self] (id: Int, language: String) in
+      guard #available(iOS 26, *) else { return }
+      self.download?.cancel()
+      self.download = Task { [weak self] in
+        do {
+          try await SpeechModels(only: language).install(language) { [weak self] fraction in
+            self?.sendEvent("onSpeech", ["id": id, "type": "progress", "fraction": fraction])
+          }
+          if !Task.isCancelled { self?.sendEvent("onSpeech", ["id": id, "type": "installed"]) }
+        } catch {
+          if !Task.isCancelled { self?.sendEvent("onSpeech", ["id": id, "type": "failed"]) }
+        }
+      }
+    }.runOnQueue(.main)
+
+    AsyncFunction("cancelDownload") { self.download?.cancel() }.runOnQueue(.main)
+    AsyncFunction("release") { (language: String) async -> Bool in
+      guard #available(iOS 26, *),
+            let locale = await AssetInventory.reservedLocales.first(where: { $0.identifier(.bcp47) == language }) else { return false }
+      return await AssetInventory.release(reservedLocale: locale)
     }
 
     AsyncFunction("allow") { (promise: Promise) in
@@ -21,14 +52,16 @@ public final class DictationModule: Module {
         guard microphone else { return promise.resolve(false) }
         SFSpeechRecognizer.requestAuthorization { promise.resolve($0 == .authorized) }
       }
-      if #available(iOS 17.0, *) {
+      if #available(iOS 26, *) {
+        AVAudioApplication.requestRecordPermission { promise.resolve($0) }
+      } else if #available(iOS 17.0, *) {
         AVAudioApplication.requestRecordPermission(completionHandler: speech)
       } else {
         AVAudioSession.sharedInstance().requestRecordPermission(speech)
       }
     }
 
-    AsyncFunction("start") { (id: Int, language: String) in
+    AsyncFunction("start") { [self] (id: Int, language: String) in
       self.recording?.abort()
       let recording = Recording(language: language) { [weak self] event in
         self?.sendEvent("onSpeech", event.merging(["id": id]) { a, _ in a })
@@ -39,7 +72,12 @@ public final class DictationModule: Module {
 
     AsyncFunction("stop") { self.recording?.stop() }.runOnQueue(.main)
     AsyncFunction("abort") { self.abort() }.runOnQueue(.main)
-    OnDestroy { DispatchQueue.main.async { self.abort() } }
+    OnDestroy {
+      DispatchQueue.main.async {
+        self.download?.cancel()
+        self.abort()
+      }
+    }
   }
 
   private func abort() {
@@ -50,7 +88,8 @@ public final class DictationModule: Module {
 
 private func named(_ locale: Locale) -> [String: String] {
   let id = locale.identifier(.bcp47)
-  return ["id": id, "name": Locale.current.localizedString(forIdentifier: locale.identifier) ?? id]
+  let name = id == "zh-HK" ? "yue-HK" : locale.identifier
+  return ["id": id, "name": Locale.current.localizedString(forIdentifier: name) ?? id]
 }
 
 /// One dictation, on the main thread. The audio goes from the microphone to the
@@ -62,6 +101,9 @@ private final class Recording {
   private var recognizer: SFSpeechRecognizer?
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
+  private var analyzer: Task<Void, Never>?
+  private var append: ((AVAudioPCMBuffer) throws -> Void)?
+  private var finish: (() -> Void)?
   private var begun = Date.distantPast
   /// Heard, and may still change.
   private var loose = ""
@@ -75,14 +117,41 @@ private final class Recording {
   }
 
   func start() {
+    observe(UIApplication.didEnterBackgroundNotification, nil) { [weak self] _ in self?.end("interrupted") }
+    if #available(iOS 26, *) {
+      analyzer = Task { @MainActor [weak self, language] in
+        let live = await LiveSpeech(language)
+        guard let self, !self.over else { return }
+        guard let live else { return self.end("language") }
+        guard UIApplication.shared.applicationState != .background else { return self.end("interrupted") }
+        self.append = live.append
+        self.finish = live.stop
+        self.begin()
+        do {
+          try await live.listen { [weak self] text, final in
+            guard let self, !self.over else { return }
+            self.send(["type": "words", "text": written(text, language: language), "final": final, "segment": true])
+          }
+          self.end(self.stopping ? "done" : "interrupted")
+        } catch {
+          self.end("failed")
+        }
+      }
+      return
+    }
     // Without on-device support iOS would ignore the request's own rule and use its service.
     guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.supportsOnDeviceRecognition else { return end("language") }
     self.recognizer = recognizer
+    begin()
+  }
+
+  private func begin() {
     do {
       let audio = AVAudioSession.sharedInstance()
       try audio.setCategory(.record, mode: .measurement, options: .duckOthers)
       try audio.setActive(true)
-      recognize()
+      if recognizer != nil { recognize() }
+      guard !over else { return }
       try listen()
     } catch {
       return end("failed")
@@ -105,6 +174,8 @@ private final class Recording {
     guard !stopping, !over else { return }
     stopping = true
     hush()
+    if analyzer != nil && finish == nil { return end("done") }
+    finish?()
     request?.endAudio()
   }
 
@@ -112,6 +183,10 @@ private final class Recording {
     guard !over else { return }
     over = true
     hush()
+    analyzer?.cancel()
+    finish?()
+    finish = nil
+    append = nil
     task?.cancel()
     observers.forEach(NotificationCenter.default.removeObserver)
     UIApplication.shared.isIdleTimerDisabled = false
@@ -143,6 +218,7 @@ private final class Recording {
       let level = loudness(buffer)
       DispatchQueue.main.async {
         guard let self, !self.over, !self.stopping else { return }
+        do { try self.append?(buffer) } catch { return self.end("failed") }
         self.request?.append(buffer)
         self.send(["type": "level", "level": level])
       }
@@ -164,7 +240,7 @@ private final class Recording {
       DispatchQueue.main.async {
         guard let self, !self.over, self.request === request else { return }
         if let result {
-          let text = result.bestTranscription.formattedString
+          let text = written(result.bestTranscription.formattedString, language: self.language)
           self.loose = result.isFinal ? "" : text
           self.send(["type": "words", "text": text, "final": result.isFinal])
         }

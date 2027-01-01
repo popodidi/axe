@@ -100,6 +100,12 @@ skipped. On a narrow phone a new choice still pushes a page.
 `modules/fold/` reports a reserved division on iOS 27.1 and later and a
 separating or occluding fold on Android. No divider moves over it.
 
+On iPhone Duo, Search moves below the vertical status items. In a conversation
+Threads sits above Search and opens the parent chat’s thread list. The dot
+marks unread replies and VoiceOver reads the count. The fold view reports the
+lowest system item in the strip. If a call or recording leaves too little room,
+Search returns to the list or header.
+
 ## Bots
 
 The home screen lists the bots. Holding one opens its menu; its page
@@ -118,6 +124,18 @@ A bot has one main chat. The chat list and search also list the bots that have
 none yet. For one of those, `src/app/chat/[id].tsx` shows an empty chat and asks
 the server for the real one with the first message; the server gives the chat it
 has, so no second one is made.
+
+## Rename and unarchive
+
+Hold a thread in the list or tap its title when it is open to rename or archive
+it. The archive button beside Search opens **Archived**, with chats and threads
+from all bots. Hold a row there or tap the title after opening it to unarchive
+it. A single chat's **All threads** still has **Include archived**.
+
+While Archived is open, the phone asks for archived conversations in the same
+live list as the rest (`chats.summary` with `archived: true`). The hub's
+`updateChat` changes the lists and open chat together. If the server refuses,
+the old title or state stays and the phone shows the error.
 
 ## A thread from the message box
 
@@ -146,11 +164,21 @@ last words and sends the text, **✕** drops them. How words join the text and w
 the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`.
 
 `modules/dictation/` has the phone's own recognizer and no way to a speech
-service. On iPhone nothing starts unless the language works without the network,
-and each request requires that; on Android it is the on-device recognizer, there
-from Android 12 on. Without one the app says so, and offers to have an Android
-phone fetch a language it can. The languages are those ready on the phone;
-Android before 13 does not list them, so there the phone's is used.
+service. On iOS 26 or later, `SpeechAnalyzer` takes the microphone's audio
+in memory and gives back words as they change (`ios/LiveSpeech.swift`).
+`ios/SpeechModels.swift` prefers an installed `SpeechTranscriber`, then an
+installed `DictationTranscriber`. Only **Download** asks Apple's
+`AssetInventory` for a model. **Release** gives up this app's reservation.
+Earlier iOS requires an on-device recognizer and sets that rule on each
+request. Android uses its on-device recognizer from Android 12 on and can
+list and fetch languages from Android 13 on.
+
+On an Apple silicon Mac with macOS 26 or later and English and Taiwan
+Mandarin installed, run `screens/speech.sh`. It streams speech made by `say`
+through the same converter and recognizers and prints the number of live
+updates and the final words. It downloads nothing. Try downloads, cancellation,
+retry and release on an iPhone. With the network off, check the microphone,
+a call, locking the phone and switching chats while speaking.
 
 The tests use a stand-in for the recognizer (`src/test/setup.tsx`). An Android
 emulator with Google's services has the real one, once it has fetched its
@@ -186,6 +214,16 @@ budget and cost rules in `packages/client-core` (`overviews.ts`, `cost.ts`).
 Opening a goal reads its ten latest progress entries. A link such as
 `[Spend](widget:axe.cost)` opens the built-in view even on a phone that does
 not run widgets from the store.
+
+## Pulse
+
+The page adds to the tile’s live work a bot filter, each node’s runtimes and
+quota windows, 14 days of activity, services and routines. Tap a day for its
+numbers, a task to open it or a routine for its latest task. The phone and
+Desktop read daily and hourly totals with the same code in
+`packages/client-core/src/pulse-stats.ts`. Only the page reads history.
+The dots stop when the graph leaves the screen, when the connection drops or
+when Reduce Motion is on.
 
 ## Widgets bots make
 
@@ -228,6 +266,20 @@ attempt there first.
 
 `EXPO_PUBLIC_STORE_WIDGETS=off` at build time makes an app without them: each is
 offered on Desktop instead.
+
+## Reading a doc
+
+A doc opens from a link, search or a pin. **Contents** lists its Markdown
+headings, beside the text when there is room. **History** opens a version in
+place. **Current version** follows the latest again. **More → Share** hands
+the system a file with the stored text of the version in sight, frontmatter
+and all.
+
+**Comments** reads the threads live. Tap a quote to find it, or **Choose a
+passage** to comment on a block of Markdown. How quotes are matched and how
+to read and change a thread come from Desktop, in `packages/client-core`
+(`doc-comments.ts`, `server-link.ts`). The phone maps the words back to its own
+blocks in `src/item/passages.ts`. A write needs a connection and is never queued.
 
 ## What a link opens
 

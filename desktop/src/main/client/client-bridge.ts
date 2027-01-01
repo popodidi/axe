@@ -22,7 +22,7 @@ import {
   type Subscription,
 } from "../../shared/api-types";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
-import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type PlacementOf, type Result } from "../../shared/ipc";
+import { MAX_BLOB_TEXT, type PlacementOf, type Result } from "../../shared/ipc";
 import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
@@ -366,38 +366,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     } catch {
       return fail(0, "the server cannot be reached");
     }
-  }
-
-  docComment(write: DocCommentWrite): Promise<Result<DocCommentResult>> {
-    const url = "/api/docs/comments";
-    switch (write.op) {
-      case "ask":
-        return this.request("POST", `/api/bots/${encodeURIComponent(write.bot)}/wakes`, {
-          now: true, note: write.note, client: CLIENT, client_version: this.deps.clientVersion || undefined,
-        });
-      case "add":
-        return this.request("POST", url, {
-          path: write.path, version: write.version, body: write.body,
-          kind: write.anchor ? "line" : "general", anchor: write.anchor ?? {},
-        });
-      case "delete":
-        return this.request("DELETE", `${url}/${write.id}`, { reply: write.reply });
-      default:
-        return this.request("POST", `${url}/${write.id}/${write.op}`, write.op === "reply" ? { body: write.body } : {});
-    }
-  }
-
-  async getDocComments(path: string, version?: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocCommentList>> {
-    const p = new URLSearchParams({ path, state: "all" });
-    if (version) p.set("version", version);
-    const r = await this.request<unknown>("GET", `/api/docs/comments?${p}`, undefined, signal);
-    if (!r.ok) return r;
-    const v = r.value as { comments?: unknown; version?: unknown } | unknown[];
-    if (Array.isArray(v)) {
-      return { ok: true, value: { comments: v as import("@axe-os/api-types").DocComment[], version } };
-    }
-    const comments = Array.isArray(v?.comments) ? (v.comments as import("@axe-os/api-types").DocComment[]) : [];
-    return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
   }
 
   getTunnel(tunnelId: string, signal?: AbortSignal) {

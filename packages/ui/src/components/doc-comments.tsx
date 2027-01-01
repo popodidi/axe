@@ -23,6 +23,7 @@ import { cx } from "./cx";
 import { fullDate } from "@axe-os/client-core";
 import {
   COMMENT_TABS,
+  commentVerbs,
   askNote,
   authorLabel,
   commentKey,
@@ -599,7 +600,7 @@ function Thread({
           />
         ) : (
           <p key={r.id} className={styles.system}>
-            {authorLabel(r.author)} {VERBS[r.kind] ?? r.kind}
+            {authorLabel(r.author)} {commentVerbs[r.kind] ?? r.kind}
             {r.body ? `: ${r.body}` : ""} · {fullDate(r.created_at)}
           </p>
         ),
@@ -680,13 +681,6 @@ function Thread({
     </article>
   );
 }
-
-const VERBS: Record<string, string> = {
-  resolve: "resolved",
-  reopen: "reopened",
-  stale: "marked it outdated",
-  unstale: "found it again",
-};
 
 function Entry({
   author,

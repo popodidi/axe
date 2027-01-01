@@ -218,7 +218,8 @@ export function AlertDialog({
             <header className={styles.head}>
               <BaseAlertDialog.Title className={styles.title}>{title}</BaseAlertDialog.Title>
               {description && (
-                <BaseAlertDialog.Description className={styles.description}>
+                // A div: what it says may be a block and a list, not only a paragraph.
+                <BaseAlertDialog.Description render={<div />} className={styles.description}>
                   {description}
                 </BaseAlertDialog.Description>
               )}

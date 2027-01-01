@@ -659,6 +659,13 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pinned_node: Option<String>,
+    /// Derived: why it waits for its wake time, in the words of whoever set
+    /// it or, for the node's own retries, in plain English. Only while that
+    /// time is all it waits for ([`Task::waits_for_time`]). Plain text, in a
+    /// list only its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub wait_reason: Option<String>,
 }
 
 impl Task {
@@ -721,12 +728,19 @@ impl Task {
             // Absent before v60 (a read during an older migration step).
             requested_node: r.get("requested_node").unwrap_or(None),
             pinned_node: r.get("pinned_node").unwrap_or(None),
+            wait_reason: None,
         })
     }
 
     /// Eligible to claim: stored pending, every prerequisite done, and awake.
     pub fn ready(&self) -> bool {
         self.state == "pending" && self.waiting_on.is_empty() && !self.sleeping()
+    }
+
+    /// Whether a wake time is what it waits for: unfinished prerequisites
+    /// come first, whatever its wake time.
+    pub fn waits_for_time(&self) -> bool {
+        self.state == "pending" && self.waiting_on.is_empty() && self.sleeping()
     }
 
     /// Pending with a wake time still in the future.
@@ -970,6 +984,123 @@ fn attach_deps(conn: &Connection, t: &mut Task) -> Result<()> {
     Ok(())
 }
 
+/// Most seconds between a wake event and the note of the same change.
+const SAME_CHANGE_SECONDS: i64 = 5;
+
+/// [`Task::wait_reason`] of a task whose `waiting_on` is filled, from its
+/// events: the note of the last `axe task wait` for this wake time, else the
+/// note written with the change that set it.
+fn wait_reason(conn: &Connection, t: &Task) -> Result<Option<String>> {
+    let Some(until) = t.not_before.as_deref().filter(|_| t.waits_for_time()) else {
+        return Ok(None);
+    };
+    let wake: Option<(i64, String, String)> = conn
+        .prepare_cached(
+            "SELECT id, at, actor FROM events
+             WHERE task_id = ?1 AND kind = 'wake' AND to_value = ?2 ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row(params![t.id, until], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()?;
+    let Some((wake, at, by)) = wake else {
+        return Ok(None);
+    };
+    let waiting = wait_note(until, "");
+    let note: Option<String> = conn
+        .prepare_cached(
+            "SELECT body FROM events
+             WHERE task_id = ?1 AND kind = 'note' AND id > ?2 AND substr(body, 1, length(?3)) = ?3
+             ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row(params![t.id, wake, waiting], |r| r.get(0))
+        .optional()?;
+    let reason = match note {
+        Some(n) => n[waiting.len()..].to_string(),
+        None => {
+            let note: Option<String> = conn
+                .prepare_cached(
+                    "SELECT body FROM events
+                     WHERE task_id = ?1 AND kind = 'note' AND id > ?2 AND actor = ?3 AND body IS NOT NULL
+                       AND unixepoch(at) - unixepoch(?4) <= ?5
+                     ORDER BY id LIMIT 1",
+                )?
+                .query_row(params![t.id, wake, by, at, SAME_CHANGE_SECONDS], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            match note {
+                Some(n) if by == "dispatcher" => plain_retry(&n),
+                n => n.unwrap_or_default(),
+            }
+        }
+    };
+    let reason = reason.trim();
+    Ok((!reason.is_empty()).then(|| reason.to_string()))
+}
+
+/// The note of a timed [`wait`].
+fn wait_note(until: &str, note: &str) -> String {
+    format!("waiting until {until}: {note}")
+}
+
+/// What the node's note on a task it runs again later says, for a reader who
+/// does not know its error classes. The error itself stays, in brackets.
+fn plain_retry(note: &str) -> String {
+    use crate::failure::{AUTH_INVALID, OUT_OF_CREDIT, PROVIDER_UNAVAILABLE, QUOTA_EXHAUSTED};
+    if let Some(rest) = note.strip_prefix(HELD_NOTE) {
+        let why = rest.split_once(": ").map(|(_, why)| format!(": {why}"));
+        return format!(
+            "No runtime this task may use is ready{}",
+            why.unwrap_or_default()
+        );
+    }
+    let error = note
+        .split_once(API_ERROR_NOTE)
+        .and_then(|(_, rest)| rest.strip_prefix(" (")?.split_once("); not counted"))
+        .map(|(error, _)| error);
+    let Some(error) = error else {
+        return note.into();
+    };
+    let class = error.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    let cause = [
+        (QUOTA_EXHAUSTED, "The model's usage limit was reached"),
+        (OUT_OF_CREDIT, "The model account is out of credit"),
+        (AUTH_INVALID, "The model login was refused"),
+        (PROVIDER_UNAVAILABLE, "The model provider was unavailable"),
+    ]
+    .iter()
+    .find(|(c, _)| class.starts_with(c))
+    .map_or("The model API returned an error", |(_, cause)| cause);
+    format!("{cause}, so the task is tried again ({error})")
+}
+
+/// `s` on one line, cut to `max` characters plus `…`.
+pub fn clip_line(s: &str, max: usize) -> String {
+    let words = s.split(|c: char| c.is_whitespace() || c.is_control());
+    let (mut line, mut left) = (String::new(), max);
+    for w in words.filter(|w| !w.is_empty()) {
+        for c in (!line.is_empty())
+            .then_some(' ')
+            .into_iter()
+            .chain(w.chars())
+        {
+            if left == 0 {
+                line.push('…');
+                return line;
+            }
+            line.push(c);
+            left -= 1;
+        }
+    }
+    line
+}
+
+/// [`wait_reason`] for a row of a task list: the start of it.
+fn list_reason(conn: &Connection, t: &Task) -> Result<Option<String>> {
+    Ok(wait_reason(conn, t)?.map(|r| clip_line(&r, LIST_REASON_MAX)))
+}
+
 fn query_tasks(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Task>> {
     let mut stmt = conn.prepare(sql)?;
     let mut tasks = stmt
@@ -977,6 +1108,7 @@ fn query_tasks(conn: &Connection, sql: &str, p: impl rusqlite::Params) -> Result
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for t in &mut tasks {
         attach_deps(conn, t)?;
+        t.wait_reason = list_reason(conn, t)?;
     }
     Ok(tasks)
 }
@@ -1253,6 +1385,10 @@ pub fn add_task_full(
 /// The note a node leaves when it holds a task for a healthy runtime
 /// (`dispatch.rs`); [`wake_held`] finds those tasks by it.
 pub const HELD_NOTE: &str = "held for a healthy runtime";
+
+/// In the note on a task whose run ended that way, before the error in
+/// brackets (`task_policy.rs`); [`Task::wait_reason`] finds the error by it.
+pub const API_ERROR_NOTE: &str = "ended on a model API error";
 
 /// Wakes every pending task whose latest event is the node's "held for a
 /// healthy runtime" note and whose wake time is still ahead, so the next
@@ -1604,6 +1740,7 @@ fn get_task_in(conn: &Connection, id: i64) -> Result<Option<Task>> {
         .optional()?;
     if let Some(t) = &mut t {
         attach_deps(conn, t)?;
+        t.wait_reason = wait_reason(conn, t)?;
     }
     Ok(t)
 }
@@ -1740,7 +1877,15 @@ pub struct TaskSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub pinned_node: Option<String>,
+    /// [`Task::wait_reason`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub wait_reason: Option<String>,
 }
+
+/// Most characters of a [`Task::wait_reason`] in a task list, on one line;
+/// the task itself has all of it.
+pub const LIST_REASON_MAX: usize = 120;
 
 impl From<Task> for TaskSummary {
     fn from(t: Task) -> Self {
@@ -1762,6 +1907,7 @@ impl From<Task> for TaskSummary {
             labels: t.labels,
             requested_node: t.requested_node,
             pinned_node: t.pinned_node,
+            wait_reason: t.wait_reason,
         }
     }
 }
@@ -1788,6 +1934,7 @@ impl From<TaskSummary> for Task {
             labels: t.labels,
             requested_node: t.requested_node,
             pinned_node: t.pinned_node,
+            wait_reason: t.wait_reason,
         }
     }
 }
@@ -1935,6 +2082,7 @@ pub fn write_task_list(
                 .collect();
             t.deps = d.clone();
         }
+        t.wait_reason = list_reason(&tx, &t)?;
         if !first {
             out.push(b',');
         }
@@ -2465,7 +2613,7 @@ pub fn wait(
         let when = parse_wake(until)?;
         let c = Changes {
             state: Some("pending".into()),
-            note: Some(format!("waiting until {when}: {note}")),
+            note: Some(wait_note(&when, note)),
             not_before: Some(when),
             ..Default::default()
         };

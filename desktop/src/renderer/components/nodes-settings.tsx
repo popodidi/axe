@@ -32,11 +32,13 @@ import { connectedSince, loadOf, osName, seenAgo, stateOf, useNode, useNodes, ty
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow } from "../runtimes-data";
 import { Refusal } from "../server-writes";
 import { useNodeStt } from "../stt";
+import { AskList } from "./ask-list";
 import { LocalNodePanel, useLocalNode, type LocalNode } from "./local-node";
 import { Waiting } from "./runtime-login";
 import { APPLIES, BackLabel, Chevron, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
 import { Row } from "./settings-parts";
 import { ModelList } from "./speech-models";
+import ask from "./ask-list.module.css";
 import bot from "./bots-settings.module.css";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
@@ -823,7 +825,7 @@ function MovePage(p: OfNode) {
     const b = bots.bots.find((x) => x.name === name);
     const m = plan?.bots.find((x) => x.bot === name);
     if (!b || !m || !target) return null;
-    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], servicesOf(name), bots.runsOf(name), data.title);
+    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], servicesOf(name), bots.runsOf(name), data.title)?.join(" ");
   };
   const mover = (m: NodeMigration["bots"][number]) => {
     const may = nodesOf(bots.bots.find((x) => x.name === m.bot) ?? {});
@@ -918,7 +920,8 @@ function MovePage(p: OfNode) {
         open={asking && says !== null}
         onOpenChange={(o) => !o && setAsking(false)}
         title={says?.title ?? ""}
-        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : (says?.description ?? "")}
+        className={ask.dialog}
+        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : says && <AskList {...says} />}
         confirmLabel={says?.confirm ?? "Move"}
         confirmDisabled={!writes.can("move") || !known || !plan}
         onConfirm={async () => {

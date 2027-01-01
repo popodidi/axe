@@ -23,7 +23,7 @@ import type {
 import { type CanvasBoxHost, DONE_MS, type Finished, type NodeRuntimes, type Samples } from "@axe-os/client-core";
 import { useNodeRuntimes } from "./node-runtimes";
 import { DoneTracker } from "./pulse-done";
-import { dayKey, DAYS, digestAttention, digestCost, digestHistory, lastDays, taskOwners, type Attention, type Cost, type History } from "./pulse-stats";
+import { dayKey, DAYS, digestAttention, digestCost, digestHistory, lastDays, taskOwners, type Attention, type Cost, type History } from "@axe-os/client-core/pulse-stats";
 
 const REREAD_MS = 600_000;
 /** Enough finished tasks to name the owners of the last two weeks. */

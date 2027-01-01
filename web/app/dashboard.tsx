@@ -108,6 +108,7 @@ import {
   type Event,
   type Run,
   states,
+  timedWaitReason,
   mergeTaskList,
   selectTasks,
   taskScope,
@@ -1249,6 +1250,11 @@ function Portal() {
                         )}
                         <Td>
                           <StatusPill task={t} />
+                          {timedWaitReason(t) && (
+                            <span className={styles.waitReason} title={timedWaitReason(t)}>
+                              {timedWaitReason(t)}
+                            </span>
+                          )}
                         </Td>
                         <Td mono className={styles.optional}>
                           {new Date(t.created_at).toLocaleDateString()}

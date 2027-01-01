@@ -5,7 +5,7 @@
  * these are samples, and what a change does to them is written here by hand.
  * Chats, messages, threads and presses come from the models (server.ts).
  */
-import type { BotDetail, BotRun, NewBot, NodeSample, NodeSummary, Pin, PinSize, RoutineSummary, RuntimeReport, SearchItem, Service } from "@axe-os/api-types";
+import type { DocComment, BotDetail, BotRun, NewBot, NodeSample, NodeSummary, Pin, PinSize, RoutineSummary, RuntimeReport, SearchItem, Service } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -112,11 +112,16 @@ export abstract class Things {
   /** Why the next changes of the pins are refused, in their order. */
   pinRefusals: { status: number; error: string }[] = [];
   docs: Record<string, { content?: string; content_type?: string; kind?: string; /** Who wrote it first. */ author?: string; files?: { path: string; content: string }[] }> = {
-    "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
+    "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418).\n\n## What changed\n\nWe added an index for bookings by date.\n\n## Next Saturday\n\nCheck the time again at noon." },
     "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
     "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
     "ops/totals.csv": { content: "Day,Seconds\nSat,6.8\nSun,0.4", content_type: "text/csv" },
   };
+  comments: DocComment[] = [{
+    id: 1, path: "ops/slow-checkout.md", version: "v2", kind: "line", state: "open",
+    anchor: { quote: "It took 6.8 s." }, placement: { status: "anchored", version: "v2" },
+    body: "When did you measure this?", author: "bot:scout", created_at: at(6), updated_at: at(6), replies: [],
+  }];
   blobs: Record<string, string | Uint8Array> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
   /** Desktops connected for remote control; null: this key may not ask. */
   desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
@@ -243,7 +248,20 @@ export abstract class Things {
     if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
     if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
     if (path === "/api/tunnels") return reply(200, []);
+    if (path === "/api/stats/history") return reply(200, { events: [], runs: this.taskRuns });
+    if (path === "/api/stats/attention") {
+      const buckets = Array.from({ length: 14 }, (_, i) => ({ interactions: q.get("bot") ? i % 3 : i % 5, asks: i % 2 }));
+      return reply(200, { series: { buckets } });
+    }
     if (path === "/api/stats/cost") {
+      const start = Date.parse(q.get("since") ?? "") / 1000;
+      if (Number.isFinite(start)) {
+        const buckets = Array.from({ length: 14 }, (_, i) => {
+          const cost = [2, 3, 1, 5, 4, 2, 1.5][i % 7]!;
+          return { start: start + i * 86400, cost, runs: 4, splits: { owner: { harbor: cost / 2, ledger: cost / 2 }, model: { Sonnet: cost } } };
+        });
+        return reply(200, { total: { cost: 37, runs: 56 }, series: { buckets } });
+      }
       const part = { "24h": 0.2, "7d": 1, "30d": 4 }[q.get("since") ?? "7d"] ?? 1;
       const rows = Object.entries(this.costs).map(([key, cost]) => ({ key, cost: cost * part, runs: Math.round(9 * part) }));
       const total = { cost: rows.reduce((n, r) => n + r.cost, 0), runs: rows.reduce((n, r) => n + r.runs, 0) };
@@ -296,7 +314,32 @@ export abstract class Things {
       this.stopped(stop[1]!, context);
       return reply(200, {});
     }
+    if (path === "/api/docs/comments") {
+      if (init.method === "GET") return reply(200, { version: q.get("version"), comments: this.comments.filter((c) => c.path === q.get("path")) });
+      const c: DocComment = { ...JSON.parse(init.body!), id: 1 + this.comments.length, state: "open", created_at: at(0), updated_at: at(0), author: "owner", replies: [] };
+      this.comments.unshift(c);
+      return reply(201, c);
+    }
+    const action = /^\/api\/docs\/comments\/(\d+)(?:\/(reply|resolve|reopen))?$/.exec(path);
+    if (action) {
+      const c = this.comments.find((c) => c.id === Number(action[1]));
+      if (!c) return none();
+      const body = JSON.parse(init.body!);
+      if (init.method === "DELETE") {
+        if (!body.reply) {
+          this.comments = this.comments.filter((item) => item !== c);
+          return reply(200, { removed: c.id, path: c.path });
+        }
+        c.replies = c.replies.filter((r) => r.id !== body.reply);
+      } else {
+        if (action[2] !== "reply") c.state = action[2] === "resolve" ? "resolved" : "open";
+        c.replies.push({ id: c.replies.length + 1, kind: action[2]!, author: "owner", body: body.body ?? "", created_at: at(0) });
+      }
+      return reply(200, c);
+    }
     if (path === "/api/docs/file") {
+      if (q.get("path") === "ops/slow-checkout.md" && q.get("version") === "v1")
+        return reply(200, { path: q.get("path"), kind: "file", version: "v1", content: "Before the index." });
       const doc = this.docs[q.get("path")!];
       return doc ? reply(200, { path: q.get("path"), kind: "file", version: q.get("version") ?? "v2", updated_at: at(11), ...doc }) : reply(404, { error: "no such doc" });
     }
@@ -306,7 +349,7 @@ export abstract class Things {
     }
     const { author } = this.docs[q.get("path")!] ?? {};
     if (path === "/api/docs/log" && author) return reply(200, [{ version: "v2", at: at(11), author: "owner" }, { version: "v1", at: at(400), author }]);
-    if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
+    if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor", message: "Record the fix" }, { version: "v1", at: at(400), author: "bot:scout", message: "First timings" }]);
     const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
     if (blob) {
       const kept = this.blobs[blob[1]] ?? "";

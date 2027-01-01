@@ -1981,7 +1981,7 @@ fn print_table(tasks: &[db::Task]) {
                     true => "-".into(),
                     false => one_line(&t.labels.join(",")),
                 },
-                dispatch::status_label(t),
+                dispatch::list_label(t),
                 t.runs.to_string(),
                 one_line(&t.title),
             ]
@@ -6875,7 +6875,7 @@ enum BotCmd {
         /// label or --all subscription also takes). "" for none
         #[arg(long)]
         wake: Option<String>,
-        /// Events that only ride along on the next run; same names. "" for
+        /// Events that only ride along on the next `background` run; same names. "" for
         /// none. Task events only
         #[arg(long)]
         ride: Option<String>,
@@ -8263,7 +8263,8 @@ enum ChatCmd {
         /// A typed reference (task:3089, doc:PATH, ...); repeat
         #[arg(long = "ref")]
         refs: Vec<String>,
-        /// Attach a file (uploaded as a blob); repeat
+        /// Attach a file (repeat). Bots and task runs sending only Markdown or .txt files
+        /// must add a line of text. Use --text-file to send the contents as the message
         #[arg(long)]
         file: Vec<PathBuf>,
         /// Attach a blob already uploaded (its sha256); repeat
@@ -8423,8 +8424,8 @@ enum TgCmd {
         /// --buttons); it closes when the task leaves escalated
         #[arg(long, requires = "buttons")]
         task: Option<i64>,
-        /// Read the text from a file (sent as is)
-        #[arg(long, conflicts_with = "text")]
+        /// Send the file's contents as the message, unchanged. To attach a file, use `axe tg send-file`
+        #[arg(long, visible_alias = "text-file", conflicts_with = "text")]
         file: Option<PathBuf>,
         /// The text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present = "file")]
@@ -12337,9 +12338,11 @@ fn chat_and_rest(args: &[String], need: usize) -> Result<(i64, Vec<String>)> {
     if args.len() > need {
         return Ok((chat_id(&args[0])?, args[1..].to_vec()));
     }
-    let chat = context_chat()
-        .context("give the chat (CHAT): there is no axe_chat context ($AXE_BOT_CONTEXT)")?;
-    Ok((chat, args.to_vec()))
+    Ok((default_chat()?, args.to_vec()))
+}
+
+fn default_chat() -> Result<i64> {
+    context_chat().context("give the chat (CHAT): there is no axe_chat context ($AXE_BOT_CONTEXT)")
 }
 
 fn msg_id(s: &str) -> Result<i64> {
@@ -12433,16 +12436,38 @@ fn chat_message_line(m: &Value) -> String {
     continued(&line)
 }
 
+fn bot_or_task_run(actor: &str) -> bool {
+    actor.starts_with("bot:")
+        || ["AXE_BOT", "AXE_TASK"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+}
+
+fn is_text_attachment(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ["md", "markdown", "txt"]
+            .iter()
+            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+    })
+}
+
+/// A lone value in the run's chat could be the intended destination.
+fn is_chat_target(c: &Client, value: &str) -> Result<bool> {
+    if chat_id(value).is_ok() {
+        return Ok(true);
+    }
+    // Look up names without opening a pair chat or putting a caption in a URL.
+    let value = value.trim();
+    let name = value.strip_prefix("bot:").unwrap_or(value);
+    Ok(name.is_ascii() && !name.contains(char::is_whitespace) && bot_nodes(c)?.contains_key(name))
+}
+
 /// Refuses a bot's text of over [`crate::bot::OWNER_TEXT_CHARS`] characters to
 /// the owner's chat, unless `long`. A chat with another bot and a person's own
 /// messages have no limit.
 fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> Result<()> {
     let (n, max) = (text.chars().count(), crate::bot::OWNER_TEXT_CHARS);
-    let bot = actor.starts_with("bot:")
-        || ["AXE_BOT", "AXE_TASK"]
-            .iter()
-            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
-    if long || n <= max || !bot {
+    if long || n <= max || !bot_or_task_run(actor) {
         return Ok(());
     }
     let v: Value = c.get_private(&format!("/api/chats/{chat}"), &[("as", actor)])?;
@@ -12459,8 +12484,8 @@ fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> R
     anyhow::bail!(
         "not sent: the text has {n} characters, and a bot's message to the owner has at most \
          {max}. Send the answer in one sentence and at most four short lines; leave out the steps \
-         and checks, or put them in a doc or an attached file (--file). Only if the owner asked \
-         for detail: the same command with --long"
+         and checks, or put them in a doc or attach them with --file alongside the short answer. \
+         Only if the owner asked for detail: the same command with --long"
     )
 }
 
@@ -12492,19 +12517,36 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 && args.len() == 1
                 && context_chat().is_none();
             let need = usize::from(text_file.is_none() && !only_files);
-            // A first value that is no chat id names a bot: the caller's
-            // chat with it (`/api/chats/pair`, created on first use).
-            let (chat, rest) = match args.split_first() {
-                Some((first, rest)) if args.len() > need && chat_id(first).is_err() => {
-                    let v: Value = c.send("POST", "/api/chats/pair", json!({"with": first}))?;
-                    let id = v["id"].as_i64().context("the server sent no chat id")?;
-                    (id, rest.to_vec())
-                }
-                _ => chat_and_rest(args, need)?,
+            let (target, rest) = match args.split_first() {
+                Some((first, rest)) if args.len() > need => (Some(first), rest),
+                _ => (None, args.as_slice()),
             };
             let text = match text_file {
                 Some(f) => read_file(f)?,
                 None => rest.first().cloned().unwrap_or_default(),
+            };
+            // Resolving a bot name can create a pair chat, so check before that too.
+            if !file.is_empty()
+                && blob.is_empty()
+                && file.iter().all(|f| is_text_attachment(f))
+                && bot_or_task_run(actor)
+                && (text.trim().is_empty()
+                    || (target.is_none() && text_file.is_none() && is_chat_target(c, &text)?))
+            {
+                anyhow::bail!(
+                    "nothing was sent. Use --text-file PATH to send the file's contents as the \
+                     message. To attach the file with --file, add one line of text saying what it is."
+                );
+            }
+            let chat = match target {
+                None => default_chat()?,
+                Some(first) => match chat_id(first) {
+                    Ok(id) => id,
+                    Err(_) => {
+                        let v: Value = c.send("POST", "/api/chats/pair", json!({"with": first}))?;
+                        v["id"].as_i64().context("the server sent no chat id")?
+                    }
+                },
             };
             // Before a thread is opened or a file uploaded.
             check_length(c, actor, chat, &text, *long)?;

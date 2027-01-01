@@ -561,6 +561,55 @@ fn card_wake_asks_for_the_card_and_the_decide_line() {
     assert!(board::card_needs(&c, "cos").unwrap().is_empty());
 }
 
+/// A task created as escalated has no `state` event: its escalation is its
+/// creation, and a later note or edit does not move it past the card.
+#[test]
+fn a_task_created_as_escalated_needs_one_card_per_escalation() {
+    let (_d, mut c) = setup();
+    let new = NewTask {
+        agent: None,
+        title: "Deploy",
+        detail: "d",
+        state: "escalated",
+    };
+    let f = db::Fields {
+        owner: Some("bot:cos".into()),
+        ..Default::default()
+    };
+    let t = common::add_task_full(&mut c, &human(), &new, &[], None, None, &f).unwrap();
+    let now = axe::routine::now();
+    // Created two hours ago, its card sent an hour ago.
+    c.execute(
+        "UPDATE tasks SET created_at=?1, updated_at=?1 WHERE id=?2",
+        rusqlite::params![bot::ts(now - 7200), t],
+    )
+    .unwrap();
+    let needs = |c: &Connection| board::card_needs(c, "cos").unwrap().len();
+    assert_eq!(needs(&c), 1);
+    card_at(&mut c, "Deploy now?", Some(t), now - 3600);
+    assert_eq!(needs(&c), 0);
+    db::append(&mut c, &human(), t, "note", "more context").unwrap();
+    assert_eq!(needs(&c), 0, "a note asks for no second card");
+    let edit = db::Changes {
+        detail: Some("d2".into()),
+        ..Default::default()
+    };
+    assert!(db::set_task(&mut c, &human(), t, &edit).unwrap());
+    assert_eq!(needs(&c), 0, "a spec edit asks for no second card");
+
+    // Answered, then escalated again: a new question, a new card.
+    let resume = db::Changes {
+        state: Some("pending".into()),
+        ..Default::default()
+    };
+    assert!(db::set_task(&mut c, &human(), t, &resume).unwrap());
+    assert_eq!(needs(&c), 0);
+    escalate(&mut c, t);
+    assert_eq!(needs(&c), 1, "a second escalation asks for its own card");
+    card_at(&mut c, "Roll back?", Some(t), axe::routine::now());
+    assert_eq!(needs(&c), 0);
+}
+
 #[test]
 fn views_are_per_chat_with_pin_and_repost() {
     let (_d, mut c) = setup();

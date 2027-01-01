@@ -313,7 +313,7 @@ struct Escalated {
 /// Every escalated task, by id.
 fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
     let mut stmt = conn.prepare(
-        "SELECT t.id, t.title, t.updated_at,
+        "SELECT t.id, t.title, t.created_at,
                 (SELECT MAX(e.at) FROM events e WHERE e.task_id=t.id
                    AND e.kind='state' AND e.to_value='escalated'),
                 t.owner, t.labels
@@ -331,11 +331,13 @@ fn escalated_tasks(conn: &Connection) -> Result<Vec<Escalated>> {
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, title, updated, escalated, owner, labels) = row?;
+        let (id, title, created, escalated, owner, labels) = row?;
+        // Created as escalated: no `state` event. Not `updated_at`, which a
+        // note or an edit moves past the card.
         let since = escalated
             .as_deref()
             .and_then(epoch_of)
-            .or_else(|| epoch_of(&updated))
+            .or_else(|| epoch_of(&created))
             .unwrap_or(0);
         out.push(Escalated {
             id,

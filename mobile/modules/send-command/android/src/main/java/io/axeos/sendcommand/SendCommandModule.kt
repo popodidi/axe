@@ -23,6 +23,10 @@ class SendCommandModule : Module() {
 class SendCommandView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   private val onSendCommand by EventDispatcher<Unit>()
 
+  // React Native places what is inside. Android's own pass would set it side by side, as the LinearLayout this is.
+  override fun onMeasure(width: Int, height: Int) = setMeasuredDimension(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
     if (!enter || !event.hasModifiers(KeyEvent.META_CTRL_ON)) return super.dispatchKeyEvent(event)
@@ -33,5 +37,11 @@ class SendCommandView(context: Context, appContext: AppContext) : ExpoView(conte
       onSendCommand(Unit)
     }
     return true
+  }
+
+  // The thread button stands partly in the padding, outside its row. React Native's own views cut off neither.
+  init {
+    clipChildren = false
+    clipToPadding = false
   }
 }

@@ -78,6 +78,7 @@ type FixtureTask = (typeof tasks)[number] & {
   status?: string;
   not_before?: string | null;
   waiting_on?: number[];
+  wait_reason?: string;
 };
 /**
  * Fan-in: #22 (manual hold) and #23 wait on #21; #22 also needs done #20.

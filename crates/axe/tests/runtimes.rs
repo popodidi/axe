@@ -401,6 +401,11 @@ fn unhealthy_runtimes_are_skipped_for_the_next_use_entry_or_hold_the_task() {
     let t = rig.task(b);
     assert_eq!((t.state.as_str(), t.runs), ("pending", 0), "{t:?}");
     assert!(t.not_before.is_some(), "{t:?}");
+    let why = t.wait_reason.as_deref().unwrap_or_default();
+    assert!(
+        why.starts_with("No runtime this task may use is ready: "),
+        "{why}"
+    );
     assert!(rig.starts(b).is_empty());
     let log = rig.srv.ok(&["task", "log", &b.to_string()]);
     assert!(log.contains("held for a healthy runtime"), "{log}");

@@ -181,12 +181,14 @@ type InFlight = {
 };
 
 type ChatsListSlice = {
+  /** The last complete answer included archived conversations. */
+  archived?: boolean;
   ids: number[];
   status: ViewStatus;
   error: string | null;
   updatedAt: number;
   rev: number;
-  inFlight: InFlight | null;
+  inFlight: (InFlight & { archived: boolean }) | null;
   refCount: number;
 };
 
@@ -535,6 +537,7 @@ export class AxeDataHub {
   // Collection indices
   /** The live sequence at which the last list was taken. */
   private listedAt = 0;
+  private archiveReaders = 0;
   private chatsList: ChatsListSlice = {
     ids: [],
     status: "idle",
@@ -2031,10 +2034,11 @@ export class AxeDataHub {
     if (!this.connected || this.disposed) return;
     const now = this.clock.now();
     const slice = this.chatsList;
-    if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.chats) return;
+    const archived = this.archiveReaders > 0;
+    if (!force && (!archived || slice.archived) && slice.status === "ready" && now - slice.updatedAt < this.freshMs.chats) return;
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
-      // What it was called for may have happened after this request was answered.
-      if (force) slice.inFlight.missed = true;
+      // The archive can open while the ordinary list is on its way.
+      if (force || (archived && !slice.inFlight.archived)) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -2051,7 +2055,7 @@ export class AxeDataHub {
     const promise = (async () => {
       let res: Result<Chat[]>;
       try {
-        res = await this.transport.listChats(controller.signal);
+        res = await this.transport.listChats(controller.signal, archived);
       } catch (e) {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
@@ -2095,6 +2099,7 @@ export class AxeDataHub {
       }
 
       this.listedAt = ++this.liveSeq;
+      slice.archived = archived;
       slice.ids = nextIds;
       slice.status = "ready";
       slice.error = null;
@@ -2104,7 +2109,7 @@ export class AxeDataHub {
       if (again) this.touch("chats", { force: true });
     })();
 
-    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise };
+    slice.inFlight = { epoch: reqEpoch, startSeq, controller, promise, archived };
     return promise;
   }
 
@@ -3419,6 +3424,7 @@ export class AxeDataHub {
     switch (spec.kind) {
       case "chats.summary":
         this.chatsList.refCount++;
+        if (spec.archived) this.archiveReaders++;
         return;
       case "chats.search": {
         const s = this.ensureSearchSlice(spec.q, spec.limit, spec.chatKind ?? null);
@@ -3498,6 +3504,7 @@ export class AxeDataHub {
     }
     switch (spec.kind) {
       case "chats.summary":
+        if (spec.archived) this.archiveReaders--;
         this.chatsList.refCount = Math.max(0, this.chatsList.refCount - 1);
         return;
       case "chats.search": {
@@ -3912,7 +3919,7 @@ export class AxeDataHub {
         }
         const snap: ChatsSummarySnapshot = {
           kind: "chats.summary",
-          status: this.chatsList.status,
+          status: spec.archived && !this.chatsList.archived && this.chatsList.status === "ready" ? "loading" : this.chatsList.status,
           chats,
           error: this.chatsList.error,
         };

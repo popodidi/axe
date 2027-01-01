@@ -295,7 +295,7 @@ export class Server extends Things {
   }
 
   private chat(path: string, { method, body: text }: Init, reply: Reply) {
-    let body = JSON.parse(text || "{}") as { with?: string; react?: string; reply_to?: number; text?: string };
+    let body = JSON.parse(text || "{}") as { title?: string; with?: string; react?: string; reply_to?: number; text?: string };
     const id = Number(/\/messages\/(\d+)$/.exec(path)?.[1]);
     if (body.with && this.unreachable.includes(body.with)) return reply(403, { error: "forbidden" });
     // The models have no reactions, no search and no quote in a thread's first message.
@@ -304,6 +304,12 @@ export class Server extends Things {
       if (!m || (m.flags as More).deleted) return reply(404, { error: `no message ${id}` });
       const member = this.chats().some((c) => c.id === m.chat_id && c.members.some((x) => x.principal === "owner"));
       return member ? reply(200, this.change(id, { flags: { reactions: body.react ? { owner: body.react } : {} } })) : reply(403, { error: "forbidden" });
+    }
+    // The models give each thread its first title only.
+    if (method === "PATCH" && body.title !== undefined) {
+      const chat = Number(path.split("/").at(-1));
+      this.more.chat.set(chat, { ...this.more.chat.get(chat), title: body.title });
+      return reply(200, this.chats().find((c) => c.id === chat));
     }
     const words = /[?&]q=([^&]*)/.exec(path)?.[1];
     const limit = Number(/[?&]limit=(\d+)/.exec(path)?.[1] ?? Infinity);

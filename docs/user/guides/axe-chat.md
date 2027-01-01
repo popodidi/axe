@@ -43,6 +43,11 @@ Drag the divider to give either side more room. The app remembers the split
 on this device. Double-tap the divider to reset it. With VoiceOver or TalkBack,
 adjust **Bots list width** or **Thread width**.
 
+On iPhone Duo, when the time and battery run down the side and there’s room
+below them, **Search** moves there. In a chat or thread, tap **Threads** above
+it to see all the chat’s threads. A dot means there are unread replies.
+VoiceOver reads the count.
+
 ## Threads
 
 A plain message (`axe chat send 7 'text'`) suits ordinary conversation. A
@@ -95,6 +100,13 @@ owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
 /api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
+On the phone, hold a thread in the list or tap its title to **Rename** or
+**Archive** it. The archive button beside **Search** on the home screen opens
+**Archived**, with chats and threads from all bots. When Search is beside the
+time on iPhone Duo, the button is above the Bots list. Hold a row there or open
+it and tap its title to **Unarchive** it. To see archived threads of just one
+chat, turn on **Include archived** in **All threads**.
+
 ## Send from a keyboard on the phone
 
 With the cursor in the message box, press **Command+Return** on iPhone or iPad
@@ -108,7 +120,7 @@ first, then press the shortcut.
 In the phone app, the microphone in the message box writes down what you say.
 
 1. Tap the microphone. The first time, the phone asks to allow it, and an
-   iPhone also asks about speech recognition.
+   iPhone before iOS 26 also asks about speech recognition.
 2. Speak. The words appear where the cursor is, in gray italics while they may
    still change. A level meter shows that the phone hears you, and what you
    typed stays.
@@ -128,12 +140,23 @@ works on the phone itself, and never an online service instead. That needs:
 | iPhone | A language that iOS recognizes without the network |
 | Android | Android 12 or later, with on-device speech recognition |
 
-Without it the app says so, and you can type as before. On Android 13 or later,
-a language the phone can fetch has a **Download** button; the phone downloads it,
-not Axe. It listens in the
-phone's language; tap the language's name beside the meter to choose another of
-those ready on the phone. Android 12 does not list them, so there it is always
-the phone's.
+Without it the app says so, and you can type as before. It listens in the
+phone's language. Tap the language beside the meter to choose another.
+
+On **iOS 26 or later**, you can also choose a language the iPhone can download.
+If your language is missing, tap **Choose a language** above the message box.
+Tap **Download** to get the speech model from Apple. You can cancel and try
+again. When it is ready, tap the microphone to start. To give up the space,
+choose **Release** in the language menu. iOS decides when to remove files
+that other apps may also use.
+
+The languages depend on the phone. For Mandarin, choose **Chinese (Taiwan)**
+or **Chinese (China mainland)**. For Cantonese, choose **Cantonese (Hong Kong)**.
+With Traditional Chinese or Taiwan set on the iPhone, Mandarin gives Traditional
+characters.
+
+On Android 13 or later, a language the phone can fetch has a **Download**
+button. Android 12 does not list languages, so there it is always the phone's.
 
 If you refused the microphone, tap **Open Settings** above the message box and allow
 it for Axe.
@@ -147,7 +170,7 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | Command | What it does |
 |---|---|
 | `axe chat new --with bot:atlas --title Release` | Start a direct chat with one other member (`--bot-wake all\|mention`; two or more is refused: groups are disabled) |
-| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--file PATH` attaches a file, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--text-file F`, `--long`: [Long messages](#long-messages)) |
+| `axe chat send 7 'text'` | Send a message (`--reply-to ID`, `--text-file PATH` reads the message from a file, `--file PATH` attaches it, `--blob SHA`, `--buttons "Yes=yes,No=no"`, `--ref task:3089`, `--long`: [Long messages](#long-messages)) |
 | `axe chat send --thread 812 7 'text'` | Post in the thread on message 812 of chat 7, opened on first use (`--thread-title TITLE` names a new thread; [Threads](#threads)) |
 | `axe chat send --new-thread 7 'text'` | Atomically post a root message in direct chat 7, open its thread, and wake bots only in the thread (`--thread-title TITLE` optional) |
 | `axe chat send ops 'text'` | Send to your chat with bot `ops`, created on first use (how a bot asks another) |
@@ -159,6 +182,13 @@ Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat
 | `axe chat members 7 add bot:ops` / `axe chat members 7 rm bot:ops` | Change members (a chat keeps at most two) |
 | `axe chat set 7 --title Ops --bot-wake all` / `axe chat archive 7` | Rename, change who wakes, archive (`--undo` unarchives; history is kept); a bot may rename and archive/unarchive its own owner direct chat and its threads |
 | `axe chat prune` | List threads nobody wrote in (opened, no message, no bot context); `--apply` deletes them (owner only), `--json` |
+
+## Text files
+
+Use `axe chat send 7 --text-file notes.md` to send the contents as the message.
+To attach the file, use `axe chat send 7 'Meeting notes' --file notes.md`.
+Bots and task runs must add a line of text when the only attachments are
+`.md`, `.markdown` or `.txt` files passed with `--file` (any case).
 
 ## Long messages
 
