@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 version=2.14.0
 sha256=8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500
 export MAESTRO_CLI_NO_ANALYTICS=1 MAESTRO_CLI_ANALYSIS_NOTIFICATION_DISABLED=true MAESTRO_DISABLE_UPDATE_CHECK=1
-export MAESTRO_DRIVER_STARTUP_TIMEOUT=180000
+export MAESTRO_DRIVER_STARTUP_TIMEOUT=420000
 tool=${XDG_CACHE_HOME:-$HOME/.cache}/maestro-$version
 if [ ! -x "$tool/maestro/bin/maestro" ]; then
   mkdir -p "$tool"

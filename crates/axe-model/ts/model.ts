@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 /** This checkout: the tests run somewhere in it. */
 function repo(at = process.cwd()): string {
@@ -38,7 +38,8 @@ function built(): string {
     rmSync(dir, { recursive: true, force: true });
     throw new Error(`The models do not build (they need \`rustup target add ${TARGET}\`):\n${(e as { stderr?: string }).stderr ?? String(e)}`);
   }
-  for (const old of readdirSync(CACHE)) if (old.endsWith(".wasm")) rmSync(join(CACHE, old), { force: true });
+  // Not the one another run has just put there, and reads.
+  for (const old of readdirSync(CACHE)) if (old.endsWith(".wasm") && old !== basename(file)) rmSync(join(CACHE, old), { force: true });
   renameSync(part, file);
   rmSync(dir, { recursive: true, force: true });
   return file;
