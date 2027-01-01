@@ -108,8 +108,14 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     radio() { :; }
     reach() { :; }
     # The simulator holds what its Mac copied for another device's, and gives that out for some minutes only.
-    # Files shows what is put there while it runs.
-    copy() { cp "$photos/bookings.csv" "$files/" && osascript -e "set the clipboard to (read (POSIX file \"$photos/evening.png\") as «class PNGf»)" && xcrun simctl pbsync host "$device" || echo "no file or no picture on the clipboard" >&2; }
+    # Files shows what is put there while it runs; copy into every File Provider Storage group so LocalStorage always gets it.
+    copy() {
+      local d
+      for d in "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Containers/Shared/AppGroup"/*/File\ Provider\ Storage; do
+        [ -d "$d" ] && cp "$photos/bookings.csv" "$d/"
+      done
+      osascript -e "set the clipboard to (read (POSIX file \"$photos/evening.png\") as «class PNGf»)" && xcrun simctl pbsync host "$device" || echo "no file or no picture on the clipboard" >&2
+    }
     large() { xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
