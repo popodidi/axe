@@ -2790,6 +2790,10 @@ pub struct Ready {
     /// asks for one. The scheduler's; nodes are not sent it.
     #[serde(skip)]
     pub only_node: Option<String>,
+    /// When the task was last changed: with the rest, whether a plan read
+    /// for it still holds. The scheduler's too.
+    #[serde(skip)]
+    pub updated_at: String,
 }
 
 /// Every ready task (pending, prerequisites done, awake, no work lease) in
@@ -2804,7 +2808,7 @@ pub fn ready_tasks(conn: &Connection) -> Result<Vec<Ready>> {
     use std::collections::HashMap;
     let mut ready: Vec<Ready> = conn
         .prepare(&format!(
-            "SELECT id, owner, labels, COALESCE(pinned_node, requested_node) FROM tasks
+            "SELECT id, owner, labels, COALESCE(pinned_node, requested_node), updated_at FROM tasks
              WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}
                AND NOT EXISTS (SELECT 1 FROM work_leases l
                  WHERE l.work_kind = 'task' AND l.work_id = CAST(tasks.id AS TEXT))
@@ -2817,6 +2821,7 @@ pub fn ready_tasks(conn: &Connection) -> Result<Vec<Ready>> {
                 owner: r.get(1)?,
                 labels: serde_json::from_str(&labels).unwrap_or_default(),
                 only_node: r.get(3)?,
+                updated_at: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
