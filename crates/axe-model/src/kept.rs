@@ -12,7 +12,7 @@
 //! node's loop may look a moment later.
 use crate::coverage::Declared;
 use crate::node::{Do, Serves, Whole, LOOK, PAUSE, STOP_AFTER};
-use crate::service::{Alert, Care, Doing, Event, How, Pace, Restart, Spec, State};
+use crate::service::{Alert, Care, Doing, Event, How, Pace, Restart, State};
 use crate::services::{KINDS, RUNS, TIMED, WAITS};
 use crate::system::{Process, Report, Step, System, NODES, SELF_FENCE, SERVICES};
 use crate::{Node, Secs};
@@ -45,8 +45,11 @@ pub(crate) const MADE_LATE: &str = "its process ends: made to, its time was over
 pub(crate) const TOLD_LATE: &str = "its process ends: told to, its time was over";
 pub(crate) const TIMED_BADLY: &str = "its process ends: badly, it runs by the clock";
 pub(crate) const TIMED_WELL: &str = "its process ends: well, it runs by the clock";
-pub(crate) const ONCE_BADLY: &str = "its process ends: badly, it is to run once";
-pub(crate) const UNTIL_BADLY: &str = "its process ends: badly, it is to be up until it ends well";
+pub(crate) const UNTIL_WELL: &str = "ended well, it stays so: it is to be up until it ends well";
+pub(crate) const UNTIL_BADLY: &str =
+    "its process starts: waiting to restart, it is to be up until it ends well";
+pub(crate) const ONCE_WELL: &str = "ended well, it stays so: it is to run once";
+pub(crate) const ONCE_BADLY: &str = "ended badly, it stays so: it is to run once";
 
 /// What becomes of it when it ends, in the words of its owner.
 fn asked(c: &Care) -> &'static str {
@@ -71,6 +74,8 @@ pub(crate) struct Keeps {
     /// still goes on.
     says: Vec<(usize, Alert)>,
     said: BTreeMap<(usize, bool), Secs>,
+    /// The last crash loop it told of at all: it does not have to again.
+    told: BTreeMap<(usize, bool), Secs>,
     /// Since when these fail again and again, as it last said.
     loops: BTreeMap<usize, Secs>,
     /// Nobody can tell what it does for these, until it says so.
@@ -81,6 +86,9 @@ pub(crate) struct Keeps {
     /// These may have a run to make up for, which their node does not say.
     /// Until then, in seconds in which its loop was free and not drained.
     behind: BTreeMap<usize, Secs>,
+    /// These ended for good: what is counted when they still are so at a time
+    /// at which they would have started again.
+    over: BTreeMap<usize, (Secs, String)>,
     /// When these were gone, and their node may still know them.
     dropped: BTreeMap<usize, Secs>,
     /// A time of these came while they ran.
@@ -102,10 +110,12 @@ impl Default for Keeps {
             ended: BTreeMap::new(),
             says: vec![],
             said: BTreeMap::new(),
+            told: BTreeMap::new(),
             loops: BTreeMap::new(),
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
             behind: BTreeMap::new(),
+            over: BTreeMap::new(),
             dropped: BTreeMap::new(),
             skipped: BTreeSet::new(),
             drains: BTreeSet::from([(false, false)]),
@@ -398,7 +408,9 @@ impl Whole {
             // owner is to hear of it.
             let said = a.owner && known && keeps.loops.get(&s) == Some(&a.since);
             let clear = said || !keeps.vague.contains_key(&s);
-            if clear && !keeps.said.contains_key(&(s, a.owner)) {
+            if keeps.told.get(&(s, a.owner)) == Some(&a.since) {
+                keeps.said.insert((s, a.owner), a.since);
+            } else if clear && !keeps.said.contains_key(&(s, a.owner)) {
                 keeps.says.push((s, a));
             }
         }
@@ -546,6 +558,15 @@ impl Whole {
             self.sys.cov.join("its time came while it ran: no run");
             self.at[n].keeps.skipped.insert(s);
         }
+        for (s, (by, what)) in std::mem::take(&mut self.at[n].keeps.over) {
+            let care = self.sys.nodes[n].care.get(&s);
+            let is = care.is_some_and(|c| c.0.doing.state == State::Exited);
+            match is && !self.at[n].keeps.unclear.contains_key(&s) {
+                true if self.at[n].free >= by => self.sys.cov.join(what),
+                true => drop(self.at[n].keeps.over.insert(s, (by, what))),
+                false => {}
+            }
+        }
         let held = |c: &Care| c.spec.plan.is_some() && !c.alive() && c.is_due(now);
         let care = self.sys.nodes[n].care.values();
         if draining && sure && care.into_iter().any(|c| held(&c.0)) {
@@ -665,16 +686,20 @@ impl Whole {
             "service {s} starts by the clock on node {n}, which drains"
         );
         let was = c.doing.state;
+        let asked = asked(c);
         let missed = c.spec.plan.is_some() && c.due != c.doing.next;
         c.runs_as(version);
         c.starts(pid, now);
         if known {
             match missed {
                 true => self.sys.cov.join(MISSED),
-                false => self
-                    .sys
-                    .cov
-                    .join(format!("its process starts: {}", was.name())),
+                false => {
+                    let what = match was {
+                        State::Waiting => format!("{}, {asked}", was.name()),
+                        _ => was.name().to_string(),
+                    };
+                    self.sys.cov.join(format!("its process starts: {what}"));
+                }
             }
         }
         self.noted(n, s);
@@ -741,10 +766,12 @@ impl Whole {
         };
         let (timed, anew) = (c.spec.plan.is_some(), c.then.is_some());
         let what = match how {
-            How::Well | How::Badly => format!("{}, {}", how.name(), asked(c)),
+            How::Well | How::Badly if timed => format!("{}, {}", how.name(), asked(c)),
             _ => format!("{}{late}", how.name()),
         };
+        let asked = asked(c);
         c.gone(how, &PACE, now);
+        let over = c.doing.state == State::Exited;
         if anew {
             self.just_planned(n, s);
         }
@@ -768,6 +795,11 @@ impl Whole {
         }
         if ended.is_some() {
             self.at[n].keeps.ended.insert(s, now);
+        }
+        if over {
+            let what = format!("ended {}, it stays so: {asked}", how.name());
+            let by = self.at[n].free + PAUSE + LOOK;
+            self.at[n].keeps.over.insert(s, (by, what));
         }
         self.noted(n, s);
         Ok(true)
@@ -881,6 +913,7 @@ impl Whole {
         // Its loop was free just now: it asks.
         self.passes(n);
         let now = self.sys.now;
+        self.at[n].keeps.told.insert((s, a.owner), a.since);
         let keeps = &self.at[n].keeps;
         let who = if a.owner { "its owner" } else { "its bot" };
         if let Some(since) = keeps.said.get(&(s, a.owner)) {
@@ -993,18 +1026,11 @@ impl Whole {
 /// judged, and every fault met one that ran.
 pub fn declared() -> Declared {
     let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let starts = [State::Starting, State::Waiting, State::Scheduled];
+    let starts = [State::Starting, State::Scheduled];
     let ends = [How::Told, How::Killed];
-    let late = ", its time was over";
     let all = starts.map(|s| format!("its process starts: {}", s.name()));
     let mut joins: Vec<String> = all.into();
     joins.extend(ends.map(|h| format!("its process ends: {}", h.name())));
-    for how in [How::Well, How::Badly] {
-        let of = |(_, spec): &(_, Spec)| asked(&Care::new(*spec, true, None, 0, 0));
-        let all: BTreeSet<&str> = KINDS.iter().map(of).collect();
-        let end = |what| format!("its process ends: {}, {what}", how.name());
-        joins.extend(all.into_iter().map(end));
-    }
     joins.extend(own(&[
         ENDED_ANEW,
         ENDED_DRAIN,
@@ -1016,8 +1042,16 @@ pub fn declared() -> Declared {
         OFF_BETWEEN,
         GOES_ON,
         "its time came while it ran: no run",
+        "its process starts: waiting to restart, it is to be always up",
+        UNTIL_WELL,
+        UNTIL_BADLY,
+        ONCE_WELL,
+        ONCE_BADLY,
+        TIMED_WELL,
+        TIMED_BADLY,
+        TOLD_LATE,
+        MADE_LATE,
     ]));
-    joins.extend([How::Told, How::Killed].map(|h| format!("its process ends: {}{late}", h.name())));
     joins.extend(own(&["its node tells its bot", "its node tells its owner"]));
     joins.extend(Event::ALL.map(|e| format!("those who follow it hear: {}", e.name())));
     Declared {

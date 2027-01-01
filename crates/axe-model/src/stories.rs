@@ -39,7 +39,7 @@ const fn story(
     }
 }
 
-const STORIES: [Story; 14] = [
+const STORIES: [Story; 15] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
         let p = &w.sys.nodes[n];
         match (c.doing.state, p.draining || p.halted) {
@@ -98,6 +98,9 @@ const STORIES: [Story; 14] = [
     story(kept::ONCE_BADLY, STUBBORN, 2, |w, n, s, c| {
         w.ends(n, s, c, false)
     }),
+    story(kept::UNTIL_WELL, STUBBORN, 1, |w, n, s, c| {
+        w.ends(n, s, c, true)
+    }),
     story(kept::TIMED_WELL, WILLING, 5, |w, n, s, c| {
         w.ends(n, s, c, true)
     }),
@@ -116,6 +119,7 @@ impl Whole {
         match (c.alive(), well) {
             (true, true) => vec![Do::EndsWell(n, s)],
             (true, false) => vec![Do::Fail(n, s)],
+            _ if c.doing.state == State::Exited => vec![Do::All(Step::Later(4))],
             _ => self.until(c.due),
         }
     }
