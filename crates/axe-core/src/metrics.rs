@@ -313,6 +313,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "notifications", ..] => "/api/notifications",
         ["api", "owner", ..] => "/api/owner",
         ["api", "pins", ..] => "/api/pins",
+        ["api", "inbox", ..] => "/api/inbox",
         ["api", "rc", ..] => "/api/rc",
         ["api", "refs"] => "/api/refs",
         ["api", "repos", ..] => "/api/repos",

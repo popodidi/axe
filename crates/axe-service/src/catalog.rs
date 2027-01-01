@@ -314,6 +314,8 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "stats.flow" => &["label", "since", "until", "workload", "origin"],
         "meta.view" => &["bot", "arg"],
         "meta.refs" | "task.states" => &["ids"],
+        "inbox.list" => &["before"],
+        "inbox.show" => &["group", "before"],
         "notification.list" => &["principal", "unread", "limit", "before"],
         "subscription.list" => &["principal"],
         _ => &[],
@@ -325,6 +327,7 @@ fn required_query_params(op_id: &str) -> &'static [&'static str] {
     match op_id {
         "doc.show" | "doc.log" | "doc.diff" | "doc.comments" => &["path"],
         "stats.flow" => &["label"],
+        "inbox.show" => &["group"],
         "meta.refs" | "task.states" => &["ids"],
         _ => &[],
     }

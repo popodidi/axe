@@ -11283,6 +11283,138 @@
       }
     },
     {
+      "id": "inbox.list",
+      "kind": "read",
+      "summary": "The owner's Inbox: what is new, one group per thing",
+      "http": {
+        "method": "GET",
+        "path": "/api/inbox"
+      },
+      "cli": [
+        "inbox",
+        "list"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "query_params": [
+        "before"
+      ],
+      "mcp_name": "inbox_list",
+      "annotations": {
+        "title": "inbox.list",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.show",
+      "kind": "read",
+      "summary": "The events of one Inbox group, newest first",
+      "http": {
+        "method": "GET",
+        "path": "/api/inbox/events"
+      },
+      "cli": [
+        "inbox",
+        "show"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "query_params": [
+        "group",
+        "before"
+      ],
+      "mcp_name": "inbox_show",
+      "annotations": {
+        "title": "inbox.show",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "group": {
+            "description": "Query parameter `group`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.read",
+      "kind": "write",
+      "summary": "Mark an Inbox group, or all, read up to an event (`{\"group\" or \"all\", \"upto\"}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/read"
+      },
+      "cli": [
+        "inbox",
+        "read"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_read",
+      "annotations": {
+        "title": "inbox.read",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "label.rename",
       "kind": "write",
       "summary": "Rename a label across tasks, bots, goals, services, routines, rules and docs",

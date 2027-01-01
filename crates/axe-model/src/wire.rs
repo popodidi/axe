@@ -43,7 +43,7 @@ pub fn too_old(min: i64) -> (u16, Json) {
 }
 
 /// What this server can do. A client asks for no more than that.
-pub const CAPABILITIES: [&str; 10] = [
+pub const CAPABILITIES: [&str; 11] = [
     "chat_ws_user",
     "chat_ws_topics",
     "chat_threads",
@@ -54,6 +54,7 @@ pub const CAPABILITIES: [&str; 10] = [
     "chat_kind_filter",
     "node_samples_topic",
     "chat_find",
+    "inbox",
 ];
 
 impl Version {

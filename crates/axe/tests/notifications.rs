@@ -907,6 +907,7 @@ fn desktop_server_notices_without_telegram_are_private_and_resolve() {
 
 #[test]
 fn repeated_node_notices_keep_one_unread_status_per_node() {
+    use notification::notices;
     let dir = tempfile::tempdir().unwrap();
     let mut c = db::open(&dir.path().join("test.db")).unwrap();
     for (id, text) in [
@@ -915,7 +916,7 @@ fn repeated_node_notices_keep_one_unread_status_per_node() {
         ("a", "still silent"),
         ("a", "back"),
     ] {
-        notification::notices::owner(&mut c, Some(id), text).unwrap();
+        notices::owner(&mut c, notices::About::Node(id), text).unwrap();
     }
     let open: Vec<_> = all_of(&c)
         .into_iter()

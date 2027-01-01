@@ -11,6 +11,9 @@
 //! `routine:<id>`, `chat:<chat>:<message>`) and the channel it came from
 //! (`origin_channel`: `axe_chat:<chat>`, or empty for an operational
 //! event), so a surface never echoes an event back to where it started.
+//! Each row also names its group, the thing it is about without the detail
+//! (`group_ref`: [`inbox`]). A row that is `inbox_only` raises no banner: the
+//! list, the cursor and the reads that Desktop follows leave it out.
 //! Each read takes the next `read_seq`, the cursor a stream follows for
 //! reads ([`reads_after`]).
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +25,7 @@ use serde_json::{json, Value};
 
 use crate::bot::ts;
 
+pub mod inbox;
 pub mod notices;
 
 /// The tables (v54): the log, the delivery subscribers of each principal
@@ -67,6 +71,11 @@ pub const SINKS: [&str; 2] = ["desktop", "telegram"];
 pub const CHAT_EVENTS: [&str; 3] = ["message", "mention", "observed"];
 /// Longest body a chat notification keeps of its message.
 const PREVIEW_CAP: usize = 280;
+/// How much of a task's title stands before its question, and how much of
+/// the question a banner shows and the record keeps.
+const TITLE_CAP: usize = 80;
+const BANNER_QUESTION_CAP: usize = 200;
+const QUESTION_CAP: usize = 600;
 /// Notifications one list returns at most.
 pub const LIST_CAP: i64 = 500;
 
@@ -144,6 +153,10 @@ pub(crate) struct New<'a> {
     pub body: String,
     pub severity: &'a str,
     pub data: Value,
+    /// The thing it is about ([`inbox`]).
+    pub group: String,
+    /// Only the Inbox shows it.
+    pub inbox_only: bool,
 }
 
 /// Writes one notification inside the caller's transaction.
@@ -158,8 +171,8 @@ pub(crate) fn create(conn: &Connection, n: &New) -> Result<i64> {
 fn insert(conn: &Connection, n: &New) -> Result<i64> {
     conn.execute(
         "INSERT INTO notifications (principal, kind, origin_channel, source_ref, title, body,
-           severity, data, created_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+           severity, data, created_at, group_ref, inbox_only)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
         params![
             n.principal,
             n.kind,
@@ -169,7 +182,9 @@ fn insert(conn: &Connection, n: &New) -> Result<i64> {
             n.body,
             n.severity,
             n.data.to_string(),
-            ts(crate::remote::epoch())
+            ts(crate::remote::epoch()),
+            n.group,
+            n.inbox_only
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -306,7 +321,7 @@ pub fn list(conn: &Connection, principal: &str, q: &Query) -> Result<Vec<Notific
     let rows = conn
         .prepare(&format!(
             "SELECT {COLUMNS} FROM notifications
-             WHERE principal=?1 AND id>?2 {unread} ORDER BY id {order} LIMIT ?3"
+             WHERE principal=?1 AND id>?2 AND inbox_only=0 {unread} ORDER BY id {order} LIMIT ?3"
         ))?
         .query_map(params![principal, q.after.unwrap_or(0), limit], row)?
         .collect::<rusqlite::Result<_>>()?;
@@ -335,8 +350,9 @@ pub struct Cursor {
 
 pub fn cursor(conn: &Connection, principal: &str) -> Result<Cursor> {
     let (last, unread): (i64, i64) = conn.query_row(
-        "SELECT COALESCE((SELECT MAX(id) FROM notifications WHERE principal=?1),0),
-                (SELECT COUNT(*) FROM notifications WHERE principal=?1 AND read_at IS NULL)",
+        "SELECT COALESCE((SELECT MAX(id) FROM notifications WHERE principal=?1 AND inbox_only=0),0),
+                (SELECT COUNT(*) FROM notifications
+                 WHERE principal=?1 AND read_at IS NULL AND inbox_only=0)",
         [principal],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -365,7 +381,7 @@ pub fn reads_after(conn: &Connection, principal: &str, seq: i64) -> Result<Vec<R
     let rows = conn
         .prepare(
             "SELECT id, read_seq, read_at FROM notifications
-             WHERE read_seq>?2 AND principal=?1 ORDER BY read_seq LIMIT ?3",
+             WHERE read_seq>?2 AND principal=?1 AND inbox_only=0 ORDER BY read_seq LIMIT ?3",
         )?
         .query_map(params![principal, seq, LIST_CAP], |r| {
             Ok(Read {
@@ -616,7 +632,9 @@ pub(crate) fn is_owner_actor(actor: &str) -> bool {
 }
 
 /// A task event the owner's subscriptions hear (`subscription::fan_out`).
-/// The owner acting on a task reads its notifications instead.
+/// The owner acting on a task reads its notifications instead. An escalation
+/// comes with what it asks (`asks`, its note).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn task_event(
     conn: &Connection,
     actor: &str,
@@ -625,6 +643,7 @@ pub(crate) fn task_event(
     title: &str,
     labels: &[String],
     hears: bool,
+    asks: Option<&str>,
 ) -> Result<()> {
     if is_owner_actor(actor) {
         mark(
@@ -638,6 +657,16 @@ pub(crate) fn task_event(
     if !hears {
         return Ok(());
     }
+    let mut data = json!({"task_id": task_id, "event": event, "labels": labels});
+    let mut body = preview(title, PREVIEW_CAP);
+    if let Some(note) = asks.filter(|n| !n.trim().is_empty()) {
+        data["question"] = json!(crate::ask::note_line(note, QUESTION_CAP));
+        body = format!(
+            "{} · {}",
+            preview(title, TITLE_CAP),
+            crate::ask::note_line(note, BANNER_QUESTION_CAP)
+        );
+    }
     create(
         conn,
         &New {
@@ -646,20 +675,22 @@ pub(crate) fn task_event(
             origin_channel: String::new(),
             source_ref: format!("task:{task_id}"),
             title: format!("{} · task #{task_id}", crate::form::capitalize(event)),
-            body: preview(title, PREVIEW_CAP),
+            body,
             severity: if matches!(event, "escalated" | "blocked") {
                 "high"
             } else {
                 "normal"
             },
-            data: json!({"task_id": task_id, "event": event, "labels": labels}),
+            data,
+            group: format!("task:{task_id}"),
+            inbox_only: false,
         },
     )?;
     Ok(())
 }
 
 /// A service or routine event the owner's subscriptions hear
-/// (`subscription::fan_out_source`).
+/// (`subscription::fan_out_source`), which happened `times` times.
 pub(crate) fn source_event(
     conn: &Connection,
     kind: &str,
@@ -667,8 +698,12 @@ pub(crate) fn source_event(
     event: &str,
     line: &str,
     task_id: i64,
+    times: i64,
 ) -> Result<()> {
     let mut data = json!({"event": event, kind: id});
+    if times > 1 {
+        data["times"] = json!(times);
+    }
     if task_id > 0 {
         data["task_id"] = json!(task_id);
     }
@@ -691,6 +726,8 @@ pub(crate) fn source_event(
                 "normal"
             },
             data,
+            group: format!("{kind}:{id}"),
+            inbox_only: false,
         },
     )?;
     Ok(())
@@ -774,6 +811,8 @@ pub(crate) fn message_posted(conn: &Connection, chat: i64, id: i64) -> Result<()
             severity: if event == "mention" { "high" } else { "normal" },
             data: json!({"chat_id": chat, "message_id": id, "parent_chat_id": parent,
                 "sender": sender}),
+            group: inbox::chat_group(chat),
+            inbox_only: false,
         },
     )?;
     Ok(())

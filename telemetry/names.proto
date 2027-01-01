@@ -283,6 +283,9 @@ enum Operation {
   OPERATION_PIN_SET = 263 [(name) = "pin.set"];
   OPERATION_PIN_RM = 264 [(name) = "pin.rm"];
   OPERATION_CHAT_FIND = 265 [(name) = "chat.find"];
+  OPERATION_INBOX_LIST = 266 [(name) = "inbox.list"];
+  OPERATION_INBOX_SHOW = 267 [(name) = "inbox.show"];
+  OPERATION_INBOX_READ = 268 [(name) = "inbox.read"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -386,6 +389,7 @@ enum Route {
   ROUTE_API_BOTS_NAME_SERVICES = 96 [(name) = "/api/bots/:name/services"];
   ROUTE_API_CLAIM = 97 [(name) = "/api/claim"];
   ROUTE_API_PINS = 98 [(name) = "/api/pins"];
+  ROUTE_API_INBOX = 99 [(name) = "/api/inbox"];
 }
 
 // What a node told or asked its server.
@@ -614,6 +618,8 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_CHAT_RETRY_MBT_RS = 194 [(name) = "axe-server/server/node_link/chat_retry_mbt.rs"];
   SOURCE_FILE_AXE_CORE_NODE_WORK_RS = 195 [(name) = "axe-core/node_work.rs"];
   SOURCE_FILE_AXE_SERVICE_NODE_ACCESS_RS = 196 [(name) = "axe-service/node_access.rs"];
+  SOURCE_FILE_AXE_CORE_NOTIFICATION_INBOX_RS = 197 [(name) = "axe-core/notification/inbox.rs"];
+  SOURCE_FILE_AXE_SERVICE_INBOX_OPS_RS = 198 [(name) = "axe-service/inbox_ops.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

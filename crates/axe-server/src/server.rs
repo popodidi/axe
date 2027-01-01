@@ -5,7 +5,7 @@
 use axe_core::telemetry::job;
 use axe_core::telemetry::names::Job;
 use axe_core::test_timer::timer;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ use crate::iam;
 use crate::messaging;
 use crate::node_bind;
 use crate::node_metrics;
-use crate::notification::notices::{self, Delivery};
+use crate::notification::notices::{self, About, Delivery};
 use crate::remote;
 use crate::routine;
 use crate::schedule;
@@ -115,8 +115,21 @@ impl Default for Signal {
 }
 
 impl Signal {
-    /// Records a committed change on `topics` and wakes every waiter.
+    /// Records a committed change on `topics` and wakes every waiter. When
+    /// the notification log moved since the last one, it is a change of the
+    /// Inbox too, and the chat streams look for notification frames
+    /// ([`chat_hub::NOTIFICATIONS`]).
     fn bump(&self, topics: &Topics) {
+        let g = crate::notification::GENERATION.load(Ordering::Relaxed);
+        let moved = self.notified.swap(g, Ordering::Relaxed) != g;
+        let noted;
+        let topics = match moved && !topics.is_empty() {
+            true => {
+                noted = topics.clone().with(Topic::Inbox);
+                &noted
+            }
+            false => topics,
+        };
         let seq = self.notifier.bump(topics);
         // Two bumps may send out of order: keep the highest, and publish
         // it to the chat hub under the same lock, so its clients see the
@@ -131,21 +144,22 @@ impl Signal {
             }
             newer
         });
-        self.nudge_notifications();
+        if moved {
+            self.hub
+                .publish(chat_hub::CHATS, chat_hub::NOTIFICATIONS.into());
+        }
     }
     /// Topics changed strictly after `seen`, or [`Topics::all`] when an
     /// unclassified change happened after `seen`.
     fn topics_since(&self, seen: u64) -> Topics {
         self.notifier.topics_since(seen)
     }
-    /// Tells the chat streams to look for notification frames when the log
-    /// moved since the last look ([`chat_hub::NOTIFICATIONS`]). After every
-    /// write, and from the node watch loop for writes no request made.
+    /// [`Signal::bump`] for a write to the notification log no request made,
+    /// if there was one.
     fn nudge_notifications(&self) {
         let g = crate::notification::GENERATION.load(Ordering::Relaxed);
-        if self.notified.swap(g, Ordering::Relaxed) != g {
-            self.hub
-                .publish(chat_hub::CHATS, chat_hub::NOTIFICATIONS.into());
+        if self.notified.load(Ordering::Relaxed) != g {
+            self.bump(&Topics::of([Topic::Inbox]));
         }
     }
     fn current(&self) -> u64 {
@@ -1318,10 +1332,30 @@ fn lease_kind(task: bool) -> &'static str {
     }
 }
 
+/// What each runtime of node `node`'s report `runtimes` is, by its Inbox
+/// group.
+fn reported_states(node: &str, runtimes: &serde_json::Value) -> Vec<(String, String)> {
+    let list = runtimes["list"].as_array().into_iter().flatten();
+    list.filter_map(|r| {
+        let (name, state) = (r["name"].as_str()?, r["state"].as_str()?);
+        let group = axe_core::notification::inbox::runtime_group(node, name);
+        Some((group, state.to_string()))
+    })
+    .collect()
+}
+
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
     fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
         crate::core::Axe::runtime_names(self)
+    }
+
+    fn runtime_states(&self) -> HashMap<String, String> {
+        let reports = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        reports
+            .iter()
+            .flat_map(|(node, (report, _))| reported_states(node, &report["runtimes"]))
+            .collect()
     }
 
     fn cost_cache(&self) -> &axe_core::usage::CostCache {
@@ -3390,6 +3424,8 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
         }
         ["api", "chats", ..] => Topics::of([Topic::Chats]),
         ["api", "pins", ..] => Topics::of([Topic::Pins]),
+        // A chat's read mark moves with its group.
+        ["api", "inbox", ..] => Topics::of([Topic::Inbox, Topic::Chats]),
         ["api", "bots"] => Topics::of([Topic::Bots, Topic::Node]),
         ["api", "bots", name]
         | ["api", "bots", name, "rename" | "archive" | "unarchive" | "pause" | "resume" | "stop" | "reset" | "channels"
@@ -5030,6 +5066,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             // nothing for it): `node` for a visible change, `runtimes` when
             // the listed ones changed (runtime cards close on it).
             let mut topics: Vec<Topic> = Vec::new();
+            // The runtimes whose state changed: the Inbox shows it on a row.
+            let mut moved: BTreeSet<String> = BTreeSet::new();
             {
                 let id = remote::field(&b, "id")?.to_string();
                 let new = &b["admission"];
@@ -5037,6 +5075,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 let old = a.get(&id);
                 if old.is_none_or(|(old, _)| old["runtimes"] != new["runtimes"]) {
                     topics.push(Topic::Runtimes);
+                    let was = old.map(|(old, _)| reported_states(&id, &old["runtimes"]));
+                    let was = was.unwrap_or_default();
+                    let is = reported_states(&id, &new["runtimes"]);
+                    let gone = was.iter().filter(|r| !is.contains(r));
+                    let came = is.iter().filter(|r| !was.contains(r));
+                    moved.extend(gone.chain(came).map(|(group, _)| group.clone()));
                 }
                 if old.is_none_or(|(old, at)| {
                     at.elapsed() > admission::REPORT_STALE || !admission::same_view(old, new)
@@ -5045,6 +5089,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 }
                 a.insert(id.clone(), (new.clone(), Instant::now()));
                 st.heard(&id);
+            }
+            for group in &moved {
+                axe_core::notification::inbox::changed(&st.conn(), group)?;
             }
             if let Err(e) = notices::reported(
                 &mut st.conn(),
@@ -5663,7 +5710,7 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
             service::check_notice(&st.conn(), &n, id.as_deref(), &scope)?;
             let mut done = serde_json::to_value(service::notify(&mut st.conn(), &n)?)?;
             if let Some(text) = done["owner_text"].as_str().map(String::from) {
-                done["owner"] = owner_alert(st, &n.bot, &text);
+                done["owner"] = server_notice(st, &n.bot, About::Services(&n.services), &text);
             }
             ok(200, &done)
         }
@@ -5674,10 +5721,10 @@ fn service_route(st: &State, req: &Request, path: &[&str]) -> Result<Option<Resp
 
 /// Best effort. The existing caller throttles count delivery on either surface.
 fn owner_alert(st: &State, bot: &str, text: &str) -> serde_json::Value {
-    server_notice(st, bot, None, text)
+    server_notice(st, bot, About::Server, text)
 }
 
-fn server_notice(st: &State, bot: &str, node: Option<&str>, text: &str) -> serde_json::Value {
+fn server_notice(st: &State, bot: &str, about: About, text: &str) -> serde_json::Value {
     let dest = match notices::destination(&st.conn()) {
         Ok(d) => d,
         Err(e) => return json!({"sent": false, "reason": format!("{e:#}")}),
@@ -5685,7 +5732,7 @@ fn server_notice(st: &State, bot: &str, node: Option<&str>, text: &str) -> serde
     if dest == Delivery::Telegram {
         return telegram_alert(st, bot, text);
     }
-    let result = writing(|| notices::owner(&mut st.conn(), node, text));
+    let result = writing(|| notices::owner(&mut st.conn(), about, text));
     st.changes.nudge_notifications();
     let desktop = match result {
         Ok(()) => json!({"sent":true}),
@@ -6199,7 +6246,7 @@ fn node_watch_tick(st: &State, leased: &mut HashMap<String, bool>) {
                 axe_core::info!("axe server: node alert (off by [server] node_alerts): {text}");
                 continue;
             }
-            let told = server_notice(st, "", Some(id), &text);
+            let told = server_notice(st, "", About::Node(id), &text);
             axe_core::info!("axe server: node alert: {text} ({told})");
         }
     }

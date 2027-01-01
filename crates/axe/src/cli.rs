@@ -192,6 +192,16 @@ enum Cmd {
         #[command(subcommand)]
         command: SubscriptionCmd,
     },
+    /// What is new for the owner, one row per thing (only the owner)
+    ///
+    /// A thing is a task, a service, a routine, a chat, a thread, a node, a
+    /// runtime or the server. Its group names it: `task:12`, `service:feed`,
+    /// `chat:4`. What is listed comes from the owner's subscriptions
+    /// (`axe subscription`)
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCmd,
+    },
     /// Run token usage: fill it in from local run logs and report coverage
     Usage {
         #[command(subcommand)]
@@ -5297,6 +5307,166 @@ fn repo_sync(name: &str, dir: Option<PathBuf>) -> Result<()> {
 }
 
 #[derive(Subcommand, Clone)]
+enum InboxCmd {
+    /// What is new or waits for you, then what came earlier, newest first
+    ///
+    /// `*` marks what is new or waits for you
+    List {
+        /// The next earlier groups: before this event
+        #[arg(long, value_name = "EVENT")]
+        before: Option<i64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// One group's events, newest first; marks nothing read
+    Show {
+        /// task:12, service:feed, routine:3, chat:4, node:ID, runtime:NODE:NAME or server
+        group: String,
+        /// The next older events: before this one
+        #[arg(long, value_name = "EVENT")]
+        before: Option<i64>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mark groups read, and a chat's messages with them
+    #[command(group(clap::ArgGroup::new("what").required(true)))]
+    Read {
+        #[arg(group = "what", value_name = "GROUP")]
+        groups: Vec<String>,
+        /// Everything in the Inbox
+        #[arg(long, group = "what")]
+        all: bool,
+        /// Leave what came after this event new [default: the newest event now]
+        #[arg(long, value_name = "EVENT")]
+        upto: Option<i64>,
+    },
+}
+
+/// An Inbox event in words: what happened, then what it says.
+fn inbox_event(n: &crate::notification::Notification) -> String {
+    // A task's or a service's title repeats its name after the dot.
+    let happened = match n.kind.split('.').next() {
+        Some("chat") => "",
+        Some("task" | "service" | "routine") => n.title.split(" · ").next().unwrap_or_default(),
+        _ => n.title.as_str(),
+    };
+    let says = n.data["question"].as_str().unwrap_or(&n.body);
+    let both: Vec<&str> = [happened, says]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    crate::board::cap(&both.join(": "), 160)
+}
+
+fn inbox_ago(n: &crate::notification::Notification) -> String {
+    let at = crate::bot::epoch_of(&n.created_at).unwrap_or_else(crate::remote::epoch);
+    format!("{} ago", crate::board::age(crate::remote::epoch() - at))
+}
+
+fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
+    use crate::notification::inbox::{Events, Inbox, ReadWhat};
+    use axe_service::ops::inbox as op;
+    let fetch = |before: Option<i64>| -> Result<Inbox> {
+        let before = before.map(|b| b.to_string());
+        let q: Vec<(&str, &str)> = before.iter().map(|b| ("before", b.as_str())).collect();
+        c.get(&op::LIST.url(&[]), &q)
+    };
+    let events = |group: &str, before: Option<i64>| -> Result<Events> {
+        let before = before.map(|b| b.to_string());
+        let mut q = vec![("group", group)];
+        q.extend(before.iter().map(|b| ("before", b.as_str())));
+        c.get(&op::SHOW.url(&[]), &q)
+    };
+    match command {
+        InboxCmd::List { before, json } => {
+            let v = fetch(*before)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            println!("{} new", v.count);
+            for g in &v.groups {
+                let mut is = vec![];
+                match g.failures {
+                    Some(n) if n > 1 => is.push(format!("failed {n} times")),
+                    _ if g.new > 1 => is.push(format!("{} new", g.new)),
+                    _ => {}
+                }
+                if g.waiting {
+                    is.push("waits for you".into());
+                }
+                is.extend(
+                    g.state
+                        .as_ref()
+                        .map(|s| format!("now {}", s.replace('_', " "))),
+                );
+                let mark = if g.new > 0 || g.waiting { "*" } else { " " };
+                let last = g.events.first();
+                println!(
+                    "{mark} {}\t{}\t{}\t{}\t{}",
+                    g.group,
+                    crate::board::cap(&g.name, 60),
+                    is.join(", "),
+                    last.map(inbox_ago).unwrap_or_default(),
+                    last.map(inbox_event).unwrap_or_default(),
+                );
+            }
+            if let Some(next) = v.next {
+                println!("earlier: axe inbox list --before {next}");
+            }
+        }
+        InboxCmd::Show {
+            group,
+            before,
+            json,
+        } => {
+            let v = events(group, *before)?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&v)?);
+                return Ok(());
+            }
+            for n in &v.events {
+                let mark = if n.read_at.is_none() { "*" } else { " " };
+                println!("{mark} {}\t{}\t{}", n.id, inbox_ago(n), inbox_event(n));
+            }
+            if let Some(next) = v.next {
+                println!("older: axe inbox show {group} --before {next}");
+            }
+        }
+        InboxCmd::Read { groups, all, upto } => {
+            let read = |group: Option<&String>, upto: i64| -> Result<usize> {
+                let what = ReadWhat {
+                    group: group.cloned(),
+                    all: group.is_none(),
+                    upto,
+                };
+                let v: Value = c.send(op::READ.method(), &op::READ.url(&[]), json!(what))?;
+                Ok(v["read"].as_array().map_or(0, Vec::len))
+            };
+            if *all {
+                let newest = fetch(None)?
+                    .groups
+                    .iter()
+                    .filter_map(|g| g.events.first().map(|n| n.id))
+                    .max();
+                let n = match upto.or(newest) {
+                    Some(upto) => read(None, upto)?,
+                    None => 0,
+                };
+                println!("{n} read");
+            }
+            for g in groups {
+                let newest =
+                    || -> Result<i64> { Ok(events(g, None)?.events.first().map_or(0, |n| n.id)) };
+                let n = read(Some(g), upto.map_or_else(newest, Ok)?)?;
+                println!("{g}: {n} read");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Subcommand, Clone)]
 enum PinCmd {
     /// The pins, in order
     List {
@@ -10069,6 +10239,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "ask",
             "form",
             "subscription",
+            "inbox",
             "pin",
         ],
     ),
@@ -10966,6 +11137,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         } => repo_sync(name, dir.clone())?,
         Cmd::Repo { command } => run_repo(&client(), command.clone())?,
         Cmd::Pin { command } => run_pin(&client(), command.clone())?,
+        Cmd::Inbox { command } => run_inbox(&client(), command)?,
         Cmd::Service { command } => run_service(&client(), command.clone())?,
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Shell(args) => run_shell(&client(), args)?,

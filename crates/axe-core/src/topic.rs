@@ -50,6 +50,8 @@ pub enum Topic {
     Chats,
     /// The owner's pins.
     Pins,
+    /// The owner's Inbox: the notification log, and what its things are now.
+    Inbox,
 }
 
 impl std::fmt::Display for Topic {
@@ -70,6 +72,7 @@ impl std::fmt::Display for Topic {
             Topic::Tunnels => f.write_str("tunnels"),
             Topic::Chats => f.write_str("chats"),
             Topic::Pins => f.write_str("pins"),
+            Topic::Inbox => f.write_str("inbox"),
         }
     }
 }
@@ -123,6 +126,10 @@ impl Topics {
     }
     pub fn iter(&self) -> impl Iterator<Item = &Topic> {
         self.set.iter()
+    }
+    /// No topic named: on the wire, every one ([`Topics::wire_names`]).
+    pub fn is_empty(&self) -> bool {
+        !self.all && self.set.is_empty()
     }
     /// Wire representation for change feeds: `["*"]` for [`Topics::all`]
     /// (or an empty set), else sorted unique display names.
