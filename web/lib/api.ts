@@ -46,7 +46,14 @@ requested_node?: string,
  * The node its first run stamped (v60): it runs only there until
  * `axe task set --unpin-node --reset-session` (OD-2, OD-3).
  */
-pinned_node?: string, };
+pinned_node?: string, 
+/**
+ * Derived: why it waits for its wake time, in the words of whoever set
+ * it or, for the node's own retries, in plain English. Only while that
+ * time is all it waits for ([`Task::waits_for_time`]). Plain text, in a
+ * list only its start.
+ */
+wait_reason?: string, };
 
 export type TaskSummary = { id: number, title: string, state: string, agent: string | null, claimed_by: string | null, runs: number, created_at: string, updated_at: string, not_before: string | null, status: string, waiting_on: Array<number>, deps: Deps, owner: string | null, repos: Array<string> | null, labels: Array<string>, 
 /**
@@ -56,7 +63,11 @@ requested_node?: string,
 /**
  * [`Task::pinned_node`].
  */
-pinned_node?: string, };
+pinned_node?: string, 
+/**
+ * [`Task::wait_reason`].
+ */
+wait_reason?: string, };
 
 export type TaskList = { cursor: number, full: boolean, tasks: Array<TaskSummary>, };
 

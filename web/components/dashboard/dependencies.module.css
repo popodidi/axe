@@ -21,6 +21,16 @@
   color: var(--text-tertiary);
 }
 
+/* What the task or its node wrote about the wait: whole, as it was written. */
+.why {
+  margin: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .group {
   display: grid;
   gap: var(--space-half);

@@ -2,7 +2,7 @@
 import { actionIcons, controlHeight, ICON_VIEW_BOX, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
-import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, slugify, type CalloutType } from "@axe-os/client-core";
+import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, type CalloutType } from "@axe-os/client-core";
 import { createContext, memo, useContext, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
@@ -268,24 +268,17 @@ function Blocks({ tokens, tight = false, ...text }: { tokens: Token[]; tight?: b
 
 export const readMarkdown = (text: string, breaks = true): Token[] => lexer(text, { gfm: true, breaks }).filter((t) => t.type !== "space" && t.type !== "def");
 
-/** Where a doc's `#anchor` points among its blocks, or -1. */
-export function headingAt(tokens: Token[], anchor: string): number {
-  const seen = new Map<string, number>();
-  let want = anchor;
-  try {
-    want = decodeURIComponent(anchor);
-  } catch {
-    // As it is written.
+/** The words in the native blocks, without link destinations or emphasis marks. */
+export function blockWords(t: Token): string {
+  if (t.type === "list") return (t as Tokens.List).items.map(blockWords).join(" ");
+  if (t.type === "table") {
+    const { header, rows } = t as Tokens.Table;
+    return [header, ...rows].flatMap((r) => r.map((c) => c.tokens.map(blockWords).join(""))).join(" ");
   }
-  return tokens.findIndex((t) => {
-    if (t.type !== "heading") return false;
-    const base = slugify(plain(cellWords(t.tokens ?? [])));
-    const n = seen.get(base) ?? 0;
-    seen.set(base, n + 1);
-    return (n ? `${base}-${n}` : base) === want;
-  });
+  if (t.type === "br" || t.type === "space") return " ";
+  if ("tokens" in t && t.tokens) return t.tokens.map(blockWords).join(t.type === "blockquote" ? " " : "");
+  return "text" in t ? plain(String(t.text)) : "";
 }
-const cellWords = (tokens: Token[]): string => tokens.map((t) => ("tokens" in t && t.tokens ? cellWords(t.tokens) : "text" in t ? String(t.text) : "")).join("");
 
 export const Markdown = memo(function Markdown({ text, known = null, selectable = true }: { text: string; known?: Known | null; selectable?: boolean }) {
   const tokens = useMemo(() => readMarkdown(text), [text]);

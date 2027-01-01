@@ -27,6 +27,14 @@ export function fileName(name: string, sha256: string): string {
 
 let parts = 0;
 
+/** Export the bytes of the version in sight, including frontmatter. Never overwrite a file another app may still be reading. */
+export async function docFile(name: string, content: string): Promise<File> {
+  const dir = new Directory(folder(), `doc-${++parts}`);
+  const file = new File(dir, fileName(name, "document"));
+  await write(dir, file, (put) => put(new TextEncoder().encode(content)));
+  return new File(dir, fileName(name, "document"));
+}
+
 /** The file on this phone, from `get` the first time; `onShare` hears which part of `size` is here. */
 export async function keptFile(sha256: string, name: string, get: () => Promise<Response>, size?: number, onShare?: (part: number) => void): Promise<File> {
   const dir = new Directory(folder(), sha256);

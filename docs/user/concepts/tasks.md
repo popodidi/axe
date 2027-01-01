@@ -52,6 +52,15 @@ transaction. Holds and dependencies stay separate; finishing a prerequisite
 never lifts a hold. A rejected prerequisite is removed (`axe task deps --remove`),
 never marked `done` to release its dependents. Code: `db.rs`.
 
+A task that waits only for its `not_before` says why, in the portal (below its
+state, whole in the open task), `axe task list`, `axe task show` and the API's
+`wait_reason`. It is the note of `axe task wait ID --for 15m --note "check the
+build"`, or of any other change that set the time. When the node itself runs a
+task again later, because the model's usage limit was reached or its provider
+was unavailable, it reads as a sentence, with the error in brackets. While a
+prerequisite is unfinished, the task reads as `blocked` on it, whatever its
+`not_before`. Code: `db::wait_reason`.
+
 The actor on each event is `--actor`, else `$AXE_ACTOR`, else `human`, with
 `$AXE_SESSION` alongside. `axe task approve` records an owner decision and resumes
 a held task. A bot approves a task it may change only with

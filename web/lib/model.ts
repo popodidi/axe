@@ -21,6 +21,8 @@ export type Task = {
   requested_node?: string;
   /** The node its first run stamped (`node:<id>`, v60): it runs only there. */
   pinned_node?: string;
+  /** Derived: why it waits for its wake time, as plain text; a list row has the start of it. */
+  wait_reason?: string;
 };
 /**
  * A row of the task list (`GET /api/tasks?all=1&fields=list`): a task without
@@ -98,6 +100,10 @@ export function taskStatusLabel(t: TaskStatus) {
   if (status === "blocked" && t.waiting_on?.length)
     return `blocked (${t.state === "blocked" ? "hold+deps" : "deps"} ${idList(t.waiting_on)})`;
   return status.replace("_", " ");
+}
+/** Why a task waits for its wake time, or undefined when it waits for anything else. */
+export function timedWaitReason(t: TaskStatus & Pick<Task, "wait_reason">) {
+  return taskStatus(t) === "waiting" ? t.wait_reason : undefined;
 }
 const idList = (ids: number[]) => ids.map((i) => "#" + i).join(", ");
 /** Why the task cannot be claimed, or null when it is ready, running, or done. */
