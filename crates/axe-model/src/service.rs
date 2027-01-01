@@ -184,7 +184,8 @@ impl Event {
 }
 
 /// What happened from one word of its node to the next, and how often.
-pub fn events(old: Option<&Doing>, new: &Doing) -> Vec<(Event, u64)> {
+/// (`real`: of processes that start some time within a second).
+pub fn events(old: Option<&Doing>, new: &Doing, real: bool) -> Vec<(Event, u64)> {
     let none = Doing::new(State::Stopped);
     let was = old.unwrap_or(&none);
     let mut all = vec![];
@@ -199,7 +200,8 @@ pub fn events(old: Option<&Doing>, new: &Doing) -> Vec<(Event, u64)> {
     if new.looping.is_some() && new.looping != was.looping {
         all.push((Event::Looping, 1));
     }
-    let another = new.started != was.started;
+    let differs = new.process.is_some() && new.process != was.process;
+    let another = new.started != was.started || (real && differs);
     let ran = new.finished.is_some() && new.finished != was.finished;
     let over = |d: &Doing| d.state == State::Exited;
     if ran || (over(new) && (another || !over(was))) {

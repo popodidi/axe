@@ -135,16 +135,6 @@ impl Whole {
         }
     }
 
-    pub(crate) fn at_story(&self) -> String {
-        let all = (0..STORIES.len()).map(|i| &STORIES[(self.story + i) % STORIES.len()]);
-        let t = all.filter(|t| !self.sys.cov.joins.contains_key(t.end)).next();
-        t.map_or(String::new(), |t| {
-            let v = &self.sys.services[t.service];
-            let c = v.on_node.and_then(|n| self.sys.nodes[n].care.get(&t.service));
-            format!("[{}] s{} unread {:?} unclear {:?} {:?}", t.end, t.service, v.on_node.map(|n| self.at[n].unread), v.on_node.map(|n| self.at[n].keeps.is_unclear(t.service)), c.map(|c| (c.0.on, c.0.doing.state, c.0.spec.restart, c.0.spec.plan.is_some())))
-        })
-    }
-
     /// The steps towards the end of the story this sequence is at.
     /// (`on_offer`: all that can be done now).
     pub(crate) fn tells(&self, on_offer: &[(u64, Do)]) -> Vec<Do> {
@@ -168,7 +158,12 @@ impl Whole {
             let calls = self.sys.nodes[n].calls.iter();
             let mut on: Vec<Do> = calls.map(|c| Do::Arrive(n, c.id, false)).collect();
             on.extend([Do::Boot(n), Do::Reconcile(n), Do::Thaw(n), Do::Dial(n)]);
-            on.extend([Do::Connect(n), Do::Carry(n), Do::Hear(n), all(Step::Back(n))]);
+            on.extend([
+                Do::Connect(n),
+                Do::Carry(n),
+                Do::Hear(n),
+                all(Step::Back(n)),
+            ]);
             on.retain(|d| on_offer.iter().any(|o| o.1 == *d));
             on
         };

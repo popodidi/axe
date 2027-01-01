@@ -295,7 +295,7 @@ impl System {
         if (1..was.map_or(0, |d| d.failures)).contains(&doing.failures) {
             self.cov.join(ANEW);
         }
-        for (e, times) in events(was.as_ref(), &doing) {
+        for (e, times) in events(was.as_ref(), &doing, self.real) {
             *self.words.entry((i, e)).or_default() += times;
             self.cov
                 .join(format!("those who follow it hear: {}", e.name()));
