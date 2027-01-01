@@ -1046,8 +1046,10 @@ impl Whole {
             }
             Saw::HangsUp => {
                 let deaf = self.at[n].linked.is_some() && silence >= DEAF;
+                // Its program ends when a request is refused as a removed node's.
+                let gone = self.sys.nodes[n].removed;
                 need!(
-                    deaf || self.at[n].leaves() || self.at[n].stopped || self.at[n].fresh,
+                    deaf || gone || self.at[n].leaves() || self.at[n].stopped || self.at[n].fresh,
                     "node {n} ended its connection, {silence} s after it heard the server"
                 );
                 self.at[n].unlinked();
