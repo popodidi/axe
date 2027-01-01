@@ -10,7 +10,7 @@
 //! - the server: `axe_service::Service::dispatch`, `metrics::Metrics`
 //!   (HTTP requests, database waits, which `/metrics` shows from here), long-lived connections ([`stream`])
 //!   and background jobs ([`job`]), and agent runs as they end
-//!   ([`agent_run`]);
+//!   ([`agent_run`]), and once a day how much there is ([`scale`]);
 //! - the node: each call to its server (`client.rs`), every child process
 //!   ([`child`]) and the machine samples (`node_metrics.rs`);
 //! - both: `warn!` and `error!` (`log.rs`) and panics ([`panics`]), by the
@@ -28,6 +28,7 @@ pub mod events;
 pub mod names;
 pub(crate) mod recorder;
 pub mod report;
+pub mod scale;
 pub mod send;
 pub mod store;
 pub(crate) mod timing;
@@ -93,6 +94,7 @@ pub fn start(cfg: &Telemetry, process: &'static str) -> Running {
         }
     };
     let first = store.first();
+    let _ = scale::LOG.set((dir.clone(), store.slot().to_string()));
     if RECORDER
         .set(Arc::new(Recorder::new(now(), crashed)))
         .is_err()

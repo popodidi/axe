@@ -21,7 +21,7 @@ To see what one version can send, open this folder at that version's tag.
 |---|---|---|---|
 | **Off** | Nothing; [update checks](#update-checks) go on | | |
 | **Basic** | Which version runs on which system, crashes, and how the question about Usage was answered | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
-| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors. For agent runs, by agent tool and model: how long they took, how long a bot took to answer, and how long its replies, its system prompt and the run's tokens were, [as ranges only](#agent-runs) | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
+| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors. For agent runs, by agent tool and model: how long they took, how long a bot took to answer, and how long its replies, its system prompt and the run's tokens were, [as ranges only](#agent-runs). Once a day, [how many](#how-much-there-is) bots, routines, services, nodes and tasks there are, as ranges | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
 
 - Basic goes from each part of Axe (the app, the server, a node) straight to
   us. It has no id: two uploads cannot be told to come from the same place.
@@ -51,6 +51,15 @@ seconds" or "1 message with up to 300 characters". The exact time or length is
 not kept, not even in the log on your machine. A model that is not on the list
 in [`names.proto`](names.proto) is `other`, and what an agent tool does not
 report is left out.
+
+### How much there is
+
+`scale` in [`events.proto`](events.proto) says once a day (UTC) how many bots,
+routines, services, nodes and tasks your server has and, except for nodes, how
+many of them were active in the 24 hours before. Both are ranges: 0, 1, 2, 3 to
+5, 6 to 10 and so on, such as "3 to 5 bots, 2 of them active". The exact number
+is not kept, not even in the log on your machine, and no name is ever in it. What
+Axe could not count is left out.
 
 ## Never collected
 

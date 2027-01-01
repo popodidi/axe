@@ -6477,6 +6477,7 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                 prune_notifications(st);
                 last_prune = Some(Instant::now());
             }
+            axe_core::telemetry::scale::daily(&st.db);
         });
         std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
     }

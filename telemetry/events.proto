@@ -1,8 +1,9 @@
 // Everything Axe's telemetry can send. If it is not here, it is not sent.
 //
 // - Basic: a version check once a day, and crashes. On unless you turn it off.
-// - Usage: hourly counts and timings of what Axe did, and ranges for agent runs.
-//   Off unless you turn it on.
+// - Usage: hourly counts and timings of what Axe did, ranges for agent runs,
+//   and once a day ranges for how many bots, routines, services, nodes and tasks
+//   there are. Off unless you turn it on.
 //
 // A problem report is not here: it is a GitHub issue that a person submits
 // (README.md).
@@ -211,6 +212,7 @@ message UsageEvent {
     MachineTotals machine = 29;
     ProcessTotals process = 30;
     AgentRunTotals agent_run = 48;
+    ScaleTotals scale = 49;
     // Axe (macOS).
     IpcTotals ipc = 31;
     IpcSingle ipc_single = 32;
@@ -713,6 +715,25 @@ message AgentRunTotals {
   uint32 output_under_100k = 66;
   // Runs whose model calls wrote more than 100,000 tokens together.
   uint32 output_over_100k = 67;
+}
+
+// Once a day: how many bots, routines, services, nodes and tasks a server has, and
+// how many of them were active in the 24 hours before. One of these for each kind.
+// Both numbers are ranges, and no name is sent. A kind that Axe could not count is
+// left out.
+//
+// Archived bots and routines and removed nodes do not count. Paused ones and
+// finished tasks do.
+message ScaleTotals {
+  // What is counted.
+  Item item = 1;
+  // How many there are.
+  Amount total = 2;
+  // How many were active: a bot that ran; a routine, or a schedule of a bot, that
+  // fired; a service that was up or ran; a task an agent ran on. Not set for nodes.
+  Amount active = 3;
+  // Always 1: one count of that day.
+  uint64 count = 4;
 }
 
 // The part of Axe that sent this, one for each time it ran in that hour.

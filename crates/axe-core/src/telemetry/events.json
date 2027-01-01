@@ -333,6 +333,16 @@
       },
       "hourly": true
     },
+    "scale": {
+      "doc": "Once a day, what a server has: one line for each kind of thing, with how many there are and how many were active in the 24 hours before, as ranges. Active is a bot that ran; a routine, or a schedule of a bot, that fired; a service that was up or ran; a task an agent ran on. Archived bots and routines and removed nodes do not count, paused ones and finished tasks do. Nodes have no `active`.",
+      "fields": {
+        "active": "name:amount",
+        "count": "count",
+        "item": "name:item",
+        "total": "name:amount"
+      },
+      "hourly": true
+    },
     "stream": {
       "doc": "Long-lived connections opened and closed, and the most open at once.",
       "fields": {
@@ -357,6 +367,21 @@
     "recent_seconds": 3600
   },
   "names": {
+    "amount": [
+      "0",
+      "1",
+      "2",
+      "3_to_5",
+      "6_to_10",
+      "11_to_20",
+      "21_to_50",
+      "51_to_100",
+      "101_to_200",
+      "201_to_500",
+      "501_to_1000",
+      "1001_to_5000",
+      "over_5000"
+    ],
     "caller": [
       "owner",
       "bot",
@@ -375,6 +400,13 @@
       "antigravity",
       "opencode",
       "pi"
+    ],
+    "item": [
+      "bot",
+      "routine",
+      "service",
+      "node",
+      "task"
     ],
     "job": [
       "scheduler",

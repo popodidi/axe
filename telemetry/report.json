@@ -363,6 +363,12 @@
       "change": "name:lease_change",
       "reason": "name:lease_end"
     },
+    "scale": {
+      "active": "name:amount",
+      "count": "count",
+      "item": "name:item",
+      "total": "name:amount"
+    },
     "shortcut": {
       "count": "count",
       "shortcut": "name:shortcut",
@@ -464,6 +470,21 @@
       "undrainNode",
       "updateChat",
       "upgradeRuntime"
+    ],
+    "amount": [
+      "0",
+      "1",
+      "1001_to_5000",
+      "101_to_200",
+      "11_to_20",
+      "2",
+      "201_to_500",
+      "21_to_50",
+      "3_to_5",
+      "501_to_1000",
+      "51_to_100",
+      "6_to_10",
+      "over_5000"
     ],
     "button": [
       "keyboard",
@@ -1201,6 +1222,13 @@
       "other",
       "pointer"
     ],
+    "item": [
+      "bot",
+      "node",
+      "routine",
+      "service",
+      "task"
+    ],
     "job": [
       "doc_maintain",
       "forms",
@@ -1864,6 +1892,7 @@
       "axe-core/telemetry/names.rs",
       "axe-core/telemetry/recorder.rs",
       "axe-core/telemetry/report.rs",
+      "axe-core/telemetry/scale.rs",
       "axe-core/telemetry/send.rs",
       "axe-core/telemetry/send/allowed.rs",
       "axe-core/telemetry/send/batches.rs",

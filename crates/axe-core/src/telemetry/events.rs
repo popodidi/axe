@@ -94,6 +94,8 @@ pub static LISTS: &[(&str, &[&str])] = &[
     ("model", names::MODELS.items),
     ("trigger", names::Trigger::ALL),
     ("session_kind", names::SessionKind::ALL),
+    ("item", names::Item::ALL),
+    ("amount", names::Amount::ALL),
 ];
 
 /// What the recorder counts by key. Each has one line per key and hour, and
@@ -111,6 +113,7 @@ pub enum Event {
     Panic,
     Critical,
     AgentRun,
+    Scale,
 }
 
 /// Counts by range: each range's upper bound and the field that counts it.
@@ -229,7 +232,7 @@ pub struct Shape {
 }
 
 impl Event {
-    pub const ALL: [Event; 11] = [
+    pub const ALL: [Event; 12] = [
         Event::Op,
         Event::Http,
         Event::DbWait,
@@ -241,6 +244,7 @@ impl Event {
         Event::Panic,
         Event::Critical,
         Event::AgentRun,
+        Event::Scale,
     ];
 
     pub const fn shape(self) -> &'static Shape {
@@ -408,6 +412,23 @@ impl Event {
                     OUTPUT,
                 ],
                 counts: &[NO_REPLY],
+            },
+            Event::Scale => &Shape {
+                name: "scale",
+                doc: "Once a day, what a server has: one line for each kind of thing, with how \
+                      many there are and how many were active in the 24 hours before, as ranges. \
+                      Active is a bot that ran; a routine, or a schedule of a bot, that fired; a \
+                      service that was up or ran; a task an agent ran on. Archived bots and \
+                      routines and removed nodes do not count, paused ones and finished tasks do. \
+                      Nodes have no `active`.",
+                names: &[("item", "item"), ("total", "amount"), ("active", "amount")],
+                number: None,
+                code: false,
+                timed: false,
+                cpu: false,
+                single: None,
+                ranges: &[],
+                counts: &[],
             },
         }
     }

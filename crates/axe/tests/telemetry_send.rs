@@ -319,6 +319,78 @@ fn agent_runs_are_sent_only_with_usage() {
     }
 }
 
+/// How much there is goes out with Usage only. Nothing that was not read is
+/// sent, and 0 is.
+#[test]
+fn the_daily_count_is_sent_only_with_usage() {
+    for usage in [false, true] {
+        let far = Far::new();
+        let rig = Rig::to(&far);
+        rig.choose(usage);
+        let line = |item: &str, total: &str, active: &str| json!({"event": "scale", "item": item, "total": total, "active": active, "count": 1});
+        rig.did(
+            "server",
+            &[line("routine", "3_to_5", "0"), line("node", "1", "none")],
+        );
+        let srv = rig.server(&ON);
+        wait_for("a batch", || far.has("server", !usage));
+        if !usage {
+            // Several looks of the sender, about one a second here.
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        srv.wait_stop();
+        let batches = far.batches();
+        let events = batches.iter().flat_map(|b| &b.events);
+        let sent: Vec<_> = events.filter(|e| e.name == "scale").collect();
+        assert_eq!(sent.len(), 2 * usize::from(usage), "{batches:?}");
+        if let [a, b] = sent[..] {
+            let name = |e: &axe_telemetry::Event, f: &str| match e.get(f) {
+                Some(axe_telemetry::Value::Name(n)) => Some(n),
+                None => None,
+                v => panic!("{f} is {v:?}"),
+            };
+            let of = |item| [a, b].into_iter().find(|e| name(e, "item") == Some(item));
+            let (routine, node) = (of("routine").unwrap(), of("node").unwrap());
+            assert_eq!(name(routine, "total"), Some("3_to_5"));
+            assert_eq!(name(routine, "active"), Some("0"));
+            assert_eq!(name(node, "total"), Some("1"));
+            assert_eq!(name(node, "active"), None);
+        }
+    }
+}
+
+/// A server counts once a day, however often it starts, whether it stopped
+/// by itself or was killed.
+#[test]
+fn a_restart_does_not_count_again() {
+    let rig = Rig::new("");
+    let scale = || -> Vec<Value> {
+        let all = rig.inspect(&["--json"]);
+        let lines = all.lines().filter_map(|l| serde_json::from_str(l).ok());
+        lines.filter(|v: &Value| v["event"] == "scale").collect()
+    };
+    let day = || now() / 86_400;
+    let started = day();
+    for _ in 0..3 {
+        // Dropped at the end: killed.
+        let srv = rig.server(&ON);
+        wait_for("the day's count", || !scale().is_empty());
+        // Time for a second one, and for the writer.
+        std::thread::sleep(Duration::from_secs(3));
+        drop(srv);
+    }
+    rig.server(&ON).wait_stop();
+    let all = scale();
+    if day() == started {
+        assert_eq!(all.len(), 5, "{all:?}");
+    }
+    for l in &all {
+        assert_eq!(l["count"], 1, "{l}");
+        // No node ran here, so there is none of anything.
+        assert_eq!(l["total"], "0", "{l}");
+    }
+}
+
 /// Basic comes from each process itself, Usage of the node through the
 /// server, and each batch holds only what its level's list has.
 #[test]

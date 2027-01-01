@@ -1281,6 +1281,24 @@
         "type": "uint32"
       }
     },
+    "ScaleTotals": {
+      "active": {
+        "number": 3,
+        "type": "Amount"
+      },
+      "count": {
+        "number": 4,
+        "type": "uint64"
+      },
+      "item": {
+        "number": 1,
+        "type": "Item"
+      },
+      "total": {
+        "number": 2,
+        "type": "Amount"
+      }
+    },
     "ShortcutTotals": {
       "count": {
         "number": 3,
@@ -1570,6 +1588,10 @@
         "number": 38,
         "type": "RemoteControlTotals"
       },
+      "scale": {
+        "number": 49,
+        "type": "ScaleTotals"
+      },
       "session": {
         "number": 2,
         "type": "uint32"
@@ -1716,6 +1738,22 @@
       "undrainNode": 46,
       "updateChat": 7,
       "upgradeRuntime": 55
+    },
+    "Amount": {
+      "0": 2,
+      "1": 3,
+      "1001_to_5000": 13,
+      "101_to_200": 10,
+      "11_to_20": 7,
+      "2": 4,
+      "201_to_500": 11,
+      "21_to_50": 8,
+      "3_to_5": 5,
+      "501_to_1000": 12,
+      "51_to_100": 9,
+      "6_to_10": 6,
+      "other": 1,
+      "over_5000": 14
     },
     "App": {
       "desktop": 2,
@@ -2497,6 +2535,14 @@
       "under_3_months": 4,
       "under_4_weeks": 3
     },
+    "Item": {
+      "bot": 2,
+      "node": 5,
+      "other": 1,
+      "routine": 3,
+      "service": 4,
+      "task": 6
+    },
     "Job": {
       "doc_maintain": 5,
       "forms": 4,
@@ -3197,6 +3243,7 @@
       "axe-core/telemetry/names.rs": 72,
       "axe-core/telemetry/recorder.rs": 73,
       "axe-core/telemetry/report.rs": 171,
+      "axe-core/telemetry/scale.rs": 201,
       "axe-core/telemetry/send.rs": 164,
       "axe-core/telemetry/send/allowed.rs": 165,
       "axe-core/telemetry/send/batches.rs": 166,
