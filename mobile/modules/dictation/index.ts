@@ -9,23 +9,29 @@ import { PermissionsAndroid, Platform } from "react-native";
 
 export type Language = { /** As in "en-US". */ id: string; name: string };
 /** `on`: the phone can do it at all. `all`: the languages ready on it; null: it does not tell. `more`: those the phone can fetch. */
-export type Languages = { on: boolean; phone: Language; all: Language[] | null; more: Language[] };
+export type Languages = { on: boolean; phone: Language; all: Language[] | null; more: Language[]; /** iOS 26+: models held for this app. */ reserved?: Language[] };
 
 /** Why it is over: as asked, a call or another app took the microphone, the language is not on the phone, dictation is turned off for the whole phone, or it broke off. */
 export type End = "done" | "interrupted" | "language" | "off" | "failed";
 export type SpeechEvent = { id: number } & (
   /** What it hears now, in place of what it said before; `final`: this stays, and the next words come after it. */
-  | { type: "words"; text: string; final: boolean }
+  | { type: "words"; text: string; final: boolean; /** SpeechAnalyzer marks its own sentence boundaries. */ segment?: boolean }
   /** 0 is silence, 1 is loud. */
   | { type: "level"; level: number }
   | { type: "end"; why: End }
+  | { type: "progress"; fraction: number }
+  | { type: "installed" }
+  | { type: "failed" }
 );
 
 type Native = {
   languages(): Promise<Languages>;
   /** iOS only. */
   allow?(): Promise<boolean>;
-  /** Android only: `more` is empty on iOS. */
+  install?(id: number, language: string): Promise<void>;
+  cancelDownload?(): Promise<void>;
+  release?(language: string): Promise<boolean>;
+  /** Android only. */
   download?(language: string): Promise<void>;
   start(id: number, language: string): Promise<void>;
   stop(): Promise<void>;
@@ -41,7 +47,10 @@ export const speech = {
   needsReason: async () => Platform.OS === "android" && !(await PermissionsAndroid.check(MIC)),
   /** Asks for the microphone, the first time; later it only answers. */
   allow: async () => (Platform.OS === "android" ? (await PermissionsAndroid.request(MIC)) === "granted" : native.allow!()),
-  /** Has the phone fetch a language of `more`; it does not say when it is there. */
+  /** iOS reports on the download until it ends. Android hands it to the system. */
+  install: (id: number, language: string) => native.install!(id, language),
+  cancelDownload: () => native.cancelDownload!(),
+  release: (language: string) => native.release!(language),
   download: async (language: string) => native.download?.(language),
   /** Listens. Events of the recording carry its `id`. */
   start: (id: number, language: string) => native.start(id, language),

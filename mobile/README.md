@@ -152,11 +152,21 @@ last words and sends the text, **✕** drops them. How words join the text and w
 the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`.
 
 `modules/dictation/` has the phone's own recognizer and no way to a speech
-service. On iPhone nothing starts unless the language works without the network,
-and each request requires that; on Android it is the on-device recognizer, there
-from Android 12 on. Without one the app says so, and offers to have an Android
-phone fetch a language it can. The languages are those ready on the phone;
-Android before 13 does not list them, so there the phone's is used.
+service. On iOS 26 or later, `SpeechAnalyzer` takes the microphone's audio
+in memory and gives back words as they change (`ios/LiveSpeech.swift`).
+`ios/SpeechModels.swift` prefers an installed `SpeechTranscriber`, then an
+installed `DictationTranscriber`. Only **Download** asks Apple's
+`AssetInventory` for a model. **Release** gives up this app's reservation.
+Earlier iOS requires an on-device recognizer and sets that rule on each
+request. Android uses its on-device recognizer from Android 12 on and can
+list and fetch languages from Android 13 on.
+
+On an Apple silicon Mac with macOS 26 or later and English and Taiwan
+Mandarin installed, run `screens/speech.sh`. It streams speech made by `say`
+through the same converter and recognizers and prints the number of live
+updates and the final words. It downloads nothing. Try downloads, cancellation,
+retry and release on an iPhone. With the network off, check the microphone,
+a call, locking the phone and switching chats while speaking.
 
 The tests use a stand-in for the recognizer (`src/test/setup.tsx`). An Android
 emulator with Google's services has the real one, once it has fetched its

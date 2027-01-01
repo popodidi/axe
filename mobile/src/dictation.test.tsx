@@ -354,3 +354,91 @@ test("the phone's language finds its recognizer", () => {
   const of = (id: string) => matching(id, all)?.id;
   expect([of("en-AU"), of("en-TW"), of("zh-Hant-TW"), of("zh-Hans-SG"), of("zh-HK"), of("pt-PT"), of("fr-FR")]).toEqual(["en-AU", "en-US", "zh-TW", "zh-CN", "zh-TW", "pt-BR", undefined]);
 });
+
+const japanese = { id: "ja-JP", name: "Japanese" };
+const menuItem = async (name: string) => fireEvent.press(await screen.findByRole("menuitem", { name }));
+
+test("on iPhone a missing language waits for consent, reports progress and can be cancelled and retried", async () => {
+  await open();
+  mic.known = { ...mic.known, all: [], more: [japanese], reserved: [] };
+  await press("Start voice input");
+  await screen.findByText(notHere(mic.known.phone.name));
+  await press("Choose a language");
+  await menuItem("Japanese, Download from Apple");
+  expect(mic.calls).toEqual([]);
+  await press("Download Japanese");
+  const first = mic.id;
+  await act(async () => mic.say({ type: "progress", fraction: 0.38 }));
+  expect(screen.getByText("Downloading Japanese… 38%")).toBeTruthy();
+  await press("Cancel download");
+  expect(mic.calls).toEqual(["install ja-JP", "cancel"]);
+  await press("Download Japanese");
+  await act(async () => mic.say({ id: first, type: "installed" }));
+  expect(saved.has("axe.voice.language")).toBe(false);
+  await act(async () => mic.say({ type: "failed" }));
+  await press("Retry download");
+  mic.known = { ...mic.known, all: [japanese], more: [], reserved: [japanese] };
+  await act(async () => mic.say({ type: "installed" }));
+  expect(saved.get("axe.voice.language")).toBe("ja-JP");
+  expect(mic.calls).not.toContain("allow");
+  await listen();
+  expect(mic.calls.at(-1)).toBe("start ja-JP");
+  await hear("こんにちは");
+  await press("Language: Japanese");
+  await menuItem("Release Japanese");
+  expect(mic.calls.slice(-2)).toEqual(["abort", "release ja-JP"]);
+  expect(draft()).toBe("こんにちは");
+});
+
+test("switching to a download keeps the draft and leaving cancels it", async () => {
+  await open();
+  mic.known = { ...mic.known, more: [japanese], reserved: [] };
+  await listen();
+  await hear("one word");
+  await press("Language: English (United States)");
+  await menuItem("Japanese, Download from Apple");
+  expect(listening()).toBe(false);
+  expect(draft()).toBe("one word");
+  await press("Download Japanese");
+  await type("one more word");
+  await press("Back");
+  await waitFor(() => expect(mic.calls.at(-1)).toBe("cancel"));
+  await act(async () => mic.say({ type: "installed" }));
+  expect(saved.has("axe.voice.language")).toBe(false);
+  expect(draft()).toBe("one more word");
+});
+
+test("an iPhone can offer its own language before asking to listen, also after iOS removes it", async () => {
+  await open();
+  const { phone } = mic.known;
+  mic.known = { ...mic.known, reserved: [] };
+  await listen();
+  await press("Cancel voice input");
+  mic.known = { ...mic.known, all: [], more: [phone] };
+  await press("Start voice input");
+  await screen.findByText("Download English (United States) from Apple to dictate on this iPhone.");
+  expect(mic.calls).toEqual(["allow", "start en-US", "abort"]);
+  await press("Download English (United States)");
+  await act(async () => session.onAppState("background"));
+  expect(mic.calls.at(-1)).toBe("cancel");
+  await act(async () => session.onAppState("active"));
+  await act(async () => mic.say({ type: "installed" }));
+  expect(saved.has("axe.voice.language")).toBe(false);
+});
+
+test("a short revision of an analyzer segment replaces its provisional words", () => {
+  const heard = new Heard();
+  heard.next("One.", true, true);
+  heard.next("two or three", false, true);
+  heard.next("Four.", true, true);
+  expect(heard.text).toBe("One. Four.");
+});
+
+test("Hong Kong Cantonese is offered even when Taiwan Mandarin is installed", async () => {
+  await open();
+  const cantonese = { id: "zh-HK", name: "Cantonese (Hong Kong)" };
+  mic.known = { on: true, phone: { ...cantonese, id: "zh-Hant-HK" }, all: [{ id: "zh-TW", name: "Chinese (Taiwan)" }], more: [cantonese], reserved: [] };
+  await press("Start voice input");
+  expect(await screen.findByText("Download Cantonese (Hong Kong)")).toBeTruthy();
+  expect(mic.calls).toEqual([]);
+});

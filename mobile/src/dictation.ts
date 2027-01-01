@@ -10,7 +10,7 @@ import type { End, Language, Languages, Speech, SpeechEvent } from "../modules/d
 import type { Box, Store, Writing } from "./writing";
 
 /** `action`: what helps, as a button beside it. */
-export type Note = { box: Box; text: string; action?: "settings" | "language" | { download: Language } };
+export type Note = { box: Box; text: string; action?: "settings" | "language" | "cancel" | { download: Language; retry?: boolean }; choose?: boolean };
 /** `words`: where what was heard stands in the draft. */
 export type Voice = { box: Box; phase: VoiceState; words: { start: number; end: number }; language: Language | null };
 export type DictationState = { voice: Voice | null; note: Note | null };
@@ -72,8 +72,8 @@ export class Heard {
   private guessed = "";
   private now = "";
 
-  next(text: string, final: boolean) {
-    if (this.startsAnew(text)) this.guessed = insertHeard(this.guessed, this.now.trim()).text;
+  next(text: string, final: boolean, segment = false) {
+    if (!segment && this.startsAnew(text)) this.guessed = insertHeard(this.guessed, this.now.trim()).text;
     // The last result can hold all of it again.
     else if (this.guessed && holds(text, this.guessed)) this.guessed = "";
     this.now = text;
@@ -122,6 +122,7 @@ export type DictationParts = {
 
 export class Dictation {
   private run: Run | null = null;
+  private installing: { id: number; box: Box; language: Language } | null = null;
   private asking = false;
   private ids = 0;
   private known: Languages | null = null;
@@ -161,7 +162,7 @@ export class Dictation {
 
   /** Listens for the box; the words go in at `cursor`, or after the text. */
   async start(box: Box, cursor?: number) {
-    if (this.run) return;
+    if (this.run || this.installing) return;
     const { speech, writing } = this.parts;
     const typed = writing.draft(box);
     const at = Math.min(cursor ?? typed.length, typed.length);
@@ -171,15 +172,16 @@ export class Dictation {
     this.show(run);
     const refuse = (text: string, action?: Note["action"]) => this.run === run && this.finish(run, { box, text, action });
     try {
-      let known = this.known ?? (await this.languages());
+      let known = this.known && !this.known.reserved ? this.known : await this.languages();
       let language = this.pick(known);
       // One may have been added since.
-      if (!known.on || !language) {
+      if (!known.reserved && (!known.on || !language)) {
         known = await this.languages();
         language = this.pick(known);
       }
       if (this.run !== run) return;
       if (!known.on) return refuse(NO_ENGINE);
+      if (known.reserved && language && known.more.includes(language)) return this.finish(run, this.offer(box, language));
       if (!language) return refuse(notHere(known.phone.name), this.help(known));
       this.asking = true;
       const reason = await speech.needsReason();
@@ -187,7 +189,7 @@ export class Dictation {
       const allowed = await speech.allow();
       const inFront = await this.parts.inFront();
       this.asking = false;
-      if (!allowed) return refuse(REFUSED, "settings");
+      if (!allowed) return refuse(known.reserved ? "Axe may not listen. Allow the microphone in Settings." : REFUSED, "settings");
       if (this.run !== run) return;
       if (!inFront) return this.finish(run, null);
       run.language = language;
@@ -202,27 +204,66 @@ export class Dictation {
     }
   }
 
-  /** The languages ready on the phone. */
+  /** The languages ready on the phone and those it can fetch. */
   async languages(): Promise<Languages> {
     return (this.known = await this.parts.speech.languages());
   }
 
-  /** The chosen language, or the phone's; null: not ready here. Without a list the phone's is tried. */
-  pick(known: Languages): Language | null {
-    const chosen = this.parts.store.read(LANGUAGE);
+  /** On iOS 26 match across downloads too. An installed Taiwan Mandarin
+   * model must not take the place of the phone's Hong Kong Cantonese. */
+  private pick(known: Languages): Language | null {
     if (!known.all) return known.phone;
-    return (chosen && known.all.find((l) => l.id === chosen)) || matching(known.phone.id, known.all);
+    const chosen = this.parts.store.read(LANGUAGE);
+    const all = known.reserved ? [...known.all, ...known.more] : known.all;
+    return (chosen && all.find((l) => l.id === chosen)) || matching(known.phone.id, all);
   }
 
   /** What helps where the phone's language is not ready. */
   private help(known: Languages): Note["action"] {
+    if (known.reserved) return "language";
     const more = matching(known.phone.id, known.more);
     return more ? { download: more } : known.all?.length ? "language" : undefined;
   }
 
+  private offer(box: Box, language: Language, retry = false): Note {
+    const text = retry ? `Could not download ${language.name}. Check the connection and free space on this iPhone.` : `Download ${language.name} from Apple to dictate on this iPhone.`;
+    return { box, text, action: { download: language, retry }, choose: true };
+  }
+
+  /** Managing a model ends the recording and keeps what was heard. */
+  offerDownload(box: Box, language: Language) {
+    this.leave(box);
+    this.set({ note: this.offer(box, language) });
+  }
+
+  async release(box: Box, language: Language) {
+    this.leave(box);
+    const note: Note = { box, text: `Releasing ${language.name}…` };
+    this.set({ note });
+    const released = await this.parts.speech.release(language.id).catch(() => false);
+    if (this.state.note !== note) return;
+    const text = released ? `Released ${language.name}. iOS decides when to remove it.` : `Could not release ${language.name}.`;
+    this.set({ note: { box, text, action: "language" } });
+  }
+
   async download(box: Box, language: Language) {
+    if (this.installing) return;
+    if (this.known?.reserved) {
+      const id = ++this.ids;
+      this.installing = { id, box, language };
+      this.on({ type: "progress", id, fraction: 0 });
+      return this.parts.speech.install(id, language.id).catch(() => this.on({ type: "failed", id }));
+    }
     this.set({ note: { box, text: downloading(language.name) } });
     await this.parts.speech.download(language.id).catch(() => this.set({ note: { box, text: notHere(language.name) } }));
+  }
+
+  cancelDownload() {
+    if (!this.installing) return;
+    const { box, language } = this.installing;
+    this.installing = null;
+    void this.parts.speech.cancelDownload();
+    this.set({ note: this.offer(box, language) });
   }
 
   /** Dictates in another language from now on: where it listens, it goes on in that one. */
@@ -272,6 +313,7 @@ export class Dictation {
 
   /** The app or the box is left: over at once, with the words as they are. The system's own question also hides the app. */
   leave(box?: Box) {
+    if (this.installing && (box === undefined || this.installing.box === box)) this.cancelDownload();
     const run = this.run;
     if (!run || (box === undefined ? this.asking : run.box !== box)) return;
     const recording = run.phase !== "starting";
@@ -282,7 +324,7 @@ export class Dictation {
   /** What the person typed while it listens. In the words themselves, the text is theirs and it stops. */
   typed(box: Box, text: string): boolean {
     if (this.run?.box !== box) {
-      if (this.state.note?.box === box) this.set({ note: null });
+      if (!this.installing && this.state.note?.box === box) this.set({ note: null });
       return false;
     }
     this.parts.writing.setDraft(box, text);
@@ -325,12 +367,24 @@ export class Dictation {
   }
 
   private on(e: SpeechEvent) {
+    if (e.type === "progress" || e.type === "installed" || e.type === "failed") {
+      if (this.installing?.id !== e.id) return;
+      const { box, language } = this.installing;
+      if (e.type === "progress") {
+        const percent = Math.round(100 * Math.max(0, Math.min(1, e.fraction)));
+        return this.set({ note: { box, text: `Downloading ${language.name}… ${percent}%`, action: "cancel" } });
+      }
+      this.installing = null;
+      if (e.type === "failed") return this.set({ note: this.offer(box, language, true) });
+      this.parts.store.write(LANGUAGE, language.id);
+      return this.set({ note: { box, text: `${language.name} is ready. Tap the microphone to dictate.`, action: "language" } });
+    }
     const run = this.run;
     if (!run || run.id !== e.id) return;
     if (e.type === "level") return this.meters.forEach((cb) => cb(e.level));
     if (e.type === "words") {
       if (!this.sync(run)) return;
-      run.heard.next(e.text, e.final);
+      run.heard.next(e.text, e.final, e.segment);
       this.parts.writing.setDraft(run.box, this.placed(run).text);
       if (run.phase === "recording") this.quiet(run);
       return this.show(run);
