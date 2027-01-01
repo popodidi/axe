@@ -77,8 +77,8 @@ reads, no tasks, docs, chats or writes) is for exporters and dashboards,
 e.g. `axe token create --role roles/stats.reader --label grafana` and
 `GET /api/stats/cost?since=30d`.
 
-A Desktop pairing code is the owner's one-time credential for
-Axe Desktop: `axe token pair` (or **Nodes > Connect Axe** in the
+A pairing code is the owner's one-time credential for
+Axe Desktop or the phone app: `axe token pair` (or **Nodes > Connect Axe** in the
 portal; `POST /api/tokens/pairing`) mints a `pairing` token that lives 10
 minutes and prints it as an `axe-desktop://connect?server=<url>&pair=<code>`
 link. Only the owner principal mints one: the ops token, a bot or a task

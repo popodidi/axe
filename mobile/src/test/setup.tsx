@@ -52,7 +52,7 @@ jest.mock("expo-file-system", () => {
 });
 jest.mock("expo-sharing", () => ({ shareAsync: jest.fn(async () => {}) }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(async () => ({ type: "opened" })) }));
-jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
+jest.mock("expo-clipboard", () => ({ getStringAsync: jest.fn(), setStringAsync: jest.fn(async () => true) }));
 jest.mock("react-native-webview", () => {
   const { View } = require("react-native");
   return { WebView: (props: object) => <View {...props} /> };

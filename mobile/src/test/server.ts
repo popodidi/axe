@@ -52,6 +52,7 @@ export function company(s: Server) {
 export class Server extends Things {
   origin = "https://axe.example.com";
   key = "key-1";
+  pair = `axe_p_${"a".repeat(43)}`;
   up = true;
   version = "0.19.0";
   /** What this server can do; undefined: what the one of this checkout can. */
@@ -277,6 +278,11 @@ export class Server extends Things {
     const path = url.slice(this.origin.length);
     const reply = (status: number, body: unknown) => ({ ok: status < 400, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
     if (path === "/healthz") return reply(200, "ok");
+    if (path === "/api/tokens/pairing/redeem" && init.method === "POST") {
+      if (!this.pair || JSON.parse(init.body!).code !== this.pair) return reply(400, { error: "invalid pairing code" });
+      this.pair = "";
+      return reply(201, { secret: this.key });
+    }
     if (init.headers.authorization !== `Bearer ${this.key}`) return reply(401, { error: "unauthorized" });
     if (path === "/api/version") return reply(200, { ...this.act<object>("version"), version: this.version, ...(this.capabilities ? { capabilities: this.capabilities } : {}) });
     if (this.refused.includes(path.split("?")[0]!)) return reply(403, { error: "forbidden" });

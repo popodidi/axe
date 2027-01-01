@@ -1262,6 +1262,17 @@ instance** only for an instance's own address (`https://<id>.axe-os.app`);
 any other, including an instance's tunnel and blob hosts and plain `http://`,
 is noted as **Not the address of an Axe Cloud instance**.
 
+**On iPhone and Android**, open the link in Axe, or use **Paste pairing
+link** in Axe or Axe Edge. To open it in Axe Edge, change the scheme to
+`axe-desktop-edge://`. Check the address before tapping **Connect**. The
+phone tries HTTPS first and asks
+before using plain HTTP on a local network. If you already have a server,
+disconnect first. The new key appears in `axe token list` as `Axe on phone`.
+
+Keep the link private. Another app can register the same scheme and, if it
+gets the link first, trade it for an owner key. If you are unsure which app
+will open it, paste it directly in Axe.
+
 **What you should see:** **Settings** → **Nodes** → this Mac shows **Node name**
 (with **auto-suffixed** when it got a suffix), **Key**
 `ed25519:xxxx…xxxx (Keychain)` and **Status** `Connected · N active runs`;

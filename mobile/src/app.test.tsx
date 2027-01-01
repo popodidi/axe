@@ -2,9 +2,11 @@
 import { noThreads, rankSidebarThreads } from "@axe-os/client-core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
+import * as Clipboard from "expo-clipboard";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { Alert, AppState, StyleSheet } from "react-native";
+import { redirectSystemPath } from "./app/+native-intent";
 import { session } from "./session";
 import { NOW, Server } from "./test/server";
 import { findBox, getBox, queryBox, spoken } from "./test/box";
@@ -41,6 +43,111 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => session.disconnect());
   jest.useRealTimers();
+});
+
+const pair = `axe_p_${"a".repeat(43)}`;
+const link = `axe-desktop://connect?server=axe.example.com&pair=${pair}`;
+const paste = async (text: string) => {
+  jest.mocked(Clipboard.getStringAsync).mockResolvedValueOnce(text);
+  await fireEvent.press(await screen.findByRole("button", { name: "Paste pairing link" }));
+};
+
+test("pasting a link asks before any request, then trades the code once and saves only the key", async () => {
+  await launch(false);
+  await paste(link);
+  expect(await screen.findByText("axe.example.com")).toBeTruthy();
+  expect(screen.queryByText(/axe_p_/)).toBeNull();
+  expect(server.requests).toEqual([]);
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  await shown();
+  expect(server.requests[0].url).toBe("https://axe.example.com/healthz");
+  const posts = server.requests.filter((r) => r.url.endsWith("/pairing/redeem"));
+  expect(posts).toHaveLength(1);
+  expect(posts[0].method).toBe("POST");
+  expect(posts[0].headers.authorization).toBeUndefined();
+  expect(JSON.parse(posts[0].body!)).toEqual({ code: pair, label: "Axe on phone" });
+  expect(JSON.parse(kept.get("axe.server")!)).toEqual({ url: server.origin, key: server.key });
+  expect(JSON.stringify([...saved])).not.toContain(pair);
+});
+
+test("a link pasted in the key box is never sent as a key to the typed host", async () => {
+  await launch(false);
+  await fireEvent.changeText(await screen.findByLabelText("Address"), "other.example.com");
+  await fireEvent.changeText(screen.getByLabelText("API key"), link);
+  expect(screen.getByText("axe.example.com")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByLabelText("API key").props.value).toBe("");
+  expect(server.requests).toEqual([]);
+});
+
+test("an opened link at launch or while running stays out of navigation, and Cancel sends nothing", async () => {
+  expect(redirectSystemPath({ path: link, initial: true })).toBe("/");
+  await launch(false);
+  expect(await screen.findByText("axe.example.com")).toBeTruthy();
+  await act(async () => {
+    expect(redirectSystemPath({ path: link.replace("axe.example.com", "other.local"), initial: false })).toBeNull();
+  });
+  expect(screen.getByText("axe.example.com")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByLabelText("Address").props.value).toBe("");
+  await act(async () => {
+    redirectSystemPath({ path: link.replace("axe-desktop:", "axe-desktop-edge:"), initial: false });
+  });
+  expect(await screen.findByText("axe.example.com")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(server.requests).toEqual([]);
+  expect(kept.size).toBe(0);
+});
+
+test("opening a link over a chat leaves the saved connection alone", async () => {
+  const ask = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  const path = link.replace("axe.example.com", "other.example.com");
+  await openLedger();
+  await act(async () => {
+    redirectSystemPath({ path, initial: false });
+  });
+  expect(ask).toHaveBeenCalledWith("Already connected", expect.stringContaining("other.example.com"));
+  expect(screen.getByText("318 bookings")).toBeTruthy();
+  expect(JSON.stringify(ask.mock.calls)).not.toContain(pair);
+  expect(server.requests.some((r) => r.url.includes("other.example.com"))).toBe(false);
+  expect(JSON.parse(kept.get("axe.server")!)).toEqual({ url: server.origin, key: server.key });
+  ask.mockRestore();
+});
+
+test("a link cannot allow plain HTTP, even when it names a local server", async () => {
+  server.origin = "http://axe.local:7878";
+  await launch(false);
+  await paste(link.replace("axe.example.com", "axe.local%3A7878"));
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByText("This connection is not encrypted")).toBeTruthy();
+  expect(server.requests.map((r) => r.url)).toEqual(["https://axe.local:7878/healthz"]);
+  await fireEvent(screen.getByTestId("allow-http"), "valueChange", true);
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  await shown();
+  expect(server.requests.filter((r) => r.body?.includes(pair)).map((r) => r.url)).toEqual([server.origin + "/api/tokens/pairing/redeem"]);
+});
+
+test("a bad link, a node join code and an ambiguous address never reach the server", async () => {
+  await launch(false);
+  for (const bad of [link + "x", link.replace(`pair=${pair}`, "code=ABCD"), link.replace("axe.example.com", "010.0.0.1"), link.replace("axe.example.com", "host/path")]) {
+    await paste(bad);
+    expect(await screen.findByText(/This is not a pairing link/)).toBeTruthy();
+  }
+  expect(server.requests).toEqual([]);
+});
+
+test("a spent link is forgotten, and the key is never put in a field even if saving fails", async () => {
+  await launch(false);
+  jest.mocked(SecureStore.setItemAsync).mockRejectedValueOnce(new Error("locked"));
+  await paste(link);
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByText(/could not be saved/)).toBeTruthy();
+  expect(screen.getByLabelText("API key").props.value).toBe("");
+  await paste(link);
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  expect(await screen.findByText(/expired or was already used/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
+  expect(kept.size).toBe(0);
 });
 
 test("connects with an address and a key, and keeps them in SecureStore", async () => {

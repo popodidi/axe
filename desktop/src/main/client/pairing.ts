@@ -5,7 +5,7 @@
  * comes back to Main only; the renderer never sees it. A refusal says what
  * to do next: every pairing failure falls back to typing an API key.
  */
-import { CLIENT_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
+import { pairingRequest } from "@axe-os/client-core";
 import { networkReason } from "./probe";
 import { withLocalNetworkHint } from "../local-network";
 
@@ -22,12 +22,8 @@ export async function redeemPairing(serverUrl: string, code: string, label: stri
   const host = new URL(serverUrl).host;
   let res: Response;
   try {
-    res = await fetch(`${serverUrl}/api/tokens/pairing/redeem`, {
-      method: "POST",
-      headers: { "content-type": "application/json", [PROTOCOL_HEADER]: String(CLIENT_PROTOCOL) },
-      body: JSON.stringify({ code, label }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const { url, ...init } = pairingRequest(serverUrl, code, label);
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
     throw new PairingError(502, withLocalNetworkHint(`Can't reach ${host} (${networkReason(e)})`));
   }

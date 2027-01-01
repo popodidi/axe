@@ -3,19 +3,19 @@
  * then plain HTTP if the person allowed it for this address. The key goes out
  * only once the address answered in the way it will be saved with.
  */
-import { compat, CLIENT_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
+import { compat, CLIENT_PROTOCOL, pairingRequest, PROTOCOL_HEADER } from "@axe-os/client-core";
 import type { ServerVersion } from "@axe-os/api-types";
-import type { Address } from "./address";
+import { validKey, type Address } from "./address";
 
 export type Reply = { ok: boolean; status: number; text(): Promise<string> };
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; signal: AbortSignal }) => Promise<Reply>;
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) => Promise<Reply>;
 
 export type Probe =
-  | { ok: true; url: string }
+  | { ok: true; url: string; key: string }
   | {
       ok: false;
       /** `insecure`: HTTPS does not answer, and plain HTTP may be allowed. `key`: the server refused the key. */
-      reason: "unreachable" | "insecure" | "key" | "version" | "refused";
+      reason: "unreachable" | "insecure" | "key" | "version" | "refused" | "pair";
       message: string;
     };
 
@@ -28,7 +28,7 @@ const no = (reason: Extract<Probe, { ok: false }>["reason"], message: string): P
 
 export async function probe(
   address: Address,
-  key: string,
+  credential: string | (() => string | undefined),
   allowHttp: boolean,
   fetch: Fetch,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -63,6 +63,32 @@ export async function probe(
   }
   if (!health.ok) return no("refused", `${host} answered, but not as an Axe server (HTTP ${health.status}).`);
 
+  // Only health checks may be retried or change scheme. Even a lost
+  // answer to the POST can mean the code was spent.
+  let key: string;
+  if (typeof credential === "string") key = credential;
+  else {
+    const code = credential();
+    if (!code) return no("pair", "This link has already been used.");
+    const { url: endpoint, ...init } = pairingRequest(url, code, "Axe on phone");
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), ANSWER_MS);
+    try {
+      const res = await fetch(endpoint, { ...init, signal: ac.signal });
+      if (res.status === 400) return no("pair", "This pairing link has expired or was already used. Get a new link.");
+      if (res.status === 404) return no("pair", "This server does not support pairing links. Use an API key instead.");
+      if (res.status === 429) return no("pair", "Too many pairing attempts. Wait a minute and try again.");
+      if (res.status !== 201) return no("pair", `${host} could not pair this phone (HTTP ${res.status}).`);
+      const secret = JSON.parse(await res.text())?.secret;
+      if (typeof secret !== "string" || !validKey(secret)) return no("pair", `${host} did not send a valid API key.`);
+      key = secret;
+    } catch {
+      return no("pair", `Could not get a key from ${host}. Get a new link and try again.`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   const auth = { authorization: `Bearer ${key}` };
   const version = await get(`${url}/api/version`, auth, ANSWER_MS);
   if (!version) return no("unreachable", `${host} stopped answering. Try again.`);
@@ -84,5 +110,5 @@ export async function probe(
   if (chats.status === 401) return no("key", "The server rejected this API key.");
   if (chats.status === 403) return no("key", "This API key may not read chats.");
   if (!chats.ok) return no("refused", `${host} answered with an error (HTTP ${chats.status}).`);
-  return { ok: true, url };
+  return { ok: true, url, key };
 }
