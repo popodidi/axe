@@ -3012,12 +3012,15 @@ impl Dispatcher {
         let now = Instant::now();
         self.fence_services();
         self.follow_services(now);
+        // At once: one may have no fence any more, and the rest of this tick
+        // may wait past the self-fence time.
+        *self.store.push.live.lock().unwrap() = self.services.live();
         // Every drain holds scheduled (cron) runs.
         let draining = self.draining();
         self.services.hold_runs(draining);
         self.drain_services(now);
         let notices = self.services.tick(now);
-        *self.store.push.service_pids.lock().unwrap() = self.services.fenced_pids();
+        *self.store.push.live.lock().unwrap() = self.services.live();
         self.report_services();
         self.service_notices.extend(notices);
         self.send_service_notices();
@@ -3092,7 +3095,8 @@ impl Dispatcher {
         }
     }
 
-    /// ST-2 B: services running under a lease fence stop once the server
+    /// ST-2 B: services another node may run ([`crate::push::Push::keeps`]),
+    /// those under a lease fence among them, stop once the server
     /// has been out of reach for the self-fence time, before their leases
     /// lapse on the server and their nodes may run them.
     /// The watcher thread kills them even while this loop is blocked on the
@@ -3110,7 +3114,7 @@ impl Dispatcher {
                 // Pushed before the silence: it may name fenced ones.
                 *push.services.lock().unwrap() = None;
             }
-            let fenced = self.services.fence();
+            let fenced = self.services.fence(&push);
             if !fenced.is_empty() {
                 axe_core::warn!(
                     "axe node: no word from the server for {}s: fenced (killed) {}",
@@ -3119,12 +3123,12 @@ impl Dispatcher {
                 );
             }
             if let Some(d) = &mut self.declared {
-                d.retain(|s| s.fence.is_none());
+                d.retain(|s| push.keeps(&s.key(), s.fence.is_some()));
             }
             // Its next report names no push: the server sends them again.
             self.service_seq = 0;
             self.service_told = None;
-            push.service_pids.lock().unwrap().clear();
+            push.live.lock().unwrap().clear();
             push.services_fenced.lock().unwrap().clear();
         }
         self.services_fenced = lost;
@@ -3243,7 +3247,7 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
-        self.store.push.service_pids.lock().unwrap().clear();
+        self.store.push.live.lock().unwrap().clear();
         self.on_service_link();
         self.report_services();
         self.send_service_notices();

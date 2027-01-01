@@ -233,7 +233,9 @@ Subscriptions, notifications and delivery subscribers
 (`/api/subscriptions`, `/api/notifications`, `/api/notification-sinks`) are
 owned by their principal: a write naming another `principal` is refused the
 same way, and a read of another's is a 403 ([Subscriptions and
-notifications](../concepts/notifications.md#access)).
+notifications](../concepts/notifications.md#access)). The
+[Inbox](../concepts/notifications.md#the-inbox) (`/api/inbox`) is the owner's
+alone: 403 for a bot or a task run.
 
 ### Security config
 
@@ -921,6 +923,12 @@ CLI and the registry against each other.
 | `notification.read_one` | Write | `POST /api/notifications/{id}/read` | | | `bot.self` | Work |
 | `notification.sinks` | Read | `GET /api/notification-sinks` | | | `bot.read` | |
 | `notification.sink_set` | Write | `POST /api/notification-sinks` | | | `bot.self` | Work |
+| `inbox.list` | Read | `GET /api/inbox` | | `axe inbox list` | `bot.read` | |
+| `inbox.show` | Read | `GET /api/inbox/events` | | `axe inbox show` | `bot.read` | |
+| `inbox.read` | Write | `POST /api/inbox/read` | | `axe inbox read` | `bot.self` | Work |
+| `inbox.unread` | Write | `POST /api/inbox/unread` | | `axe inbox unread` | `bot.self` | Work |
+| `inbox.archive` | Write | `POST /api/inbox/archive` | | `axe inbox archive` | `bot.self` | Work |
+| `inbox.unarchive` | Write | `POST /api/inbox/unarchive` | | `axe inbox unarchive` | `bot.self` | Work |
 | `setup.show` | Read | `GET /api/setup` | | | `stats.read` | |
 | `setup.dismiss` | Write | `POST /api/setup/dismissals` | | | `setup.rw` | Security |
 | `setup.undismiss` | Destructive | `DELETE /api/setup/dismissals/{id}` | | | `setup.rw` | Security |
@@ -1287,7 +1295,7 @@ release a node fetches that build as: `v<tag>` for a release, else
 (or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
 `chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
-`chat_kind_filter` and `chat_find` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_kind_filter`, `chat_find` and `inbox` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`

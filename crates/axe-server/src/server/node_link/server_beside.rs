@@ -166,6 +166,7 @@ pub fn state(path: &Path) -> State {
         rc: Default::default(),
         cost: Default::default(),
         admission: Default::default(),
+        untaken: Default::default(),
         heard: Default::default(),
         pause: Default::default(),
         telegram: None,
@@ -399,6 +400,16 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         self.write(|conn| {
             let tx = conn.unchecked_transaction()?;
             db::apply_changes(&tx, &actor, self.tasks[t], &c, None)?;
+            Ok(tx.commit()?)
+        })
+    }
+
+    /// The bot that owns the services may use `nodes`, and no other.
+    pub fn allow(&self, nodes: &[&str]) -> anyhow::Result<()> {
+        let nodes: Vec<String> = nodes.iter().map(|n| node_bind::of_dispatcher(n)).collect();
+        self.write(|c| {
+            let tx = c.unchecked_transaction()?;
+            node_bind::set_allowed(&tx, BOT[0], &nodes)?;
             Ok(tx.commit()?)
         })
     }
@@ -696,6 +707,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 let path = format!("/api/nodes/{}/{verb}", NODE[n]);
                 ok(call(self.st(), "POST", &path, &json!({})))
             }
+            Step::Allow => self.allow(&NODE).map_err(|e| format!("{e:#}")),
             Step::Remove(n, force) => {
                 let path = format!("/api/nodes/{}", NODE[n]);
                 let body = json!({"force": force, "note": "gone"});

@@ -3990,7 +3990,7 @@
     {
       "id": "doc.show",
       "kind": "read",
-      "summary": "Read a doc or folder (`?path=`, `?version=`; `?download=1` streams the file)",
+      "summary": "Read a doc or folder (`?path=`, `?version=`; `?have=<object>` leaves out a body the caller holds; `?download=1` streams the file)",
       "http": {
         "method": "GET",
         "path": "/api/docs/file"
@@ -4007,7 +4007,8 @@
       },
       "query_params": [
         "path",
-        "version"
+        "version",
+        "have"
       ],
       "mcp_name": "doc_show",
       "annotations": {
@@ -4020,6 +4021,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "have": {
+            "description": "Query parameter `have`",
+            "type": "string"
+          },
           "path": {
             "description": "Query parameter `path`",
             "type": "string"
@@ -11270,6 +11275,256 @@
         "required": [
           "item"
         ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.list",
+      "kind": "read",
+      "summary": "The owner's Inbox, or its archive: what is new, one group per thing",
+      "http": {
+        "method": "GET",
+        "path": "/api/inbox"
+      },
+      "cli": [
+        "inbox",
+        "list"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "query_params": [
+        "before",
+        "archived"
+      ],
+      "mcp_name": "inbox_list",
+      "annotations": {
+        "title": "inbox.list",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "archived": {
+            "description": "Query parameter `archived`",
+            "type": "string"
+          },
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.show",
+      "kind": "read",
+      "summary": "The events of one Inbox group, newest first",
+      "http": {
+        "method": "GET",
+        "path": "/api/inbox/events"
+      },
+      "cli": [
+        "inbox",
+        "show"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "query_params": [
+        "group",
+        "before",
+        "archived"
+      ],
+      "mcp_name": "inbox_show",
+      "annotations": {
+        "title": "inbox.show",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "archived": {
+            "description": "Query parameter `archived`",
+            "type": "string"
+          },
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "group": {
+            "description": "Query parameter `group`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.read",
+      "kind": "write",
+      "summary": "Mark an Inbox group, or all, read up to an event (`{\"group\" or \"all\", \"upto\"}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/read"
+      },
+      "cli": [
+        "inbox",
+        "read"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_read",
+      "annotations": {
+        "title": "inbox.read",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.unread",
+      "kind": "write",
+      "summary": "Mark an Inbox group unread: its newest event is new again (`{\"group\"}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/unread"
+      },
+      "cli": [
+        "inbox",
+        "unread"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_unread",
+      "annotations": {
+        "title": "inbox.unread",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.archive",
+      "kind": "write",
+      "summary": "Archive an Inbox group up to an event (`{\"group\", \"upto\"}`); the answer undoes it",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/archive"
+      },
+      "cli": [
+        "inbox",
+        "archive"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_archive",
+      "annotations": {
+        "title": "inbox.archive",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.unarchive",
+      "kind": "write",
+      "summary": "Bring an Inbox group back (`{\"group\"}`), or undo an archive (its answer)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/unarchive"
+      },
+      "cli": [
+        "inbox",
+        "unarchive"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_unarchive",
+      "annotations": {
+        "title": "inbox.unarchive",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
         "type": "object"
       },
       "output_schema": {

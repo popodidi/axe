@@ -1625,7 +1625,10 @@ fn retro_lines(a: &Ask, card: &CardText) -> (String, String) {
     };
     let room = RETRO_TOPIC - utf16(&id) - 2;
     let (topic, detail) = if a.kind == "escalation" {
-        (shorten(&a.summary), asked_line(&a.question, &a.asked))
+        (
+            shorten(&a.summary),
+            asked_line(&a.question, &a.asked, RETRO_QUESTION),
+        )
     } else {
         let body = if card.body.trim().is_empty() {
             &a.question
@@ -1649,9 +1652,23 @@ fn retro_lines(a: &Ask, card: &CardText) -> (String, String) {
     (format!("{id}: {}", clip(&topic, room)), detail)
 }
 
+/// What an escalation's note asks, as one line of at most `limit` (over 100)
+/// characters: [`asked_line`] of its blocker, however long, and its
+/// resolver. A note of another form is all blocker.
+pub(crate) fn note_line(note: &str, limit: usize) -> String {
+    let note = note.trim();
+    let blocked = note.split("\nresolver:").next().unwrap_or(note);
+    let blocked = blocked.strip_prefix("blocked:").unwrap_or(blocked);
+    asked_line(
+        &crate::board::plain_text(blocked),
+        &crate::board::plain_text(&resolver_of(note)),
+        limit,
+    )
+}
+
 /// An escalation's second line: the blocker, then what the owner was asked
 /// to do (`Ask: ...`, the resolver without its leading `who:`).
-fn asked_line(blocked: &str, resolver: &str) -> String {
+fn asked_line(blocked: &str, resolver: &str, limit: usize) -> String {
     let b = shorten(blocked);
     let mut r = resolver.trim();
     if let Some((who, rest)) = r.split_once(':') {
@@ -1662,12 +1679,12 @@ fn asked_line(blocked: &str, resolver: &str) -> String {
     let r = shorten(r);
     if r.is_empty() || b.is_empty() {
         let only = if b.is_empty() { r } else { b };
-        return question_line(&only, RETRO_QUESTION);
+        return question_line(&only, limit);
     }
     // The blocker gets at least 100, the ask the rest.
     let ask = utf16(&r) + 6;
-    let b = clip(&b, RETRO_QUESTION - ask.min(RETRO_QUESTION - 100));
-    let room = RETRO_QUESTION - utf16(&b);
+    let b = clip(&b, limit - ask.min(limit - 100));
+    let room = limit - utf16(&b);
     if room < ask.min(30) {
         return b;
     }

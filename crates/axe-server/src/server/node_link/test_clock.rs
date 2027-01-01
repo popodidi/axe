@@ -29,7 +29,9 @@ use std::fs::File;
 use std::os::fd::RawFd;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicPtr, AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{
+    AtomicBool, AtomicI64, AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst,
+};
 
 const SECOND: i64 = 1_000_000_000;
 /// A sleep no longer than this, and a wait for a socket that is no longer
@@ -43,6 +45,8 @@ const SHORT: i64 = SECOND / 50;
 const EXACT: i64 = SECOND / 4;
 /// How many threads can be in such a sleep at once.
 const SLOTS: usize = 64;
+/// How many machines can sleep, each by itself.
+const MACHINES: usize = 2;
 
 thread_local! {
     static OWN: Cell<Option<i64>> = const { Cell::new(None) };
@@ -82,9 +86,14 @@ struct Page {
     pipes: [[AtomicI64; 2]; 2],
     /// When the exact sleeps end; 0: none.
     ends: [AtomicI64; SLOTS],
+    /// How long the machine of each process that joined was asleep: its
+    /// monotonic clock did not count that.
+    slept: [AtomicI64; MACHINES],
 }
 
 static PAGE: AtomicPtr<Page> = AtomicPtr::new(std::ptr::null_mut());
+/// The machine this process is on ([`join`]).
+static MACHINE: AtomicUsize = AtomicUsize::new(usize::MAX);
 /// This process moves the shared clock.
 static MOVES: AtomicBool = AtomicBool::new(false);
 /// The real sleeps of its threads, who have something left to do: how many
@@ -104,6 +113,14 @@ fn shared() -> Option<&'static Page> {
 
 fn now() -> Option<i64> {
     own().or_else(|| page().map(|p| p.now.load(SeqCst)))
+}
+
+/// What clock `id` lags behind, on this process's machine: the time it was
+/// asleep, which `CLOCK_BOOTTIME` and the wall clock count.
+fn lag(id: libc::clockid_t) -> i64 {
+    let slept = page().and_then(|p| p.slept.get(MACHINE.load(SeqCst)));
+    let slept = slept.filter(|_| id == libc::CLOCK_MONOTONIC && own().is_none());
+    slept.map_or(0, |s| s.load(SeqCst))
 }
 
 /// Whoever moves the shared clock.
@@ -151,7 +168,14 @@ impl Shared {
     /// Starts again at `to`, once no other process is on the clock.
     pub fn reset(&self, to: i64) {
         self.page.now.store(to * SECOND, SeqCst);
-        self.page.ends.iter().for_each(|e| e.store(0, SeqCst));
+        let zero = |all: &[AtomicI64]| all.iter().for_each(|e| e.store(0, SeqCst));
+        zero(&self.page.ends);
+        zero(&self.page.slept);
+    }
+
+    /// `machine` was asleep for the last `secs` seconds.
+    pub fn slept(&self, machine: usize, secs: i64) {
+        self.page.slept[machine].fetch_add(secs * SECOND, SeqCst);
     }
 
     /// Lets time pass up to `end` (seconds), or until the first exact sleep
@@ -199,9 +223,11 @@ impl Shared {
     }
 }
 
-/// Puts this process on the clock kept in `file` ([`Shared::create`]).
-pub fn join(file: &Path) {
+/// Puts this process, on machine number `machine`, on the clock kept in
+/// `file` ([`Shared::create`]).
+pub fn join(file: &Path, machine: usize) {
     let page = map(file);
+    MACHINE.store(machine, SeqCst);
     for fd in page.pipes.iter().flatten() {
         // SAFETY: a number of ours.
         unsafe { libc::fcntl(fd.load(SeqCst) as RawFd, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -232,12 +258,14 @@ fn map(file: &Path) -> &'static Page {
 }
 
 /// Waits until `fd` has something (`true`) or `limit` passed on the shared
-/// clock; a `short` wait ends at the next nudge too.
+/// clock; a `short` wait ends at the next nudge too. As the kernel's timers,
+/// it does not count the time its machine is asleep.
 fn wait(p: &Page, fd: Option<RawFd>, limit: i64, short: bool) -> bool {
-    let end = p.now.load(SeqCst).saturating_add(limit);
+    let awake = || p.now.load(SeqCst) - lag(libc::CLOCK_MONOTONIC);
+    let end = awake().saturating_add(limit);
     loop {
         let turn = p.turn.load(SeqCst);
-        if p.now.load(SeqCst) >= end {
+        if awake() >= end {
             return false;
         }
         let woken = p.pipes[((turn + 1) % 2) as usize][0].load(SeqCst) as RawFd;
@@ -285,8 +313,11 @@ fn fail(e: libc::c_int) -> libc::c_int {
 
 #[no_mangle]
 extern "C" fn clock_gettime(id: libc::clockid_t, to: *mut libc::timespec) -> libc::c_int {
-    let wall = matches!(id, libc::CLOCK_REALTIME | libc::CLOCK_MONOTONIC);
-    match now().filter(|_| wall) {
+    let known = matches!(
+        id,
+        libc::CLOCK_REALTIME | libc::CLOCK_MONOTONIC | libc::CLOCK_BOOTTIME
+    );
+    match now().filter(|_| known).map(|now| now - lag(id)) {
         Some(now) => unsafe {
             (*to).tv_sec = now / SECOND;
             (*to).tv_nsec = now % SECOND;
@@ -323,7 +354,8 @@ extern "C" fn clock_nanosleep(
     match shared.filter(|_| !ours) {
         Some(p) => {
             let at = unsafe { nanos(&*t) };
-            sleep(p, if until { at - p.now.load(SeqCst) } else { at });
+            let left = || at + lag(id) - p.now.load(SeqCst);
+            sleep(p, if until { left() } else { at });
             0
         }
         None => {

@@ -50,6 +50,9 @@ impl Db {
 }
 
 impl Host for Db {
+    fn runtime_states(&self) -> std::collections::HashMap<String, String> {
+        Default::default()
+    }
     fn cost_cache(&self) -> &axe_core::usage::CostCache {
         &self.cost
     }
