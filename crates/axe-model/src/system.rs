@@ -2361,7 +2361,8 @@ impl System {
         self.ended.retain(|(m, _)| *m != n);
         let p = &mut self.nodes[n];
         let from = p.link.name();
-        p.link.part();
+        // Later than that, no word of it frees anything.
+        p.link.part(now + GRACE);
         self.cov
             .moved("link", from, "the node is removed", p.link.name());
         p.removed = true;
@@ -2471,7 +2472,8 @@ impl System {
                 let w = Work(Kind::Service, s);
                 self.services[s].on_node != Some(n) && !peer(n).removed && self.allowed(w, n)
             }
-            Step::Allow => self.alone.is_some(),
+            // There must be another one to allow.
+            Step::Allow => self.alone.is_some_and(|a| self.two() || peer(a).removed),
             Step::Turn(s, on) => self.services[s].on != on,
             Step::Drain(n, on) => {
                 let p = peer(n);

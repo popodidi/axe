@@ -61,6 +61,8 @@ pub struct Link<M> {
     patience: Secs,
     /// When something last went out to the node.
     pub spoke: Secs,
+    /// A parting one: when it ends, whatever was said.
+    until: Secs,
 }
 
 impl<M: Clone> Link<M> {
@@ -73,6 +75,7 @@ impl<M: Clone> Link<M> {
             waiting: VecDeque::new(),
             patience,
             spoke: 0,
+            until: 0,
         }
     }
 
@@ -130,8 +133,10 @@ impl<M: Clone> Link<M> {
         lost
     }
 
-    /// It may never connect again. A connection it has stays for now.
-    pub fn part(&mut self) {
+    /// It may never connect again. A connection it has stays for now, and
+    /// not after `until`.
+    pub fn part(&mut self, until: Secs) {
+        self.until = until;
         self.state = match self.connected() {
             true => State::Parting,
             false => State::Refused,
@@ -182,8 +187,12 @@ impl<M: Clone> Link<M> {
         self.down.is_empty() && self.up.is_empty() && self.waiting.is_empty()
     }
 
-    /// Whether the oldest unanswered message waited too long.
+    /// Whether the oldest unanswered message waited too long, or a parting
+    /// link did.
     pub fn overdue(&self, now: Secs) -> bool {
+        if self.state == State::Parting && self.until <= now {
+            return true;
+        }
         let unread = self.down.iter().find(|s| s.urgent).map(|s| s.at);
         let oldest = self.waiting.front().copied().into_iter().chain(unread);
         self.open() && oldest.min().is_some_and(|at| at + self.patience <= now)
