@@ -601,7 +601,9 @@ impl Rig {
         match path[..] {
             ["api", "dispatcher", "register"] => return Ok(Heard::Register),
             ["api", "dispatcher", "connect"] => return Ok(Heard::Connect),
-            ["api", "dispatcher", "log-catalog" | "adopt-logs"] => return Ok(Heard::Quiet),
+            ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs"] => {
+                return Ok(Heard::Quiet)
+            }
             ["api", "dispatcher", "service-token"] => {
                 let w = service(&v["service"])?;
                 return Ok(Heard::Ask(w, v["fence"].as_i64(), None, Ask::Key));

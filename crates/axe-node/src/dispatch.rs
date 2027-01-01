@@ -24,6 +24,7 @@ use crate::rule::Use;
 use crate::runtime::{self, Registry};
 use crate::runtime_config::{self, RuntimeConfig};
 
+mod admission_report;
 mod bots;
 mod pre_check;
 mod pushed;
@@ -310,8 +311,10 @@ pub struct Dispatcher {
     /// Routine pre-checks running before a task's first agent run; each holds
     /// its claim and a task slot (`dispatch/pre_check.rs`).
     pre_checks: Vec<pre_check::PreCheck>,
-    /// The last admission report to the server.
+    /// The last admission report queued for the server.
     reported: Option<Reported>,
+    /// Background sender for `POST /api/dispatcher/admission`.
+    admission_reporter: admission_report::AdmissionReporter,
     /// The manual admission hold file (`axe admission hold`).
     hold_path: PathBuf,
     /// Hold reason last written to the journal, so only changes are logged.
@@ -605,6 +608,11 @@ pub fn resume_prompt(id: i64) -> String {
 impl Dispatcher {
     pub fn new(cfg: Config, store: Store) -> Self {
         let url = store.client.base().to_string();
+        let admission_reporter = admission_report::AdmissionReporter::new(
+            store.client.clone(),
+            Arc::clone(&store.server_drain),
+            store.stt.clone(),
+        );
         let minter = service_minter(&store);
         let push = Arc::clone(&store.push);
         let cfg_forms_path = cfg.forms.key_path();
@@ -645,6 +653,7 @@ impl Dispatcher {
                     .filter(|b| !b.is_empty()),
             ),
             reported: None,
+            admission_reporter,
             hold_path: admission::hold_path(),
             hold_logged: None,
             lapse_retry: None,
@@ -1632,6 +1641,7 @@ impl Dispatcher {
         self.runtime_tick();
         self.schedule()?;
         self.report_admission();
+        self.admission_reporter.flush(Duration::from_secs(5));
         Ok(())
     }
 
@@ -1671,10 +1681,6 @@ impl Dispatcher {
         // A due node sample rides on the report (`node_metrics.rs`).
         let sample = self.node_sample();
         let link = self.store.push.link();
-        let same = self
-            .reported
-            .as_ref()
-            .is_some_and(|r| r.used == used && r.held == held);
         let (id, generation) = {
             let j = self.store.journal.lock().unwrap();
             (j.id.clone(), j.generation.clone())
@@ -1713,14 +1719,32 @@ impl Dispatcher {
             view["reason"] = json!(reason);
             view["restarting"] = json!(false);
             view["draining"] = json!(true);
+        } else {
+            self.drain_since = None;
         }
-        if same
-            && sample.is_none()
-            && self
-                .reported
-                .as_ref()
-                .is_some_and(|r| r.link == link && admission::same_view(&r.view, &view))
+        let status = self.admission_reporter.status();
+        let link_changed = self.reported.as_ref().is_none_or(|r| r.link != link);
+        let unchanged = self.reported.as_ref().is_some_and(|r| {
+            r.used == used
+                && r.held == held
+                && r.link == link
+                && admission::same_view(&r.view, &view)
+        });
+        if unchanged && sample.is_none() {
+            let retry_due = status.last_ok == Some(false)
+                && !status.in_flight
+                && !status.has_pending
+                && status.retry_after.is_none_or(|t| Instant::now() >= t);
+            if !retry_due {
+                return;
+            }
+        } else if status.last_ok == Some(false)
+            && !link_changed
+            && (status.in_flight || status.retry_after.is_some_and(|t| Instant::now() < t))
         {
+            // Back off during an outage instead of spamming POSTs on every
+            // tick; leave `self.reported` unchanged so the latest state sends
+            // once the backoff elapses or the link reconnects.
             return;
         }
         let said = view.clone();
@@ -1733,40 +1757,13 @@ impl Dispatcher {
         if let Some(s) = sample {
             body["sample"] = json!(s);
         }
-        let sent =
-            self.store
-                .client
-                .send::<serde_json::Value>("POST", "/api/dispatcher/admission", body);
-        // The server's drain rides on its reply, and the speech model it
-        // set for this node (absent from a server before per-node models).
-        if let Ok(v) = &sent {
-            crate::node_link::set_drain(
-                &self.store.server_drain,
-                crate::node_link::ServerDrain::of(v),
-            );
-            if let Some(m) = v.get("stt_model") {
-                self.store.stt.set_configured(m.as_str().map(String::from));
-            }
-        }
-        if !self.draining() {
-            self.drain_since = None;
-        }
-        let failed = sent.err();
-        // Log the first failure of a streak only, so an unreachable server
-        // cannot flood the journal every sample.
-        if let Some(e) = &failed {
-            if self.reported.is_some() {
-                axe_core::warn!("axe node: admission report failed: {e:#}");
-            }
-            self.reported = None;
-        } else {
-            self.reported = Some(Reported {
-                used,
-                held,
-                view: said,
-                link,
-            });
-        }
+        self.admission_reporter.submit(body);
+        self.reported = Some(Reported {
+            used,
+            held,
+            view: said,
+            link,
+        });
     }
 
     pub fn run(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
@@ -1780,6 +1777,10 @@ impl Dispatcher {
                 axe_core::warn!("axe node: the stop is not written down: {e:#}");
             }
         }
+        if !stop.load(Ordering::SeqCst) {
+            self.admission_reporter.flush(Duration::from_secs(2));
+        }
+        self.admission_reporter.close();
         self.store.push.close(Duration::from_secs(5));
         r
     }
@@ -3343,6 +3344,7 @@ impl Dispatcher {
 
 impl Drop for Dispatcher {
     fn drop(&mut self) {
+        self.admission_reporter.close();
         self.kill_all();
     }
 }
