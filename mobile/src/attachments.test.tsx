@@ -392,3 +392,17 @@ test("the field is the same one in an empty box, while writing and with files", 
   await fireEvent.changeText(box(), "");
   expect(row()).toBeLessThan(0);
 });
+
+test("an iPhone measures the field again after a text that was not typed", async () => {
+  await open();
+  const least = () => Object.assign({}, ...[box().props.style].flat(3)).minHeight as number;
+  await fireEvent(box(), "focus");
+  const before = least();
+  await fireEvent.changeText(box(), "Two lines\nof text");
+  expect(least()).toBe(before);
+  await press("Send");
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  // Its style is what makes React Native measure it, with the text it has now.
+  await waitFor(() => expect(least()).not.toBe(before));
+  expect(Math.abs(least() - before)).toBeLessThan(0.1);
+});

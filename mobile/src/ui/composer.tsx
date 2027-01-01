@@ -79,7 +79,17 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
   const passed = useRef({ text: "", at: 0 });
   const latest = useRef(text);
   latest.current = text;
+  // An iPhone measures the field with the text it had before, and again only when its style changes. A text that was not typed into it (none, once sent) would keep the height of the last one.
+  const shown = passing ?? text;
+  const typed = useRef(shown);
+  const [again, setAgain] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "ios" || typed.current === shown) return;
+    typed.current = shown;
+    setAgain((a) => !a);
+  }, [shown]);
   const change = (t: string) => {
+    typed.current = t;
     // Some keyboards write what they paste as if it was typed.
     if (files && t.length - latest.current.length >= LONG_PASTE_THRESHOLD - 1) {
       const long = insertion(latest.current, t, cursor.current?.at);
@@ -127,7 +137,7 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
       placeholderTextColor={theme.textTertiary}
       selectionColor={theme.accentBlue}
       multiline
-      {...(words ? {} : { value: passing ?? text })}
+      {...(words ? {} : { value: shown })}
       onChangeText={change}
       onFocus={() => {
         setWriting(true);
@@ -138,7 +148,7 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
         editing(false);
       }}
       onSelectionChange={(e) => (cursor.current = { text: latest.current, at: e.nativeEvent.selection.end })}
-      style={[s.input, { color: theme.textPrimary, paddingTop: above, paddingBottom: below, minHeight: least, maxHeight: least + 5 * LINE * scale }]}
+      style={[s.input, { color: theme.textPrimary, paddingTop: above, paddingBottom: below, minHeight: least + (again ? 0.01 : 0), maxHeight: least + 5 * LINE * scale }]}
     >
       {words && (
         <Text>
