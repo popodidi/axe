@@ -87,6 +87,9 @@ import json, os, sys
 found = [d["udid"] for _, ds in sorted(json.load(sys.stdin)["devices"].items()) for d in ds if d["name"] == os.environ["DEVICE"]]
 print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVICE"]))')
     xcrun simctl bootstatus "$device" -b
+    # On GitHub's Macs the phone's push service gets no certificate and tries again
+    # 15 times a second, which starves everything else. Nothing here needs it.
+    xcrun simctl spawn "$device" launchctl bootout system/com.apple.apsd || echo "the push service stays" >&2
     xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
     xcrun simctl install "$device" "$app"
     xcrun simctl addmedia "$device" "$photos/morning.png" "$photos/evening.png"
