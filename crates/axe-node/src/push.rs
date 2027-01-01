@@ -201,6 +201,15 @@ impl Push {
         self.lapsed.load(Ordering::SeqCst) || heard.elapsed() >= self_fence()
     }
 
+    /// The loop has just listed a service in [`Push::service_pids`]. If the
+    /// machine slept since the loop last looked, [`Push::heard`] may have
+    /// ended what was listed before: this one ends too.
+    pub fn listed(&self) {
+        if self.lapsed() {
+            fence_services(self, self_fence());
+        }
+    }
+
     /// Whether the server was heard again after such a silence; the loop
     /// forgets what it had, and is told once.
     pub fn take_lapse(&self) -> bool {

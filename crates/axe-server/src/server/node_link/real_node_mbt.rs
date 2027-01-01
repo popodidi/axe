@@ -3039,12 +3039,18 @@ fn wakes_connected(rig: &mut Rig) -> Result<(), String> {
         rig.flow(waits)?;
     }
     is!(asks(rig) && rig.requests()[n].contains(&Do::Connect(n)) && rig.serves(n, s));
+    let bot = |rig: &Rig| {
+        let mut all = rig.b.model.at[n].runs.values();
+        all.find(|m| m.work.0 == Kind::Bot && m.pid.is_some())?.pid
+    };
+    let pid = bot(rig).ok_or("no bot runs beside it")?;
     rig.step(&Do::Freeze(n, true))?;
     rig.all(Step::Move(s, 1 - n))?;
     rig.beside(n, 80)?;
     is!(rig.serves(1 - n, s));
     rig.step(&Do::Thaw(n))?;
     rig.step(&Do::Connect(n))?;
+    is!(!alive(pid) && !rig.serves(n, s));
     rig.all(Step::Later(1))?;
     is!(asks(rig) && !rig.serves(n, s) && rig.serves(1 - n, s));
     rig.live(30)?;

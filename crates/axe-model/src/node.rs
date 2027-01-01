@@ -553,8 +553,10 @@ impl Whole {
                 // Unheard for so long, what it ran ends, connected or not.
                 if now - m.heard >= SELF_FENCE {
                     m.forgot = true;
-                    let bots = m.runs.values_mut().filter(|r| r.work.0 == Kind::Bot);
-                    bots.for_each(|r| drop(r.ends.insert(End::NodeStopped)));
+                    let all = m.runs.values_mut().filter(|r| r.work.0 == Kind::Bot);
+                    for r in all.filter(|r| r.pid.is_some() || (r.over && !r.told)) {
+                        r.ends.insert(End::NodeStopped);
+                    }
                 }
                 m.heard = now;
             }

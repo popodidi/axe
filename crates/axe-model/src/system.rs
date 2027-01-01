@@ -2228,8 +2228,11 @@ impl System {
             Step::Drain(n, on) => {
                 self.nodes[n].draining = on;
                 self.nodes[n].drained = now;
-                // The bots are told.
-                self.bots.iter_mut().for_each(|b| b.woken |= on);
+                // The bots that may use it are told.
+                for b in 0..BOTS {
+                    let told = on && self.allowed(Work(Kind::Bot, b), n);
+                    self.bots[b].woken |= told;
+                }
             }
             Step::Remove(n, force) => self.remove(n, force),
             Step::Allow => {

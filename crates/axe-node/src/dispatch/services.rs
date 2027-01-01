@@ -1017,6 +1017,8 @@ fn start(
         // At once: the rest of this tick may wait past the self-fence time.
         let mut pids = push.service_pids.lock().unwrap();
         pids.insert(svc.key(), child.id());
+        drop(pids);
+        push.listed();
     }
     Some(started)
 }
