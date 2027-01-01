@@ -476,6 +476,11 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     until,
                     ..
                 } => Some((node, number, "running", until)),
+                Hold::Left {
+                    node,
+                    number,
+                    until,
+                } => Some((node, number, "left", until)),
             };
             same(
                 format!("the hold of {w} (node, number, state, until)"),

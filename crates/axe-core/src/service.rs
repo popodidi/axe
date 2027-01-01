@@ -1398,8 +1398,10 @@ pub fn sync(
     // Leases this node holds on services it no longer runs go once it has
     // stopped them.
     let mine: Vec<String> = tx
-        .prepare("SELECT work_id FROM work_leases WHERE work_kind=?1 AND node_id=?2")?
-        .query_map(params![SERVICE, dispatcher], |r| r.get(0))?
+        .prepare(
+            "SELECT work_id FROM work_leases WHERE work_kind=?1 AND node_id=?2 AND state<>?3",
+        )?
+        .query_map(params![SERVICE, dispatcher, lease::LEFT], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for name in mine {
         let keep = by_name.get(&name).is_some_and(|(s, n)| runs_here(s, n));
@@ -1474,6 +1476,34 @@ pub fn sync(
         changed,
         tunnels_changed,
     })
+}
+
+/// The removed node `dispatcher` (generation `generation`) reports `r`, and
+/// knows that it has no service any more: those it does not run are free for
+/// other nodes ([`crate::lease::LEFT`]). Returns how many that are, and
+/// whether it still runs one.
+pub fn left(
+    conn: &Connection,
+    dispatcher: &str,
+    generation: &str,
+    r: &Report,
+) -> Result<(usize, bool)> {
+    use crate::lease::{LEFT, SERVICE};
+    let left: Vec<String> = conn
+        .prepare(
+            "SELECT work_id FROM work_leases
+              WHERE work_kind=?1 AND node_id=?2 AND generation=?3 AND state=?4",
+        )?
+        .query_map(params![SERVICE, dispatcher, generation, LEFT], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut freed = 0;
+    for name in left.iter().filter(|n| at_rest(r.statuses.get(*n))) {
+        freed += conn.execute(
+            "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND state=?3",
+            params![SERVICE, name, LEFT],
+        )?;
+    }
+    Ok((freed, r.statuses.values().any(|s| !at_rest(Some(s)))))
 }
 
 /// What a node says of its services over its link (a `service_status`
@@ -1745,7 +1775,7 @@ pub fn check_notice(
         match (held, dispatcher) {
             (Some(l), Some(d)) => {
                 let fence = n.fences.get(name).copied().unwrap_or(l.fence);
-                if l.node != d || l.fence != fence {
+                if l.node != d || l.fence != fence || l.state == lease::LEFT {
                     return Err(lease::StaleFence {
                         kind: SERVICE.into(),
                         work: name.clone(),

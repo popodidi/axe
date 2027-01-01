@@ -303,7 +303,7 @@ pub(super) fn node_logs(st: &State, name: &str, lines: usize) -> Result<serde_js
 /// Cleans up in-memory state, forms, metrics and control link after node `name`
 /// is removed; returns the ids of any open forms closed.
 pub(super) fn node_removed(st: &State, name: &str, now: i64) -> Vec<String> {
-    node_link::kick(st, name);
+    node_link::dismiss(st, name);
     st.node
         .lock()
         .unwrap_or_else(|e| e.into_inner())

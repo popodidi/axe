@@ -3,10 +3,10 @@
 //!
 //! | | |
 //! |---|---|
-//! | States | Down; connecting; catching up; live; refused |
+//! | States | Down; connecting; catching up; live; parting; refused |
 //! | Actions | dial, connect, speak, send, read, answer, cut, go silent, come back, time passes |
 //! | Announces | connected, live, lost ([`Link::cut`] returns what went with it) |
-//! | Reacts to | a node was removed ([`Link::refuse`]) |
+//! | Reacts to | a node was removed ([`Link::part`]); the other side may not connect any more ([`Link::refuse`]) |
 //! | Rules | A connection delivers in order and once, or ends. Nothing sent on an old connection arrives on a new one. After a new connection each side says all of it again. A message unanswered for too long ends the connection. |
 //! | Leaves out | What a message says, how it is written, who may connect |
 use crate::Secs;
@@ -22,6 +22,8 @@ pub enum State {
     CatchingUp,
     /// Connected, and the far side has.
     Live,
+    /// Still connected, for a last word and its answer; never again.
+    Parting,
     /// It may not connect any more.
     Refused,
 }
@@ -80,12 +82,18 @@ impl<M: Clone> Link<M> {
             State::Connecting => "connecting",
             State::CatchingUp => "catching up",
             State::Live => "live",
+            State::Parting => "parting",
             State::Refused => "refused",
         }
     }
 
     pub fn connected(&self) -> bool {
         matches!(self.state, State::CatchingUp | State::Live)
+    }
+
+    /// Messages go through, if only the last ones.
+    pub fn open(&self) -> bool {
+        self.connected() || self.state == State::Parting
     }
 
     /// It connects: an older connection of the same side is over.
@@ -105,9 +113,10 @@ impl<M: Clone> Link<M> {
 
     /// The connection is over: what was on its way is lost.
     pub fn cut(&mut self) -> Vec<M> {
-        if self.state != State::Refused {
-            self.state = State::Down;
-        }
+        self.state = match self.state {
+            State::Parting | State::Refused => State::Refused,
+            _ => State::Down,
+        };
         self.waiting.clear();
         let mut lost: Vec<M> = self.down.drain(..).map(|s| s.message).collect();
         lost.extend(self.up.drain(..).map(|s| s.message));
@@ -119,6 +128,14 @@ impl<M: Clone> Link<M> {
         let lost = self.cut();
         self.state = State::Refused;
         lost
+    }
+
+    /// It may never connect again. A connection it has stays for now.
+    pub fn part(&mut self) {
+        self.state = match self.connected() {
+            true => State::Parting,
+            false => State::Refused,
+        };
     }
 
     /// To the node. `urgent`: it must answer in time, or the link ends.
@@ -169,7 +186,7 @@ impl<M: Clone> Link<M> {
     pub fn overdue(&self, now: Secs) -> bool {
         let unread = self.down.iter().find(|s| s.urgent).map(|s| s.at);
         let oldest = self.waiting.front().copied().into_iter().chain(unread);
-        self.connected() && oldest.min().is_some_and(|at| at + self.patience <= now)
+        self.open() && oldest.min().is_some_and(|at| at + self.patience <= now)
     }
 
     /// Whether the server owes the node a sign of life.

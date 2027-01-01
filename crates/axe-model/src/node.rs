@@ -7,7 +7,7 @@
 //! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
 //! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
 //! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
-//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A service that ran without a number when its node was cut off or slept, and may go to another node since: its node cannot know, and runs it until it hears of that. A machine that loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
+//! | Leaves out | the tasks and bots a removed node still runs until its own fence ends them: the server frees their holds at once, so a bot may run twice for that long. A service that ran without a number when its node was cut off or slept, and may go to another node since: its node cannot know, and runs it until it hears of that. A machine that loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
 //!
 //! Who holds what, and what is on its way, is the central models' alone:
 //! [`Whole::sys`], told of the real node's words instead of making them up.
@@ -582,7 +582,7 @@ impl Whole {
             }
             Do::Kill(n) => {
                 self.fault_on("node dies under", n);
-                if self.sys.nodes[n].link.connected()
+                if self.sys.nodes[n].link.open()
                     || self.sys.nodes[n].link.state == Conn::Connecting
                 {
                     self.sys.broken(n);
@@ -1524,7 +1524,7 @@ impl Whole {
             _ => {}
         }
         let p = &self.sys.nodes[n];
-        if p.link.connected() && Some(p.conn) == self.at[n].linked {
+        if p.link.open() && Some(p.conn) == self.at[n].linked {
             self.sys.says(n, m);
         }
         Ok(())
@@ -1542,8 +1542,25 @@ impl Whole {
             return out;
         }
         self.unheard(n, &mut out);
-        // It is told nothing any more, or has to settle first.
-        if self.sys.nodes[n].removed || at.stopped {
+        // It has to settle first.
+        if at.stopped {
+            return out;
+        }
+        // It is told nothing any more but that its services are not its own.
+        if self.sys.nodes[n].removed {
+            let on = at.linked.is_some();
+            for s in at.services.keys().filter(|s| at.wants(**s).is_none()) {
+                if !at.unsure && !at.leaves() {
+                    out.push((format!("stop service {s}"), LOOK + STOP_AFTER, true));
+                }
+            }
+            let gone = at.report.as_ref().is_some_and(|r| {
+                let mut said = r.runs.iter().filter(|(_, p)| p.process != 0);
+                r.seq == at.seq && said.all(|(s, _)| at.services.contains_key(s))
+            });
+            if on && !gone {
+                out.push(looped(format!("answer its last list, {}", at.seq)));
+            }
             return out;
         }
         for (w, number) in &at.offers {
@@ -1709,14 +1726,13 @@ impl Whole {
                 if at.frozen.is_some() || at.woke == Some(self.sys.now) {
                     continue;
                 }
-                // It is told nothing any more: its own fence ends it.
-                if self.sys.nodes[n].removed {
-                    continue;
-                }
+                // What tasks and bots it runs, its own fence ends; but nobody
+                // takes a service that it may still run.
+                let gone = self.sys.nodes[n].removed;
                 on.extend(
                     at.runs
                         .values()
-                        .filter(|m| m.work == w && m.pid.is_some() && !m.doomed)
+                        .filter(|m| m.work == w && m.pid.is_some() && !m.doomed && !gone)
                         .map(|m| (n, Some(m.number))),
                 );
                 if w.0 == Kind::Service {
@@ -1731,6 +1747,9 @@ impl Whole {
             need!(nodes.len() < 2, "{w} runs on both nodes");
             for (n, number) in on {
                 let h = &self.sys.hold[&w];
+                if h.left_by(n) {
+                    continue;
+                }
                 let counts = |number: Option<i64>| match number {
                     Some(f) => h.counts(n, f),
                     // No other node may ever hold it.
@@ -1788,7 +1807,7 @@ impl Whole {
         let reach = |n: Node| !peer(n).link.silent;
         let goes = |n: Node| at(n).goes();
         // Both ends are the same connection.
-        let whole = |n: Node| peer(n).link.connected() && at(n).linked == Some(peer(n).conn);
+        let whole = |n: Node| peer(n).link.open() && at(n).linked == Some(peer(n).conn);
         match *d {
             Do::All(s) => match s {
                 Step::Pass | Step::Restart => true,
@@ -1814,7 +1833,7 @@ impl Whole {
                 _ => false,
             },
             Do::Carry(n) => reach(n) && goes(n) && whole(n) && !peer(n).link.down.is_empty(),
-            Do::Hear(n) => reach(n) && peer(n).link.connected() && !peer(n).link.up.is_empty(),
+            Do::Hear(n) => reach(n) && peer(n).link.open() && !peer(n).link.up.is_empty(),
             // The driver knows what is there.
             Do::Arrive(n, ..) | Do::Dial(n) | Do::Connect(n) => reach(n) && goes(n),
             Do::End(n, w, end) => {

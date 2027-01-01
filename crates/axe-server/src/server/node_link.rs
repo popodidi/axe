@@ -192,8 +192,7 @@ pub(super) fn submit_on(
         .map_err(|_| Refused::Busy)
 }
 
-/// Drops node `id`'s link (`axe node rm`, `node_gate.rs`): its relay ends at
-/// once.
+/// Drops node `id`'s link (`node_gate.rs`): its relay ends at once.
 pub(super) fn kick(st: &State, id: &str) {
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(slot) = relay.remove(id) {
@@ -201,6 +200,43 @@ pub(super) fn kick(st: &State, id: &str) {
         st.push.disconnected(id, &slot.connection);
         st.changes.bump(&Topics::of([Topic::Node]));
     }
+}
+
+/// Node `id` was removed: nothing goes to it any more but the word that it has
+/// no services left. Its link then only waits for its answer
+/// ([`super::scheduler::Push::dismissed`]), which lets other nodes start them.
+pub(super) fn dismiss(st: &State, id: &str) {
+    let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(slot) = relay.remove(id) else { return };
+    drop(relay);
+    if relay_ids(st, id) {
+        let (ttl, now) = (axe_core::lease::run_ttl(), remote::epoch());
+        // First: its self-fence counts from this word.
+        match axe_core::lease::extend_left(&st.conn(), id, now + ttl) {
+            Ok(_) => {
+                let query = st.push.dismiss(id, &slot.connection);
+                let reply = Box::new(|_| {});
+                if slot.sender.try_send(Job { query, reply }).is_err() {
+                    st.push.parted(&slot.connection);
+                }
+            }
+            Err(e) => axe_core::warn!("axe server: node {id}: telling it to stop: {e:#}"),
+        }
+    }
+    st.push.disconnected(id, &slot.connection);
+    st.changes.bump(&Topics::of([Topic::Node]));
+}
+
+/// A heartbeat of the link's node. That it was removed does not end the link
+/// here: [`dismiss`] does.
+fn heartbeat(st: &State, link: &Link) -> Result<()> {
+    let conn = st.conn();
+    remote::heartbeat(&conn, &link.id, &link.generation).or_else(|e| {
+        match axe_core::node_bind::state(&conn, &link.id)?.as_deref() {
+            Some("removed") => Ok(()),
+            _ => Err(e),
+        }
+    })
 }
 
 /// Jobs queued for a lockstep node beyond the one in flight.
@@ -498,6 +534,7 @@ where
     } else {
         lockstep(st, ws, link, receiver, stop).await
     };
+    st.push.parted(&link.connection);
     let mut relay = st.relay.lock().unwrap_or_else(|e| e.into_inner());
     if relay
         .get(&link.id)
@@ -582,7 +619,12 @@ fn patient(query: &serde_json::Value) -> bool {
 /// for one pass), `service_status` (what its services do, on a change) and `reattach_runs` (its open runs after a
 /// reconnect). Anything else is an error.
 fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()> {
-    match frame["kind"].as_str() {
+    let kind = frame["kind"].as_str();
+    // Of a removed node only what its services do counts.
+    if kind != Some("service_status") && st.push.dismissed(&link.connection) {
+        return Ok(());
+    }
+    match kind {
         Some("node_telemetry") => {
             st.push
                 .telemetry(&link.id, &link.connection, &frame["telemetry"]);
@@ -590,8 +632,7 @@ fn unasked(st: &Arc<State>, link: &Link, frame: &serde_json::Value) -> Result<()
         }
         Some("service_status") => {
             let r = serde_json::from_value(frame.clone()).context("a service_status frame")?;
-            st.push.service_status(&link.id, &link.connection, r);
-            Ok(())
+            db(|| super::scheduler::service_status(st, &link.id, &link.connection, r))
         }
         // `axe node --once`: its room, for what is ready now.
         Some("node_pass") => {
@@ -630,19 +671,35 @@ where
     let mut beat: Option<Instant> = None;
     let mut renewed: Option<Instant> = None;
     let mut read: Option<Instant> = None;
+    // The node was removed: when nobody waits for its word any more.
+    let mut until: Option<Instant> = None;
     loop {
+        if until.is_some() && !st.push.dismissed(&link.connection) {
+            return Ok(());
+        }
         let oldest = pending
             .iter()
             .filter(|(rid, _)| !offers.contains_key(rid))
             .map(|(_, (at, _))| *at)
             .min();
         let lapse = offers.values().min().copied();
-        let deadline = (oldest.unwrap_or(sent) + IDLE).min(lapse.unwrap_or(sent + IDLE));
+        let quiet = until.unwrap_or(sent + IDLE);
+        let deadline = oldest
+            .map_or(quiet, |o| o + IDLE)
+            .min(lapse.unwrap_or(quiet));
         let job = tokio::select! {
             _ = stopped(&mut stop) => return Ok(()),
-            next = receiver.recv(), if pending.len() < IN_FLIGHT => match next {
+            next = receiver.recv(), if until.is_none() && pending.len() < IN_FLIGHT => match next {
                 Some(job) => Some(job),
-                None => return Ok(()),
+                None => {
+                    // Nobody waits for its other answers, and it takes no work.
+                    pending.retain(|rid, _| !offers.contains_key(rid));
+                    pending.values_mut().for_each(|(_, job)| *job = None);
+                    offers.clear();
+                    let ttl = Duration::from_secs(axe_core::lease::run_ttl() as u64);
+                    until = Some(Instant::now() + ttl);
+                    continue;
+                }
             },
             message = stream.next() => {
                 let message = message.context("the node closed the link")??;
@@ -661,7 +718,7 @@ where
                 offers.remove(&id);
                 if let Some((_, job)) = pending.remove(&id) {
                     if beat.is_none_or(|t| t.elapsed() >= REFRESH) {
-                        db(|| remote::heartbeat(&st.conn(), &link.id, &link.generation))?;
+                        db(|| heartbeat(st, link))?;
                         // It reports its state only when that changes: its
                         // last report holds while it answers.
                         if node_gate::takes_work(st, &link.id) {
@@ -695,6 +752,9 @@ where
                 }
                 if !lapsed.is_empty() || oldest.is_some() {
                     continue;
+                }
+                if until.is_some() {
+                    return Ok(());
                 }
                 None
             },

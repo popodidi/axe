@@ -172,7 +172,8 @@ impl Rig {
     /// The node answered a frame: the loop's part of it.
     fn answered(&mut self, n: Node, job: Option<Answer>, answer: Value) {
         let st = Arc::clone(self.st());
-        remote::heartbeat(&st.conn(), NODE[n], &self.generation[n]).unwrap();
+        let w = self.wires[n].as_ref().unwrap();
+        super::heartbeat(&st, &w.link).unwrap();
         if let Some(reply) = job {
             reply(answer);
         }
@@ -206,6 +207,7 @@ impl Rig {
     fn hang_up(&mut self, n: Node) {
         if let Some(w) = self.wires[n].take() {
             let st = self.st();
+            st.push.parted(&w.link.connection);
             let mut relay = st.relay.lock().unwrap();
             if relay
                 .get(NODE[n])
@@ -484,7 +486,9 @@ impl Rig {
                 self.owner(step)?;
                 if let Step::Remove(n, force) = *step {
                     if self.model.removes(n, force) {
-                        (self.wires[n], self.old[n]) = (None, None);
+                        self.old[n] = None;
+                        let wire = self.wires[n].iter_mut();
+                        wire.for_each(|w| w.offers.clear());
                     }
                 }
             }
@@ -492,6 +496,19 @@ impl Rig {
         let mut want: [Vec<Msg>; NODES] = Default::default();
         for (n, m) in self.model.take(step) {
             want[n].push(m);
+        }
+        for n in 0..NODES {
+            // Its loop ends when a removed node said its last word.
+            let p = &self.model.nodes[n];
+            let (parts, open) = (p.removed, p.link.open());
+            let waits = |w: &Wire| self.st().push.dismissed(&w.link.connection);
+            let waits = self.wires[n].as_ref().is_some_and(waits);
+            if parts && waits != open {
+                return Err(format!("the server waits for removed node {n}: {waits}"));
+            }
+            if parts && !open {
+                self.hang_up(n);
+            }
         }
         for (n, want) in want.iter().enumerate() {
             let got = self.take_frames(n);
