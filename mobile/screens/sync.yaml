@@ -8,7 +8,7 @@ appId: io.axeos.mobile.edge
 # Open ledger once while online so its messages stay in memory when offline.
 - scrollUntilVisible: { element: { id: "chat-c1" }, centerElement: true, timeout: 40000 }
 - tapOn: { id: "chat-c1" }
-- extendedWaitUntil: { visible: ".*December in one table.*", timeout: 15000 }
+- extendedWaitUntil: { visible: ".*Send a reminder on Monday.*", timeout: 15000 }
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 15000 }
 - scrollUntilVisible: { element: ".*localhost:8787.*", direction: UP, timeout: 10000 }
