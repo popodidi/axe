@@ -130,6 +130,8 @@ struct Event {
     archived: bool,
     /// The number of its last read, kept when it is unread again.
     seq: i64,
+    /// That number when its question was settled, if it was archived then.
+    settled: i64,
 }
 
 struct Rig {
@@ -279,6 +281,7 @@ impl Rig {
             times: 1,
             archived: false,
             seq: 0,
+            settled: 0,
         });
         self.log.last_mut().unwrap()
     }
@@ -361,6 +364,10 @@ impl Rig {
                 let g = format!("task:{id}");
                 if old == "escalated" {
                     self.mark(|e| e.group == g && e.escalated);
+                    let of = self.log.iter_mut().filter(|e| e.group == g);
+                    for e in of.filter(|e| e.escalated && e.archived) {
+                        e.settled = e.seq;
+                    }
                 }
                 if owner && new != "in_progress" {
                     self.mark(|e| e.group == g);
@@ -532,7 +539,11 @@ impl Rig {
                     .collect();
                 let had = self.log.len();
                 self.log.retain(|e| {
-                    let old = days > if e.read { 90 } else { 365 };
+                    // What is unread again stays until it is read.
+                    let old = match e.read {
+                        true => days > 90,
+                        false => days > 365 && e.seq == 0,
+                    };
                     !old || e.id == top || (e.seq == seq && seq > 0) || waits.contains(&e.group)
                 });
                 // In small batches, as the server does it.
@@ -584,7 +595,7 @@ impl Rig {
         }
         let seen = mine.map_or(0, |i| self.marks[i]);
         for e in self.log.iter_mut() {
-            let told = mine.is_some() && e.message <= seen;
+            let told = mine.is_some() && e.message <= seen || e.settled == e.seq;
             if back.contains(&e.id) && what.read.contains(&e.id) && !told {
                 e.read = false;
             }

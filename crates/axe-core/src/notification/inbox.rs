@@ -267,11 +267,10 @@ pub fn list(
 pub fn events(conn: &Connection, group: &str, view: View, before: Option<i64>) -> Result<Events> {
     let mut events = newest(conn, group, view, before, EVENTS_PAGE + 1)?;
     if events.is_empty() && before.is_none() {
-        let place = match view {
-            View::Inbox => "",
-            View::Archive => " in the archive",
-        };
-        bail!("inbox group {group:?} not found{place}");
+        match view {
+            View::Inbox => bail!("inbox group {group:?} not found"),
+            View::Archive => bail!("archived inbox group {group:?} not found"),
+        }
     }
     let more = events.len() > EVENTS_PAGE;
     events.truncate(EVENTS_PAGE);
@@ -597,8 +596,10 @@ pub fn unarchive(conn: &mut Connection, sink: &dyn EventSink, what: &Archived) -
         .collect::<Vec<_>>())
     .to_string();
     let seen = now.unwrap_or(0);
+    // Not what was settled while it was archived ([`settled`]).
     const NEW: &str = "id IN (SELECT value FROM json_each(?1)) AND read_at IS NOT NULL
-       AND COALESCE(json_extract(data,'$.message_id'),?2+1)>?2";
+       AND COALESCE(json_extract(data,'$.message_id'),?2+1)>?2
+       AND json_extract(data,'$.settled') IS NOT read_seq";
     tx.execute(
         &format!(
             "UPDATE notification_deliveries SET sent_at=NULL, outcome=NULL
@@ -667,9 +668,10 @@ pub fn unread(conn: &mut Connection, sink: &dyn EventSink, group: &str) -> Resul
 
 /// Drops events whose time is over ([`KEEP_READ_DAYS`], [`KEEP_UNREAD_DAYS`])
 /// at `now`, at most `limit`, with their deliveries; how many. What still
-/// waits for the owner stays. So does the newest event of a runtime whose
-/// state no node has reported yet: it may wait. New ids and read numbers
-/// follow the highest, so the events that hold them stay too.
+/// waits for the owner stays, and what was marked unread, until it is read. So
+/// does the newest event of each kind of a runtime whose state no node has
+/// reported yet: it may wait. New ids and read numbers follow the highest, so
+/// the events that hold them stay too.
 pub fn prune(
     conn: &mut Connection,
     runtimes: &HashMap<String, String>,
@@ -689,12 +691,12 @@ pub fn prune(
                  WHERE read_seq=(SELECT MAX(read_seq) FROM notifications)
                UNION ALL SELECT MAX(id) FROM notifications
                  WHERE principal=?1 AND group_ref LIKE 'runtime:%'
-                   AND group_ref NOT IN (SELECT value FROM json_each(?5)) GROUP BY group_ref),
+                   AND group_ref NOT IN (SELECT value FROM json_each(?5)) GROUP BY group_ref, kind),
              old(id, group_ref) AS (
                SELECT id, group_ref FROM notifications INDEXED BY notifications_group
                  WHERE principal=?1 AND read_at<?2 AND COALESCE(archived_at,'')<?2
                UNION ALL SELECT id, group_ref FROM notifications INDEXED BY notifications_unread
-                 WHERE principal=?1 AND read_at IS NULL AND created_at<?3)
+                 WHERE principal=?1 AND read_at IS NULL AND read_seq IS NULL AND created_at<?3)
              SELECT id FROM old WHERE group_ref NOT IN (SELECT value FROM json_each(?4))
                AND id NOT IN (SELECT id FROM kept WHERE id IS NOT NULL) LIMIT ?6",
         )?
@@ -745,13 +747,21 @@ pub fn changed(conn: &Connection, group: &str) -> Result<()> {
 }
 
 /// Task `task` is not escalated any more: its question is settled, whoever
-/// did it.
+/// did it. One that is archived was read by that: undoing the archive does not
+/// make it new again.
 pub(crate) fn settled(conn: &Connection, task: i64) -> Result<()> {
+    let group = format!("task:{task}");
     mark(
         conn,
         OWNER,
         "kind='task.escalated' AND group_ref=json_extract(?2,'$')",
-        &json!(format!("task:{task}")),
+        &json!(group),
+    )?;
+    conn.execute(
+        "UPDATE notifications SET data=json_set(data,'$.settled',read_seq)
+         WHERE principal=?1 AND group_ref=?2 AND kind='task.escalated'
+           AND archived_at IS NOT NULL",
+        params![OWNER, group],
     )?;
     Ok(())
 }

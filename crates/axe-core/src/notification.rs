@@ -272,11 +272,12 @@ pub fn due_telegram(conn: &Connection, now: i64) -> Result<Vec<Due>> {
 }
 
 /// Records how Telegram delivery `delivery` ended (`sent`, `failed: ...`,
-/// `disabled`); a delivery already settled (read meanwhile) keeps its outcome.
+/// `disabled`). One that was read meanwhile keeps its outcome, unless it was
+/// sent all the same: undoing an archive must not send it twice.
 pub fn settle(conn: &Connection, delivery: i64, outcome: &str) -> Result<()> {
     conn.execute(
         "UPDATE notification_deliveries SET sent_at=?2, outcome=?3
-         WHERE id=?1 AND sent_at IS NULL",
+         WHERE id=?1 AND (sent_at IS NULL OR (outcome='read' AND ?3='sent'))",
         params![delivery, ts(crate::remote::epoch()), outcome],
     )?;
     Ok(())

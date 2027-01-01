@@ -210,6 +210,9 @@ struct State {
     cost: axe_core::usage::CostCache,
     /// Each node's last admission report and when it arrived, by node id.
     admission: Mutex<HashMap<String, (serde_json::Value, Instant)>>,
+    /// The runtime alerts Telegram did not take, which are in the Inbox, and
+    /// when each was last tried ([`runtime_alert`]).
+    untaken: Mutex<HashMap<String, Instant>>,
     /// When each node in `admission` was last heard (`node_seen`).
     heard: Mutex<HashMap<String, crate::node_watch::Heard>>,
     /// Each node's current pause episode of task admission, by node id.
@@ -2598,6 +2601,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         rc: Arc::default(),
         cost: Default::default(),
         admission: Mutex::default(),
+        untaken: Mutex::default(),
         heard: Mutex::default(),
         pause: Mutex::default(),
         telegram: Some(Arc::new(Gateway::new(
@@ -5826,9 +5830,13 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
     }
 }
 
+/// An alert that comes again within this time is the same one, tried again.
+const UNTAKEN: Duration = Duration::from_secs(60);
+
 /// A login started in Telegram answers that chat, irrespective of the
 /// notice destination; the Inbox has the answer too. Recovery still retires
-/// any earlier Desktop warning.
+/// any earlier Desktop warning. The node sends an alert that Telegram did not
+/// take every few seconds: it is logged the first time.
 fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_json::Value> {
     use crate::core::Axe;
     use axe_core::runtime_views::{alert_text, Clock};
@@ -5843,13 +5851,31 @@ fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_
     } else {
         None
     };
-    let sent = notices::runtime(&mut st.conn(), node, b, text.as_deref(), desktop)?;
+    let of = format!("{node} {} ", b["runtime"]);
+    let alert = format!("{of}{b}");
+    let untaken = || st.untaken.lock().unwrap_or_else(|e| e.into_inner());
+    let again = {
+        let mut tried = untaken();
+        // After it worked, the same alert is news.
+        let over =
+            |k: &String| b["state"] == crate::runtime::OK && *k != alert && k.starts_with(&of);
+        tried.retain(|k, at| at.elapsed() < UNTAKEN && !over(k));
+        !desktop && tried.contains_key(&alert)
+    };
+    let sent = !again && notices::runtime(&mut st.conn(), node, b, text.as_deref(), desktop)?;
     st.changes.nudge_notifications();
     if desktop && dest == Delivery::Desktop {
         return Ok(json!({"sent":sent}));
     }
     let telegram = match &st.telegram {
-        Some(gw) => gw.runtime_alert(st, b, origin)?,
+        Some(gw) => {
+            let taken = gw.runtime_alert(st, b, origin);
+            match &taken {
+                Err(_) if !desktop => drop(untaken().insert(alert, Instant::now())),
+                _ => drop(untaken().remove(&alert)),
+            }
+            taken?
+        }
         None => json!({"sent": false, "reason": "telegram is not configured on this server"}),
     };
     Ok(if desktop {

@@ -800,9 +800,9 @@ impl Chats {
     pub fn mark_unread(&mut self, who: Who, chat: Id) -> Yes<Id> {
         let c = self.seen(who, chat)?;
         self.wrote_in(&c, who)?;
-        let newest = self.said(chat).filter(|m| m.sender != who).next_back();
+        let newest = self.said(chat).rfind(|m| m.sender != who);
         let newest = newest.map(|m| m.id).ok_or(No::Bad)?;
-        let before = self.said(chat).filter(|m| m.id < newest).next_back();
+        let before = self.said(chat).rfind(|m| m.id < newest);
         let before = before.map_or(0, |m| m.id);
         let back = c.member(who).unwrap().read >= newest;
         if back {

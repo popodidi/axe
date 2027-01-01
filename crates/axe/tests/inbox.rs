@@ -669,10 +669,68 @@ fn undo_restores_everything() {
         assert_eq!((kept.count, kept.groups.len()), (now.count, 1));
         assert_eq!((&kept.groups[0].group, kept.groups[0].new), (g, 0));
         inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
-        assert_eq!(list(&c), was, "{g}");
+        let mut back = list(&c);
+        // A read number is used once, and kept.
+        let events = back.groups.iter_mut().flat_map(|g| &mut g.events);
+        events.for_each(|n| n.read_seq = None);
+        assert_eq!(back, was, "{g}");
         assert_eq!(stored(&c), at, "{g}");
     }
     assert_eq!(due(&c), waits);
+}
+
+/// Undo does not ask again what was settled meanwhile, nor send again what
+/// Telegram was just sending.
+#[test]
+fn undo_leaves_what_happened_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(&dir);
+    telegram(&mut c);
+    let t = task(&mut c, "Ship it");
+    state(&mut c, "agent", t, "escalated", None);
+    let g = format!("task:{t}");
+    let done = archive(&mut c, &g, 1);
+    state(&mut c, "agent", t, "in_progress", None);
+    inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
+    assert_eq!(one(&c, &g).new, 0);
+    assert!(due(&c).is_empty());
+    // Marked unread by hand after that, it is new, also after an undo.
+    inbox::unread(&mut c, &NoopSink, &g).unwrap();
+    let done = archive(&mut c, &g, 1);
+    inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
+    assert_eq!(one(&c, &g).new, 1);
+
+    let chat = with(&mut c, "owner", "ada");
+    say(&mut c, "bot:ada", chat, "Hello");
+    let sending = notification::due_telegram(&c, epoch()).unwrap();
+    let done = archive(&mut c, &format!("chat:{chat}"), 2);
+    notification::settle(&c, sending[0].delivery, "sent").unwrap();
+    inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
+    assert_eq!(one(&c, &format!("chat:{chat}")).new, 1);
+    assert!(due(&c).is_empty());
+}
+
+/// A notice only the Inbox shows leaves a Desktop banner that still holds.
+#[test]
+fn an_inbox_notice_closes_no_banner() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(&dir);
+    let banners = |c: &Connection| notification::cursor(c, "owner").unwrap().unread;
+    let a = |state: &str, class: &str| json!({"runtime":"claude-1","state":state,"class":class});
+    let needs = a("needs_login", "auth_invalid");
+    notices::runtime(&mut c, "n", &needs, Some("needs a login"), true).unwrap();
+    notices::owner(&mut c, About::Node("n"), "silent", true).unwrap();
+    assert_eq!(banners(&c), 2);
+    let failed = a("needs_login", "login_failed");
+    notices::runtime(&mut c, "n", &failed, Some("the login failed"), false).unwrap();
+    notices::owner(&mut c, About::Node("n"), "still silent", false).unwrap();
+    assert_eq!(banners(&c), 2);
+    assert_eq!(one(&c, "runtime:n:claude-1").new, 2);
+    // It works again: nothing is left to do.
+    let works = a("ok", "login_ok");
+    notices::runtime(&mut c, "n", &works, Some("works"), false).unwrap();
+    assert_eq!(banners(&c), 1);
+    assert_eq!(one(&c, "runtime:n:claude-1").new, 1);
 }
 
 /// Telegram repeats what stays unread, never what the owner has seen.
@@ -787,8 +845,12 @@ fn old_events_go_but_not_what_waits() {
     assert_eq!(seq(&c, 11), seq(&c, 9).map(|s| s + 1));
     // The task is settled: its event and delivery go.
     state(&mut c, "agent", t, "in_progress", None);
-    assert_eq!(prune(&mut c, &states), 2);
+    assert_eq!(prune(&mut c, &states), 3);
     assert_eq!(ids(&c), [2, 3, 4, 7, 11]);
+    // One of long ago that the owner marked unread stays.
+    inbox::unread(&mut c, &NoopSink, "node:n2").unwrap();
+    assert_eq!(prune(&mut c, &states), 0);
+    assert!(ids(&c).contains(&2));
     let left: i64 = c
         .query_row("SELECT COUNT(*) FROM notification_deliveries", [], |r| {
             r.get(0)
@@ -928,7 +990,6 @@ fn telegram_notices_reach_the_inbox_alone() {
     next(&mut ws, |v| (v["type"] == "ready").then_some(()));
     alert("needs_login", "auth_invalid");
     hears_inbox(&mut ws);
-    // Told again until Telegram takes it.
     alert("needs_login", "auth_invalid");
     let g = "runtime:one:claude-1";
     let row = srv.get("/api/inbox")["groups"][0].clone();
@@ -947,7 +1008,6 @@ fn telegram_notices_reach_the_inbox_alone() {
     assert_eq!(log["cursor"]["unread"], 0);
     // Each word on it counts, also one that was said before.
     for _ in 0..2 {
-        alert("ok", "login_ok");
         alert("ok", "login_ok");
         let row = srv.get("/api/inbox")["groups"][0].clone();
         assert_eq!(row["events"][0]["kind"], "server.runtime_result", "{row}");

@@ -31,21 +31,6 @@ pub fn destination(conn: &Connection) -> Result<Delivery> {
     delivery(&desktop.config)
 }
 
-/// Whether the owner has this very notice unread already, as the last word on
-/// its thing (the server has no such: its notices are about many). Asked for
-/// one that goes to Telegram only: its sender tries again until Telegram took
-/// it, which without Telegram is never.
-fn told(conn: &Connection, n: &New) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM notifications WHERE principal=?1 AND group_ref=?2
-           AND read_at IS NULL AND kind=?3 AND title=?4 AND body=?5
-           AND (?2=?6 OR id=(SELECT MAX(id) FROM notifications
-             WHERE principal=?1 AND group_ref=?2)))",
-        params![n.principal, n.group, n.kind, n.title, n.body, inbox::SERVER],
-        |r| r.get(0),
-    )?)
-}
-
 fn notice(kind: &str, source_ref: String, group: String, text: &str, data: Value) -> New<'static> {
     let (title, body) = text.split_once('\n').unwrap_or((text, ""));
     // Long access and conflict explanations belong in the banner body.
@@ -83,7 +68,9 @@ pub enum About<'a> {
 /// The node watch sends periodic reminders. Keep only its latest status
 /// unread per node, without collapsing unrelated access or service events.
 /// A notice of several services is one banner, and news of each of them.
-/// Without `banner` only the Inbox shows it.
+/// Without `banner` only the Inbox shows it, and it closes no banner. One about
+/// the server is then written once while it is unread: who sends it tries again
+/// until Telegram took it, which without Telegram is never.
 pub fn owner(conn: &mut Connection, about: About, text: &str, banner: bool) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let add = |n: New| -> Result<()> {
@@ -91,15 +78,13 @@ pub fn owner(conn: &mut Connection, about: About, text: &str, banner: bool) -> R
             inbox_only: n.inbox_only || !banner,
             ..n
         };
-        if !banner && told(&tx, &n)? {
-            return Ok(());
-        }
         if n.kind == "server.node" {
             mark(
                 &tx,
                 OWNER,
-                "kind='server.node' AND source_ref=json_extract(?2,'$')",
-                &json!(n.source_ref),
+                "kind='server.node' AND source_ref=json_extract(?2,'$.source')
+                 AND (inbox_only OR json_extract(?2,'$.banner'))",
+                &json!({"source": n.source_ref, "banner": banner}),
             )?;
         }
         insert(&tx, &n).map(drop)
@@ -126,7 +111,13 @@ pub fn owner(conn: &mut Connection, about: About, text: &str, banner: bool) -> R
         }
         About::Server | About::Services(_) => {
             let (source, group) = (inbox::SERVER.into(), inbox::SERVER.into());
-            add(notice("server.notice", source, group, text, json!({})))?;
+            let n = notice("server.notice", source, group, text, json!({}));
+            let unread = "SELECT EXISTS(SELECT 1 FROM notifications
+               WHERE principal=?1 AND group_ref=?2 AND read_at IS NULL AND title=?3 AND body=?4)";
+            let told = params![OWNER, n.group, n.title, n.body];
+            if banner || !tx.query_row(unread, told, |r| r.get::<_, bool>(0))? {
+                add(n)?;
+            }
         }
     }
     tx.commit()?;
@@ -136,7 +127,8 @@ pub fn owner(conn: &mut Connection, about: About, text: &str, banner: bool) -> R
 /// A runtime alert can close a previous notice even after a destination
 /// change or when a login result belongs to a Telegram chat. Only persist
 /// the fields needed for display, deduplication and recovery. Without
-/// `banner` only the Inbox shows it. Whether it is new.
+/// `banner` only the Inbox shows it, and only a recovery closes a banner.
+/// Whether it is new.
 pub fn runtime(
     conn: &mut Connection,
     node: &str,
@@ -186,11 +178,6 @@ pub fn runtime(
             ..notice(kind, source.clone(), group, text, data)
         }
     });
-    if let Some(n) = &new {
-        if !banner && told(&tx, n)? {
-            return Ok(false);
-        }
-    }
     // Replace an earlier warning for the same login, including when
     // the node retries after the Telegram half of a dual delivery failed.
     if recovered || (text.is_some() && !nearly) {
@@ -198,8 +185,9 @@ pub fn runtime(
             &tx,
             OWNER,
             "kind='server.runtime' AND source_ref=json_extract(?2,'$.source')
-             AND json_extract(data,'$.provider') IS json_extract(?2,'$.provider')",
-            &json!({"source":source, "provider":a["provider"]}),
+             AND json_extract(data,'$.provider') IS json_extract(?2,'$.provider')
+             AND (inbox_only OR json_extract(?2,'$.banner'))",
+            &json!({"source":source, "provider":a["provider"], "banner": banner || recovered}),
         )?;
     }
     if let Some(n) = &new {
@@ -207,8 +195,9 @@ pub fn runtime(
             mark(
                 &tx,
                 OWNER,
-                "kind='server.nearly_out' AND source_ref=json_extract(?2,'$')",
-                &json!(source),
+                "kind='server.nearly_out' AND source_ref=json_extract(?2,'$.source')
+                 AND (inbox_only OR json_extract(?2,'$.banner'))",
+                &json!({"source": source, "banner": banner}),
             )?;
         }
         insert(&tx, n)?;

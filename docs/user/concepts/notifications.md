@@ -121,8 +121,8 @@ axe inbox unarchive chat:4        # bring it back
   notice that it keeps crashing joins the same row.
 
 - **Old events go by themselves:** 90 days after you read or archived them, or a
-  year after they came if you never did. What still waits for you stays. The chat
-  or task itself is not touched.
+  year after they came if you never did. What still waits for you stays, and so
+  does what you marked unread. The chat or task itself is not touched.
 
 [Server notices](#server-notices) are in the Inbox wherever they are delivered,
 also when Telegram is not set up. Sign-in links are not.

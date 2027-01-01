@@ -2563,7 +2563,7 @@ impl App {
             }
             self.told(&f, at, version.protocol)?;
             self.unread_told = match &f {
-                Frame::Changed(_, c) => Some(c.id).filter(|_| c.unread > 0),
+                Frame::Changed(_, c) => (c.unread > 0).then_some(c.id),
                 _ => None,
             };
             if let Frame::Message(_, m) = &f {
