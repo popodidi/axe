@@ -19,8 +19,8 @@ import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import { CH, type AxeApi, type ConnState, type OpenTarget } from "../shared/ipc";
 import { DEFAULT_APP, type ProfilesState } from "../shared/profiles";
 import { localStt } from "../shared/stt";
-import { createWorkspaceStore } from "./workspace-store";
-import type { Recorder } from "./recorder";
+import { createWorkspaceStore } from "../renderer/workspace-store";
+import type { Recorder } from "../renderer/recorder";
 
 const VERSION = "0.19.0";
 const BEGIN_SEC = Math.floor(Date.UTC(2026, 11, 18, 8, 0, 0) / 1000);
@@ -719,49 +719,48 @@ export class DesktopChatHarness {
 
   /** Builds the thin `AxeApi` wired to real `ClientBridge` + `AxeDataHub` + `HubIpcBridge`. */
   api(): AxeApi {
-    const h = this;
     const noop = () => () => {};
     const okNull = async () => ({ ok: true as const, value: null });
     return {
-      getState: async () => h.connState,
+      getState: async () => this.connState,
       onState: (cb) => {
-        h.stateListeners.add(cb);
-        return () => h.stateListeners.delete(cb);
+        this.stateListeners.add(cb);
+        return () => this.stateListeners.delete(cb);
       },
       onChatEvent: (cb) => {
-        h.chatEventListeners.add(cb);
-        return () => h.chatEventListeners.delete(cb);
+        this.chatEventListeners.add(cb);
+        return () => this.chatEventListeners.delete(cb);
       },
-      hubSubscribe: async (spec) => h.ipcBridge.subscribe(h.sender, spec),
-      hubUnsubscribe: (subId) => void h.ipcBridge.unsubscribe(h.sender.id, subId),
-      hubSetPaused: (subId, paused) => void h.ipcBridge.setPaused(h.sender.id, subId, paused),
-      hubTouch: (scope, opts) => h.ipcBridge.touch(scope, opts),
-      hubAction: (action) => h.ipcBridge.action(action),
-      hubResync: async (subId) => h.ipcBridge.resync(h.sender.id, subId),
+      hubSubscribe: async (spec) => this.ipcBridge.subscribe(this.sender, spec),
+      hubUnsubscribe: (subId) => void this.ipcBridge.unsubscribe(this.sender.id, subId),
+      hubSetPaused: (subId, paused) => void this.ipcBridge.setPaused(this.sender.id, subId, paused),
+      hubTouch: (scope, opts) => this.ipcBridge.touch(scope, opts),
+      hubAction: (action) => this.ipcBridge.action(action),
+      hubResync: async (subId) => this.ipcBridge.resync(this.sender.id, subId),
       onHubPatch: (cb) => {
-        h.patchListeners.add(cb);
-        return () => h.patchListeners.delete(cb);
+        this.patchListeners.add(cb);
+        return () => this.patchListeners.delete(cb);
       },
-      getWorkspace: async () => h.workspaceState,
+      getWorkspace: async () => this.workspaceState,
       setWorkspace: (state) => {
-        h.workspaceState = state;
+        this.workspaceState = state;
       },
-      getUiState: async () => h.uiStates.get(h.activeProfile) ?? null,
+      getUiState: async () => this.uiStates.get(this.activeProfile) ?? null,
       setUiState: (state) => {
-        h.uiStates.set(h.activeProfile, state);
+        this.uiStates.set(this.activeProfile, state);
       },
       getLayouts: async () => null,
       setLayouts: okNull,
       retry: async () => {
-        await h.bridge.retry();
+        await this.bridge.retry();
         return { ok: true as const, value: null };
       },
-      listChats: () => h.bridge.listChats(),
-      pageChats: (q) => h.bridge.pageChats(q),
-      pairChat: (bot) => h.bridge.pairChat(bot),
-      listBots: () => h.bridge.listBots(),
+      listChats: () => this.bridge.listChats(),
+      pageChats: (q) => this.bridge.pageChats(q),
+      pairChat: (bot) => this.bridge.pairChat(bot),
+      listBots: () => this.bridge.listBots(),
       createBot: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
-      listNodes: () => h.bridge.listNodes(),
+      listNodes: () => this.bridge.listNodes(),
       getRuntimes: async () => ({ ok: true as const, value: { runtimes: [] } as never }),
       addRuntime: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
       installRuntime: okNull,
@@ -769,20 +768,20 @@ export class DesktopChatHarness {
       submitForm: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
       getForm: async () => ({ ok: false as const, status: 404, error: "not found" }),
       getPlacement: async () => ({ ok: true as const, value: {} }),
-      listMessages: (chatId, q) => h.bridge.listMessages(chatId, q),
-      sendMessage: (m) => h.bridge.sendMessage(m),
-      editMessage: (chatId, msgId, body) => h.bridge.editMessage(chatId, msgId, body),
-      openThread: (chatId, msgId) => h.bridge.openThread(chatId, msgId),
-      pressButton: (chatId, msgId, data, key) => h.bridge.pressButton(chatId, msgId, data, key),
-      markRead: (chatId, seq) => h.bridge.markRead(chatId, seq),
+      listMessages: (chatId, q) => this.bridge.listMessages(chatId, q),
+      sendMessage: (m) => this.bridge.sendMessage(m),
+      editMessage: (chatId, msgId, body) => this.bridge.editMessage(chatId, msgId, body),
+      openThread: (chatId, msgId) => this.bridge.openThread(chatId, msgId),
+      pressButton: (chatId, msgId, data, key) => this.bridge.pressButton(chatId, msgId, data, key),
+      markRead: (chatId, seq) => this.bridge.markRead(chatId, seq),
       uploadBlob: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
-      getDraft: async (chatId) => h.drafts.get(h.draftKey(h.activeProfile, chatId)) ?? "",
+      getDraft: async (chatId) => this.drafts.get(this.draftKey(this.activeProfile, chatId)) ?? "",
       setDraft: (chatId, text) => {
-        const k = h.draftKey(h.activeProfile, chatId);
-        if (text) h.drafts.set(k, text);
-        else h.drafts.delete(k);
+        const k = this.draftKey(this.activeProfile, chatId);
+        if (text) this.drafts.set(k, text);
+        else this.drafts.delete(k);
       },
-      resolveRefs: (refs) => h.bridge.resolveRefs(refs),
+      resolveRefs: (refs) => this.bridge.resolveRefs(refs),
       transcribe: async () => ({ ok: true as const, value: { text: "", durationMs: 0, model: "test" } as never }),
       cancelTranscribe: okNull,
       startLive: okNull,
@@ -819,10 +818,10 @@ export class DesktopChatHarness {
       blobUrl: (sha) => `axe-blob://${sha}`,
       blobText: async () => ({ ok: false as const, status: 404, error: "none" }),
       htmlFrameUrl: () => undefined,
-      getProfiles: async () => h.profilesState(),
+      getProfiles: async () => this.profilesState(),
       onProfiles: (cb) => {
-        h.profileListeners.add(cb);
-        return () => h.profileListeners.delete(cb);
+        this.profileListeners.add(cb);
+        return () => this.profileListeners.delete(cb);
       },
       createProfile: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
       startSetup: okNull,
@@ -830,21 +829,21 @@ export class DesktopChatHarness {
       pickFolder: async () => ({ ok: true as const, value: { path: null } }),
       updateProfile: async (id) => ({
         ok: true as const,
-        value: h.profilesState().profiles.find((p) => p.id === id)!,
+        value: this.profilesState().profiles.find((p) => p.id === id)!,
       }),
       deleteProfile: okNull,
       switchProfile: async (id) => {
-        await h.switchProfile(id as ProfileId);
-        return { ok: true as const, value: h.profilesState().activation };
+        await this.switchProfile(id as ProfileId);
+        return { ok: true as const, value: this.profilesState().activation };
       },
-      restartDaemons: async () => ({ ok: true as const, value: h.profilesState().activation }),
+      restartDaemons: async () => ({ ok: true as const, value: this.profilesState().activation }),
       getPairing: async () => ({ ok: true as const, value: null }),
       onPairing: noop,
       dismissPairing: okNull,
       connectPairing: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
       testConnection: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
       detectLocalServer: async () => ({ ok: true as const, value: { running: false } }),
-      setAppSettings: async () => ({ ok: true as const, value: h.profilesState().app }),
+      setAppSettings: async () => ({ ok: true as const, value: this.profilesState().app }),
       revealDir: okNull,
       getCli: async () => ({ ok: true as const, value: { entries: [], bundled: null } as never }),
       installCli: async () => ({ ok: false as const, status: 501, error: "not implemented" }),
@@ -856,16 +855,16 @@ export class DesktopChatHarness {
       checkUpdates: async () => ({ ok: true as const, value: { status: "idle" } as never }),
       downloadUpdate: okNull,
       installUpdate: okNull,
-      setViewing: (chatIds) => h.hub.setViewing(chatIds),
+      setViewing: (chatIds) => this.hub.setViewing(chatIds),
       onOpenTarget: (cb) => {
-        h.openTargetListeners.add(cb);
-        return () => h.openTargetListeners.delete(cb);
+        this.openTargetListeners.add(cb);
+        return () => this.openTargetListeners.delete(cb);
       },
       takeOpenTarget: async (_profileId, connected) => {
-        if (!h.openTarget) return { ok: true as const, value: null };
-        if (h.openTarget.kind === "ref" && !connected) return { ok: true as const, value: null };
-        const t = h.openTarget;
-        h.openTarget = null;
+        if (!this.openTarget) return { ok: true as const, value: null };
+        if (this.openTarget.kind === "ref" && !connected) return { ok: true as const, value: null };
+        const t = this.openTarget;
+        this.openTarget = null;
         return { ok: true as const, value: t };
       },
       onOpenSettings: noop,

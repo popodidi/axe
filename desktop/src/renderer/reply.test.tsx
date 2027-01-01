@@ -16,7 +16,6 @@ import { snippetOf } from "@axe-os/client-core";
 
 const messages = () => [...screen.getByRole("log", { name: "Messages" }).querySelectorAll<HTMLElement>("article")];
 const byText = (t: string) => messages().find((a) => a.textContent?.includes(t));
-const composer = () => document.querySelector<HTMLElement>('[data-composer="primary"]')!;
 const sends = (api: MockApi) => api.calls.filter((c) => c.method === "sendMessage").map((c) => c.args[0] as { text: string; replyTo?: number });
 
 async function ready() {

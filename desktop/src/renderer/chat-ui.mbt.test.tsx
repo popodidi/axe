@@ -20,7 +20,7 @@ import { Coverage, fc, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import type { ConnStatus } from "../shared/ipc";
 import { COMMAND, SEED, composerValue, eventually, settle } from "../test/render";
 import { App } from "./app";
-import { DesktopChatHarness, TASK_LINK, type ProfileId } from "./chat-ui-harness";
+import { DesktopChatHarness, TASK_LINK, type ProfileId } from "../test/chat-ui-harness";
 import { createHud } from "./hud-store";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -1198,7 +1198,7 @@ class RawHtml extends Cmd {
 }
 
 /** Returns all currently enabled actions for state `m` (zero wasted/skipped steps). */
-function validActions(m: UiModel, r: Real): Cmd[] {
+function validActions(m: UiModel): Cmd[] {
   const out: Cmd[] = [];
   const push = (c: Cmd, weight = 1) => {
     if (!c.check(m)) return;
@@ -1307,7 +1307,7 @@ describe("Desktop chat screen UI model (MBT on shared models)", () => {
             await settle();
             await check(model, real);
             for (const p of picks) {
-              const pool = validActions(model, real);
+              const pool = validActions(model);
               if (pool.length === 0) break;
               const cmd = pool[p % pool.length]!;
               trace.push(cmd.toString());

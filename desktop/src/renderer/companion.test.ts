@@ -11,7 +11,6 @@ import { describe, expect, it } from "vitest";
 import { companionRect, flipFrom, workspaceInsets } from "./companion-geometry";
 import { createHud } from "./hud-store";
 import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
-import type { ChatMessage } from "../shared/api-types";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
