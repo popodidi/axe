@@ -269,13 +269,6 @@ impl Push {
         self.plans.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// For a test whose clock is not the one [`REPLAN`] is counted by: that
-    /// time went by.
-    #[cfg(test)]
-    pub(super) fn replan(&self) {
-        *self.plans() = Plans::default();
-    }
-
     /// `f` on what the server knows of node `node`'s link `connection`;
     /// nothing when a newer one replaced it.
     fn on_link(&self, node: &str, connection: &str, f: impl FnOnce(&mut Entry)) {

@@ -760,7 +760,6 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             Step::Allow => {
                 let there = (0..NODES).filter(|n| !self.model.nodes[*n].removed);
                 let there: Vec<&str> = there.map(|n| NODE[n]).collect();
-                self.st().push.replan();
                 self.allow_too(&there).map_err(|e| format!("{e:#}"))
             }
             Step::Remove(n, force) => {
