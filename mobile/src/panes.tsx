@@ -1,26 +1,31 @@
-import { useIsFocused, useNavigation } from "expo-router";
+import { actionIcons } from "@axe-os/tokens";
+import { router, useIsFocused, useNavigation } from "expo-router";
 import { useNavigationState } from "expo-router/react-navigation";
 import { useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { BackHandler, I18nManager, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { GestureDetector, useCompetingGestures, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back, previousChat } from "./back";
-import { columns, DEFAULT, MIN, page, type Column, type Split } from "./columns";
+import { columns, DEFAULT, MIN, page, statusControls, type Column, type Split } from "./columns";
 import { Handle, useDivider, type Divider } from "./divider";
 import { Home } from "./home";
-import { useAttended } from "./hooks";
-import { Choose, Division, EditorFocus, Pane, type Choice } from "./pane";
+import { useAttended, useView } from "./hooks";
+import { Choose, Division, EditorFocus, Pane, SideSearch, useRTLStatusBar, type Choice } from "./pane";
+import { openSearch } from "./search";
 import { session } from "./session";
 import { store } from "./store";
+import { Dot } from "./ui/glyphs";
+import { Round } from "./ui/parts";
 
 /** Keep lists and editors mounted once seen. In particular a resize never changes the route. */
 function Slot({ column, children }: { column?: Column; children: ReactNode }) {
+  const rtlStrip = useRTLStatusBar();
   const [seen, setSeen] = useState(false);
   if (column && !seen) setSeen(true);
   if (!seen && !column) return null;
   return (
     <Pane.Provider value={column}>
-      <View style={[s.slot, column ?? s.hidden]}>{children}</View>
+      <View style={[s.slot, column && rtlStrip ? { end: column.left, width: column.width } : column ?? s.hidden]}>{children}</View>
     </Pane.Provider>
   );
 }
@@ -69,6 +74,18 @@ function useSelection(parent: number | null, inPlace: boolean, focused: boolean)
   return { choose, leave, edge };
 }
 
+function ThreadsButton({ id }: { id: number }) {
+  const summary = useView({ kind: "chats.summary" });
+  const unread = summary?.chats.find((chat) => chat.id === id)?.thread_summary?.unread ?? 0;
+  return (
+    <View>
+      <Round icon={actionIcons.thread} label={unread ? `Threads, ${unread} unread` : "Threads"}
+        onPress={() => router.push({ pathname: "/threads/[id]", params: { id } })} />
+      {unread > 0 && <View pointerEvents="none" style={s.dot}><Dot color="accentBlue" size={7} /></View>}
+    </View>
+  );
+}
+
 export function Panes({ id, parent, home, inline, conversation }: {
   home: boolean;
   inline: boolean;
@@ -77,7 +94,7 @@ export function Panes({ id, parent, home, inline, conversation }: {
   conversation: (above: boolean, visible: boolean, onBack?: () => void) => ReactNode;
 }) {
   const { width, height } = useWindowDimensions();
-  const { left, right } = useSafeAreaInsets();
+  const { left, right, bottom } = useSafeAreaInsets();
   const fold = useContext(Division);
   const focused = useIsFocused();
   const attended = useAttended() && focused;
@@ -92,6 +109,7 @@ export function Panes({ id, parent, home, inline, conversation }: {
   const rail = list ?? (id === null ? chat : undefined);
   // A chat always occupies the same slot, even when it becomes the parent.
   const chatId = parent ?? id;
+  const controls = statusControls(fold, width, height - bottom, right, !!chatId);
   const main = id !== null && (!parent || replies || editing === parent) ? chat : undefined;
   const side = parent ? replies ?? (main ? undefined : chat) : undefined;
   const viewing = main ? chatId ?? 0 : 0;
@@ -128,20 +146,28 @@ export function Panes({ id, parent, home, inline, conversation }: {
         }}
         onPointerLeave={() => setHover(undefined)}
       >
-        <Choose.Provider value={split ? choose : undefined}>
-          <Slot column={rail}><Home selected={list ? id ?? 0 : undefined} visible={!!rail} /></Slot>
-          {/* A thread opened with the keyboard already up misses the show event. */}
-          <KeyboardAvoidingView behavior="padding" style={s.fill} pointerEvents="box-none">
-            <View style={s.fill} pointerEvents="box-none">
-              <Slot column={main}>
-                <EditorFocus.Provider value={(on) => setEditing(on ? chatId : null)}>
-                  {id !== null && conversation(!!parent, !!main && attended, !parent ? leave : replies ? undefined : Keyboard.dismiss)}
-                </EditorFocus.Provider>
-              </Slot>
-              <Slot column={side}>{!!parent && conversation(false, !!side && attended, leave)}</Slot>
-            </View>
-          </KeyboardAvoidingView>
-        </Choose.Provider>
+        <SideSearch.Provider value={!!controls}>
+          <Choose.Provider value={split ? choose : undefined}>
+            <Slot column={rail}><Home selected={list ? id ?? 0 : undefined} visible={!!rail} /></Slot>
+            {/* A thread opened with the keyboard already up misses the show event. */}
+            <KeyboardAvoidingView behavior="padding" style={s.fill} pointerEvents="box-none">
+              <View style={s.fill} pointerEvents="box-none">
+                <Slot column={main}>
+                  <EditorFocus.Provider value={(on) => setEditing(on ? chatId : null)}>
+                    {id !== null && conversation(!!parent, !!main && attended, !parent ? leave : replies ? undefined : Keyboard.dismiss)}
+                  </EditorFocus.Provider>
+                </Slot>
+                <Slot column={side}>{!!parent && conversation(false, !!side && attended, leave)}</Slot>
+              </View>
+            </KeyboardAvoidingView>
+          </Choose.Provider>
+        </SideSearch.Provider>
+        {controls && focused && (
+          <View style={[s.controls, { top: controls.top }, I18nManager.isRTL ? { start: controls.right } : { end: controls.right }]}>
+            {!!chatId && <ThreadsButton id={chatId} />}
+            <Round icon={actionIcons.search} label="Search" onPress={openSearch} />
+          </View>
+        )}
         <Handle divider={bots} active={!!drag.list || hover === "list"} />
         <Handle divider={thread} active={!!drag.thread || hover === "thread"} />
       </View>
@@ -152,5 +178,7 @@ export function Panes({ id, parent, home, inline, conversation }: {
 const s = StyleSheet.create({
   fill: { flex: 1 },
   slot: { position: "absolute", top: 0, bottom: 0, overflow: "hidden" },
+  controls: { position: "absolute", gap: 8 },
+  dot: { position: "absolute", top: 6, right: 6 },
   hidden: { display: "none" },
 });

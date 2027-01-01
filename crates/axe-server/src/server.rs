@@ -2282,8 +2282,9 @@ impl axe_service::Host for State {
         from: &str,
         to: &str,
         stop: bool,
+        old_node_stopped: bool,
     ) -> Result<Vec<node_bind::BotMove>, axe_service::ServiceError> {
-        nodes_api::migrate_plan(self, from, to, stop).map_err(service_error)
+        nodes_api::migrate_plan(self, from, to, stop, old_node_stopped).map_err(service_error)
     }
 
     fn node_removed(&self, name: &str, now: i64) -> Vec<String> {
@@ -2294,6 +2295,9 @@ impl axe_service::Host for State {
 /// A server error as the service layer carries it: its status as
 /// [`error_response`] would answer it.
 fn service_error(e: anyhow::Error) -> axe_service::ServiceError {
+    if e.is::<crate::service::MayStillRun>() {
+        return e.into();
+    }
     let r = error_response(&e);
     axe_service::ServiceError::new(r.status, format!("{e:#}"))
 }
@@ -2583,6 +2587,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let setup_path = crate::setup::Dismissals::path_for(&opts.db_path);
     let db = db::Db::with_writer(api_conn, &opts.db_path, db::READERS, reader_kib)?;
     let live = axe_core::live::Live::open(&db.write().0, remote::epoch())?;
+    for name in axe_core::lease::restore_services(&db.write().0, remote::epoch())? {
+        axe_core::info!("axe server: service {name} stays with the node that last ran it");
+    }
     let state = Arc::new(State {
         live,
         metrics: crate::metrics::Metrics::new(&cfg.metrics.owners, &cfg.metrics.labels),

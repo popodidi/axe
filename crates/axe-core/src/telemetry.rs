@@ -9,7 +9,8 @@
 //!
 //! - the server: `axe_service::Service::dispatch`, `metrics::Metrics`
 //!   (HTTP requests, database waits, which `/metrics` shows from here), long-lived connections ([`stream`])
-//!   and background jobs ([`job`]);
+//!   and background jobs ([`job`]), and agent runs as they end
+//!   ([`agent_run`]);
 //! - the node: each call to its server (`client.rs`), every child process
 //!   ([`child`]) and the machine samples (`node_metrics.rs`);
 //! - both: `warn!` and `error!` (`log.rs`) and panics ([`panics`]), by the
@@ -20,6 +21,7 @@
 //! that came from a user has no way in. Calls are added up in memory and
 //! written once an hour; only an error or a call slower than 500 ms gets a
 //! line of its own ([`recorder`]). [`store`] keeps the files.
+pub mod agent_run;
 pub mod child;
 pub mod choices;
 pub mod events;

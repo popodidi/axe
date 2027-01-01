@@ -115,7 +115,7 @@ jest.mock("../../modules/attach", () => {
 });
 jest.mock("expo-sharing", () => ({ shareAsync: jest.fn(async () => {}) }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(async () => ({ type: "opened" })) }));
-jest.mock("expo-clipboard", () => ({ setStringAsync: jest.fn(async () => true) }));
+jest.mock("expo-clipboard", () => ({ getStringAsync: jest.fn(), setStringAsync: jest.fn(async () => true) }));
 jest.mock("react-native-webview", () => {
   const { View } = require("react-native");
   return { WebView: (props: object) => <View {...props} /> };
@@ -149,6 +149,9 @@ jest.mock("../../modules/dictation", () => {
     languages: async () => mic.known,
     needsReason: async () => mic.reason,
     allow: async () => (mic.calls.push("allow"), mic.allowed),
+    install: async (id: number, language: string) => ((mic.id = id), void mic.calls.push(`install ${language}`)),
+    cancelDownload: async () => void mic.calls.push("cancel"),
+    release: async (language: string) => (mic.calls.push(`release ${language}`), true),
     download: async (language: string) => void mic.calls.push(`download ${language}`),
     start: async (id: number, language: string) => ((mic.id = id), void mic.calls.push(`start ${language}`)),
     stop: async () => void mic.calls.push("stop"),

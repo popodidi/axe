@@ -3,7 +3,9 @@
  * and what of it comes back. (The portal's own words are in `fleet-nodes.ts`.)
  */
 import type { BotSummary, NodeDetail, NodeMigration } from "@axe-os/api-types";
-import type { Ask } from "./ask";
+import type { Ask, ListedAsk, Risk } from "./ask";
+
+export type { ListedAsk };
 
 type BotMove = NodeMigration["bots"][number];
 
@@ -92,15 +94,26 @@ export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly s
   return { title: `Remove ${title}?`, description: out.join(" "), confirm: held && force ? "Remove anyway" : "Remove" };
 }
 
+/** What the owner has to know before `services` leave `from`, which is away and may still run them; null when there are none. */
+export function runsTwice(from: string, services: readonly string[]): Risk | null {
+  if (services.length === 0) return null;
+  const one = services.length === 1;
+  return {
+    what: `${from} is offline and may still run ${listed(services)}.`,
+    then: `${one ? "it runs" : "they run"} twice until ${from} is back.`,
+    safe: `Only go on if you know that ${one ? "it" : "they"} stopped there.`,
+  };
+}
+
 /** A bot that moves: whether it may work on more than one node now, the ones of them it loses by name, and its services, `here` for those on the node it goes to. */
-export type Mover = Pick<BotMove, "bot" | "live_run"> & { wide: boolean; loses: readonly string[]; services: readonly { name: string; here: boolean }[] };
+export type Mover = Pick<BotMove, "bot" | "live_run" | "may_still_run"> & { wide: boolean; loses: readonly string[]; services: readonly { name: string; here: boolean }[] };
 
 /**
  * What moving a node's bots does. Each may work only on `to` afterwards. The
  * server takes the services along of a bot that had one node; of one with more
  * they stop (`follow_nodes` in crates/axe-core/src/service.rs).
  */
-export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): Ask {
+export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): ListedAsk {
   const names = plan.map((p) => p.bot);
   const ends = plan.filter((p) => p.live_run !== null).map((p) => p.bot);
   const one = names.length === 1;
@@ -108,15 +121,18 @@ export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): A
   const along = away.filter((x) => x.along).map((x) => x.name);
   const left = away.filter((x) => !x.along).map((x) => x.name);
   const services = (all: readonly string[]) => (all.length === 1 ? "service" : "services");
-  const out = [
+  const risk = runsTwice(from, plan.flatMap((p) => p.may_still_run ?? []));
+  const effects = [
     ...(ends.length > 0 ? [`Ends what ${listed(ends)} ${is(ends.length)} running now.`] : []),
-    `${listed(names)} ${s(names.length, "start")} over on ${to} with a fresh session, which cannot be undone, and files ${one ? "it only has" : "they only have"} on ${from} stay there.`,
+    `${listed(names)} ${s(names.length, "start")} over on ${to} with a fresh session, which cannot be undone.`,
+    `Files ${one ? "it only has" : "they only have"} on ${from} stay there.`,
     ...plan.filter((p) => p.loses.length > 0).map((p) => `${p.bot} may no longer work on ${listed(p.loses)}.`),
-    ...(along.length > 0 ? [`The ${services(along)} ${listed(along)} ${s(along.length, "move")} along and ${s(along.length, "restart")} there.`] : []),
+    ...(along.length > 0 ? [`The ${services(along)} ${listed(along)} ${s(along.length, "move")} along and ${s(along.length, "restart")} on ${to}.`] : []),
     ...(left.length > 0 ? [`The ${services(left)} ${listed(left)} ${s(left.length, "stop")} until set up again on ${to}.`] : []),
-    `${one ? "Its" : "Their"} tunnels on ${plan.some((p) => p.loses.length > 0) ? (one ? "the nodes it leaves" : "the nodes they leave") : from} close. Notes, chats and history stay.`,
+    `${one ? "Its" : "Their"} tunnels on ${plan.some((p) => p.loses.length > 0) ? (one ? "the nodes it leaves" : "the nodes they leave") : from} close.`,
+    "Notes, chats and history stay.",
   ];
-  return { title: `Move ${count(names.length, "bot")} to ${to}?`, description: out.join(" "), confirm: `Move ${one ? names[0]! : count(names.length, "bot")}` };
+  return { title: `Move ${count(names.length, "bot")} to ${to}?`, risk, effects, confirm: risk ? "Move anyway" : `Move ${one ? names[0]! : count(names.length, "bot")}` };
 }
 
 /** A server's words without the commands it hints at: `node x has no runtime for y (axe runtimes add …)`. */

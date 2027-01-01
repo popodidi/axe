@@ -36,6 +36,7 @@ text.
 | `axe service set NAME --command CMD` | Declare (or replace) a service (`--cwd`, `--env K=V`, `--restart always\|on-failure\|never`) |
 | `axe service set NAME --command CMD --owner bot:ops` | Set its owner, an active bot (required from a shell for a new service) |
 | `axe service set NAME --command CMD --node mac` | Run it on one of its owner bot's allowed nodes (required for a new service of a bot allowed on several; else its first), or move it there. Services never move between nodes by themselves ([Which node runs it](#which-node-runs-it)) |
+| `axe service set NAME --command CMD --node mac --old-node-stopped` | Move it though the node it was on is not connected: you know that it no longer runs there ([Moving a service off a node that is away](#moving-a-service-off-a-node-that-is-away)) |
 | `axe service set NAME --command CMD --cron "*/5 * * * *"` | A scheduled service (`--timezone`, `--timeout`, `--no-catch-up`) |
 | `axe service set NAME --command CMD --tunnel PORT` | A long-running service with a [tunnel](tunnel.md) to `127.0.0.1:PORT`, its address in `AXE_TUNNEL_URL` |
 | `axe service set NAME --command CMD --api-token` | A service that calls the axe API: it gets its own `AXE_TOKEN`, acting as its owner bot |
@@ -77,8 +78,8 @@ stops, its tunnel closes and its API token is revoked; the bot gets a wake
 saying so. It stays stopped until the owner (or the bot) declares it again
 on one of the bot's nodes: `axe service set NAME --command CMD --node ID` (with its
 other flags, as `set` replaces the declaration). Moving a bot that lives on
-one node to another (`axe bot set NAME --node ID`) takes its services
-along.
+one node to another (`axe bot set NAME --node ID`, `axe node migrate`) takes
+its services along.
 
 A service of a bot allowed on several nodes runs under a lease, so it
 never runs on two at once. A moved service starts on its new node only
@@ -102,14 +103,43 @@ seconds after the server's last word to it, so without a wait when the node had
 been silent for longer. Removing the node again, declaring the service anew or
 restarting the server does not change that wait.
 
-In three cases a node cannot know that it lost a service, and runs it until it
+### Moving a service off a node that is away
+
+A node that is the only one its bot may use keeps its services running while
+the server is away. So when such a node is not connected, the server cannot
+tell whether it still runs them or was stopped or switched off, also after you
+allowed the bot on a second node. Moving one of them to another node is then refused, as a second
+copy could start:
+
+```
+node studio is not connected and may still run service web, so a second copy
+could start. Connect studio, remove it (`axe node rm studio`), or confirm that
+it no longer runs there (--old-node-stopped)
+```
+
+- **Connect the node.** The move goes through as usual.
+- **Remove it** with `axe node rm`, when it is not coming back. Stop `axe node`
+  there first if the machine is still on (see below).
+- **Confirm** with `--old-node-stopped` when you know that the service does not
+  run there, for example because the machine is off. `axe service set`, `axe bot
+  set --node` and `axe node migrate` take it, from you only, not from a bot. In
+  Axe (macOS) the question before the move says it, and the button is **Move
+  anyway**.
+
+If the node is connected, or was told before it went away that the service may
+run on another node too, there is no question. (A server from v0.19 or older did
+not record that: a node that was away during the upgrade is asked about until
+it is back.) When a node goes away just as a
+service leaves it, the service waits, and `axe service show` says what for
+(`waiting`).
+
+### When a node cannot know
+
+In two cases a node cannot know that it lost a service, and runs it until it
 is connected to the server again:
 
 - The node is a virtual machine that was paused or restored from a saved
   state: its clocks may not show how long that was.
-- The bot was allowed on this node only, and you allowed it on a second one
-  and moved the service there while this node was cut off or asleep. Connect
-  the node first, or stop `axe node` there.
 - The bot was allowed on this node only, and you removed the node while it was
   cut off or asleep, or its connection ended at that moment. A removed node
   cannot connect again: stop `axe node` there before you declare the service on

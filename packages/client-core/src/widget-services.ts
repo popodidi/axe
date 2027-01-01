@@ -3,6 +3,7 @@ import type { NodeSummary, ServiceSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodesListSnapshot, type ServiceLogsSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { kindIcons } from "@axe-os/tokens";
 import type { Block, Choice, Row, Tone } from "./blocks";
+import { withoutHints } from "./node-manage";
 import { nodeTitle } from "./nodes";
 import { botName, described, NO_VALUES, text, waiting, type Values } from "./widget";
 
@@ -76,8 +77,9 @@ export function serviceTime(s: ServiceSummary, now: number): string {
   return "";
 }
 
-/** The quiet second line: why it fails, else its schedule, else how its last process ended. */
+/** The quiet second line: what it waits for, why it fails, else its schedule, else how its last process ended. */
 export function serviceDetail(s: ServiceSummary): string {
+  if (s.waiting) return withoutHints(s.waiting);
   if (s.status.error) return s.status.error;
   const parts: string[] = [];
   if (s.schedule) parts.push(s.schedule);

@@ -44,6 +44,7 @@ hour so far, up to a minute late.
 | `job` | Passes of the background jobs, and how many logged a warning |
 | `call` | The node's calls to its server, by method and route template |
 | `child_start`, `child_exit` | Programs axe started, by kind (`task_run`, `bot_run`, `service`, `git`), and how they ended |
+| `agent_run` | Agent runs that ended, by agent tool, model, what started them (`chat`, `schedule`, `wake`, `task`), new or resumed session, and outcome. How long they took, how long a bot took to its first and last reply, and the length of replies, system prompt and tokens are [ranges](#how-fast-bots-answer) |
 | `machine` | The node's CPU, memory, disk, load and network: hourly average and peak |
 | `log`, `panic` | Warnings, errors and crashes, by the line of axe's source code that raised them |
 | `critical` | What stopped axe from working: the database did not open, the disk was full, the server did not answer for an hour, no agent could be started, axe did not start, an upgrade failed |
@@ -67,6 +68,26 @@ Axe (macOS), shown as `desktop`, records:
 Each has one entry per hour. An error, or a call slower than 500 ms, also gets
 an entry of its own (`op_single`, `http_single` and so on), at most 60 a
 minute.
+
+### How fast bots answer
+
+The server writes `agent_run` when a run ends. It counts how many were in each
+range, never the time or length itself:
+
+```text
+2026-12-31T15:00:00Z server agent_run count=2 first_reply_under_10s=1 first_reply_under_15s=1 harness=claude-code input_under_200k=2 last_reply_under_45s=2 model=claude-opus-5-6 outcome=ok output_under_1k=2 prompt_under_80kb=2 ran_under_1m=2 reply_under_100_chars=2 reply_under_600_chars=2 session_kind=resumed trigger=chat
+```
+
+- A range starts where the one before it ends: `last_reply_under_45s` is 30 to
+  45 seconds.
+- **An answer** is what the bot sends in the chat after your message and before
+  your next one, while the run that took your message goes on. Messages you send
+  together, before the bot answers, count as one, timed from the last of them.
+- **The last reply** is the last message of the answer within 30 minutes of your
+  message. What a later run sends does not count. `no_reply` counts messages that
+  got no answer.
+- What axe does not know is left out: an agent tool that reports no tokens has no
+  `input_` and `output_` fields and no model, and only bots have a system prompt.
 
 ### The last hour in Axe (macOS)
 
@@ -117,8 +138,8 @@ and how often, what is never collected and how long it is kept, and links the
 whole list. Axe (macOS) opens it from **Settings → Privacy → See what is
 sent**, and `axe telemetry status` prints its address: always the list of the
 version you run. In short: **Basic** (the version, once a day, and crashes) goes only
-after axe showed you a notice, **Usage** (hourly counts and timings) only after
-you said yes. The
+after axe showed you a notice, **Usage** (hourly counts and timings, and ranges for
+agent runs) only after you said yes. The
 [update checks](../../../telemetry/README.md#update-checks) of Axe (macOS) are
 separate: they go on when all of this is off, and are counted as totals for a
 day, with no id.

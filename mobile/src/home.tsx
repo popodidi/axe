@@ -9,7 +9,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { heldMenu, useBots, useLiveRuns, useRights } from "./bots";
 import { Connect } from "./connect";
 import { useAttended, useInlineThreads, useNotSent, useNow, usePins, useSession, useView } from "./hooks";
-import { Choose, usePane, useWindowControls } from "./pane";
+import { Choose, SideSearch, usePane, useWindowControls } from "./pane";
 import { session } from "./session";
 import { openNewBot } from "./links";
 import { openSearch } from "./search";
@@ -193,7 +193,8 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
   const floating = useWindowControls();
-  const bar = BAR * useScale(1.4);
+  const sideSearch = useContext(SideSearch);
+  const bar = (sideSearch ? 0 : BAR) * useScale(1.4);
   const under = Math.max(bottom, 12);
   const { conn, server } = useSession();
   const [signIn, setSignIn] = useState(false);
@@ -374,14 +375,14 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
         />
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}
-        <View style={s.foot} pointerEvents="box-none">
+        {!sideSearch && <View style={s.foot} pointerEvents="box-none">
           {/* Rows fade out behind the bar: none shows below it. */}
           <Fade bottom size={bar + under + 24} solid={under + bar / 2} />
           <Pressable accessibilityRole="search" accessibilityLabel="Search" onPress={openSearch} style={({ pressed }) => [s.search, ground, { minHeight: bar, borderRadius: bar / 2, marginBottom: under }, pressed && s.pressed]}>
             <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
             <T maxFontSizeMultiplier={1.6}>Search</T>
           </Pressable>
-        </View>
+        </View>}
       </View>
     </SafeAreaView>
   );

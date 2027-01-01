@@ -26,6 +26,11 @@ pub struct Set {
     /// allowed nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
+    /// The owner says that the node it was on runs it no more, though that
+    /// node is not connected (`service set --old-node-stopped`). Without it
+    /// such a move is refused (409 `node_may_still_run`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old_node_stopped: bool,
 }
 
 fn service_work(req: &Request) -> Work {
@@ -207,6 +212,7 @@ fn set(call: &Call) -> Result<Reply, ServiceError> {
         label: b.label,
         unlabel: b.unlabel,
         node: b.node,
+        old_node_stopped: b.old_node_stopped,
     };
     let s = service::declare(
         &mut call.host.conn(false),

@@ -127,11 +127,8 @@ impl Rig {
                     api_token: false,
                 };
                 let d = Declare {
-                    node: None,
                     owner: Some("bot:ops".into()),
-                    caller_bot: None,
-                    label: vec![],
-                    unlabel: vec![],
+                    ..Declare::default()
                 };
                 let s = service::declare(&mut self.conn, &human(), name, &spec, &d, None)
                     .unwrap_or_else(|e| panic!("declare({name}) failed: {e}"));

@@ -820,7 +820,8 @@ impl Dispatcher {
         let mut command = agent_proc::command(&argv, &cwd, &remove, &env, log)?;
         super::strip_node_token(&mut command);
         command.env("AXE_TOKEN", token);
-        let mut event = json!({"run":c.run,"mode":mode,"agent":rt.name,"session_id":session_id,
+        let mut event = json!({"run":c.run,"mode":mode,"agent":rt.name,"harness":rt.harness,"session_id":session_id,
+            "system_prompt_bytes":system.len(),
             "log":log_path,"prompt_file":prompt_path,"system_prompt_file":system_file,
             "settings_file":settings_file,"cmd":agent_proc::logged_cmd(&shown, &prompt_path),
             "worktree":cwd,"tmpdir":tmp,"repos_cloned":repos_cloned,"wakes":c.wakes.iter().map(|w| w.id).collect::<Vec<_>>(),

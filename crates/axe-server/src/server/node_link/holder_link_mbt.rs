@@ -41,7 +41,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`System::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 164;
+const SEED: u64 = 8017;
 const STEPS: u64 = 180;
 const TITLE: &str = "Holder and Link";
 type Answer = Box<dyn FnOnce(Value) + Send>;
@@ -214,6 +214,7 @@ impl Rig {
                 .is_some_and(|s| s.connection == w.link.connection)
             {
                 relay.remove(NODE[n]);
+                st.live.link(NODE[n], false);
                 drop(relay);
                 st.push.disconnected(NODE[n], &w.link.connection);
                 st.live.disconnected(&st.conn(), NODE[n]).unwrap();
@@ -371,10 +372,10 @@ impl Rig {
     fn pass(&mut self) -> Result<(), String> {
         super::super::scheduler::pass(self.st()).map_err(|e| format!("the pass failed: {e:#}"))?;
         let mut seen = Passed::default();
-        for (kind, id, node, number, _, until) in self.leases() {
+        for (kind, id, node, number, state, until) in self.leases() {
             if kind == "service" {
                 let w = self.work(&kind, &id);
-                seen.services[w.1] = Some((node, number, until));
+                seen.services[w.1] = Some((node, number, until, state == "running"));
             }
         }
         let declared = if self.model.only_tasks {
@@ -465,6 +466,7 @@ impl Rig {
                 instance: link.instance.clone(),
                 sender,
             };
+            st.live.link(&link.id, true);
             relay.insert(link.id.clone(), slot);
             let scope = link.scope.clone();
             st.push

@@ -1048,6 +1048,12 @@ pub struct Edit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub disallow_nodes: Vec<String>,
+    /// With [`Edit::node`]: the owner says that the node it leaves runs its
+    /// services no more, though that node is away
+    /// (`service::MayStillRun`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub old_node_stopped: bool,
 }
 
 /// What follows bot `b`'s move from node `from` to `to` (store doc
@@ -1148,6 +1154,7 @@ pub fn unbind(tx: &Transaction, actor: &Actor, name: &str, pause: bool, why: &st
         name,
         &before,
         &[crate::node_bind::UNBOUND.to_string()],
+        false,
     )?;
     reset_sessions(tx, b.id)?;
     event(
@@ -1468,7 +1475,7 @@ pub fn edit(
             )?;
             // Its services never float (ST-1 A) and its tunnels close only
             // on the nodes it leaves (T2).
-            crate::service::follow_nodes(&tx, actor, &b.name, &before, &list)?;
+            crate::service::follow_nodes(&tx, actor, &b.name, &before, &list, e.old_node_stopped)?;
             close_left(&tx, actor, &b, &gone, why)?;
             // A one-node move (`--node`) takes its rule's tuples along.
             if e.node.is_some() {
@@ -4914,10 +4921,11 @@ pub fn messaging_section(facts: &Facts) -> String {
             s.push_str(&format!(
                 "- Current channel: axe_chat (chat {chat}{title}). This chat is with \
                  {with}. Send with `axe chat send 'text'` (this chat is the default): \
-                 `--file PATH` attaches a file, `--buttons \"Yes=yes,No=no\"` adds buttons \
+                 `--text-file PATH` sends the contents as text. `--file PATH` attaches the file \
+                 (add a line saying what it is). `--buttons \"Yes=yes,No=no\"` adds buttons \
                  (a press arrives as a message), `--ref task:3089` points at something, and \
-                 `widget:<id>` in the text shows that widget live. Text goes in single \
-                 quotes or `--text-file`: in double quotes the shell expands `$`.\n"
+                 `widget:<id>` in the text shows that widget live. Use single quotes for \
+                 text arguments: in double quotes the shell expands `$`.\n"
             ));
             s.push_str(
                 "- A wake line marked `(from bot:<name>, not the owner)` is another bot: \

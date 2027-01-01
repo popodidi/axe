@@ -21,7 +21,7 @@ To see what one version can send, open this folder at that version's tag.
 |---|---|---|---|
 | **Off** | Nothing; [update checks](#update-checks) go on | | |
 | **Basic** | Which version runs on which system, crashes, and how the question about Usage was answered | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
-| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
+| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors. For agent runs, by agent tool and model: how long they took, how long a bot took to answer, and how long its replies, its system prompt and the run's tokens were, [as ranges only](#agent-runs) | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
 
 - Basic goes from each part of Axe (the app, the server, a node) straight to
   us. It has no id: two uploads cannot be told to come from the same place.
@@ -40,6 +40,17 @@ you: that is how we see that a machine of ours is out of date or crashes. It is
 the same Basic as anywhere else, without an id. Usage is off there too, until
 you say yes. Axe on your Mac and nodes on your own machines follow your own
 switches.
+
+### Agent runs
+
+`agent_run` in [`events.proto`](events.proto) counts the runs of an hour by
+agent tool, model, what started them (a person's message, a schedule, another
+wake, a task), new or resumed session, and how they ended. Everything else about
+them is a count by range, such as "2 answers whose last reply came within 45
+seconds" or "1 message with up to 300 characters". The exact time or length is
+not kept, not even in the log on your machine. A model that is not on the list
+in [`names.proto`](names.proto) is `other`, and what an agent tool does not
+report is left out.
 
 ## Never collected
 

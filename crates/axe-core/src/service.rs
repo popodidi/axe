@@ -337,6 +337,83 @@ pub struct Service {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub fence: Option<i64>,
+    /// Why its node does not start it yet: the node it was on may still run
+    /// it. Never sent to a node ([`sync`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub waiting: Option<String>,
+    /// The node that is not connected and may still run it: a move to another
+    /// one is refused ([`MayStillRun`]). Never sent to a node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub may_still_run: Option<String>,
+}
+
+/// A move refused: node `node` is away and was never told that it is not the
+/// only one that may run `services`, so it may run them on
+/// ([`crate::lease::kept_away`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MayStillRun {
+    pub node: String,
+    pub services: Vec<String>,
+}
+
+impl std::fmt::Display for MayStillRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (node, one) = (&self.node, self.services.len() == 1);
+        write!(
+            f,
+            "node {node} is not connected and may still run {} {}, so a second copy could start. \
+             Connect {node}, remove it (`axe node rm {node}`), or confirm that {} there \
+             (--old-node-stopped)",
+            if one { "service" } else { "services" },
+            self.services.join(", "),
+            if one {
+                "it no longer runs"
+            } else {
+                "they no longer run"
+            },
+        )
+    }
+}
+
+impl std::error::Error for MayStillRun {}
+
+/// Bot-owned service `name` is to run on `to` (`node:<id>`). Refused while
+/// another node [may still run it](MayStillRun), unless the user says that it
+/// does not (`stopped`).
+fn check_move(tx: &Transaction, name: &str, to: &str, stopped: bool) -> Result<()> {
+    let to = crate::node_bind::dispatcher_of(to);
+    match crate::lease::kept_away(tx, name)? {
+        Some(node) if to != Some(node.as_str()) => {
+            if !stopped {
+                let services = vec![name.to_string()];
+                return Err(MayStillRun { node, services }.into());
+            }
+            crate::lease::disown(tx, name)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Why enabled service `name` does not start on `node` yet, given the node
+/// `holder` of its lease and the lease's `state`.
+fn waits_for(node: Option<&str>, holder: &str, state: &str, connected: bool) -> Option<String> {
+    use crate::lease::{LEFT, SHARED};
+    let here = crate::node_bind::dispatcher_of(node?)?;
+    if holder == here && state != LEFT {
+        return None;
+    }
+    Some(match state {
+        LEFT => format!("the removed node {holder} may still run it, for a minute at most"),
+        _ if connected => format!("node {holder} has not stopped it yet"),
+        SHARED => format!("node {holder} may still run it, for a minute at most"),
+        _ => format!(
+            "node {holder} is not connected and may still run it. Connect {holder}, remove it \
+             (`axe node rm {holder}`), or declare the service here again and confirm that it no \
+             longer runs there (`axe service set` with --old-node-stopped)"
+        ),
+    })
 }
 
 /// The node service `s` runs on: its own node (`services.node`, stamped
@@ -455,9 +532,13 @@ impl Service {
         parts.join(", ")
     }
 
-    /// The error and a stale report, ending [`Self::summary`].
+    /// What it waits for, the error and a stale report, ending
+    /// [`Self::summary`].
     fn flags(&self, now: i64, parts: &mut Vec<String>) {
         let st = &self.status;
+        if let Some(w) = &self.waiting {
+            parts.push(format!("waiting: {w}"));
+        }
         if let Some(e) = &st.error {
             parts.push(format!("error: {e}"));
         }
@@ -483,9 +564,10 @@ const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM 
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
  s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public, s.node,
- d.id, d.generation, d.expires
+ d.id, d.generation, d.expires, l.node_id, l.state
  FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name
- LEFT JOIN dispatcher d ON d.id = json_extract(s.status,'$.dispatcher')";
+ LEFT JOIN dispatcher d ON d.id = json_extract(s.status,'$.dispatcher')
+ LEFT JOIN work_leases l ON l.work_kind = 'service' AND l.work_id = s.name";
 
 /// A [`SELECT`] row; `live` has the newer leases ([`crate::live`]).
 fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<Service> {
@@ -514,6 +596,16 @@ fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<
         None => None,
     };
     status.reported_at = seen_at(&status, node.as_deref(), heard);
+    let enabled: bool = r.get(7)?;
+    let (mut waiting, mut may_still_run) = (None, None);
+    if let Some(holder) = r.get::<_, Option<String>>(23)? {
+        let state: String = r.get(24)?;
+        let connected = live.is_some_and(|l| l.linked(&holder));
+        if enabled {
+            waiting = waits_for(node.as_deref(), &holder, &state, connected);
+        }
+        may_still_run = (!connected && state == "running").then_some(holder);
+    }
     Ok(Service {
         home: home.unwrap_or_else(|| bot.clone()),
         owner: if bot.is_empty() { owner } else { None },
@@ -529,7 +621,7 @@ fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<
             api_token: r.get(17)?,
             tunnel_public: r.get(18)?,
         },
-        enabled: r.get(7)?,
+        enabled,
         status,
         created_at: r.get(9)?,
         updated_at: r.get(10)?,
@@ -538,6 +630,8 @@ fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<
         labels: serde_json::from_str(&r.get::<_, String>(14)?).unwrap_or_default(),
         node,
         fence: None,
+        waiting,
+        may_still_run,
     })
 }
 
@@ -681,6 +775,9 @@ pub struct Declare {
     /// `None` keeps the one it has. Required for a new service of a bot
     /// allowed on several nodes (§1.3).
     pub node: Option<String>,
+    /// The user says that the node it was on runs it no more, though that
+    /// node is away ([`MayStillRun`]).
+    pub old_node_stopped: bool,
 }
 
 /// Declares bot `bot`'s service `name`, or replaces its definition
@@ -817,6 +914,20 @@ pub(crate) fn declare_in(
         },
     };
     let node = node.unwrap_or_else(|| crate::node_bind::UNBOUND.to_string());
+    if d.old_node_stopped && actor.is_machine() {
+        return Err(db::Forbidden(format!(
+            "{} may not confirm that service {name} stopped on a node that is away: only the owner does",
+            actor.name
+        ))
+        .into());
+    }
+    // Declared anew where it already is, it waits on: no second copy.
+    let stays = old
+        .as_ref()
+        .is_some_and(|o| o.node.as_deref() == Some(&node));
+    if !stays || d.old_node_stopped {
+        check_move(tx, name, &node, d.old_node_stopped)?;
+    }
     let now = db::now();
     let env = serde_json::to_string(&new.env)?;
     let schedule = new
@@ -1149,7 +1260,9 @@ fn check_lease(conn: &Connection, name: &str, dispatcher: &str, fence: Option<i6
 /// no service moves: each one whose node `after` no longer allows is
 /// unbound ([`node_of`]) and stops on its node; its API token is revoked,
 /// its tunnel closed, and the bot hears of it (a `service` `unbound` event
-/// and a wake saying how the owner moves it). Returns the services left
+/// and a wake saying how the owner moves it). The move of a one-node bot is
+/// refused while its old node [may still run](MayStillRun) a service, unless
+/// the owner says that it does not (`stopped`). Returns the services left
 /// unbound.
 pub(crate) fn follow_nodes(
     tx: &Transaction,
@@ -1157,12 +1270,21 @@ pub(crate) fn follow_nodes(
     bot_name: &str,
     before: &[String],
     after: &[String],
+    stopped: bool,
 ) -> Result<Vec<String>> {
     use crate::node_bind::{DEFAULT, UNBOUND};
     let owner = format!("bot:{bot_name}");
     let now = remote_now();
     let placed = |l: &[String]| l.len() == 1 && l[0] != UNBOUND && l[0] != DEFAULT;
     if before.len() == 1 && placed(after) {
+        if let Some(held) = held_back(tx, bot_name, &before[0])?.filter(|_| before != after) {
+            if !stopped {
+                return Err(held.into());
+            }
+            for name in &held.services {
+                crate::lease::disown(tx, name)?;
+            }
+        }
         let moved: Vec<String> = tx
             .prepare("SELECT name FROM services WHERE owner=?1 AND node IS NOT ?2 ORDER BY name")?
             .query_map(params![owner, after[0]], |r| r.get(0))?
@@ -1234,6 +1356,23 @@ pub(crate) fn follow_nodes(
     Ok(stranded)
 }
 
+/// The services that bot `bot`, leaving node `from` (`node:<id>`), would not
+/// take along: `from` [may still run them](MayStillRun). One that waits for a
+/// node from before goes on waiting for it, wherever the bot goes.
+pub fn held_back(conn: &Connection, bot: &str, from: &str) -> Result<Option<MayStillRun>> {
+    let Some(node) = crate::node_bind::dispatcher_of(from) else {
+        return Ok(None);
+    };
+    let mut services = Vec::new();
+    for s in list(conn, Some(bot))? {
+        if crate::lease::kept_away(conn, &s.name)?.as_deref() == Some(node) {
+            services.push(s.name);
+        }
+    }
+    let node = node.to_string();
+    Ok((!services.is_empty()).then_some(MayStillRun { node, services }))
+}
+
 /// v62 (store doc ST-1 A): `services.node` NOT NULL. Every service with no
 /// node is stamped with its owner bot's first allowed node (the node it
 /// ran on), [`crate::node_bind::UNBOUND`] for one no bot owns; then
@@ -1280,6 +1419,9 @@ pub struct Leases {
     /// (after a crash, between two runs) it may start at any moment, until
     /// it applied a push without it.
     pub told: BTreeSet<String>,
+    /// Those of them it was told to run without a fence: no other node may
+    /// get them, so it runs them on without the server.
+    pub alone: BTreeSet<String>,
 }
 
 /// Whether a reported status says the service has no live process.
@@ -1301,6 +1443,9 @@ fn at_rest(st: Option<&Status>) -> bool {
 ///   removed, unbound) lasts while its report shows the process and is
 ///   released once it shows none (and the node applied every declaration
 ///   pushed to it, [`Leases::unsettled`]);
+/// - a lease runs out only once the node applied a list that does not leave
+///   the service to it alone ([`crate::lease::SHARED`]): before that it may
+///   run the service on for as long as it is away;
 /// - each enabled service bound to the node ([`node_of`]) is leased to it,
 ///   renewed at every report; one another node still holds (it moved and
 ///   the old node has not stopped it) is withheld until that lease goes,
@@ -1412,7 +1557,14 @@ pub fn sync(
         if !keep && stopped && !leases.unsettled && !leases.told.contains(&name) {
             lease::release(&tx, SERVICE, &name, dispatcher)?;
             crate::iam::revoke_service(&tx, &name, now)?;
-        } else if !keep {
+            continue;
+        }
+        // The same that the node asks before it keeps a service without the
+        // server (`Push::keeps` in axe-node).
+        if !leases.unsettled && !leases.alone.contains(&name) {
+            lease::share(&tx, &name, dispatcher)?;
+        }
+        if !keep {
             // Still stopping it, or not told to yet: the lease lasts while
             // the node reports.
             tx.execute(
@@ -1427,17 +1579,21 @@ pub fn sync(
             continue;
         }
         if runs_here(&s, &n) {
+            let several = crate::node_bind::owner_nodes(&tx, s.owner().as_deref())?.len() > 1;
+            let ttl = lease::run_ttl();
             let Some(fence) =
-                lease::hold_service(&tx, &name, dispatcher, generation, now, lease::run_ttl())?
+                lease::hold_service(&tx, &name, dispatcher, generation, now, ttl, several)?
             else {
                 // Another node still runs it: it comes here once that stops.
                 continue;
             };
-            let several = crate::node_bind::owner_nodes(&tx, s.owner().as_deref())?.len() > 1;
             s.fence = several.then_some(fence);
+            if !several {
+                lease::unshare(&tx, &name, dispatcher)?;
+            }
         }
         // Not sent: a node from before v60 refuses unknown fields.
-        s.node = None;
+        (s.node, s.waiting, s.may_still_run) = (None, None, None);
         out.push(s);
     }
     // Service tunnels follow their services: renewed while on, bound to
@@ -1496,10 +1652,7 @@ pub fn left(
         .collect::<rusqlite::Result<_>>()?;
     let mut freed = 0;
     for name in left.iter().filter(|n| at_rest(r.statuses.get(*n))) {
-        freed += conn.execute(
-            "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND state=?3",
-            params![SERVICE, name, LEFT],
-        )?;
+        freed += usize::from(crate::lease::release(conn, SERVICE, name, dispatcher)?);
     }
     Ok((freed, r.statuses.values().any(|s| !at_rest(Some(s)))))
 }
@@ -1552,11 +1705,15 @@ impl Pushed {
     /// until it [speaks](Pushed::speaks).
     pub fn reported(&self) -> Option<(BTreeMap<String, Status>, Leases)> {
         let r = self.report.as_ref()?;
-        let sent = self.sent.iter().flatten();
+        let on = || self.sent.iter().flatten().filter(|s| s.enabled);
         let leases = Leases {
             fences: r.fences.clone(),
             unsettled: self.sent.is_none() || r.seq != self.seq,
-            told: sent.filter(|s| s.enabled).map(|s| s.name.clone()).collect(),
+            told: on().map(|s| s.name.clone()).collect(),
+            alone: on()
+                .filter(|s| s.fence.is_none())
+                .map(|s| s.name.clone())
+                .collect(),
         };
         Some((r.statuses.clone(), leases))
     }
@@ -1891,6 +2048,8 @@ mod tests {
         Service {
             node: None,
             fence: None,
+            waiting: None,
+            may_still_run: None,
             bot: "b".into(),
             home: "b".into(),
             owner: None,

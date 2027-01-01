@@ -7,7 +7,7 @@
 //! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
 //! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
 //! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
-//! | Leaves out | the tasks and bots a removed node still runs until its own fence ends them: the server frees their holds at once, so a bot may run twice for that long. A service that ran without a number when its node was cut off or slept, and may go to another node since: its node cannot know, and runs it until it hears of that. A machine that loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
+//! | Leaves out | the tasks and bots a removed node still runs until its own fence ends them: the server frees their holds at once, so a bot may run twice for that long. A service that ran without a number when its node was cut off or slept and was removed: that node cannot know, and runs it on. A machine that loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
 //!
 //! Who holds what, and what is on its way, is the central models' alone:
 //! [`Whole::sys`], told of the real node's words instead of making them up.
@@ -672,7 +672,7 @@ impl Whole {
 
     /// Nothing of `n` is open any more, in its books or the server's.
     fn settled(&mut self, n: Node) {
-        self.sys.reconciled(n);
+        self.sys.anew(n);
         let at = &mut self.at[n];
         at.runs.clear();
         at.claims.clear();
@@ -712,6 +712,7 @@ impl Whole {
                     | Step::Wake(_)
                     | Step::Turn(_, true)
                     | Step::Move(..)
+                    | Step::MoveSure(..)
                     | Step::Allow
             ),
             Do::Arrive(_, _, lost) => !lost,
@@ -1741,7 +1742,7 @@ impl Whole {
                     let p = at.services.get(&w.1);
                     // See the table: it cannot know.
                     let cannot = self.untold.get(&(n, w.1)).is_some_and(|away| *away);
-                    let p = p.filter(|p| p.number.is_some() || !cannot);
+                    let p = p.filter(|p| p.number.is_some() || !(cannot && gone));
                     on.extend(p.map(|p| (n, p.number)));
                 }
             }
@@ -1832,6 +1833,16 @@ impl Whole {
                 | Step::Drain(..)
                 | Step::Remove(..)
                 | Step::Allow => self.sys.can(&s),
+                // One that only rests, its node starts again.
+                Step::MoveSure(s, n) => {
+                    let held = self.sys.may_still_run(s, n);
+                    let on = |t: &Told| t.service == s && t.on;
+                    self.sys.can(&Step::MoveSure(s, n))
+                        && held.is_some_and(|m| {
+                            let at = &self.at[m];
+                            !at.services.contains_key(&s) && !at.declared.iter().any(on)
+                        })
+                }
                 _ => false,
             },
             Do::Carry(n) => reach(n) && goes(n) && whole(n) && !peer(n).link.down.is_empty(),
@@ -1938,7 +1949,11 @@ impl Whole {
                 out.push((often, Do::End(n, w, End::Crash)));
             }
             for s in 0..SERVICES {
-                out.extend([(3, Do::Fail(n, s)), all(2, Step::Move(s, n))]);
+                out.extend([
+                    (3, Do::Fail(n, s)),
+                    all(2, Step::Move(s, n)),
+                    all(6, Step::MoveSure(s, n)),
+                ]);
             }
         }
         for t in 0..TASKS {

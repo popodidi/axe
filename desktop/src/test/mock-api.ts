@@ -1207,7 +1207,11 @@ export class MockApi implements AxeApi {
       }
       case "migrateNode": {
         const moving = this.bots.filter((b) => !b.archived && b.allowed_nodes?.[0] === `node:${n.name}`);
-        const bots = moving.map((b) => ({ bot: b.name, ok: b.live_run === null || a.stop === true, live_run: b.live_run, problems: b.live_run !== null && !a.stop ? [`live run ${b.live_run}`] : [] }));
+        const bots = moving.map((b) => {
+          const held = this.services.filter((s) => s.bot === b.name && s.may_still_run === n.name).map((s) => s.name);
+          const problems = [...(b.live_run !== null && !a.stop ? [`live run ${b.live_run}`] : []), ...(held.length > 0 && !a.oldNodeStopped ? [`node ${n.name} is not connected and may still run ${held.join(", ")}`] : [])];
+          return { bot: b.name, ok: problems.length === 0, live_run: b.live_run, problems, ...(held.length > 0 ? { may_still_run: held } : {}) };
+        });
         if (!a.dryRun) {
           if (bots.some((b) => !b.ok)) return { ok: false, status: 409, error: "no bot was moved" };
           for (const b of moving) b.allowed_nodes = [`node:${a.to}`];

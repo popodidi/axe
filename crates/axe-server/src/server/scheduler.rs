@@ -55,6 +55,7 @@ use axe_core::db;
 use axe_core::lease::{self, Attached};
 use axe_core::node_bind::{self, Scope};
 use axe_core::placement::Plan;
+use axe_core::telemetry::agent_run;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -525,6 +526,7 @@ pub(super) fn pass(st: &Arc<State>) -> Result<()> {
         st.changes.bump(&axe_core::topic::Topics::all());
     }
     for f in &fenced {
+        agent_run::ended(&st.conn(), agent_run::Kind::Bot, f.run);
         cancel(st, &f.node, "bot", f.run, "fenced");
     }
     escalate_stranded(st, now)?;

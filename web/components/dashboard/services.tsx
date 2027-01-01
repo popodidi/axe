@@ -280,13 +280,16 @@ export function ServicePane({
   );
 }
 
-// What is wrong with the service, first in its pane: a crash loop (the node
+// What is wrong with the service, first in its pane: another node may still
+// run it, a crash loop (the node
 // restarts it with backoff) or the node's error, rather than one more fact.
 function Trouble({ s }: { s: Service }) {
   const since = s.status.crash_loop_since;
-  if (!since && !s.status.error) return null;
+  if (!since && !s.status.error && !s.waiting) return null;
   return (
     <Alert>
+      {s.waiting && `It does not start here yet: ${s.waiting}`}
+      {s.waiting && (since || s.status.error) && ". "}
       {since && `In a crash loop since ${new Date(since).toLocaleString()}: the node keeps restarting it with backoff. Its recent logs below show why.`}
       {since && s.status.error && " "}
       {s.status.error && `The node reports: ${s.status.error}`}

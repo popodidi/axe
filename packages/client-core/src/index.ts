@@ -17,6 +17,7 @@ export * from "./image-src";
 export * from "./node-title";
 export * from "./messages";
 export * from "./nodes";
+export * from "./pairing";
 export * from "./pins";
 export * from "./protocol";
 export * from "./rc";

@@ -63,7 +63,8 @@ export const VIEW_TOPICS = {
   "runs.list": ["tasks", "activity", "bots", "bot"],
   // Asks are escalations (tasks) and bot cards (a bot's messages).
   "asks.list": ["tasks", "bots", "bot"],
-  "services.list": ["services"],
+  // A node that goes away may still run one, which a move asks about.
+  "services.list": ["services", "node"],
   "service.logs": ["services"],
   "node.metrics": ["node", "node_samples"],
   "goals.list": ["goals"],

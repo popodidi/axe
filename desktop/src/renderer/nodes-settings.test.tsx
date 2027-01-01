@@ -7,6 +7,7 @@
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import type { Service } from "@axe-os/api-types";
 import type { BotSummary, NodeSummary } from "../shared/api-types";
 import { botOf, MockApi, runtimeOf } from "../test/mock-api";
 import { nodeDetail, nodeSeries } from "../test/nodes";
@@ -216,6 +217,57 @@ describe("moving its bots", () => {
     await confirm(user, "Move 2 bots");
     expect(sent(api, "migrateNode").at(-1)).toMatchObject({ node: "workshop", to: "laptop", dryRun: false, stop: true });
     expect(title()).toBe("workshop");
+  });
+});
+
+describe("moving bots off a node that may still run their services", () => {
+  const moveOn = async (api: MockApi) => {
+    api.bots = api.bots.map((b) => ({ ...b, live_run: null }));
+    const { user } = await open(api, "workshop");
+    await more(user, "workshop", "Move bots…");
+    await user.click(within(pane()).getByRole("combobox", { name: "Move to" }));
+    await user.click(await screen.findByRole("option", { name: "laptop" }));
+    await waitFor(() => expect(off(button("Move…"))).toBe(false));
+    await user.click(button("Move…"));
+    return user;
+  };
+  const held = { name: "web-shop", bot: "harbor", enabled: true, command: "serve", restart: "always", node: "workshop", status: { state: "running", restarts: 0, failures: 0 }, created_at: "", updated_at: "", may_still_run: "workshop" } as Service;
+
+  it("says that it would run twice, and sends the owner's word only after that", async () => {
+    const api = server();
+    api.services = [held];
+    const user = await moveOn(api);
+    expect((await ask()).textContent).toContain("workshop is offline and may still run web-shop. If so, it runs twice until workshop is back.");
+    expect(sent(api, "migrateNode").every((a) => (a as { dryRun: boolean }).dryRun)).toBe(true);
+    await confirm(user, "Move anyway");
+    expect(sent(api, "migrateNode").at(-1)).toMatchObject({ dryRun: false, oldNodeStopped: true });
+  });
+
+  it("keeps the risk apart from what the move does", async () => {
+    const api = server();
+    api.services = [held];
+    await moveOn(api);
+    const dialog = await ask();
+    expect(within(dialog).getByRole("note").textContent).toMatch(/^workshop is offline .*Only go on if you know that it stopped there\.$/);
+    expect(within(dialog).getAllByRole("listitem")[0]!.textContent).toBe("scout and harbor start over on laptop with a fresh session, which cannot be undone.");
+  });
+
+  it("one that came up since the question was opened is asked about first", async () => {
+    const api = server();
+    const user = await moveOn(api);
+    expect((await ask()).textContent).not.toContain("may still run");
+    api.services = [held];
+    await confirm(user, "Move 2 bots");
+    expect((await ask()).textContent).toContain("Something changed since you opened this.");
+    expect(sent(api, "migrateNode").every((a) => (a as { dryRun: boolean }).dryRun)).toBe(true);
+  });
+
+  it("nothing held: the move goes without that word", async () => {
+    const api = server();
+    const user = await moveOn(api);
+    await ask();
+    await confirm(user, "Move 2 bots");
+    expect(sent(api, "migrateNode").at(-1)).not.toHaveProperty("oldNodeStopped");
   });
 });
 

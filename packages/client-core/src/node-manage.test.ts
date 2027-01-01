@@ -1,6 +1,6 @@
 import type { NodeDetail } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
-import { botsOn, changeKeyAsk, drainNodeAsk, fixRunsAsk, moveBotsAsk, removeAsk, removeHeld, withoutHints } from "./node-manage";
+import { botsOn, changeKeyAsk, drainNodeAsk, fixRunsAsk, moveBotsAsk, removeAsk, removeHeld, runsTwice, withoutHints } from "./node-manage";
 
 const node = (over: Partial<NodeDetail> = {}) =>
   ({ name: "workshop", bots: [], archived_bots: [], live_runs: 0, live_bot_runs: 0, services: [], tunnels: 0, keys: 1, pubkey: null, connected: true, ...over }) as NodeDetail;
@@ -52,20 +52,38 @@ describe("what a node's changes say first", () => {
       { bot: "harbor", live_run: 4, wide: false, loses: [], services: [{ name: "web-shop", here: false }] },
       { bot: "scout", live_run: null, wide: false, loses: [], services: [] },
     ]);
-    expect(ask.description).toContain("The service web-shop moves along and restarts there. Their tunnels on workshop close.");
-    expect(ask).toMatchObject({ title: "Move 2 bots to mini?", confirm: "Move 2 bots" });
-    expect(ask.description).toMatch(/^Ends what harbor is running now\. harbor and scout start over on mini with a fresh session, which cannot be undone, and files they only have on workshop stay there\./);
+    expect(ask).toMatchObject({ title: "Move 2 bots to mini?", confirm: "Move 2 bots", risk: null });
+    expect(ask.effects).toEqual([
+      "Ends what harbor is running now.",
+      "harbor and scout start over on mini with a fresh session, which cannot be undone.",
+      "Files they only have on workshop stay there.",
+      "The service web-shop moves along and restarts on mini.",
+      "Their tunnels on workshop close.",
+      "Notes, chats and history stay.",
+    ]);
     expect(moveBotsAsk("a", "b", [{ bot: "harbor", live_run: null, wide: false, loses: [], services: [] }]).confirm).toBe("Move harbor");
     // One that may work on more nodes loses them, and its services stop.
     const wide = moveBotsAsk("workshop", "mini", [
       { bot: "harbor", live_run: null, wide: true, loses: ["gpu"], services: [{ name: "site", here: false }, { name: "feed", here: true }] },
       { bot: "scout", live_run: null, wide: false, loses: [], services: [{ name: "web-shop", here: false }] },
-    ]).description;
-    for (const said of ["harbor may no longer work on gpu.", "The service web-shop moves along and restarts there.", "The service site stops until set up again on mini.", "Their tunnels on the nodes they leave close."]) expect(wide).toContain(said);
-    expect(wide).not.toContain("feed");
+    ]).effects;
+    for (const said of ["harbor may no longer work on gpu.", "The service web-shop moves along and restarts on mini.", "The service site stops until set up again on mini.", "Their tunnels on the nodes they leave close."]) expect(wide).toContain(said);
+    expect(wide.join(" ")).not.toContain("feed");
+  });
+
+  it("move: a service the node may still run is a risk of its own, apart from the effects", () => {
+    const held = { bot: "harbor", live_run: null, wide: false, loses: [], services: [{ name: "web-shop", here: false }], may_still_run: ["web-shop"] };
+    const ask = moveBotsAsk("workshop", "mini", [held]);
+    expect(ask.confirm).toBe("Move anyway");
+    expect(ask.risk).toEqual({ what: "workshop is offline and may still run web-shop.", then: "it runs twice until workshop is back.", safe: "Only go on if you know that it stopped there." });
+    expect(ask.effects[0]).toMatch(/^harbor starts over/);
+    expect(runsTwice("workshop", ["web-shop", "feed"])).toMatchObject({ what: "workshop is offline and may still run web-shop and feed.", then: "they run twice until workshop is back." });
+    expect(runsTwice("workshop", [])).toBeNull();
   });
 
   it("leaves the server's command hints out", () => {
+    const refused = "node studio is not connected and may still run service web, so a second copy could start. Connect studio, remove it (`axe node rm studio`), or confirm that it no longer runs there (--old-node-stopped)";
+    expect(withoutHints(refused)).toBe("node studio is not connected and may still run service web, so a second copy could start. Connect studio, remove it, or confirm that it no longer runs there");
     expect(withoutHints("node mini has no runtime for pi (axe runtimes add pi --node mini)")).toBe("node mini has no runtime for pi");
     expect(withoutHints("live run 12 (pass --stop to stop it and move)")).toBe("live run 12");
     expect(withoutHints("bots still live on node mini: harbor; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force")).toBe("bots still live on node mini: harbor; move them or archive them first");

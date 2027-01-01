@@ -624,6 +624,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_NOTIFICATION_INBOX_RS = 197 [(name) = "axe-core/notification/inbox.rs"];
   SOURCE_FILE_AXE_SERVICE_INBOX_OPS_RS = 198 [(name) = "axe-service/inbox_ops.rs"];
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TASK_MBT_RS = 199 [(name) = "axe-server/server/node_link/task_mbt.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_AGENT_RUN_RS = 200 [(name) = "axe-core/telemetry/agent_run.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -1756,4 +1757,86 @@ enum QuestionPlace {
   QUESTION_PLACE_OTHER = 1;
   QUESTION_PLACE_DIALOG = 2;
   QUESTION_PLACE_COMMAND_LINE = 3;
+}
+
+// The agent tools Axe runs.
+enum Harness {
+  HARNESS_NOT_SET = 0;
+  HARNESS_OTHER = 1;
+  HARNESS_CLAUDE_CODE = 2 [(name) = "claude-code"];
+  HARNESS_CODEX = 3;
+  HARNESS_ANTIGRAVITY = 4;
+  HARNESS_OPENCODE = 5;
+  HARNESS_PI = 6;
+}
+
+// The models an agent run can name. One that is not here is `other`.
+enum Model {
+  MODEL_NOT_SET = 0;
+  MODEL_OTHER = 1;
+  MODEL_CLAUDE_FABLE_5 = 2 [(name) = "claude-fable-5"];
+  MODEL_CLAUDE_FABLE_5_1 = 3 [(name) = "claude-fable-5-1"];
+  MODEL_CLAUDE_FABLE_5_2 = 4 [(name) = "claude-fable-5-2"];
+  MODEL_CLAUDE_HAIKU_4_5 = 5 [(name) = "claude-haiku-4-5"];
+  MODEL_CLAUDE_HAIKU_5_5 = 6 [(name) = "claude-haiku-5-5"];
+  MODEL_CLAUDE_OPUS_4_5 = 7 [(name) = "claude-opus-4-5"];
+  MODEL_CLAUDE_OPUS_4_6 = 8 [(name) = "claude-opus-4-6"];
+  MODEL_CLAUDE_OPUS_4_7 = 9 [(name) = "claude-opus-4-7"];
+  MODEL_CLAUDE_OPUS_4_8 = 10 [(name) = "claude-opus-4-8"];
+  MODEL_CLAUDE_OPUS_5 = 11 [(name) = "claude-opus-5"];
+  MODEL_CLAUDE_OPUS_5_5 = 12 [(name) = "claude-opus-5-5"];
+  MODEL_CLAUDE_OPUS_5_6 = 13 [(name) = "claude-opus-5-6"];
+  MODEL_CLAUDE_SONNET_4_6 = 14 [(name) = "claude-sonnet-4-6"];
+  MODEL_CLAUDE_SONNET_5 = 15 [(name) = "claude-sonnet-5"];
+  MODEL_CLAUDE_SONNET_5_5 = 16 [(name) = "claude-sonnet-5-5"];
+  MODEL_CLAUDE_SONNET_5_6 = 17 [(name) = "claude-sonnet-5-6"];
+  MODEL_DEEPSEEK_FLASH = 18 [(name) = "deepseek-flash"];
+  MODEL_DEEPSEEK_V4_PRO = 19 [(name) = "deepseek-v4-pro"];
+  MODEL_GEMINI_3_5_FLASH_LITE = 20 [(name) = "gemini-3.5-flash-lite"];
+  MODEL_GEMINI_3_6_FLASH = 21 [(name) = "gemini-3.6-flash"];
+  MODEL_GEMINI_3_8_FLASH = 22 [(name) = "gemini-3.8-flash"];
+  MODEL_GEMINI_4_ARGON = 23 [(name) = "gemini-4-argon"];
+  MODEL_GEMINI_4_CARBON = 24 [(name) = "gemini-4-carbon"];
+  MODEL_GEMINI_4_HYDROGEN = 25 [(name) = "gemini-4-hydrogen"];
+  MODEL_GEMINI_4_NEON = 26 [(name) = "gemini-4-neon"];
+  MODEL_GPT_5 = 27 [(name) = "gpt-5"];
+  MODEL_GPT_5_MINI = 28 [(name) = "gpt-5-mini"];
+  MODEL_GPT_5_NANO = 29 [(name) = "gpt-5-nano"];
+  MODEL_GPT_5_1 = 30 [(name) = "gpt-5.1"];
+  MODEL_GPT_5_2 = 31 [(name) = "gpt-5.2"];
+  MODEL_GPT_5_3_CODEX = 32 [(name) = "gpt-5.3-codex"];
+  MODEL_GPT_5_4 = 33 [(name) = "gpt-5.4"];
+  MODEL_GPT_5_4_MINI = 34 [(name) = "gpt-5.4-mini"];
+  MODEL_GPT_5_4_NANO = 35 [(name) = "gpt-5.4-nano"];
+  MODEL_GPT_5_5 = 36 [(name) = "gpt-5.5"];
+  MODEL_GPT_5_6_LUNA = 37 [(name) = "gpt-5.6-luna"];
+  MODEL_GPT_5_6_SOL = 38 [(name) = "gpt-5.6-sol"];
+  MODEL_GPT_5_6_TERRA = 39 [(name) = "gpt-5.6-terra"];
+  MODEL_GPT_6_ASTRA = 40 [(name) = "gpt-6-astra"];
+  MODEL_GPT_6_LUNA = 41 [(name) = "gpt-6-luna"];
+  MODEL_GPT_6_SOL = 42 [(name) = "gpt-6-sol"];
+  MODEL_GPT_6_1_SOL = 43 [(name) = "gpt-6.1-sol"];
+  MODEL_GPT_6_1_TERRA = 44 [(name) = "gpt-6.1-terra"];
+  MODEL_GPT_6_2_ASTRA = 45 [(name) = "gpt-6.2-astra"];
+  MODEL_GPT_6_2_SOL = 46 [(name) = "gpt-6.2-sol"];
+  MODEL_GPT_6_3_ASTRA = 47 [(name) = "gpt-6.3-astra"];
+}
+
+// What started an agent run: a person's message, a schedule, anything else that
+// wakes a bot, or a task.
+enum Trigger {
+  TRIGGER_NOT_SET = 0;
+  TRIGGER_OTHER = 1;
+  TRIGGER_CHAT = 2;
+  TRIGGER_SCHEDULE = 3;
+  TRIGGER_WAKE = 4;
+  TRIGGER_TASK = 5;
+}
+
+// Whether an agent run began a session or went on with one.
+enum SessionKind {
+  SESSION_KIND_NOT_SET = 0;
+  SESSION_KIND_OTHER = 1;
+  SESSION_KIND_FRESH = 2;
+  SESSION_KIND_RESUMED = 3;
 }

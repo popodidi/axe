@@ -1,14 +1,29 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { Platform, StyleSheet, useWindowDimensions } from "react-native";
+import { Alert, Platform, StyleSheet, useWindowDimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { FoldObserver } from "../../modules/fold";
 import { page, type Fold } from "../columns";
+import { useSession } from "../hooks";
+import { badLink, listenForPairing } from "../pairing";
 import { Division, Pane } from "../pane";
 import { session } from "../session";
 import { DETENTS, PINS_DETENTS } from "../sheet-size";
 import { useTheme } from "../theme";
+
+/** A link can open over any screen. Leave a saved server and its drafts alone. */
+function WhileConnected() {
+  const { ready, server } = useSession();
+  useEffect(() => {
+    if (!ready || !server) return;
+    return listenForPairing((link) => {
+      if (!link) return Alert.alert("Pairing link", badLink);
+      Alert.alert("Already connected", `To connect to ${link.address.host}, disconnect from ${server.url} first, then open the link again.`);
+    });
+  }, [ready, server]);
+  return null;
+}
 
 export default function Layout() {
   const theme = useTheme();
@@ -29,6 +44,7 @@ export default function Layout() {
     }) as const;
   return (
     <GestureHandlerRootView>
+      <WhileConnected />
       <StatusBar style="auto" />
       <FoldObserver pointerEvents="none" style={StyleSheet.absoluteFill} onFold={(e) => setFold(e.nativeEvent)} />
       <Division.Provider value={fold}>

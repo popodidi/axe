@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { Dimensions, Platform, useWindowDimensions } from "react-native";
+import { Dimensions, I18nManager, Platform, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Column, Fold } from "./columns";
 
@@ -7,7 +7,16 @@ import type { Column, Fold } from "./columns";
 export type Choice = { id: string; parent?: string; root?: string; bot?: string; at?: string; jump?: string };
 export const Choose = createContext<((params: Choice) => void) | undefined>(undefined);
 
+export const SideSearch = createContext(false);
 export const Division = createContext<Fold | undefined>(undefined);
+
+// Pane and divider positions are physical window coordinates. React Native
+// mirrors "left" in RTL, which would put the content under the status items.
+export function useRTLStatusBar() {
+  const fold = useContext(Division);
+  return I18nManager.isRTL && !!fold?.statusEnd;
+}
+
 export const Pane = createContext<Column | undefined>(undefined);
 export const EditorFocus = createContext<(focused: boolean) => void>(() => {});
 

@@ -81,6 +81,11 @@ describe("service summaries", () => {
     expect(cron).toMatchObject({ kind: "cron", schedule: "*/5 * * * * UTC" });
   });
 
+  it("say what a service waits for, and which node may still run it", () => {
+    expect(serviceSummary(service("web", { waiting: "node old may still run it", may_still_run: "old" }))).toMatchObject({ waiting: "node old may still run it", may_still_run: "old" });
+    expect(serviceSummary(service("web"))).not.toHaveProperty("waiting");
+  });
+
   it("read states and failures as the server does, sorted by name, skipping malformed rows", () => {
     const list = serviceSummaries([
       service("zeta"),

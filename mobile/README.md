@@ -1,12 +1,13 @@
 # Axe for iPhone and Android
 
-Connects to an Axe server with its address and an API key, shows Desktop's chat
-list, reads a chat live and sends messages. It opens and starts threads, replies
-to a message, lists all threads of a chat and the runs of its bot, presses a
-bot's buttons and opens what a message links to. Drafts, replies and messages
-that were not sent are kept on the phone (`src/writing.ts`); a press that is
-tried again is still one press (`src/presses.ts`). What a message says and
-offers comes from `packages/client-core/src/messages.ts`, for Desktop too.
+Connects to an Axe server with a pairing link or an address and API key,
+shows Desktop's chat list, reads a chat live and sends messages. It opens and
+starts threads, replies to a message, lists all threads of a chat and the runs
+of its bot, presses a bot's buttons and opens what a message links to.
+Drafts, replies and messages that were not sent are kept on the phone
+(`src/writing.ts`). A press that is tried again is still one press
+(`src/presses.ts`). What a message says and offers comes from
+`packages/client-core/src/messages.ts`, for Desktop too.
 
 Expo SDK 58, React Native 0.88.2 and `expo-router`, with no Expo cloud service.
 It has its own `npm install`: React Native needs one exact React version, which
@@ -43,8 +44,23 @@ Both write a native project (`android/`, `ios/`) from `app.config.ts`; neither
 is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 `AXE_MOBILE_VARIANT=stable` makes **Axe** (`io.axeos.mobile`).
 
-On the server, `axe token create --label phone` prints a key. An Android
-emulator reaches the computer it runs on at `10.0.2.2`.
+## Connect from a link
+
+On a computer signed in as the owner, run `axe token pair`. Open the link on
+the phone, or copy it and tap **Paste pairing link**. Check the address before
+tapping **Connect**. Axe opens `axe-desktop://` links and Axe Edge opens
+`axe-desktop-edge://` links. Either can paste both. A link works once, for ten
+minutes. Anyone who gets it can use it for an owner key, including another app
+that opens that kind of link. If in doubt, paste it in the app yourself.
+
+The router hands the link to `src/pairing.ts` before navigation. Desktop and
+the phone share the link and request in `packages/client-core/src/pairing.ts`.
+The phone checks the address as below, asks before contacting it and keeps
+only the address and key in SecureStore. To change servers, disconnect first.
+
+Or run `axe token create --label phone` and enter the address and key. Use an
+address the phone can reach. An Android emulator reaches the computer it runs
+on at `10.0.2.2`.
 
 ## Test builds and pictures from CI
 
@@ -83,6 +99,12 @@ skipped. On a narrow phone a new choice still pushes a page.
 
 `modules/fold/` reports a reserved division on iOS 27.1 and later and a
 separating or occluding fold on Android. No divider moves over it.
+
+On iPhone Duo, Search moves below the vertical status items. In a conversation
+Threads sits above Search and opens the parent chat’s thread list. The dot
+marks unread replies and VoiceOver reads the count. The fold view reports the
+lowest system item in the strip. If a call or recording leaves too little room,
+Search returns to the list or header.
 
 ## Bots
 
@@ -148,11 +170,21 @@ last words and sends the text, **✕** drops them. How words join the text and w
 the box says meanwhile are Desktop's, in `packages/client-core/src/dictation.ts`.
 
 `modules/dictation/` has the phone's own recognizer and no way to a speech
-service. On iPhone nothing starts unless the language works without the network,
-and each request requires that; on Android it is the on-device recognizer, there
-from Android 12 on. Without one the app says so, and offers to have an Android
-phone fetch a language it can. The languages are those ready on the phone;
-Android before 13 does not list them, so there the phone's is used.
+service. On iOS 26 or later, `SpeechAnalyzer` takes the microphone's audio
+in memory and gives back words as they change (`ios/LiveSpeech.swift`).
+`ios/SpeechModels.swift` prefers an installed `SpeechTranscriber`, then an
+installed `DictationTranscriber`. Only **Download** asks Apple's
+`AssetInventory` for a model. **Release** gives up this app's reservation.
+Earlier iOS requires an on-device recognizer and sets that rule on each
+request. Android uses its on-device recognizer from Android 12 on and can
+list and fetch languages from Android 13 on.
+
+On an Apple silicon Mac with macOS 26 or later and English and Taiwan
+Mandarin installed, run `screens/speech.sh`. It streams speech made by `say`
+through the same converter and recognizers and prints the number of live
+updates and the final words. It downloads nothing. Try downloads, cancellation,
+retry and release on an iPhone. With the network off, check the microphone,
+a call, locking the phone and switching chats while speaking.
 
 The tests use a stand-in for the recognizer (`src/test/setup.tsx`). An Android
 emulator with Google's services has the real one, once it has fetched its

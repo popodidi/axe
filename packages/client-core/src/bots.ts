@@ -234,15 +234,15 @@ export function archiveEffect(b: BotSummary, runs: readonly LiveRun[], telegram:
 /** What a server says when open work stands in the way. */
 export const refusedForWork = (error: string) => /cannot archive .*\bowns\b/i.test(error);
 
-/** What another list of nodes ends or resets; null: nothing. The first of each list is the bot's home. Nodes are ids (two may share a title), `title` names them. */
-export function nodesEffect(b: BotSummary, before: readonly string[], after: readonly string[], services: readonly { name: string; node: string }[], runs: readonly LiveRun[], title: (node: string) => string = (n) => n, now = Date.now()): string | null {
+/** What another list of nodes ends or resets, one idea per line; null: nothing. The first of each list is the bot's home. Nodes are ids (two may share a title), `title` names them. */
+export function nodesEffect(b: BotSummary, before: readonly string[], after: readonly string[], services: readonly { name: string; node: string }[], runs: readonly LiveRun[], title: (node: string) => string = (n) => n, now = Date.now()): string[] | null {
   const gone = before.filter((n) => !after.includes(n));
   if (gone.length === 0 || after.length === 0) return null;
   const left = listed(gone.map(title));
   const { ends } = ending(b, runs, now);
   const out: string[] = [];
   if (ends) out.push(before.length === gone.length ? `Ends ${ends} now.` : `Ends what it is running on ${left} now.`);
-  if (gone.includes(before[0]!)) out.push(`${b.name} starts over on ${title(after[0]!)} with a fresh session, which cannot be undone, and files it only has on ${title(before[0]!)} stay there.`);
+  if (gone.includes(before[0]!)) out.push(`${b.name} starts over on ${title(after[0]!)} with a fresh session, which cannot be undone.`, `Files it only has on ${title(before[0]!)} stay there.`);
   const there = services.filter((s) => gone.includes(s.node)).map((s) => s.name);
   if (there.length > 0)
     out.push(
@@ -250,8 +250,8 @@ export function nodesEffect(b: BotSummary, before: readonly string[], after: rea
         ? `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "moves" : "move"} along and ${there.length === 1 ? "restarts" : "restart"} on ${title(after[0]!)}.`
         : `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "stops" : "stop"} until set up again on one of its nodes.`,
     );
-  out.push(`Its tunnels on ${left} close. Notes, chats and history stay.`);
-  return out.join(" ");
+  out.push(`Its tunnels on ${left} close.`, "Notes, chats and history stay.");
+  return out;
 }
 
 /** The change that makes `after` the bot's nodes (`before` now): its home alone replaces the list. */

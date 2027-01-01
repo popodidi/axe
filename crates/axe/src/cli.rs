@@ -2666,6 +2666,11 @@ enum NodeCmd {
         /// Stop the bots' live runs to move them (else a live run blocks)
         #[arg(long)]
         stop: bool,
+        /// FROM is not connected, and you know that it no longer runs the
+        /// bots' services. Without it such a move is refused: a service
+        /// could run twice
+        #[arg(long)]
+        old_node_stopped: bool,
         /// Why, for each bot's history and the audit log
         #[arg(long)]
         why: String,
@@ -3298,6 +3303,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
             to,
             dry_run,
             stop,
+            old_node_stopped,
             why,
             json,
         } => {
@@ -3309,6 +3315,7 @@ fn run_node_cmd(c: &Client, command: NodeCmd) -> Result<()> {
                     to: to.clone(),
                     dry_run,
                     stop,
+                    old_node_stopped,
                     why,
                 })?,
             )?;
@@ -5753,6 +5760,11 @@ enum ServiceCmd {
         /// service of a bot allowed on several]. Services never float
         #[arg(long, value_name = "ID")]
         node: Option<String>,
+        /// The node it was on is not connected, and you know that it no
+        /// longer runs it there. Without it such a move is refused: a second
+        /// copy could start. The owner's alone
+        #[arg(long)]
+        old_node_stopped: bool,
     },
     /// Services with their state: a bot's own from a bot ($AXE_BOT), else
     /// every one; --all lists every one, the filters narrow it
@@ -5884,6 +5896,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
             unlabel,
             owner,
             node,
+            old_node_stopped,
         } => {
             valid(&name)?;
             let schedule = cron.map(|cron| crate::service::Schedule {
@@ -5919,6 +5932,7 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
                 label: label.clone(),
                 unlabel: unlabel.clone(),
                 node: node.clone(),
+                old_node_stopped,
             };
             let s: Service = c.send(
                 op::SET.method(),
@@ -6669,6 +6683,11 @@ enum BotCmd {
         /// With --node: stop its live runs to move it
         #[arg(long)]
         stop: bool,
+        /// With --node: the node it leaves is not connected, and you know
+        /// that it no longer runs the bot's services. Without it such a move
+        /// is refused: a service could run twice
+        #[arg(long, requires = "node")]
+        old_node_stopped: bool,
         /// Allow it on another node too (repeatable, in order, after the
         /// ones it has; after --node when both are given: `--node A
         /// --allow-node B` is A then B). Its work runs only on its allowed
@@ -8244,7 +8263,8 @@ enum ChatCmd {
         /// A typed reference (task:3089, doc:PATH, ...); repeat
         #[arg(long = "ref")]
         refs: Vec<String>,
-        /// Attach a file (uploaded as a blob); repeat
+        /// Attach a file (repeat). Bots and task runs sending only Markdown or .txt files
+        /// must add a line of text. Use --text-file to send the contents as the message
         #[arg(long)]
         file: Vec<PathBuf>,
         /// Attach a blob already uploaded (its sha256); repeat
@@ -8404,8 +8424,8 @@ enum TgCmd {
         /// --buttons); it closes when the task leaves escalated
         #[arg(long, requires = "buttons")]
         task: Option<i64>,
-        /// Read the text from a file (sent as is)
-        #[arg(long, conflicts_with = "text")]
+        /// Send the file's contents as the message, unchanged. To attach a file, use `axe tg send-file`
+        #[arg(long, visible_alias = "text-file", conflicts_with = "text")]
         file: Option<PathBuf>,
         /// The text; `\n` in it is a line break (`\\n` a literal `\n`)
         #[arg(required_unless_present = "file")]
@@ -9733,6 +9753,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             home_context,
             node,
             stop,
+            old_node_stopped,
             allow_node,
             disallow_node,
             why,
@@ -9763,6 +9784,9 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 "max_concurrent_runs":max_concurrent_runs,"home_context":home_context,
                 "node":node,"stop":stop});
             // Sent only when given: a runtime-only edit names no other key.
+            if *old_node_stopped {
+                body["old_node_stopped"] = json!(true);
+            }
             if !allow_node.is_empty() {
                 body["allow_nodes"] = json!(allow_node);
             }
@@ -12314,9 +12338,11 @@ fn chat_and_rest(args: &[String], need: usize) -> Result<(i64, Vec<String>)> {
     if args.len() > need {
         return Ok((chat_id(&args[0])?, args[1..].to_vec()));
     }
-    let chat = context_chat()
-        .context("give the chat (CHAT): there is no axe_chat context ($AXE_BOT_CONTEXT)")?;
-    Ok((chat, args.to_vec()))
+    Ok((default_chat()?, args.to_vec()))
+}
+
+fn default_chat() -> Result<i64> {
+    context_chat().context("give the chat (CHAT): there is no axe_chat context ($AXE_BOT_CONTEXT)")
 }
 
 fn msg_id(s: &str) -> Result<i64> {
@@ -12410,16 +12436,38 @@ fn chat_message_line(m: &Value) -> String {
     continued(&line)
 }
 
+fn bot_or_task_run(actor: &str) -> bool {
+    actor.starts_with("bot:")
+        || ["AXE_BOT", "AXE_TASK"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
+}
+
+fn is_text_attachment(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ["md", "markdown", "txt"]
+            .iter()
+            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+    })
+}
+
+/// A lone value in the run's chat could be the intended destination.
+fn is_chat_target(c: &Client, value: &str) -> Result<bool> {
+    if chat_id(value).is_ok() {
+        return Ok(true);
+    }
+    // Look up names without opening a pair chat or putting a caption in a URL.
+    let value = value.trim();
+    let name = value.strip_prefix("bot:").unwrap_or(value);
+    Ok(name.is_ascii() && !name.contains(char::is_whitespace) && bot_nodes(c)?.contains_key(name))
+}
+
 /// Refuses a bot's text of over [`crate::bot::OWNER_TEXT_CHARS`] characters to
 /// the owner's chat, unless `long`. A chat with another bot and a person's own
 /// messages have no limit.
 fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> Result<()> {
     let (n, max) = (text.chars().count(), crate::bot::OWNER_TEXT_CHARS);
-    let bot = actor.starts_with("bot:")
-        || ["AXE_BOT", "AXE_TASK"]
-            .iter()
-            .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()));
-    if long || n <= max || !bot {
+    if long || n <= max || !bot_or_task_run(actor) {
         return Ok(());
     }
     let v: Value = c.get_private(&format!("/api/chats/{chat}"), &[("as", actor)])?;
@@ -12436,8 +12484,8 @@ fn check_length(c: &Client, actor: &str, chat: i64, text: &str, long: bool) -> R
     anyhow::bail!(
         "not sent: the text has {n} characters, and a bot's message to the owner has at most \
          {max}. Send the answer in one sentence and at most four short lines; leave out the steps \
-         and checks, or put them in a doc or an attached file (--file). Only if the owner asked \
-         for detail: the same command with --long"
+         and checks, or put them in a doc or attach them with --file alongside the short answer. \
+         Only if the owner asked for detail: the same command with --long"
     )
 }
 
@@ -12469,19 +12517,36 @@ fn run_chat(c: &Client, actor: &str, command: &ChatCmd) -> Result<()> {
                 && args.len() == 1
                 && context_chat().is_none();
             let need = usize::from(text_file.is_none() && !only_files);
-            // A first value that is no chat id names a bot: the caller's
-            // chat with it (`/api/chats/pair`, created on first use).
-            let (chat, rest) = match args.split_first() {
-                Some((first, rest)) if args.len() > need && chat_id(first).is_err() => {
-                    let v: Value = c.send("POST", "/api/chats/pair", json!({"with": first}))?;
-                    let id = v["id"].as_i64().context("the server sent no chat id")?;
-                    (id, rest.to_vec())
-                }
-                _ => chat_and_rest(args, need)?,
+            let (target, rest) = match args.split_first() {
+                Some((first, rest)) if args.len() > need => (Some(first), rest),
+                _ => (None, args.as_slice()),
             };
             let text = match text_file {
                 Some(f) => read_file(f)?,
                 None => rest.first().cloned().unwrap_or_default(),
+            };
+            // Resolving a bot name can create a pair chat, so check before that too.
+            if !file.is_empty()
+                && blob.is_empty()
+                && file.iter().all(|f| is_text_attachment(f))
+                && bot_or_task_run(actor)
+                && (text.trim().is_empty()
+                    || (target.is_none() && text_file.is_none() && is_chat_target(c, &text)?))
+            {
+                anyhow::bail!(
+                    "nothing was sent. Use --text-file PATH to send the file's contents as the \
+                     message. To attach the file with --file, add one line of text saying what it is."
+                );
+            }
+            let chat = match target {
+                None => default_chat()?,
+                Some(first) => match chat_id(first) {
+                    Ok(id) => id,
+                    Err(_) => {
+                        let v: Value = c.send("POST", "/api/chats/pair", json!({"with": first}))?;
+                        v["id"].as_i64().context("the server sent no chat id")?
+                    }
+                },
             };
             // Before a thread is opened or a file uploaded.
             check_length(c, actor, chat, &text, *long)?;

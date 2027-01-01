@@ -29,7 +29,7 @@ import { Alert, FlatList, Keyboard, Pressable, StyleSheet, useWindowDimensions, 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { previousChat } from "../../back";
 import { Panes } from "../../panes";
-import { Choose, type Choice } from "../../pane";
+import { Choose, SideSearch, type Choice } from "../../pane";
 import { act, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
 import { askStopChat, useBots, useRights } from "../../bots";
 import { follow, openBot } from "../../links";
@@ -211,6 +211,7 @@ function ConversationPane(props: ConversationProps) {
 
 function Conversation({ params, attended, onBack, box, onCreated }: ConversationProps & { box: Box; onCreated: (chat: Created) => void }) {
   const choose = useContext(Choose);
+  const sideSearch = useContext(SideSearch);
   const newBot = params.bot ?? null;
   const id = newBot !== null ? 0 : Number(params.id);
   const draftRoot = params.root ? Number(params.root) : null;
@@ -416,7 +417,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   return (
     <View style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack ? openSearch : undefined} />
+        <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack && !sideSearch ? openSearch : undefined} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (

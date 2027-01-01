@@ -7,6 +7,18 @@ import { session } from "./session";
 import { findBox, getBox } from "./test/box";
 import { NOW, Server } from "./test/server";
 
+let mockRight = 0;
+jest.mock("react-native-safe-area-context", () => ({
+  ...jest.requireActual("react-native-safe-area-context"),
+  useSafeAreaInsets: () => ({ left: 0, right: mockRight, top: 0, bottom: 0 }),
+}));
+jest.mock("../modules/fold", () => ({
+  FoldObserver: (props: object) => {
+    const View = require("react-native").View;
+    return <View {...props} testID="fold" />;
+  },
+}));
+
 let server: Server;
 const original = Dimensions.get("window");
 const resize = (width: number) => act(() => Dimensions.set({ window: { ...original, width } }));
@@ -20,6 +32,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => session.disconnect());
   await resize(original.width);
+  mockRight = 0;
   jest.useRealTimers();
 });
 
@@ -230,4 +243,33 @@ test("choosing another conversation leaves the draft, problem, reply and edit be
   await fireEvent.press(screen.getByTestId("chat-bfront-desk"));
   expect((await findBox("Message front-desk")).props.value).toBe("Who has the keys?");
   expect(screen.queryByText(/^Could not open a chat/)).toBeNull();
+});
+
+test("one Search follows the status items and Threads opens the parent chat's threads", async () => {
+  mockRight = 56;
+  server.says("bot:harbor", 21, "Still working.");
+  await resize(820);
+  await renderRouter("./src/app");
+  await screen.findByTestId("chat-c2");
+  const report = (statusEnd: number) => act(() => screen.getByTestId("fold").props.onFold({
+    nativeEvent: { x: 0, y: 0, width: 0, height: 0, windowWidth: 820, statusEnd },
+  }));
+  await report(180);
+  expect(screen.getByRole("button", { name: "Search" })).toBeTruthy();
+  expect(screen.queryByLabelText(/^Threads(,|$)/)).toBeNull();
+  expect(screen.getAllByLabelText("Search")).toHaveLength(1);
+  await report(0);
+  expect(screen.getByRole("search", { name: "Search" })).toBeTruthy();
+  await report(180);
+  await fireEvent.press(screen.getByTestId("chat-c2"));
+  await findBox("Message harbor");
+  expect(screen.getAllByLabelText("Search")).toHaveLength(1);
+  await fireEvent.press(await screen.findByLabelText("Threads, 1 unread"));
+  await fireEvent.press(await screen.findByTestId("thread-21"));
+  await findBox("Reply in thread");
+  expect(screen.getAllByLabelText("Search")).toHaveLength(1);
+  await waitFor(() => expect(screen.getByLabelText("Threads")).toBeTruthy());
+  await report(original.height);
+  expect(screen.queryByLabelText("Threads")).toBeNull();
+  expect(screen.getByLabelText("Search")).toBeTruthy();
 });

@@ -418,6 +418,7 @@ pub trait Host: Send + Sync + 'static {
         from: &str,
         to: &str,
         stop: bool,
+        old_node_stopped: bool,
     ) -> Result<Vec<axe_core::node_bind::BotMove>, ServiceError>;
     /// Cleans up in-memory state, forms, metrics and link after a node is removed.
     fn node_removed(&self, name: &str, now: i64) -> Vec<String>;

@@ -99,7 +99,11 @@ node's bot and service leases just before each frame it sends, at least
 every 10 s, so a lease always outlasts the node's 45 s self-fence; a moved
 service's lease goes to its new node only once the old one applied the last
 list and stopped it (`service::Pushed`, `lease::renew`, `push_work` in
-`server/scheduler.rs`). A removed node (`axe node rm`) gets one last, empty list;
+`server/scheduler.rs`). Until a node
+applied a list that gives the service a fence, it may run it without the server
+for good, so that lease never ends by itself (state `running`, not `shared`),
+and a move off such a node is refused while it is not connected
+(`lease::kept_away`, `service::check_move`). A removed node (`axe node rm`) gets one last, empty list;
 its service leases are free once it applied that, or when they end. That is
 60 s after the server's last word, and not the node's 45 s: the server does not
 know when the node read that word (`lease::leave_services`,

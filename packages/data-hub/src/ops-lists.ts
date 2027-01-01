@@ -50,6 +50,8 @@ export function serviceSummary(s: Service): ServiceSummary {
     },
     created_at: typeof s.created_at === "string" ? s.created_at : "",
     updated_at: typeof s.updated_at === "string" ? s.updated_at : "",
+    ...opt("waiting", s.waiting),
+    ...opt("may_still_run", s.may_still_run),
   };
 }
 

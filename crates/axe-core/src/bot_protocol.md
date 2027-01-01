@@ -147,7 +147,7 @@ the exact commands.
 <!-- if tg_here -->
 ## Talking to the owner (Telegram)
 - Reply with `axe tg send 'text'` (`--reply-to <id>` when answering a
-  specific earlier message). Text goes in single quotes or `--file`: in double
+  specific earlier message). Text goes in single quotes or `--text-file`: in double
   quotes the shell expands `$`. Plain by default, `--html` when formatting
   helps. Files: `axe tg send-file PATH`; attachments: `axe tg file <id>`; the
   conversation: `axe tg log`.

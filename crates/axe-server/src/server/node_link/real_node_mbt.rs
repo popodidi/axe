@@ -382,11 +382,7 @@ impl Rig {
     /// there. Before anything else happens.
     fn alone_on(&mut self, n: Node) {
         self.b.model.sys.alone_on(n);
-        self.b.allow(&[NODE[n]]).unwrap();
-        let node = axe_core::node_bind::of_dispatcher(NODE[n]);
-        let sql = "UPDATE services SET node=?1";
-        let done = self.b.write(|c| Ok(c.execute(sql, [&node])?));
-        assert_eq!(done.unwrap(), SERVICES);
+        self.b.lives_on(n).unwrap();
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -1321,10 +1317,10 @@ impl Rig {
             after: true,
             ..Default::default()
         };
-        for (kind, id, node, number, _, until) in self.b.leases() {
+        for (kind, id, node, number, state, until) in self.b.leases() {
             if kind == "service" {
                 let w = self.b.work(&kind, &id);
-                seen.services[w.1] = Some((node, number, until));
+                seen.services[w.1] = Some((node, number, until, state == "running"));
             }
         }
         for (s, known) in seen.known.iter_mut().enumerate() {
@@ -2134,6 +2130,10 @@ const STORIES: &[(&str, Story)] = &[
         first_number_then_asleep,
     ),
     (
+        "a service's first number, and its node falls asleep when it said so",
+        first_number_said_then_asleep,
+    ),
+    (
         "a service's first number, and its node is cut off before it looks",
         |rig| told_while_it_waits(rig, false),
     ),
@@ -2153,6 +2153,22 @@ const STORIES: &[(&str, Story)] = &[
     (
         "a bot on one node, its node long cut off and asleep",
         alone_through_an_outage,
+    ),
+    (
+        "a bot on one node that is away, its service moved",
+        moved_while_away,
+    ),
+    (
+        "a bot on one node that is away and removed, its service moved",
+        moved_off_a_removed_node,
+    ),
+    (
+        "a bot on one node that died, its service moved",
+        moved_off_a_dead_node,
+    ),
+    (
+        "a bot on one node, its service moved before anybody knows that it is away",
+        moved_before_it_is_missed,
     ),
     ("a removed node that is cut off", removed_while_cut_off),
     ("a removed node, the only one of its bot", removed_alone),
@@ -3016,8 +3032,9 @@ fn wakes_cut_off(rig: &mut Rig) -> Result<(), String> {
 
 /// A bot may use one node, and its owner lets it use another: a service that
 /// runs gets its first number, in one list with another service, whose key
-/// does not come. Then its node falls asleep, and the other one gets it. When
-/// it wakes its loop still waits for that key, and the service ends at once.
+/// does not come. Then its node falls asleep. When it wakes its loop still
+/// waits for that key, and the service ends at once. The server never heard
+/// that the node has the number, so the service goes nowhere else.
 fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     let (n, s) = (0, 0);
     let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
@@ -3035,21 +3052,47 @@ fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
     is!(rig.b.model.at[n].services[&s].number.is_some());
     rig.step(&Do::Freeze(n, true))?;
-    rig.all(Step::Move(s, 1 - n))?;
     rig.beside(n, 80)?;
-    is!(rig.serves(1 - n, s));
+    is!(!rig.moves(s, 1 - n)?);
+    rig.beside(n, 10)?;
+    is!(!rig.serves(1 - n, s));
     rig.step(&Do::Thaw(n))?;
     rig.all(Step::Later(1))?;
     is!(!rig.serves(n, s));
     rig.live(30)?;
-    is!(rig.serves(1 - n, s) && rig.serves(n, 1));
+    is!(rig.serves(n, s) && rig.serves(n, 1));
+    is!(rig.moves(s, 1 - n)?);
+    rig.goes_over(s, 1 - n)
+}
+
+/// The same, and the server heard that the node has the number before it fell
+/// asleep: the other node runs the service meanwhile, and the first one ends it
+/// as soon as it wakes.
+fn first_number_said_then_asleep(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s) && rig.b.model.at[n].services[&s].number.is_none());
+    rig.all(Step::Allow)?;
+    rig.live(20)?;
+    is!(rig.b.model.at[n].services[&s].number.is_some());
+    rig.step(&Do::Freeze(n, true))?;
+    rig.beside(n, 80)?;
+    is!(rig.moves(s, 1 - n)?);
+    rig.beside(n, 20)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.all(Step::Later(1))?;
+    is!(!rig.serves(n, s) && rig.serves(1 - n, s));
     Ok(())
 }
 
 /// A bot may use one node, and its owner lets it use another. The node gets
 /// the list that says so while its loop waits for an answer, and is cut off:
-/// a service with its first number in that list, or not in it any more, ends
-/// before the other node may run it.
+/// a service with its first number in that list, or not in it any more, ends by
+/// itself. The server never heard that the node has the list, so the other node
+/// runs the service only once that one is back.
 fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     let n = 0;
     let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
@@ -3076,11 +3119,10 @@ fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     is!(alive(pid));
     rig.all(Step::Later(6))?;
     is!(!alive(pid));
-    if !gone {
-        rig.all(Step::Move(0, 1 - n))?;
-    }
-    rig.live(80)?;
-    is!(rig.serves(1 - n, 0));
+    rig.live(20)?;
+    is!(gone || !rig.moves(0, 1 - n)?);
+    rig.live(60)?;
+    is!(!rig.serves(1 - n, 0));
     rig.all(Step::Back(n))?;
     // Connected again, it has no new list yet: the old one starts nothing.
     for _ in 0..8 {
@@ -3089,7 +3131,7 @@ fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     }
     is!(rig.b.model.at[n].linked.is_some() && !rig.serves(n, 0));
     rig.live(30)?;
-    is!(!rig.serves(n, 0) && rig.serves(n, 1));
+    is!(rig.serves(n, 0) != gone && rig.serves(1 - n, 0) == gone && rig.serves(n, 1));
     Ok(())
 }
 
@@ -3159,6 +3201,96 @@ fn alone_through_an_outage(rig: &mut Rig) -> Result<(), String> {
     rig.live(30)?;
     is!(pids(rig) == before && before.iter().all(|p| alive(*p)));
     Ok(())
+}
+
+impl Rig {
+    /// A bot's only node `n` runs its services, and the owner lets it use
+    /// every node once that one is `away`. That node does not know.
+    fn only_node_away(
+        &mut self,
+        n: Node,
+        away: impl Fn(&mut Rig) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.alone_on(n);
+        self.boot()?;
+        self.live(20)?;
+        is!(self.serves(n, 0) && self.serves(n, 1));
+        away(self)?;
+        self.all(Step::Allow)
+    }
+
+    /// The owner moves service `s` to `to`; whether it is let go.
+    fn moves(&mut self, s: usize, to: Node) -> Result<bool, String> {
+        self.all(Step::Move(s, to))?;
+        Ok(self.b.model.sys.services[s].on_node == Some(to))
+    }
+
+    /// The service runs on the other node within some seconds.
+    fn goes_over(&mut self, s: usize, to: Node) -> Result<(), String> {
+        self.live(20)?;
+        is!(self.serves(to, s) && !self.serves(1 - to, s));
+        Ok(())
+    }
+}
+
+/// A bot's only node is cut off, then the owner lets the bot use another one.
+/// Its service does not go there, however long that takes: the first node runs
+/// it on. Once it is back, the service moves.
+fn moved_while_away(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.only_node_away(n, |rig| {
+        rig.all(Step::Silent(n))?;
+        rig.live(30)
+    })?;
+    is!(!rig.moves(s, 1 - n)?);
+    rig.live(100)?;
+    is!(!rig.moves(s, 1 - n)? && rig.serves(n, s) && !rig.serves(1 - n, s));
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    is!(rig.moves(s, 1 - n)?);
+    rig.goes_over(s, 1 - n)
+}
+
+/// The same, and the owner removes the first node: nothing waits for it any
+/// more.
+fn moved_off_a_removed_node(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.only_node_away(n, |rig| {
+        rig.all(Step::Silent(n))?;
+        rig.live(100)
+    })?;
+    is!(!rig.moves(s, 1 - n)?);
+    rig.all(Step::Remove(n, true))?;
+    is!(rig.moves(s, 1 - n)?);
+    rig.live(20)?;
+    is!(rig.serves(1 - n, s));
+    Ok(())
+}
+
+/// The same with a node that died: the server cannot know, and the owner says
+/// that nothing runs there.
+fn moved_off_a_dead_node(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.only_node_away(n, |rig| {
+        rig.step(&Do::Kill(n))?;
+        rig.live(100)
+    })?;
+    is!(!rig.moves(s, 1 - n)?);
+    rig.all(Step::MoveSure(s, 1 - n))?;
+    rig.goes_over(s, 1 - n)
+}
+
+/// A bot's only node is cut off, and the owner moves its service before the
+/// server misses that node. Nobody starts it until the node is back.
+fn moved_before_it_is_missed(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.only_node_away(n, |rig| rig.all(Step::Silent(n)))?;
+    is!(rig.moves(s, 1 - n)?);
+    rig.live(150)?;
+    is!(rig.serves(n, s) && !rig.serves(1 - n, s));
+    rig.all(Step::Back(n))?;
+    rig.live(30)?;
+    rig.goes_over(s, 1 - n)
 }
 
 /// The owner removes a node that is cut off, and puts its service on the other

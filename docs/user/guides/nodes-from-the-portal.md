@@ -146,7 +146,10 @@ target is offline or draining, the session reset and fresh workspace, and
 its services and tunnels moving. A reason (recorded with the move and told
 to the bot) and *Stop its live run if it is busy* (`--stop`) go with
 **Move bot**: `PATCH /api/bots/<name>` with `{"node", "stop", "why"}`, the
-same as `axe bot set <name> --node <id> --stop`.
+same as `axe bot set <name> --node <id> --stop`. When the bot's node is away
+and may still run its services, the server refuses the move and the page shows
+why; confirm it in Axe (macOS) or with `--old-node-stopped`
+([why](../primitives/service.md#moving-a-service-off-a-node-that-is-away)).
 
 ## Node filters
 

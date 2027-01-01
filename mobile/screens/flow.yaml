@@ -7,6 +7,7 @@ appId: io.axeos.mobile.edge
     clearKeychain: true
 - extendedWaitUntil: { visible: "Your own server", timeout: 240000 }
 - takeScreenshot: 1-connect-${MODE}
+- runFlow: pairing.yaml
 - tapOn: { id: "address" }
 - inputText: "localhost:8787"
 - tapOn: { id: "key" }
@@ -26,11 +27,30 @@ appId: io.axeos.mobile.edge
 - takeScreenshot: 3-chats-${MODE}
 - tapOn: { id: "chat-c1" }
 - extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
+# With a vertical status bar, open the same thread list from beside the chat.
+- runFlow:
+    when:
+      visible: "Threads"
+    commands:
+      - assertVisible: "Search"
+      - tapOn: "Threads"
+      - extendedWaitUntil: { visible: { id: "threads" }, timeout: 10000 }
+      - tapOn: "Back"
 - takeScreenshot: 4-chat-${MODE}
 # Whether this phone has speech recognition of its own or not, the app says which.
 - tapOn: { id: "voice-button" }
 - extendedWaitUntil: { visible: { id: "voice-note|voice-line" }, timeout: 15000 }
 - takeScreenshot: 44-dictation-${MODE}
+# On iOS a missing model can be chosen here. Stop before any download.
+- runFlow:
+    when:
+      platform: iOS
+      visible: "Choose a language"
+    commands:
+      - tapOn: "Choose a language"
+      - extendedWaitUntil: { visible: "Dictation stays on this iPhone.", timeout: 15000 }
+      - takeScreenshot: 45-languages-${MODE}
+      - tapOn: { point: "98%,50%" }
 - tapOn: "Back"
 - tapOn: { id: "thread-21" }
 - extendedWaitUntil: { visible: ".*bookings keep working.*", timeout: 10000 }

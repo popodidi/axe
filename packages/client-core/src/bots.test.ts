@@ -114,10 +114,14 @@ describe("what a bot does now", () => {
     expect(nodesEdit(["a", "b"], ["a"])).toEqual({ disallow_nodes: ["b"], stop: true });
     expect(nodesEdit(["a"], ["b", "c"])).toEqual({ node: "b", allow_nodes: ["c"], stop: true });
     expect(nodesEffect(bot(), ["a"], ["a", "b"], [], [])).toBeNull();
-    expect(nodesEffect(bot(), ["a"], ["b"], [{ name: "site", node: "a" }], [])).toBe(
-      "harbor starts over on b with a fresh session, which cannot be undone, and files it only has on a stay there. Its service site moves along and restarts on b. Its tunnels on a close. Notes, chats and history stay.",
-    );
+    expect(nodesEffect(bot(), ["a"], ["b"], [{ name: "site", node: "a" }], [])).toEqual([
+      "harbor starts over on b with a fresh session, which cannot be undone.",
+      "Files it only has on a stay there.",
+      "Its service site moves along and restarts on b.",
+      "Its tunnels on a close.",
+      "Notes, chats and history stay.",
+    ]);
     // Two nodes with one title are still two nodes.
-    expect(nodesEffect(bot({ live_run: 1 }), ["a"], ["b"], [], liveRuns("harbor", runs, tasks), () => "Mac mini", now)).toMatch(/^Ends its run in a chat \(6m\) now\. harbor starts over on Mac mini with a fresh session/);
+    expect(nodesEffect(bot({ live_run: 1 }), ["a"], ["b"], [], liveRuns("harbor", runs, tasks), () => "Mac mini", now)?.slice(0, 2)).toEqual(["Ends its run in a chat (6m) now.", "harbor starts over on Mac mini with a fresh session, which cannot be undone."]);
   });
 });

@@ -3,6 +3,7 @@ use crate::db::{self, Actor, Changes};
 use crate::live::{self, LEASE_SECS};
 use crate::messaging::{self, EventSink, NoopSink};
 use crate::node_work::{self, NodeWork};
+use crate::telemetry::agent_run;
 use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -889,6 +890,15 @@ pub fn operation_to(
     tx.commit()?;
     for ev in events {
         sink.emit(ev);
+    }
+    // Once for each run: a resend was answered from its stored reply above.
+    let ended = match op {
+        "bot_finish" => Some(agent_run::Kind::Bot),
+        "finish" => Some(agent_run::Kind::Task),
+        _ => None,
+    };
+    if let Some(kind) = ended {
+        agent_run::ended(conn, kind, number(b, "run")?);
     }
     Ok(result)
 }

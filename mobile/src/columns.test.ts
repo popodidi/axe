@@ -1,4 +1,4 @@
-import { columns, DEFAULT, page } from "./columns";
+import { columns, DEFAULT, page, statusControls } from "./columns";
 
 test("the safe width decides when another pane fits", () => {
   expect(columns(40, 639, true, DEFAULT).replies).toBeUndefined();
@@ -21,4 +21,16 @@ test("a reserved division always falls between panes, even on an uneven fold", (
   expect(columns(0, 1200, true, DEFAULT, { ...fold, x: 800 })).toMatchObject({ chat: { left: 340, width: 460 }, replies: { left: 840, width: 360 }, threadMax: 0 });
   expect(columns(0, 800, true, DEFAULT, { ...fold, x: 200 }).chat).toEqual({ left: 240, width: 560 });
   expect(page(800, 1000, { x: 0, y: 420, width: 800, height: 30 })).toEqual({ marginTop: 450 });
+});
+
+test("the buttons follow the last status item and leave the strip when space runs out", () => {
+  const fold = { x: 0, y: 0, width: 0, height: 0, statusEnd: 185, windowWidth: 830 };
+  expect(statusControls(fold, 830, 610, 56, true)).toEqual({ top: 193, right: 6 });
+  expect(statusControls({ ...fold, statusEnd: 506 }, 830, 610, 56, true)?.top).toBe(514);
+  expect(statusControls({ ...fold, statusEnd: 507 }, 830, 610, 56, true)).toBeUndefined();
+  expect(statusControls({ ...fold, statusEnd: 507 }, 830, 610, 56, false)?.top).toBe(515);
+  expect(statusControls(fold, 610, 830, 56, true)).toBeUndefined();
+  expect(statusControls(fold, 830, 610, 43, true)).toBeUndefined();
+  expect(statusControls({ ...fold, statusEnd: 0 }, 830, 610, 56, true)).toBeUndefined();
+  expect(statusControls(undefined, 830, 610, 56, true)).toBeUndefined();
 });

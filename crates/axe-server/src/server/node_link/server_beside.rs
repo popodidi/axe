@@ -404,6 +404,34 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         })
     }
 
+    /// The bot that owns the services may use node `n` only, and they are
+    /// there. Before anything else happens.
+    pub fn lives_on(&self, n: Node) -> anyhow::Result<()> {
+        self.allow(&[NODE[n]])?;
+        let node = node_bind::of_dispatcher(NODE[n]);
+        self.write(|c| Ok(c.execute("UPDATE services SET node=?1", [&node])?))?;
+        Ok(())
+    }
+
+    /// The owner lets the bot that owns the services use `nodes` too.
+    pub fn allow_too(&self, nodes: &[&str]) -> anyhow::Result<()> {
+        let now = self.st().conn().query_row(
+            "SELECT COUNT(*) FROM bot_nodes n JOIN bots b ON b.id=n.bot_id WHERE b.name=?1",
+            [BOT[0]],
+            |r| r.get::<_, i64>(0),
+        )?;
+        if now == 0 {
+            return self.allow(nodes);
+        }
+        let e = axe_core::bot::Edit {
+            allow_nodes: nodes.iter().map(|n| n.to_string()).collect(),
+            ..Default::default()
+        };
+        let human = Actor::new("human");
+        self.write(|c| axe_core::bot::edit(c, &human, BOT[0], &e, "test", &|_, _| Ok(())))?;
+        Ok(())
+    }
+
     /// The bot that owns the services may use `nodes`, and no other.
     pub fn allow(&self, nodes: &[&str]) -> anyhow::Result<()> {
         let nodes: Vec<String> = nodes.iter().map(|n| node_bind::of_dispatcher(n)).collect();
@@ -487,8 +515,13 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     node,
                     number,
                     until,
+                    keeps,
                     ..
-                } => Some((node, number, "running", until)),
+                } => {
+                    let shared = w.0 == Kind::Service && !keeps;
+                    let state = if shared { "shared" } else { "running" };
+                    Some((node, number, state, until))
+                }
                 Hold::Left {
                     node,
                     number,
@@ -694,17 +727,26 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 .write(|c| bot::change_in(c, &human, BOT[b], "stop", Some("background")))
                 .map(|_| ())
                 .map_err(|e| format!("{e:#}")),
-            Step::Move(s, n) => self
-                .write(|c| {
-                    let spec = service::get(c, SERVICE[s])?.spec;
-                    let d = service::Declare {
-                        node: Some(NODE[n].into()),
-                        ..Default::default()
-                    };
-                    service::declare(c, &human, SERVICE[s], &spec, &d, None)
-                })
-                .map(|_| ())
-                .map_err(|e| format!("{e:#}")),
+            Step::Move(s, n) | Step::MoveSure(s, n) => {
+                let sure = matches!(step, Step::MoveSure(..));
+                let spec = service::get(&self.st().conn(), SERVICE[s]).unwrap().spec;
+                let mut body = json!({"service": spec, "node": NODE[n]});
+                if sure {
+                    body["old_node_stopped"] = json!(true);
+                }
+                let path = format!("/api/services/{}", SERVICE[s]);
+                let r = call(self.st(), "PUT", &path, &body);
+                match (self.model.may_still_run(s, n).filter(|_| !sure), r.status) {
+                    (None, 200..=299) => Ok(()),
+                    (Some(held), 409)
+                        if text(&r).contains("node_may_still_run")
+                            && text(&r).contains(&format!("node {} is not", NODE[held])) =>
+                    {
+                        Ok(())
+                    }
+                    (held, _) => Err(format!("held by {held:?}, answered {}", text(&r))),
+                }
+            }
             Step::Turn(s, on) => self
                 .write(|c| service::set_enabled(c, &human, SERVICE[s], on, None))
                 .map(|_| ())
@@ -714,10 +756,11 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 let path = format!("/api/nodes/{}/{verb}", NODE[n]);
                 ok(call(self.st(), "POST", &path, &json!({})))
             }
+            Step::Alone(n) => self.lives_on(n).map_err(|e| format!("{e:#}")),
             Step::Allow => {
                 let there = (0..NODES).filter(|n| !self.model.nodes[*n].removed);
                 let there: Vec<&str> = there.map(|n| NODE[n]).collect();
-                self.allow(&there).map_err(|e| format!("{e:#}"))
+                self.allow_too(&there).map_err(|e| format!("{e:#}"))
             }
             Step::Remove(n, force) => {
                 let path = format!("/api/nodes/{}", NODE[n]);

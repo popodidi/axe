@@ -1,5 +1,275 @@
 {
   "messages": {
+    "AgentRunTotals": {
+      "count": {
+        "number": 6,
+        "type": "uint64"
+      },
+      "first_reply_over_5m": {
+        "number": 25,
+        "type": "uint32"
+      },
+      "first_reply_under_10s": {
+        "number": 17,
+        "type": "uint32"
+      },
+      "first_reply_under_15s": {
+        "number": 18,
+        "type": "uint32"
+      },
+      "first_reply_under_1m": {
+        "number": 22,
+        "type": "uint32"
+      },
+      "first_reply_under_20s": {
+        "number": 19,
+        "type": "uint32"
+      },
+      "first_reply_under_2m": {
+        "number": 23,
+        "type": "uint32"
+      },
+      "first_reply_under_30s": {
+        "number": 20,
+        "type": "uint32"
+      },
+      "first_reply_under_45s": {
+        "number": 21,
+        "type": "uint32"
+      },
+      "first_reply_under_5m": {
+        "number": 24,
+        "type": "uint32"
+      },
+      "first_reply_under_5s": {
+        "number": 16,
+        "type": "uint32"
+      },
+      "harness": {
+        "number": 1,
+        "type": "Harness"
+      },
+      "input_over_10m": {
+        "number": 59,
+        "type": "uint32"
+      },
+      "input_under_100k": {
+        "number": 53,
+        "type": "uint32"
+      },
+      "input_under_10m": {
+        "number": 58,
+        "type": "uint32"
+      },
+      "input_under_1m": {
+        "number": 56,
+        "type": "uint32"
+      },
+      "input_under_200k": {
+        "number": 54,
+        "type": "uint32"
+      },
+      "input_under_3m": {
+        "number": 57,
+        "type": "uint32"
+      },
+      "input_under_500k": {
+        "number": 55,
+        "type": "uint32"
+      },
+      "input_under_50k": {
+        "number": 52,
+        "type": "uint32"
+      },
+      "last_reply_over_5m": {
+        "number": 35,
+        "type": "uint32"
+      },
+      "last_reply_under_10s": {
+        "number": 27,
+        "type": "uint32"
+      },
+      "last_reply_under_15s": {
+        "number": 28,
+        "type": "uint32"
+      },
+      "last_reply_under_1m": {
+        "number": 32,
+        "type": "uint32"
+      },
+      "last_reply_under_20s": {
+        "number": 29,
+        "type": "uint32"
+      },
+      "last_reply_under_2m": {
+        "number": 33,
+        "type": "uint32"
+      },
+      "last_reply_under_30s": {
+        "number": 30,
+        "type": "uint32"
+      },
+      "last_reply_under_45s": {
+        "number": 31,
+        "type": "uint32"
+      },
+      "last_reply_under_5m": {
+        "number": 34,
+        "type": "uint32"
+      },
+      "last_reply_under_5s": {
+        "number": 26,
+        "type": "uint32"
+      },
+      "model": {
+        "number": 2,
+        "type": "Model"
+      },
+      "no_reply": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "outcome": {
+        "number": 5,
+        "type": "Outcome"
+      },
+      "output_over_100k": {
+        "number": 67,
+        "type": "uint32"
+      },
+      "output_under_100k": {
+        "number": 66,
+        "type": "uint32"
+      },
+      "output_under_10k": {
+        "number": 64,
+        "type": "uint32"
+      },
+      "output_under_1k": {
+        "number": 61,
+        "type": "uint32"
+      },
+      "output_under_2k": {
+        "number": 62,
+        "type": "uint32"
+      },
+      "output_under_30k": {
+        "number": 65,
+        "type": "uint32"
+      },
+      "output_under_500": {
+        "number": 60,
+        "type": "uint32"
+      },
+      "output_under_5k": {
+        "number": 63,
+        "type": "uint32"
+      },
+      "prompt_over_80kb": {
+        "number": 51,
+        "type": "uint32"
+      },
+      "prompt_under_10kb": {
+        "number": 44,
+        "type": "uint32"
+      },
+      "prompt_under_20kb": {
+        "number": 45,
+        "type": "uint32"
+      },
+      "prompt_under_30kb": {
+        "number": 46,
+        "type": "uint32"
+      },
+      "prompt_under_40kb": {
+        "number": 47,
+        "type": "uint32"
+      },
+      "prompt_under_50kb": {
+        "number": 48,
+        "type": "uint32"
+      },
+      "prompt_under_60kb": {
+        "number": 49,
+        "type": "uint32"
+      },
+      "prompt_under_80kb": {
+        "number": 50,
+        "type": "uint32"
+      },
+      "ran_over_1h": {
+        "number": 15,
+        "type": "uint32"
+      },
+      "ran_under_10s": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "ran_under_15m": {
+        "number": 13,
+        "type": "uint32"
+      },
+      "ran_under_1h": {
+        "number": 14,
+        "type": "uint32"
+      },
+      "ran_under_1m": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "ran_under_2m": {
+        "number": 11,
+        "type": "uint32"
+      },
+      "ran_under_30s": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "ran_under_5m": {
+        "number": 12,
+        "type": "uint32"
+      },
+      "reply_over_1500_chars": {
+        "number": 43,
+        "type": "uint32"
+      },
+      "reply_under_100_chars": {
+        "number": 36,
+        "type": "uint32"
+      },
+      "reply_under_1500_chars": {
+        "number": 42,
+        "type": "uint32"
+      },
+      "reply_under_200_chars": {
+        "number": 37,
+        "type": "uint32"
+      },
+      "reply_under_300_chars": {
+        "number": 38,
+        "type": "uint32"
+      },
+      "reply_under_400_chars": {
+        "number": 39,
+        "type": "uint32"
+      },
+      "reply_under_600_chars": {
+        "number": 40,
+        "type": "uint32"
+      },
+      "reply_under_800_chars": {
+        "number": 41,
+        "type": "uint32"
+      },
+      "session_kind": {
+        "number": 4,
+        "type": "SessionKind"
+      },
+      "trigger": {
+        "number": 3,
+        "type": "Trigger"
+      }
+    },
     "Basic": {
       "app": {
         "number": 2,
@@ -1160,6 +1430,10 @@
       }
     },
     "UsageEvent": {
+      "agent_run": {
+        "number": 48,
+        "type": "AgentRunTotals"
+      },
       "call": {
         "number": 19,
         "type": "CallTotals"
@@ -2203,6 +2477,14 @@
       "other": 1,
       "unresponsive": 3
     },
+    "Harness": {
+      "antigravity": 4,
+      "claude-code": 2,
+      "codex": 3,
+      "opencode": 5,
+      "other": 1,
+      "pi": 6
+    },
     "Input": {
       "key": 3,
       "other": 1,
@@ -2259,6 +2541,55 @@
       "PATCH": 5,
       "POST": 3,
       "PUT": 4,
+      "other": 1
+    },
+    "Model": {
+      "claude-fable-5": 2,
+      "claude-fable-5-1": 3,
+      "claude-fable-5-2": 4,
+      "claude-haiku-4-5": 5,
+      "claude-haiku-5-5": 6,
+      "claude-opus-4-5": 7,
+      "claude-opus-4-6": 8,
+      "claude-opus-4-7": 9,
+      "claude-opus-4-8": 10,
+      "claude-opus-5": 11,
+      "claude-opus-5-5": 12,
+      "claude-opus-5-6": 13,
+      "claude-sonnet-4-6": 14,
+      "claude-sonnet-5": 15,
+      "claude-sonnet-5-5": 16,
+      "claude-sonnet-5-6": 17,
+      "deepseek-flash": 18,
+      "deepseek-v4-pro": 19,
+      "gemini-3.5-flash-lite": 20,
+      "gemini-3.6-flash": 21,
+      "gemini-3.8-flash": 22,
+      "gemini-4-argon": 23,
+      "gemini-4-carbon": 24,
+      "gemini-4-hydrogen": 25,
+      "gemini-4-neon": 26,
+      "gpt-5": 27,
+      "gpt-5-mini": 28,
+      "gpt-5-nano": 29,
+      "gpt-5.1": 30,
+      "gpt-5.2": 31,
+      "gpt-5.3-codex": 32,
+      "gpt-5.4": 33,
+      "gpt-5.4-mini": 34,
+      "gpt-5.4-nano": 35,
+      "gpt-5.5": 36,
+      "gpt-5.6-luna": 37,
+      "gpt-5.6-sol": 38,
+      "gpt-5.6-terra": 39,
+      "gpt-6-astra": 40,
+      "gpt-6-luna": 41,
+      "gpt-6-sol": 42,
+      "gpt-6.1-sol": 43,
+      "gpt-6.1-terra": 44,
+      "gpt-6.2-astra": 45,
+      "gpt-6.2-sol": 46,
+      "gpt-6.3-astra": 47,
       "other": 1
     },
     "NodeOperation": {
@@ -2754,6 +3085,11 @@
       "window": 3,
       "window_part": 4
     },
+    "SessionKind": {
+      "fresh": 2,
+      "other": 1,
+      "resumed": 3
+    },
     "Shortcut": {
       "close_pane": 6,
       "cycle_pane": 15,
@@ -2854,6 +3190,7 @@
       "axe-core/task_policy.rs": 67,
       "axe-core/task_refs.rs": 68,
       "axe-core/telemetry.rs": 69,
+      "axe-core/telemetry/agent_run.rs": 200,
       "axe-core/telemetry/child.rs": 70,
       "axe-core/telemetry/choices.rs": 170,
       "axe-core/telemetry/events.rs": 71,
@@ -2992,6 +3329,13 @@
       "remote_control": 3,
       "server_link": 6,
       "tunnel": 7
+    },
+    "Trigger": {
+      "chat": 2,
+      "other": 1,
+      "schedule": 3,
+      "task": 5,
+      "wake": 4
     },
     "View": {
       "app": 2,

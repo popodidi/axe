@@ -12,8 +12,8 @@ export const NOTICE = "Axe checks for new versions and sends anonymous crash rep
 
 /** The question in its two wordings (1 and 2). Each install picks one at random, and keeps it. */
 export const WORDINGS: readonly [title: string, text: string][] = [
-  ["Help make Axe better?", "Share which features you use and how fast they run."],
-  ["Share how you use Axe?", "It shows us which features matter and which are slow."],
+  ["Help make Axe better?", "Share which features and models you use, how fast they run and how much text goes in and out, never the text itself."],
+  ["Share how you use Axe?", "It shows us which features and models matter, which are slow and how much text goes in and out, never the text itself."],
 ];
 
 export type Level = "off" | "basic" | "usage";

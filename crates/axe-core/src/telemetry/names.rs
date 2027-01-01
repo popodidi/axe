@@ -190,6 +190,23 @@ names! {
 }
 
 names! {
+    /// What an agent run was started for.
+    Trigger {
+        // A person's message or button press.
+        Chat = "chat",
+        Schedule = "schedule",
+        // Anything else that wakes a bot: a watched task, a timer, another bot.
+        Wake = "wake",
+        Task = "task",
+    }
+}
+
+names! {
+    /// Whether an agent run began a session or went on with one.
+    SessionKind { Fresh = "fresh", Resumed = "resumed", }
+}
+
+names! {
     LogLevel { Warn = "warn", Error = "error", }
 }
 
@@ -574,6 +591,76 @@ pub static ROUTES: List = List::new(&[
 /// The node operations of `POST /api/dispatcher/operation`.
 pub static NODE_OPS: List = List::new(&crate::metrics::NODE_OPS);
 
+/// The agent tools axe runs (`harness::HARNESSES`).
+pub static HARNESSES: List = List::new(&["claude-code", "codex", "antigravity", "opencode", "pi"]);
+
+/// The models an agent run can name. Add a new one here; until then its runs
+/// are `other`.
+pub static MODELS: List = List::new(&[
+    "claude-fable-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-haiku-4-5",
+    "claude-haiku-5-5",
+    "claude-opus-4-5",
+    "claude-opus-4-6",
+    "claude-opus-4-7",
+    "claude-opus-4-8",
+    "claude-opus-5",
+    "claude-opus-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-4-6",
+    "claude-sonnet-5",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
+    "deepseek-flash",
+    "deepseek-v4-pro",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+    "gemini-4-argon",
+    "gemini-4-carbon",
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gpt-5",
+    "gpt-5-mini",
+    "gpt-5-nano",
+    "gpt-5.1",
+    "gpt-5.2",
+    "gpt-5.3-codex",
+    "gpt-5.4",
+    "gpt-5.4-mini",
+    "gpt-5.4-nano",
+    "gpt-5.5",
+    "gpt-5.6-luna",
+    "gpt-5.6-sol",
+    "gpt-5.6-terra",
+    "gpt-6-astra",
+    "gpt-6-luna",
+    "gpt-6-sol",
+    "gpt-6.1-sol",
+    "gpt-6.1-terra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
+]);
+
+/// The listed model a run's usage calls `text`: without its provider
+/// (`openrouter/anthropic/`), Claude Code's `[1m]` and a release date, and
+/// with Claude's version written as Anthropic does (`5-6`, not `5.6`).
+pub fn model(text: &str) -> Name {
+    let text = text.rsplit('/').next().unwrap_or_default();
+    let text = text.strip_suffix("[1m]").unwrap_or(text);
+    let text = match text.rsplit_once('-') {
+        Some((name, date)) if date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => text,
+    };
+    match text.starts_with("claude-") {
+        true => MODELS.get(&text.replace('.', "-")),
+        false => MODELS.get(text),
+    }
+}
+
 /// A place in axe's own source: `axe-core/log.rs`, or `other` for code of a
 /// dependency. Made only from what the compiler wrote into the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -650,6 +737,28 @@ mod tests {
         assert_eq!(OPS.get("task.add ").text(), "other");
         assert_eq!(ROUTES.get("/api/tasks/41").text(), "other");
         assert_eq!(Method::of("BREW").name().text(), "other");
+    }
+
+    #[test]
+    fn a_model_is_listed_whoever_serves_it() {
+        for (text, want) in [
+            ("claude-opus-5-6", "claude-opus-5-6"),
+            ("claude-opus-5-6[1m]", "claude-opus-5-6"),
+            ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+            ("openrouter/anthropic/claude-opus-5.6", "claude-opus-5-6"),
+            ("openai/gpt-6.2-sol", "gpt-6.2-sol"),
+            ("acme/secret-project-tune", "other"),
+            ("codex", "other"),
+            ("", "other"),
+        ] {
+            assert_eq!(model(text).text(), want, "{text}");
+        }
+        // Every model axe has a price for, and every agent tool it runs.
+        for row in crate::usage::PRICES {
+            assert_ne!(model(row.key), OTHER, "add {} to MODELS", row.key);
+        }
+        let tools: Vec<_> = crate::harness::HARNESSES.iter().map(|h| h.name).collect();
+        assert_eq!(HARNESSES.items, tools);
     }
 
     #[test]

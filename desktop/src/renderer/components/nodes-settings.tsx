@@ -32,11 +32,13 @@ import { connectedSince, loadOf, osName, seenAgo, stateOf, useNode, useNodes, ty
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow } from "../runtimes-data";
 import { Refusal } from "../server-writes";
 import { useNodeStt } from "../stt";
+import { AskList } from "./ask-list";
 import { LocalNodePanel, useLocalNode, type LocalNode } from "./local-node";
 import { Waiting } from "./runtime-login";
 import { APPLIES, BackLabel, Chevron, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
 import { Row } from "./settings-parts";
 import { ModelList } from "./speech-models";
+import ask from "./ask-list.module.css";
 import bot from "./bots-settings.module.css";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
@@ -792,7 +794,9 @@ function MovePage(p: OfNode) {
   // The server refuses one that is draining.
   const others = data.nodes.filter((x) => x.name !== n.name && x.state !== "draining");
   const target = others.find((x) => x.name === to);
-  const move = (dryRun: boolean, where: string, stopping: boolean) => writes.send<NodeMigration>({ type: "migrateNode", node: n.name, to: where, why: "moved in Settings", dryRun, stop: stopping });
+  // A service that this node may still run does not keep its bot here: the question before the move says so.
+  const heldBack = (b: NodeMigration["bots"][number]) => (b.may_still_run ?? []).length > 0;
+  const move = (dryRun: boolean, where: string, stopping: boolean) => writes.send<NodeMigration>({ type: "migrateNode", node: n.name, to: where, why: "moved in Settings", dryRun, stop: stopping, ...(dryRun || plan?.bots.some(heldBack) ? { oldNodeStopped: true } : {}) });
   /** Asks the server what would move; null: it did not say. */
   const check = async (where: string, stopping: boolean): Promise<NodeMigration | null> => {
     const mineNow = ++round.current;
@@ -821,7 +825,7 @@ function MovePage(p: OfNode) {
     const b = bots.bots.find((x) => x.name === name);
     const m = plan?.bots.find((x) => x.bot === name);
     if (!b || !m || !target) return null;
-    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], servicesOf(name), bots.runsOf(name), data.title);
+    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], servicesOf(name), bots.runsOf(name), data.title)?.join(" ");
   };
   const mover = (m: NodeMigration["bots"][number]) => {
     const may = nodesOf(bots.bots.find((x) => x.name === m.bot) ?? {});
@@ -916,13 +920,14 @@ function MovePage(p: OfNode) {
         open={asking && says !== null}
         onOpenChange={(o) => !o && setAsking(false)}
         title={says?.title ?? ""}
-        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : (says?.description ?? "")}
+        className={ask.dialog}
+        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : says && <AskList {...says} />}
         confirmLabel={says?.confirm ?? "Move"}
         confirmDisabled={!writes.can("move") || !known || !plan}
         onConfirm={async () => {
           // What it said it would stop is what it stops.
           const now = await move(true, to, stop);
-          const same = (of: NodeMigration | null) => JSON.stringify(of?.bots.map((b) => [b.bot, b.live_run, b.ok]));
+          const same = (of: NodeMigration | null) => JSON.stringify(of?.bots.map((b) => [b.bot, b.live_run, b.ok, b.may_still_run ?? []]));
           if (same(now) !== same(plan)) {
             setPlan(now);
             throw new Error("Something changed since you opened this. Read it again before you move them.");
@@ -933,7 +938,7 @@ function MovePage(p: OfNode) {
           } catch (e) {
             // Some may have moved before it stopped.
             void writes
-              .send<NodeMigration>({ type: "migrateNode", node: n.name, to, why: "moved in Settings", dryRun: true, stop })
+              .send<NodeMigration>({ type: "migrateNode", node: n.name, to, why: "moved in Settings", dryRun: true, stop, oldNodeStopped: true })
               .then((got) => round.current !== -1 && setPlan(got))
               .catch(() => undefined);
             throw e;
