@@ -946,7 +946,9 @@ impl Whole {
                 // While its node stops its services, one that ended for good
                 // or waits for its time stays so, whatever it is to be next.
                 let rests = [State::Exited, State::Scheduled].contains(&d.state);
-                let is = c.is_said(d, on, now);
+                // A node that stops its services for a drain runs it no more.
+                let halts = halted && d.state == State::Stopping && c.spec.plan.is_none();
+                let is = c.is_said(d, on && !halts, now);
                 let fits = is || (halted && rests);
                 need!(
                     fits,
