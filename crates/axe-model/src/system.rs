@@ -1344,7 +1344,9 @@ impl System {
                 Some(_) => h.node() == Some(n) && number.is_none_or(|f| h.number() == Some(f)),
                 None => self.services[i].on_node == Some(n),
             };
-            let counts = counts && self.services[i].there;
+            let counts = counts
+                && self.services[i].there
+                && (self.services[i].on_node == Some(n) || self.services[i].seen.is_some());
             self.cov.guard("a report counts: service", counts);
             if counts {
                 let doing = report.doing.get(&i).copied();

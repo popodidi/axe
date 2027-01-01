@@ -936,23 +936,27 @@ pub(crate) fn declare_in(
         .map(serde_json::to_string)
         .transpose()?;
     let old_node = old.as_ref().and_then(|o| o.node.clone());
+    let node_moved = old.is_some() && old_node.as_deref() != Some(node.as_str());
+    let changed = old
+        .as_ref()
+        .is_none_or(|o| o.spec != new || moved || node_moved);
+    let updated_at = match &old {
+        Some(o) if !changed => o.updated_at.as_str(),
+        _ => now.as_str(),
+    };
     tx.execute(
         "INSERT INTO services (owner, name, command, cwd, env, restart, enabled, created_at, updated_at, schedule, tunnel, api_token, tunnel_public, node)
-         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?7,?8,?9,?10,?11,?12)
+         VALUES (?1,?2,?3,?4,?5,?6,1,?7,?8,?9,?10,?11,?12,?13)
          ON CONFLICT(name) DO UPDATE SET owner=excluded.owner,
            command=excluded.command, cwd=excluded.cwd, env=excluded.env, restart=excluded.restart,
            updated_at=excluded.updated_at, schedule=excluded.schedule, tunnel=excluded.tunnel,
            api_token=excluded.api_token, tunnel_public=excluded.tunnel_public, node=excluded.node",
-        params![owner, name, new.command, new.cwd, env, new.restart, now, schedule, new.tunnel, new.api_token, new.tunnel_public, node],
+        params![owner, name, new.command, new.cwd, env, new.restart, now, updated_at, schedule, new.tunnel, new.api_token, new.tunnel_public, node],
     )?;
     // A token outlives no definition (opt-in), no owner and no node: the
     // node restarts the service for either and mints a fresh one. A label
     // change restarts nothing and keeps it.
-    let node_moved = old.is_some() && old_node.as_deref() != Some(node.as_str());
-    if old
-        .as_ref()
-        .is_some_and(|o| o.spec != new || moved || node_moved)
-    {
+    if old.is_some() && changed {
         crate::iam::revoke_service(tx, name, remote_now())?;
     }
     if old.is_none() || moved {
@@ -1517,6 +1521,11 @@ pub fn sync(
             continue;
         };
         let mut old: Status = serde_json::from_str(&old).unwrap_or_default();
+        // A service deleted and redeclared on another node has no status yet:
+        // do not stamp the old lease holder's late status onto the new row.
+        if !bound_here(n) && old.state.is_empty() {
+            continue;
+        }
         old.reported_at = None;
         if old == status {
             continue;
@@ -2243,5 +2252,200 @@ mod tests {
                 )
             ]
         );
+    }
+
+    #[test]
+    fn an_unchanged_redeclaration_keeps_updated_at_and_a_change_or_toggle_bumps_it() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let actor = Actor::new("human");
+        bot::create(
+            &mut conn,
+            &actor,
+            &serde_json::from_value(json!({"name": "alpha"})).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        bot::create(
+            &mut conn,
+            &actor,
+            &serde_json::from_value(json!({"name": "beta"})).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        crate::node_bind::set_allowed(&tx, "alpha", &["node:n1".into(), "node:n2".into()]).unwrap();
+        crate::node_bind::set_allowed(&tx, "beta", &["node:n2".into()]).unwrap();
+        tx.commit().unwrap();
+
+        let mut spec = NewService {
+            command: "echo hi".into(),
+            cwd: None,
+            env: BTreeMap::new(),
+            restart: "never".into(),
+            schedule: None,
+            tunnel: None,
+            api_token: false,
+            tunnel_public: false,
+        };
+        let d = Declare {
+            owner: Some("bot:alpha".into()),
+            node: Some("node:n1".into()),
+            ..Declare::default()
+        };
+        declare(&mut conn, &actor, "once", &spec, &d, None).unwrap();
+
+        let pin = "2024-06-01T00:00:00Z";
+        let reset = |c: &Connection| {
+            c.execute("UPDATE services SET updated_at=?1 WHERE name='once'", [pin])
+                .unwrap();
+        };
+
+        // Identical re-declaration leaves updated_at alone.
+        reset(&conn);
+        let s = declare(&mut conn, &actor, "once", &spec, &d, None).unwrap();
+        assert_eq!(s.updated_at, pin);
+
+        // Label-only change leaves updated_at alone.
+        let mut with_label = d.clone();
+        with_label.label = vec!["ops".into()];
+        let s = declare(&mut conn, &actor, "once", &spec, &with_label, None).unwrap();
+        assert_eq!(s.updated_at, pin);
+
+        // Spec change bumps updated_at.
+        spec.command = "echo bye".into();
+        let s = declare(&mut conn, &actor, "once", &spec, &d, None).unwrap();
+        assert_ne!(s.updated_at, pin);
+
+        // Stop and start each bump updated_at.
+        reset(&conn);
+        let s = set_enabled(&mut conn, &actor, "once", false, None).unwrap();
+        assert_ne!(s.updated_at, pin);
+        reset(&conn);
+        let s = set_enabled(&mut conn, &actor, "once", true, None).unwrap();
+        assert_ne!(s.updated_at, pin);
+
+        // Node change bumps updated_at.
+        reset(&conn);
+        let moved_node = Declare {
+            owner: Some("bot:alpha".into()),
+            node: Some("node:n2".into()),
+            ..Declare::default()
+        };
+        let s = declare(&mut conn, &actor, "once", &spec, &moved_node, None).unwrap();
+        assert_ne!(s.updated_at, pin);
+
+        // Owner change bumps updated_at.
+        reset(&conn);
+        let moved_owner = Declare {
+            owner: Some("bot:beta".into()),
+            node: Some("node:n2".into()),
+            ..Declare::default()
+        };
+        let s = declare(&mut conn, &actor, "once", &spec, &moved_owner, None).unwrap();
+        assert_ne!(s.updated_at, pin);
+    }
+
+    #[test]
+    fn a_late_exited_report_from_an_old_node_does_not_overwrite_a_redeclared_service() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let actor = Actor::new("human");
+        bot::create(
+            &mut conn,
+            &actor,
+            &serde_json::from_value(json!({"name": "alpha"})).unwrap(),
+            NOW,
+        )
+        .unwrap();
+        let tx = conn.transaction().unwrap();
+        crate::node_bind::set_allowed(&tx, "alpha", &["node:n1".into(), "node:n2".into()]).unwrap();
+        tx.commit().unwrap();
+        crate::remote::register(&conn, &json!({"id": "n1", "generation": "g1"})).unwrap();
+        crate::remote::register(&conn, &json!({"id": "n2", "generation": "g2"})).unwrap();
+
+        let spec = NewService {
+            command: "echo hi".into(),
+            cwd: None,
+            env: BTreeMap::new(),
+            restart: "never".into(),
+            schedule: None,
+            tunnel: None,
+            api_token: false,
+            tunnel_public: false,
+        };
+        let on_n1 = Declare {
+            owner: Some("bot:alpha".into()),
+            node: Some("node:n1".into()),
+            ..Declare::default()
+        };
+        declare(&mut conn, &actor, "once", &spec, &on_n1, None).unwrap();
+
+        let scope1 = crate::node_bind::Scope::unbound("n1");
+        let scope2 = crate::node_bind::Scope::unbound("n2");
+        let synced = sync(
+            &mut conn,
+            "n1",
+            "g1",
+            &BTreeMap::new(),
+            &Leases::default(),
+            &scope1,
+            None,
+            NOW,
+        )
+        .unwrap();
+        let fence = synced.services[0].fence.expect("multi-node fence");
+
+        // Delete on n1 and redeclare on n2 while n1 still holds the old lease.
+        remove(&mut conn, &actor, "once").unwrap();
+        let on_n2 = Declare {
+            owner: Some("bot:alpha".into()),
+            node: Some("node:n2".into()),
+            ..Declare::default()
+        };
+        declare(&mut conn, &actor, "once", &spec, &on_n2, None).unwrap();
+
+        // n1 sends a late exited report under its old fence: must not stamp the new row.
+        let late = BTreeMap::from([(
+            "once".to_string(),
+            Status {
+                state: "exited".into(),
+                started_at: Some(bot::ts(NOW + 60)),
+                last_exit: Some("exit 0".into()),
+                ..Status::default()
+            },
+        )]);
+        let leases1 = Leases {
+            fences: BTreeMap::from([("once".to_string(), fence)]),
+            unsettled: true,
+            ..Leases::default()
+        };
+        sync(&mut conn, "n1", "g1", &late, &leases1, &scope1, None, NOW).unwrap();
+        let row = get(&conn, "once").unwrap();
+        assert_eq!(row.status.state, "");
+
+        // Once n1 settles without it, its lease releases and n2 gets the clean new row.
+        sync(
+            &mut conn,
+            "n1",
+            "g1",
+            &BTreeMap::new(),
+            &Leases::default(),
+            &scope1,
+            None,
+            NOW,
+        )
+        .unwrap();
+        let synced2 = sync(
+            &mut conn,
+            "n2",
+            "g2",
+            &BTreeMap::new(),
+            &Leases::default(),
+            &scope2,
+            None,
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(synced2.services.len(), 1);
+        assert_eq!(synced2.services[0].status.state, "");
     }
 }

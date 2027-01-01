@@ -9,9 +9,6 @@
 //! It leaves out: who may do what; what a service does and where it writes;
 //! its tunnel; a failure a node had before its first word after a start, if
 //! the server had counted as many of the node before.
-//!
-//! One fault is open ([`UNREAD`]): a service that ended for good does not run
-//! again if its node never read that it was off.
 use crate::coverage::Declared;
 use crate::holder::State as Hold;
 use crate::parts::{Kind, Work};
@@ -117,8 +114,7 @@ const DRAINS: &str = "its node drains";
 const HALTS: &str = "its node drains and stops it";
 pub(crate) const GONE: &str = "its node is removed";
 
-/// What the nodes do wrong, and the model expects of them.
-pub const UNREAD: &str = "ended, and asked for again unread: it does not run again";
+pub(crate) const REARMED: &str = "ended, and asked for again unread: it runs again";
 
 /// What a sequence did to its services and has not come right yet.
 #[derive(Debug, Clone, Default)]
@@ -163,9 +159,24 @@ impl System {
         was: Option<&BTreeMap<usize, Doing>>,
     ) {
         let now = self.now;
+        let ended: Vec<(usize, Spec)> = self.nodes[n]
+            .care
+            .iter()
+            .filter(|(_, (c, _))| c.on && c.doing.state == State::Exited)
+            .map(|(s, (c, _))| (*s, c.spec))
+            .collect();
         let p = &mut self.nodes[n];
         p.applied = seq;
         System::follows(p, list, was, now);
+        for (s, spec) in ended {
+            if self.nodes[n]
+                .care
+                .get(&s)
+                .is_some_and(|(c, _)| c.on && c.doing.state == State::Starting && c.spec == spec)
+            {
+                self.cov.join(REARMED);
+            }
+        }
         self.tend(n);
     }
 
@@ -187,7 +198,7 @@ impl System {
                 (care, t.number)
             });
             let anew = number.is_some() && t.number.is_some() && *number != t.number;
-            care.told(spec, t.on, anew, now);
+            care.told(spec, t.on, anew, asked, now);
             // One that stops has its old number until it is gone.
             if t.on && !(anew && care.alive()) {
                 *number = t.number;
@@ -426,19 +437,6 @@ impl System {
         }
         for s in 0..SERVICES {
             if self.right(s).is_ok() {
-                let begun = self.services[s].begun;
-                let ended = |c: &&Care| c.doing.state == State::Exited;
-                // An open fault: a node that did not read that it was turned
-                // off, or changed, before it was on again leaves it ended.
-                if self
-                    .there(s)
-                    .filter(ended)
-                    .is_some_and(|c| c.doing.started < Some(begun))
-                {
-                    self.cov.join(UNREAD);
-                    self.met.0.retain(|m| m.0 != s);
-                    continue;
-                }
                 let mut met = std::mem::take(&mut self.met.0);
                 met.retain(|(of, was, what)| {
                     if *of == s {
@@ -490,6 +488,12 @@ impl System {
             "node {n} runs service {i} as {:?}, not {:?}",
             c.spec,
             v.spec
+        );
+        need!(
+            c.doing.state != State::Exited || c.doing.started >= Some(v.begun),
+            "service {i} stayed exited from {:?}, before it was asked for at {}",
+            c.doing.started,
+            v.begun
         );
         let said = v.seen.and_then(|s| s.doing);
         // One that fails again and again always has something new to say.
@@ -544,9 +548,8 @@ impl System {
                 }
                 touched(self, s, from);
             }
-            Step::Same(s) => {
-                self.services[s].asked = now;
-                touched(self, s, None);
+            Step::Same(_) => {
+                self.look = true;
             }
             Step::Delete(s) => {
                 let v = &mut self.services[s];
@@ -723,7 +726,7 @@ impl System {
 pub fn declared() -> Declared {
     let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let mut joins = own(&[
-        UNREAD,
+        REARMED,
         "given up, taken by the other node: service",
         SKIPS,
         "asked for one that is not there: refused",

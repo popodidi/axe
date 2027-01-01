@@ -160,8 +160,9 @@ impl Proc {
     /// once at once to catch up ([`catch_up`]). A scheduled service keeps
     /// its last run as the server stored it. A long-running service the
     /// server stored as `exited` (it ended and its policy did not restart
-    /// it) stays exited, unless its policy is `always`: a node restart or
-    /// upgrade never runs a finished service again by itself.
+    /// it) stays exited, unless its policy is `always` or its declaration
+    /// was updated after its last start: a node restart or upgrade never
+    /// runs a finished service again by itself.
     fn new(svc: Service, now: Instant, epoch: i64) -> Self {
         let want = svc.enabled;
         let mut status = Status {
@@ -171,7 +172,8 @@ impl Proc {
         let finished = want
             && svc.spec.schedule.is_none()
             && svc.status.state == "exited"
-            && svc.spec.restart != "always";
+            && svc.spec.restart != "always"
+            && !updated_after(&svc.updated_at, svc.status.started_at.as_deref());
         if finished {
             status.state = "exited".into();
             status.started_at = svc.status.started_at.clone();
@@ -285,6 +287,22 @@ impl Proc {
         self.crash_loop = None;
         self.escalated = false;
         self.status.crash_loop_since = None;
+    }
+}
+
+/// Whether `updated_at` is newer than `started_at` (or no start was recorded):
+/// the declaration changed or was toggled after the process last started, so
+/// an `exited` service runs again.
+fn updated_after(updated_at: &str, started_at: Option<&str>) -> bool {
+    let parse = |s: &str| {
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()
+    };
+    let Some(updated) = parse(updated_at) else {
+        return false;
+    };
+    match started_at.and_then(parse) {
+        Some(started) => updated > started,
+        None => true,
     }
 }
 
@@ -539,6 +557,14 @@ impl Supervisor {
                     p.svc = d.clone();
                     p.arm(now, epoch);
                 }
+            } else if p.want
+                && p.finished()
+                && updated_after(&d.updated_at, p.status.started_at.as_deref())
+            {
+                // Stopped and started (or changed) before this node read it.
+                p.clear_loop();
+                p.svc = d.clone();
+                p.arm(now, epoch);
             }
             if !p.alive() && p.pending.is_none() {
                 p.svc = d.clone();
@@ -1434,5 +1460,74 @@ mod tests {
         assert!(tail(&logs, "../x", 5).is_err());
         assert!(tail(&logs, "none", 5).is_err());
         r.sup.kill_all();
+    }
+
+    #[test]
+    fn an_exited_service_reruns_when_updated_after_start_and_not_when_unchanged() {
+        let mut r = Rig::new(cfg());
+        let mut s = svc("s", "echo ran", "never");
+        s.updated_at = "2024-06-01T00:00:00Z".into();
+        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
+        r.until(0.0, |st| st.state == "exited");
+        assert_eq!(r.log().matches("ran\n").count(), 1, "{}", r.log());
+
+        // Re-declaring the identical definition (unchanged updated_at) does not rerun it.
+        r.sup.apply(std::slice::from_ref(&s), r.at(1.0));
+        r.sup.tick(r.at(1.0));
+        assert_eq!(r.state("s").state, "exited");
+        assert_eq!(r.log().matches("ran\n").count(), 1, "{}", r.log());
+
+        // Stop then start before the node reads bumps updated_at past started_at: reruns once.
+        std::thread::sleep(Duration::from_millis(2));
+        s.updated_at = wall();
+        std::thread::sleep(Duration::from_millis(2));
+        r.sup.apply(std::slice::from_ref(&s), r.at(2.0));
+        assert_eq!(r.state("s").state, "starting");
+        r.until(2.0, |st| st.state == "exited");
+        assert_eq!(r.log().matches("ran\n").count(), 2, "{}", r.log());
+
+        // Re-applying that same declaration after the second run stays exited.
+        r.sup.apply(std::slice::from_ref(&s), r.at(3.0));
+        r.sup.tick(r.at(3.0));
+        assert_eq!(r.state("s").state, "exited");
+        assert_eq!(r.log().matches("ran\n").count(), 2, "{}", r.log());
+
+        // After a node restart, stored exited stays exited when updated_at <= started_at...
+        let mut after_restart = Rig::new(cfg());
+        let mut stayed = svc("s", "echo ran", "never");
+        stayed.updated_at = "2024-06-01T00:00:00Z".into();
+        stayed.status.state = "exited".into();
+        stayed.status.started_at = Some("2025-01-01T00:00:00Z".into());
+        after_restart
+            .sup
+            .apply(std::slice::from_ref(&stayed), after_restart.at(0.0));
+        after_restart.sup.tick(after_restart.at(0.0));
+        assert_eq!(after_restart.state("s").state, "exited");
+        assert_eq!(after_restart.log().matches("ran\n").count(), 0);
+
+        // ...and runs again when updated_at > started_at.
+        let mut rearmed = Rig::new(cfg());
+        let mut changed = stayed;
+        changed.updated_at = "2025-01-02T00:00:00Z".into();
+        rearmed
+            .sup
+            .apply(std::slice::from_ref(&changed), rearmed.at(0.0));
+        assert_eq!(rearmed.state("s").state, "starting");
+        rearmed.until(0.0, |st| st.state == "exited");
+        assert_eq!(rearmed.log().matches("ran\n").count(), 1);
+
+        // Re-declaring an unchanged running service never restarts it.
+        let mut live = Rig::new(cfg());
+        let mut running = svc("s", "sleep 30", "always");
+        running.updated_at = "2024-06-01T00:00:00Z".into();
+        live.sup.apply(std::slice::from_ref(&running), live.at(0.0));
+        live.until(0.0, |st| st.state == "running");
+        let pid = live.state("s").pid;
+        live.sup.apply(std::slice::from_ref(&running), live.at(1.0));
+        live.sup.tick(live.at(1.0));
+        assert_eq!(live.state("s").state, "running");
+        assert_eq!(live.state("s").pid, pid);
+        assert_eq!(live.state("s").restarts, 0);
+        live.sup.kill_all();
     }
 }

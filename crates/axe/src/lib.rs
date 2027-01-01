@@ -13,8 +13,8 @@ pub use axe_core::{
     tunnel, tunnel_wire, url, usage, version, voice,
 };
 pub use axe_node::{
-    agent_proc, context, dispatch, node_link, run_log, run_workspace, self_upgrade, task_inbox,
-    workspace, worktree,
+    agent_proc, context, dispatch, node_link, run_log, run_workspace, self_upgrade, shell_env,
+    task_inbox, workspace, worktree,
 };
 pub use axe_server::web;
 pub use axe_server::{login, server};

@@ -3232,6 +3232,7 @@
       "axe-node/run_move.rs": 131,
       "axe-node/run_workspace.rs": 132,
       "axe-node/self_upgrade.rs": 133,
+      "axe-node/shell_env.rs": 202,
       "axe-node/stt.rs": 134,
       "axe-node/task_inbox.rs": 135,
       "axe-node/tunnel.rs": 136,

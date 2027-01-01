@@ -21,6 +21,7 @@ const AGENT: &str = r#"
 out="$RT_OUT"
 printf '%s %s %s %s\n' "${AXE_TASK:-bot:$AXE_BOT}" "$1" "${CLAUDE_CONFIG_DIR:-default}" "${CODEX_HOME:-default}" >> "$out/calls"
 printf '%s\n' "$PATH" > "$out/path"
+[ -e "$out/hook" ] && sh "$out/hook"
 [ -e "$out/sleep" ] && sleep 1
 if [ -e "$out/fail" ]; then cat "$(cat "$out/fail")"; exit 1; fi
 [ -n "$AXE_BOT" ] && exit 0
@@ -1366,4 +1367,249 @@ fn an_app_bundled_node_puts_its_own_bin_dir_first_on_the_run_path() {
     assert_eq!(dirs[0], bin.canonicalize().unwrap(), "{path}");
     assert_eq!(dirs.iter().filter(|d| **d == dirs[0]).count(), 1, "{path}");
     assert!(dirs.contains(&other), "{path}");
+}
+
+fn find_program(names: &[&str]) -> Option<PathBuf> {
+    for candidate in names {
+        let p = Path::new(candidate);
+        if p.is_absolute() {
+            if p.is_file() {
+                return Some(p.to_path_buf());
+            }
+        } else if let Some(path) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path) {
+                let full = dir.join(candidate);
+                if full.is_file() {
+                    return Some(full);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// An app-bundled node installs shell startup wrappers (`ZDOTDIR` and, when
+/// set, `BASH_ENV`) so subshells keep the app's `Contents/Resources/bin`
+/// ahead of directories prepended by user startup files, while preserving
+/// existing `ZDOTDIR` and `BASH_ENV` values.
+#[test]
+fn app_bundled_node_installs_shell_path_wrappers_and_preserves_bash_env() {
+    let rig = Rig::new(&[("claude-1", CLAUDE, "")]);
+    let id = rig.add();
+    let bin = rig.dir.path().join("Axe Edge.app/Contents/Resources/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let axe = bin.join("axe");
+    copy_program(Path::new(common::BIN), &axe);
+
+    let fake_cargo_bin = rig.dir.path().join("fake-cargo-bin");
+    write_script(&fake_cargo_bin.join("axe"), "#!/bin/sh\necho OLD_AXE\n");
+    write_script(
+        &fake_cargo_bin.join("fake-cargo"),
+        "#!/bin/sh\necho FAKE_CARGO_OK\n",
+    );
+
+    let user_zdotdir = rig.dir.path().join("user-zdotdir");
+    std::fs::create_dir_all(&user_zdotdir).unwrap();
+    let user_bash_env = rig.dir.path().join("user-bash-env.sh");
+    std::fs::write(
+        &user_bash_env,
+        format!(
+            "export PATH=\"{}:$PATH\"\nexport USER_BASH_ENV_RAN=1\n",
+            fake_cargo_bin.display()
+        ),
+    )
+    .unwrap();
+
+    let bash = find_program(&["/bin/bash", "/usr/bin/bash", "bash"]);
+    let hook = format!(
+        r#"printf '%s\n%s\n%s\n' "$ZDOTDIR" "$_AXE_ORIG_ZDOTDIR" "$_AXE_PATH_PREFIX" > "$RT_OUT/shell_env"
+if [ -n "{bash}" ]; then
+  "{bash}" -c '"{bash}" -c '\''printf "%s\n%s\n%s\n%s\n" "$(command -v axe)" "$(axe --version)" "$(fake-cargo)" "$USER_BASH_ENV_RAN"'\''' > "$RT_OUT/bash_out"
+fi
+"#,
+        bash = bash
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+    );
+    std::fs::write(rig.out().join("hook"), hook).unwrap();
+
+    let out = rig.out().display().to_string();
+    let zdot = user_zdotdir.display().to_string();
+    let benv = user_bash_env.display().to_string();
+    let o = rig
+        .srv
+        .node_cmd(
+            &axe,
+            &["--once"],
+            &[("RT_OUT", &out), ("ZDOTDIR", &zdot), ("BASH_ENV", &benv)],
+        )
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(rig.task(id).state, "done");
+
+    let env_out = std::fs::read_to_string(rig.out().join("shell_env")).unwrap();
+    let lines: Vec<&str> = env_out.lines().collect();
+    assert_eq!(lines.len(), 3, "{env_out}");
+    let managed_zdotdir = PathBuf::from(lines[0]);
+    assert_ne!(managed_zdotdir, user_zdotdir);
+    for f in [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"] {
+        assert!(managed_zdotdir.join(f).is_file(), "missing {f}");
+    }
+    assert_eq!(PathBuf::from(lines[1]), user_zdotdir);
+    let prefix_dirs: Vec<PathBuf> = std::env::split_paths(lines[2]).collect();
+    assert_eq!(prefix_dirs[0], bin.canonicalize().unwrap(), "{env_out}");
+
+    if bash.is_some() {
+        let bash_out = std::fs::read_to_string(rig.out().join("bash_out")).unwrap();
+        let blines: Vec<&str> = bash_out.lines().collect();
+        assert_eq!(blines.len(), 4, "{bash_out}");
+        assert_eq!(
+            PathBuf::from(blines[0]).canonicalize().unwrap(),
+            axe.canonicalize().unwrap(),
+            "{bash_out}"
+        );
+        assert_ne!(blines[1], "OLD_AXE", "{bash_out}");
+        assert_eq!(blines[2], "FAKE_CARGO_OK", "{bash_out}");
+        assert_eq!(blines[3], "1", "{bash_out}");
+    }
+}
+
+/// When an agent spawns `zsh -c` (including nested `zsh -c 'zsh -c ...'`)
+/// and `~/.zshenv` prepends `$HOME/.cargo/bin` containing an older `axe`,
+/// `axe` still resolves to the node's bundled `Axe Edge.app/Contents/Resources/bin/axe`
+/// while other tools in `$HOME/.cargo/bin` remain on `PATH`—for both shared-HOME
+/// runtimes (`claude`) and isolated-HOME runtimes (`antigravity`, including
+/// pre-existing symlinked `.zshenv`), as well as custom `ZDOTDIR`.
+#[test]
+fn zsh_subshell_keeps_nodes_axe_first_even_after_zshenv_prepends_cargo_bin() {
+    let Some(zsh) = find_program(&["zsh", "/bin/zsh", "/usr/bin/zsh"]) else {
+        eprintln!("skipping zsh regression test: zsh not installed on host");
+        return;
+    };
+
+    // Exercise 1) shared HOME (claude), 2) isolated HOME via link_home with a
+    // pre-existing symlinked .zshenv (antigravity), and 3) pre-existing custom ZDOTDIR.
+    for case in ["shared_home", "isolated_home", "custom_zdotdir"] {
+        let tmp_home = tempfile::tempdir().unwrap();
+        let fake_home = tmp_home.path().join("home");
+        let cargo_bin = fake_home.join(".cargo/bin");
+        write_script(&cargo_bin.join("axe"), "#!/bin/sh\necho OLD_AXE\n");
+        write_script(
+            &cargo_bin.join("fake-cargo"),
+            "#!/bin/sh\necho FAKE_CARGO_OK\n",
+        );
+        let zshenv_body = "export PATH=\"$HOME/.cargo/bin:$PATH\"\nexport USER_ZSHENV_RAN=1\n";
+        let user_zshenv = fake_home.join(".zshenv");
+        std::fs::write(&user_zshenv, zshenv_body).unwrap();
+
+        let custom_zdotdir = tmp_home.path().join("custom-zdotdir");
+        if case == "custom_zdotdir" {
+            std::fs::create_dir_all(&custom_zdotdir).unwrap();
+            std::fs::write(
+                custom_zdotdir.join(".zshenv"),
+                format!(
+                    "export PATH=\"{}:$PATH\"\nexport USER_ZSHENV_RAN=custom\n",
+                    cargo_bin.display()
+                ),
+            )
+            .unwrap();
+        }
+
+        let isolated_login = tmp_home.path().join("rt-home");
+        let runtime_toml = match case {
+            "isolated_home" => {
+                std::fs::create_dir_all(&isolated_login).unwrap();
+                // Simulate a pre-existing v0.19 runtime home with a symlinked .zshenv.
+                std::os::unix::fs::symlink(&user_zshenv, isolated_login.join(".zshenv")).unwrap();
+                format!(
+                    "{ANTIGRAVITY}login_dir = {}\n",
+                    serde_json::to_string(&isolated_login.display().to_string()).unwrap()
+                )
+            }
+            _ => CLAUDE.to_string(),
+        };
+        let rt_name = if case == "isolated_home" {
+            "antigravity-1"
+        } else {
+            "claude-1"
+        };
+        let rig = Rig::new(&[(rt_name, &runtime_toml, "")]);
+        let id = rig.add();
+
+        let bin = rig.dir.path().join("Axe Edge.app/Contents/Resources/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let axe = bin.join("axe");
+        copy_program(Path::new(common::BIN), &axe);
+
+        let hook = format!(
+            r#""{zsh}" -c 'printf "%s\n%s\n%s\n%s\n" "$(which axe)" "$(axe --version)" "$(fake-cargo)" "$USER_ZSHENV_RAN"' > "$RT_OUT/zsh_out"
+"{zsh}" -c '"{zsh}" -c '\''printf "%s\n%s\n%s\n" "$(which axe)" "$(axe --version)" "$(fake-cargo)"'\''' > "$RT_OUT/zsh_nested_out"
+"#,
+            zsh = zsh.display()
+        );
+        std::fs::write(rig.out().join("hook"), hook).unwrap();
+
+        let out = rig.out().display().to_string();
+        let home_str = fake_home.display().to_string();
+        let zdot_str = custom_zdotdir.display().to_string();
+        let mut env_pairs = vec![("RT_OUT", out.as_str()), ("HOME", home_str.as_str())];
+        if case == "custom_zdotdir" {
+            env_pairs.push(("ZDOTDIR", zdot_str.as_str()));
+        }
+
+        let mut cmd = rig.srv.node_cmd(&axe, &["--once"], &env_pairs);
+        if case != "custom_zdotdir" {
+            cmd.env_remove("ZDOTDIR");
+            cmd.env_remove("_AXE_ZDOTDIR");
+            cmd.env_remove("_AXE_ORIG_ZDOTDIR");
+        }
+        let o = cmd.output().unwrap();
+        assert!(
+            o.status.success(),
+            "case={case} stderr={}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert_eq!(rig.task(id).state, "done", "case={case}");
+
+        let expected_axe = axe.canonicalize().unwrap();
+        let zsh_out = std::fs::read_to_string(rig.out().join("zsh_out")).unwrap();
+        let lines: Vec<&str> = zsh_out.lines().collect();
+        assert_eq!(lines.len(), 4, "case={case} zsh_out={zsh_out}");
+        assert_eq!(
+            PathBuf::from(lines[0]).canonicalize().unwrap(),
+            expected_axe,
+            "case={case} zsh_out={zsh_out}"
+        );
+        assert_ne!(lines[1], "OLD_AXE", "case={case} zsh_out={zsh_out}");
+        assert_eq!(lines[2], "FAKE_CARGO_OK", "case={case} zsh_out={zsh_out}");
+        let expected_ran = if case == "custom_zdotdir" {
+            "custom"
+        } else {
+            "1"
+        };
+        assert_eq!(lines[3], expected_ran, "case={case} zsh_out={zsh_out}");
+
+        let nested_out = std::fs::read_to_string(rig.out().join("zsh_nested_out")).unwrap();
+        let nlines: Vec<&str> = nested_out.lines().collect();
+        assert_eq!(nlines.len(), 3, "case={case} nested_out={nested_out}");
+        assert_eq!(
+            PathBuf::from(nlines[0]).canonicalize().unwrap(),
+            expected_axe,
+            "case={case} nested_out={nested_out}"
+        );
+        assert_ne!(nlines[1], "OLD_AXE", "case={case} nested_out={nested_out}");
+        assert_eq!(
+            nlines[2], "FAKE_CARGO_OK",
+            "case={case} nested_out={nested_out}"
+        );
+
+        // User's real ~/.zshenv must never be mutated.
+        assert_eq!(
+            std::fs::read_to_string(&user_zshenv).unwrap(),
+            zshenv_body,
+            "case={case}"
+        );
+    }
 }

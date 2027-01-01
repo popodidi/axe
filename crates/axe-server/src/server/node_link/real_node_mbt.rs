@@ -68,7 +68,7 @@ use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
 const SEED: u64 = 2000;
-const SERVICE_SEED: u64 = 42072;
+const SERVICE_SEED: u64 = 42098;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
@@ -2102,7 +2102,7 @@ const PROCESSES: u64 = 4;
 /// Services only, and all that can be done to them: nearly as many.
 fn of_services(seed: u64) -> Coverage {
     let cases = number("AXE_MBT_CASES").unwrap_or(600);
-    let each = 3 + cases / 30;
+    let each = 6 + cases / 30;
     let share = |i| format!("{} {each}{SERVICES_ONLY}", seed.wrapping_add(i));
     let shares: Vec<String> = (0..PROCESSES).map(share).collect();
     let reached = run(&shares);

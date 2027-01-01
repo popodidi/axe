@@ -1818,6 +1818,7 @@ SourceFile.axe-node/run_log.rs = 130
 SourceFile.axe-node/run_move.rs = 131
 SourceFile.axe-node/run_workspace.rs = 132
 SourceFile.axe-node/self_upgrade.rs = 133
+SourceFile.axe-node/shell_env.rs = 202
 SourceFile.axe-node/stt.rs = 134
 SourceFile.axe-node/task_inbox.rs = 135
 SourceFile.axe-node/tunnel.rs = 136
