@@ -45,6 +45,7 @@ import {
   type LinkModifiers,
   matchesStoreWidget,
   MENTION_CAP,
+  isLongPlainTextPaste,
   type MentionItem,
   sanitizeCanonicalDraft,
 } from "@axe-os/client-core";
@@ -53,7 +54,6 @@ import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { linkOptions } from "../link-router";
 import { useHubRefs, useHubResourceSearch } from "../hub-client";
-import { isLongPlainTextPaste } from "./long-paste";
 import styles from "./mention-editor.module.css";
 import {
   MentionPicker,

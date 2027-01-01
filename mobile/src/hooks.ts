@@ -3,6 +3,7 @@ import { isStoreWidgetId, parseRef, readGlance, rankInlineThreads, refView, rank
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
+import type { Attached } from "./attachments";
 import { withChanges } from "./pins";
 import { STORE_WIDGETS } from "./links";
 import { session, type SessionState } from "./session";
@@ -162,6 +163,10 @@ export function useMadeWidgets(on: boolean, inSight = true): { widgets: MadeWidg
 
 /** The draft in a chat's message box. */
 export const useDraft = (chat: Box): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
+
+/** What goes with that draft, and whether it is sent once that is uploaded. */
+export const useFiles = (chat: Box): Attached[] => useSyncExternalStore(session.attachments.subscribe, () => session.writing.files(chat));
+export const useWaiting = (chat: Box): boolean => useSyncExternalStore(session.writing.subscribe, () => session.writing.waitingIn(chat));
 
 /** Dictation into this message box, and what came of the last one. */
 export function useDictation(chat: Box) {

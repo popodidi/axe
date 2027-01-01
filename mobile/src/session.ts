@@ -16,10 +16,12 @@ import { speech } from "../modules/dictation";
 import { version } from "../package.json";
 import { Dictation } from "./dictation";
 import { forgetFiles } from "./files-kept";
+import { leftOver } from "./pick";
 import { Pins } from "./pins";
 import { Presses } from "./presses";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
+import { Attachments, type Upload } from "./attachments";
 import { Writing } from "./writing";
 
 /** `url` has the scheme it answered with: `http:` only after the person allowed it, so HTTPS never falls back. */
@@ -93,6 +95,7 @@ export function readServer(text: string | null): Server | null {
 export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
+  readonly attachments: Attachments;
   readonly writing: Writing;
   readonly dictation: Dictation;
   readonly presses: Presses;
@@ -114,11 +117,13 @@ export class Session {
       },
     );
     this.hub = new AxeDataHub({ transport: this.link, connected: false });
+    this.attachments = new Attachments(store, this.upload, () => this.link.state.maxBlobBytes);
     this.writing = new Writing(
       store,
       () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
-      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
-      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments: [], idempotencyKey, replyTo }),
+      (chatId, text, attachments, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments, idempotencyKey, replyTo }),
+      (chatId, text, attachments, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments, idempotencyKey, replyTo }),
+      this.attachments,
     );
     this.dictation = new Dictation({ speech, writing: this.writing, store, explain, inFront });
     this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
@@ -133,10 +138,12 @@ export class Session {
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
       // Connected again: another key, or a newer server.
-      if (conn.status === "connected" && this.snapshot.conn.status !== "connected") this.refused.forget(SERVER);
+      const back = conn.status === "connected" && this.snapshot.conn.status !== "connected";
+      if (back) this.refused.forget(SERVER);
       this.hub.setPrincipal(conn.principal);
       this.hub.setConnected(conn.status === "connected" || conn.status === "reconnecting");
       this.set({ conn });
+      if (back) this.catchUp();
     });
     this.link.onEvent((e) => {
       if (HUB_EVENTS.has(e.type)) this.hub.applyEvent(e as HubEvent);
@@ -178,6 +185,7 @@ export class Session {
   async open() {
     forgetFiles();
     const server = readServer(await SecureStore.getItemAsync(STORE, KEEP).catch(() => null));
+    this.writing.sweep();
     this.set({ ready: true, server });
     if (server) this.use(server);
     AppState.addEventListener("change", (s) => this.onAppState(s));
@@ -219,6 +227,28 @@ export class Session {
     if (!server) return Promise.reject(new Error("Not connected"));
     return fetch(`${server.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${server.key}` }, redirect: "error", signal });
   }
+
+  /** The server is there again, or for the first time since the app started. */
+  private catchUp() {
+    this.writing.resume();
+    if (this.asked) return;
+    this.asked = true;
+    void leftOver(store).then((left) => left && this.writing.addFiles(left.box, left.picked));
+  }
+  private asked = false;
+
+  /** Sends a file from the phone's own storage: the system reads it, however large. */
+  private upload: Upload = async (file, mime, signal, onPart) => {
+    const { server } = this.snapshot;
+    if (!server) throw new Error("Not connected");
+    return file.upload(`${server.url}/api/blobs`, {
+      headers: { authorization: `Bearer ${server.key}`, "content-type": mime },
+      // The system's own background uploads would wait for a lost network without a word.
+      sessionType: "foreground",
+      signal,
+      onProgress: ({ bytesSent, totalBytes }) => onPart(totalBytes > 0 ? bytesSent / totalBytes : 0),
+    });
+  };
 
   async comment(write: Exclude<DocCommentWrite, { op: "ask" }>) {
     if (this.snapshot.conn.status !== "connected") return "Not connected";

@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["AttachModule"] },
+  "android": { "modules": ["io.axeos.attach.AttachModule"] }
+}

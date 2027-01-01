@@ -23,7 +23,7 @@ import {
 } from "../../shared/api-types";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import { MAX_BLOB_TEXT, type PlacementOf, type Result } from "../../shared/ipc";
-import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, tooLarge, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { withLocalNetworkHint } from "../local-network";
@@ -327,8 +327,8 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
   }
 
   async uploadBlob(f: { name: string; mime: string; bytes: Uint8Array }): Promise<Result<Attachment>> {
-    const max = this.state.maxBlobBytes;
-    if (max !== null && f.bytes.byteLength > max) return fail(413, `${f.name} is over the server's ${max} byte limit`);
+    const over = tooLarge(f.name, f.bytes.byteLength, this.state.maxBlobBytes);
+    if (over) return fail(413, over);
     let res: Response;
     try {
       res = await this.raw("POST", "/api/blobs", f.bytes as unknown as BodyInit, f.mime);

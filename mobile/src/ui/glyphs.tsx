@@ -34,6 +34,8 @@ export const reloadIcon: Icon = [["path", { d: "M12.35 8a4.35 4.35 0 1 1-1.1-2.9
 export const pinIcon: Icon = [["path", { d: "M5.75 2.25h4.5M6.25 2.25v4.5L4 9.25v.75h8v-.75l-2.25-2.5v-4.5M8 10v4" }]];
 export const codeIcon: Icon = [["path", { d: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" }]];
 export const plusIcon: Icon = [["path", { d: "M8 3v10M3 8h10" }]];
+export const cameraIcon: Icon = [["path", { d: "M5.5 4.25 6.4 3h3.2l.9 1.25h1.75a1.25 1.25 0 0 1 1.25 1.25v6a1.25 1.25 0 0 1-1.25 1.25h-8.5A1.25 1.25 0 0 1 2.5 11.5v-6a1.25 1.25 0 0 1 1.25-1.25H5.5Z" }], ["circle", { cx: 8, cy: 8.4, r: 2.25 }]];
+export const photosIcon: Icon = [["rect", { x: 2.5, y: 3, width: 11, height: 10, rx: 1.75 }], ["circle", { cx: 5.75, cy: 6.25, r: 1 }], ["path", { d: "m3 11.5 3-3 2.25 2.25L10.5 8.5l2.75 2.75" }]];
 export const listIcon: Icon = [["path", { d: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" }]];
 /** Takes hold of a row to move it. */
 export const handleIcon: Icon = [["path", { d: "M2.5 6h11M2.5 10h11" }]];

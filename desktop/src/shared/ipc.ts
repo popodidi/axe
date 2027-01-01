@@ -11,7 +11,7 @@ import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, Touch
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { DocCommentWrite, DocCommentResult } from "@axe-os/client-core/doc-comments";
 import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
-import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, type WidgetManifest } from "@axe-os/client-core";
+import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, tooLarge, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -997,7 +997,8 @@ export const validate = {
   uploadBlob(f: unknown, maxBytes: number) {
     const r = record(f, "file");
     if (!(r.bytes instanceof Uint8Array)) throw new InvalidPayload("bytes: a Uint8Array");
-    if (r.bytes.byteLength > maxBytes) throw new InvalidPayload(`file is over the ${maxBytes} byte limit`);
+    const over = tooLarge(typeof r.name === "string" ? r.name : "The file", r.bytes.byteLength, maxBytes);
+    if (over) throw new InvalidPayload(over);
     const mime = typeof r.mime === "string" && MIME.test(r.mime) ? r.mime : "application/octet-stream";
     const name = text(r.name, "name", 255).replace(/[/\\\u0000-\u001f]/g, "_") || "file";
     return [{ name, mime, bytes: r.bytes }] as const;

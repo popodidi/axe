@@ -24,6 +24,8 @@ export function clock(at: string, now = new Date()): string {
 function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: string; note?: string; to: string | null }) {
   const follow = useContext(Follow);
   const hold = useContext(Hold);
+  // Beside a large name the note would leave it no room.
+  const under = useWindowDimensions().fontScale >= 1.6;
   return (
     <Pressable
       accessibilityRole={to ? "button" : "text"}
@@ -40,14 +42,16 @@ function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: stri
           {id}
         </T>
       )}
-      <T size="body" numberOfLines={2} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
-        {name}
-      </T>
-      {!!note && (
-        <T size="small" color="textTertiary">
-          {note}
+      <View style={under ? s.shrink : s.beside}>
+        <T size="body" numberOfLines={2} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
+          {name}
         </T>
-      )}
+        {!!note && (
+          <T size="small" color="textTertiary">
+            {note}
+          </T>
+        )}
+      </View>
     </Pressable>
   );
 }
@@ -89,8 +93,8 @@ function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
           {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
         </T>
       )}
-      {atts.map((a) => (
-        <Row key={a.sha256} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} />
+      {atts.map((a, i) => (
+        <Row key={`${a.sha256} ${i}`} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} />
       ))}
     </>
   );
@@ -321,8 +325,9 @@ export const Pending = memo(function Pending({ u, me, onRetry, onEdit }: { u: Un
   return (
     <View testID="pending" style={[s.message, s.own]}>
       {u.reply && <Quote name={who(u.reply.sender, me)} text={u.reply.text} own />}
-      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${u.text}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
-        <Markdown text={u.text} />
+      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${[u.text.trim(), ...(u.files ?? []).map((f) => f.name)].filter(Boolean).join(", ")}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
+        {!!u.text.trim() && <Markdown text={u.text} />}
+        {u.files?.map((f) => <Row key={f.id} icon={kindIcons.blob} name={f.name} note={byteSize(f.size) ?? undefined} to={null} />)}
       </View>
       {failed ? (
         <View style={s.failed}>
@@ -361,6 +366,7 @@ const s = StyleSheet.create({
   problem: { flexBasis: "100%" },
   reactions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   reaction: { borderRadius: 16, minHeight: 30, minWidth: controlHeight.touch, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  beside: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch, maxWidth: "100%" },
   thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
   shrink: { flexShrink: 1 },

@@ -107,6 +107,42 @@ time on iPhone Duo, the button is above the Bots list. Hold a row there or open
 it and tap its title to **Unarchive** it. To see archived threads of just one
 chat, turn on **Include archived** in **All threads**.
 
+## Send photos and files from the phone
+
+In the phone app, **+** in the message box opens a small sheet:
+
+| | What it does |
+|---|---|
+| **Photos** | Opens the phone's own photo picker, newest first. Choose one or several |
+| **Camera** | Takes a picture |
+| **Files** | Opens the phone's own file picker, for any kind of file |
+
+A picture you copied elsewhere pastes into the message box: hold your finger on
+the box and tap **Paste**. A pasted text of 4,000 characters or more becomes a
+file, as in the Mac app; tap **Show in text field** on it to have it as text.
+
+What you added stands above the text, with **✕** to take it out again. It uploads
+at once. If you tap **Send** before that is done, the message is sent as soon as it
+is; changing the message calls that off. An upload that fails says why, and
+**Retry** sends the same file again. One the connection cut goes on by itself.
+Attachments stay with the draft like its text, also when the app was closed. A
+message needs no text when it has an attachment.
+
+A message takes at most 10 attachments, as in the Mac app, each as large as the
+server takes: 1 GiB, unless yours is set up otherwise.
+
+**Where a photo was taken is removed.** Before the upload the app takes the
+place, the time and the camera's details out of every JPEG, PNG and WebP picture,
+from wherever you add it. The picture itself is not changed. A photo in the
+iPhone's HEIC form, or another form that bots and the Mac app cannot show, becomes
+a JPEG. GIFs and all other files are sent exactly as they are, so a video or a
+raw photo from **Files** still says where it was taken.
+
+The app has no access to your photo library: it gets only the photos you choose.
+Only the camera needs a permission, and the phone asks for it the first time you tap
+**Camera**. If you refused it, tap **Open Settings** above the message box and
+allow it there; photos and files work without it.
+
 ## Send from a keyboard on the phone
 
 With the cursor in the message box, press **Command+Return** on iPhone or iPad

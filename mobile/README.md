@@ -146,6 +146,24 @@ text stays in the box with one key, so trying again never makes a second thread
 (`src/writing.ts`). Where a thread can start, and the command, are Desktop's
 rules, in `packages/client-core/src/commands.ts`.
 
+## Photos, files and pastes
+
+**+** in the message box opens the systems' own pickers (`src/pick.ts`): they run
+outside the app and hand over what was chosen, so Axe never asks for the photo
+library. The first thing they show is the newest photos; a row of them in the app's
+own sheet would need that permission. `modules/attach/` takes pictures and long
+texts pasted into the field, which React Native's text field does not.
+
+`src/attachments.ts` copies each file into the app's own folder and uploads it from
+there, so it can go again, also after a restart. The copy is deleted once its
+message is sent or it is taken out. `src/photo.ts` takes the place and all else a
+camera notes out of a JPEG, PNG or WebP without touching the picture; other photos
+are drawn anew as JPEG. The limits and what holds a message back are Desktop's
+(`packages/client-core/src/attachments.ts`).
+
+The tests' made-up server keeps what is uploaded, and `screens.sh` fails when a
+picture that reached it still says where it was taken.
+
 ## Hardware keyboard
 
 Command+Return on iPhone and iPad and Ctrl+Enter on Android press **Send** or

@@ -25,6 +25,9 @@ jest.mock("expo-file-system", () => {
       return [...disk.keys()].some((k) => k.startsWith(`${this.uri}/`));
     }
     create() {}
+    list() {
+      return [...disk.keys()].filter((k) => k.startsWith(`${this.uri}/`)).map((k) => new File(k));
+    }
     delete() {
       for (const k of disk.keys()) if (k.startsWith(`${this.uri}/`)) disk.delete(k);
     }
@@ -39,16 +42,76 @@ jest.mock("expo-file-system", () => {
     delete() {
       disk.delete(this.uri);
     }
+    get size() {
+      return disk.get(this.uri)?.length ?? 0;
+    }
+    type = "";
+    get name() {
+      return this.uri.split("/").pop();
+    }
+    static pickFileAsync = jest.fn(async () => ({ canceled: true, result: null }) as object);
     open() {
-      return { writeBytes: async (b: Uint8Array) => void disk.set(this.uri, new Uint8Array([...disk.get(this.uri)!, ...b])), close() {} };
+      return { writeBytes: async (b: Uint8Array) => void disk.set(this.uri, new Uint8Array([...disk.get(this.uri)!, ...b])), readBytes: async (n: number) => disk.get(this.uri)!.slice(0, n), close() {} };
+    }
+    private read() {
+      const bytes = disk.get(this.uri);
+      if (!bytes) throw new Error(`no such file: ${this.uri}`);
+      return bytes;
+    }
+    async copy(to: File) {
+      disk.set(to.uri, this.read());
+    }
+    bytes = async () => this.read();
+    write = async (b: Uint8Array) => void disk.set(this.uri, b);
+    /** As the system sends it: through the test's `fetch`, and it can be cut off. */
+    async upload(url: string, { headers, signal, onProgress }: { headers: Record<string, string>; signal?: AbortSignal; onProgress?: (p: object) => void }) {
+      const body = this.read();
+      const cut = new Promise<never>((_, no) => signal?.addEventListener("abort", () => no(new Error("aborted"))));
+      onProgress?.({ bytesSent: body.length / 2, totalBytes: body.length });
+      const r = await Promise.race([fetch(url, { method: "POST", headers, body } as never), cut]);
+      return { status: r.status, body: await r.text(), headers: {} };
     }
     async move(to: File) {
       disk.set(to.uri, disk.get(this.uri)!);
       disk.delete(this.uri);
+      // As the real one: it is the moved file from now on.
+      this.uri = to.uri;
     }
     text = async () => new TextDecoder().decode(disk.get(this.uri));
   }
-  return { disk, Directory, File, Paths: { cache: "file:///cache" } };
+  return { disk, Directory, File, Paths: { cache: "file:///cache", document: "file:///document" } };
+});
+/** The systems' pickers: a test says what is chosen, and whether the camera is allowed. */
+jest.mock("expo-image-picker", () => {
+  const none = { canceled: true, assets: null };
+  return {
+    UIImagePickerPreferredAssetRepresentationMode: { Compatible: "compatible" },
+    launchImageLibraryAsync: jest.fn(async () => none),
+    launchCameraAsync: jest.fn(async () => none),
+    getCameraPermissionsAsync: jest.fn(async () => ({ granted: true, status: "granted", canAskAgain: true })),
+    requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true })),
+    getPendingResultAsync: jest.fn(async () => null),
+  };
+});
+/** Draws any picture anew as the smallest JPEG there is for these tests. */
+jest.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg" },
+  ImageManipulator: {
+    manipulate: jest.fn(() => ({
+      renderAsync: async () => ({
+        saveAsync: async () => {
+          const uri = "file:///cache/drawn.jpg";
+          require("expo-file-system").disk.set(uri, new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2, 7, 0xff, 0xd9]));
+          return { uri };
+        },
+      }),
+    })),
+  },
+}));
+/** What a test pastes goes through the view's `onPasted`. */
+jest.mock("../../modules/attach", () => {
+  const { View } = require("react-native");
+  return { hasCamera: jest.fn(async () => true), nameOf: async (f: { name: string }) => f.name, PasteView: (props: object) => <View testID="paste" {...props} /> };
 });
 jest.mock("expo-sharing", () => ({ shareAsync: jest.fn(async () => {}) }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(async () => ({ type: "opened" })) }));

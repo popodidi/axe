@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatOf, MockApi } from "../test/mock-api";
 import { composerValue, eventually, mountApp, settle } from "../test/render";
 import { App } from "./app";
-import { LONG_PASTE_THRESHOLD } from "./components/long-paste";
+import { LONG_PASTE_THRESHOLD } from "@axe-os/client-core";
 import { createHud } from "./hud-store";
 import { createWorkspaceStore } from "./workspace-store";
 

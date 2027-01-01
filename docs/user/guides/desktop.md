@@ -323,7 +323,7 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 - Pasting long plain text (4,000 characters or more in the pasted payload)
   converts it into a compact UTF-8 `.txt` attachment card instead of flooding
   the composer, keeping your existing draft, selection, and other attachments
-  intact (`desktop/src/renderer/components/long-paste.ts`). The card shows a
+  intact (`packages/client-core/src/attachments.ts`). The card shows a
   short title from the first meaningful line, **×** to remove it, and **Show in
   text field** to move the exact original text back into the composer at the
   current caret or selection (removing the pending card without reconverting).

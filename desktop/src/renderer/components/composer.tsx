@@ -32,7 +32,7 @@
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { draftKey, gapBetween, type LinkModifiers, NO_SPEECH, type SendKey, sendKeyFor, VOICE_STATE } from "@axe-os/client-core";
+import { draftKey, filenameOfPastedText, gapBetween, heldBack, type LinkModifiers, LONG_PASTE_MIME, MAX_ATTACHMENTS, NO_SPEECH, type SendKey, sendKeyFor, titleOfPastedText, TOO_MANY_ATTACHMENTS, VOICE_STATE } from "@axe-os/client-core";
 import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
@@ -61,13 +61,6 @@ import { setVoicePrefs, voicePrefs } from "../voice-prefs";
 import { hasLiveText, modelFor, modelLabel, PARAKEET, toOffer, type SttModel } from "../../shared/stt";
 import { AUTO_STOP_MS, MIN_VOICE_MS, PCM_MIME } from "../../shared/voice";
 import styles from "./composer.module.css";
-import {
-  LONG_PASTE_MIME,
-  MAX_ATTACHMENTS,
-  encodeUtf8,
-  filenameOfPastedText,
-  titleOfPastedText,
-} from "./long-paste";
 import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, ModelOffer, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
@@ -513,11 +506,11 @@ export function Composer({
     const name = filenameOfPastedText(liveLocal.current.map((f) => f.name));
     const overLimit = liveLocal.current.filter((f) => f.status !== "failed").length >= MAX_ATTACHMENTS;
     if (overLimit) {
-      setLocalFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, pastedText: { raw, title } }]);
+      setLocalFiles((p) => [...p, { id, name, status: "failed", error: TOO_MANY_ATTACHMENTS, pastedText: { raw, title } }]);
       return;
     }
     setLocalFiles((p) => [...p, { id, name, status: "uploading", pastedText: { raw, title } }]);
-    void startLocalPayloadUpload(id, name, LONG_PASTE_MIME, encodeUtf8(raw));
+    void startLocalPayloadUpload(id, name, LONG_PASTE_MIME, new TextEncoder().encode(raw));
   };
 
   const retryAttachment = (f: Pending) => {
@@ -526,11 +519,11 @@ export function Composer({
       drafts.getState().retryAttachment(contextKey, profileId, f.id, api, chatId);
       return;
     }
-    const payload = f.pastedText ? { mime: LONG_PASTE_MIME, bytes: encodeUtf8(f.pastedText.raw) } : f.retryPayload;
+    const payload = f.pastedText ? { mime: LONG_PASTE_MIME, bytes: new TextEncoder().encode(f.pastedText.raw) } : f.retryPayload;
     if (!payload) return;
     const overLimit = liveLocal.current.filter((x) => x.id !== f.id && x.status !== "failed").length >= MAX_ATTACHMENTS;
     if (overLimit) {
-      setLocalFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments` } : x)));
+      setLocalFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "failed", error: TOO_MANY_ATTACHMENTS } : x)));
       return;
     }
     setLocalFiles((p) => p.map((x) => (x.id === f.id ? { ...x, status: "uploading", error: undefined } : x)));
@@ -576,7 +569,7 @@ export function Composer({
       const preview = previewOf(f);
       const previewOwned = Boolean(preview);
       if (activeCount >= MAX_ATTACHMENTS) {
-        setLocalFiles((p) => [...p, { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, image, preview, previewOwned }]);
+        setLocalFiles((p) => [...p, { id, name, status: "failed", error: TOO_MANY_ATTACHMENTS, image, preview, previewOwned }]);
         continue;
       }
       activeCount++;
@@ -602,8 +595,8 @@ export function Composer({
 
   const send = async () => {
     if (sending) return;
-    if (files.some((f) => f.status === "uploading")) return setError("Wait for the upload to finish");
-    if (files.some((f) => f.status === "failed")) return setError("Remove or retry failed attachments before sending");
+    const held = heldBack(files);
+    if (held) return setError(held);
     const ready = files.filter((f) => f.status === "ready").map((f) => f.att!);
     const attachments = ready;
     const ser = editor.current?.getSerialized() ?? { text, refs: refsRef.current, mentions: [], mentionCount: 0 };

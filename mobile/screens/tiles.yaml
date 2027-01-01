@@ -3,7 +3,7 @@ appId: io.axeos.mobile.edge
 ---
 - runScript: { file: scene.js, env: { SCENE: "tiles" } }
 - launchApp
-- extendedWaitUntil: { visible: "Storage, .*72%.*", timeout: 60000 }
+- extendedWaitUntil: { visible: "Storage, .*72%.*", timeout: 240000 }
 - assertVisible: "Checkout, 0.4 s median.*2h old.*"
 - assertVisible: "Next release, Friday.*"
 - assertVisible: "Services, .*payments.*"

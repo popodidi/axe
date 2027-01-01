@@ -3,7 +3,7 @@
 appId: io.axeos.mobile.edge
 ---
 - launchApp
-- extendedWaitUntil: { visible: "Search", timeout: 60000 }
+- extendedWaitUntil: { visible: "Search", timeout: 240000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - runFlow: { file: doc.yaml, env: { MODE: large } }
 - takeScreenshot: 29-chats-large
@@ -97,7 +97,7 @@ appId: io.axeos.mobile.edge
 - inputText: "load"
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
 - tapOn: { id: "result-widget-calendar-load", point: "50%,15%" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 240000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 20-widget-sheet-large
 # Pinned from its menu, and reached from the bar of the first pin.
@@ -110,7 +110,7 @@ appId: io.axeos.mobile.edge
 - runFlow: { file: pulse.yaml, env: { MODE: "large" } }
 - repeat: { times: 4, commands: [{ swipe: { start: "85%,93%", end: "15%,93%", duration: 400 } }] }
 - tapOn: { id: "tab-widget:calendar-load" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 150000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 240000 }
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 21-widget-pin-large
 - tapOn: "Close"

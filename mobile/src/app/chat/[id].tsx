@@ -309,7 +309,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const own = newBot === null ? null : (chatWith(chats, newBot, me)?.id ?? null);
   useEffect(() => {
     if (own === null || newBot === null || creating) return;
-    if (session.writing.draft(boxWith(newBot))) session.writing.move(boxWith(newBot), own);
+    if (session.writing.has(boxWith(newBot))) session.writing.move(boxWith(newBot), own);
     setProblem("");
     goTo(own);
   }, [own, newBot, creating, goTo]);

@@ -8,7 +8,8 @@ appId: io.axeos.mobile.edge
 - takeScreenshot: pulse-limits-${MODE}
 - scrollUntilVisible: { element: ".*18[.]50.*", timeout: 30000, centerElement: true }
 - takeScreenshot: pulse-activity-${MODE}
-- scrollUntilVisible: { element: { id: "row-routine-5" }, timeout: 30000 }
+# Clear of the bar of pins, which takes the tap at the largest text.
+- scrollUntilVisible: { element: { id: "row-routine-5" }, timeout: 30000, centerElement: true }
 - takeScreenshot: pulse-schedules-${MODE}
 - tapOn: { id: "row-routine-5" }
 - extendedWaitUntil: { visible: "#418", timeout: 15000 }

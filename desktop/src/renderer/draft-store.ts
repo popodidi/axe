@@ -18,17 +18,10 @@
 import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import type { Attachment } from "../shared/api-types";
-import { decodeDraftWire, encodeDraftWire, sendKeyFor, type SendKey } from "@axe-os/client-core";
+import { decodeDraftWire, encodeDraftWire, filenameOfPastedText, LONG_PASTE_MIME, MAX_ATTACHMENTS, sendKeyFor, titleOfPastedText, TOO_MANY_ATTACHMENTS, type SendKey } from "@axe-os/client-core";
 import { DRAFT_WIRE_CAP, type AxeApi } from "../shared/ipc";
 import { newKey, unwrap } from "./api";
 import type { HudStore } from "./hud-store";
-import {
-  LONG_PASTE_MIME,
-  MAX_ATTACHMENTS,
-  encodeUtf8,
-  filenameOfPastedText,
-  titleOfPastedText,
-} from "./components/long-paste";
 
 export type PendingAttachment = {
   id: string;
@@ -277,7 +270,7 @@ export function createDraftStore(initialProfileId = "default") {
               touched: true,
               files: [
                 ...e.files,
-                { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, image, preview, previewOwned },
+                { id, name, status: "failed", error: TOO_MANY_ATTACHMENTS, image, preview, previewOwned },
               ],
             }));
             continue;
@@ -319,7 +312,7 @@ export function createDraftStore(initialProfileId = "default") {
             touched: true,
             files: [
               ...e.files,
-              { id, name, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments`, pastedText: { raw, title } },
+              { id, name, status: "failed", error: TOO_MANY_ATTACHMENTS, pastedText: { raw, title } },
             ],
           }));
           return;
@@ -330,7 +323,7 @@ export function createDraftStore(initialProfileId = "default") {
           touched: true,
           files: [...e.files, { id, name, status: "uploading", pastedText: { raw, title } }],
         }));
-        void runUpload(key, profileId, id, name, LONG_PASTE_MIME, encodeUtf8(raw), api, chatId);
+        void runUpload(key, profileId, id, name, LONG_PASTE_MIME, new TextEncoder().encode(raw), api, chatId);
       },
 
       retryAttachment(key: string, profileId: string, id: string, api: AxeApi, chatId: number) {
@@ -338,14 +331,14 @@ export function createDraftStore(initialProfileId = "default") {
         const target = cur.files.find((x) => x.id === id);
         if (!target) return;
         const payload = target.pastedText
-          ? { mime: LONG_PASTE_MIME, bytes: encodeUtf8(target.pastedText.raw) }
+          ? { mime: LONG_PASTE_MIME, bytes: new TextEncoder().encode(target.pastedText.raw) }
           : target.retryPayload;
         if (!payload) return;
         const overLimit = cur.files.filter((x) => x.id !== id && x.status !== "failed").length >= MAX_ATTACHMENTS;
         if (overLimit) {
           patchEntry(key, (e) => ({
             ...e,
-            files: e.files.map((x) => (x.id === id ? { ...x, status: "failed", error: `At most ${MAX_ATTACHMENTS} attachments` } : x)),
+            files: e.files.map((x) => (x.id === id ? { ...x, status: "failed", error: TOO_MANY_ATTACHMENTS } : x)),
           }));
           return;
         }

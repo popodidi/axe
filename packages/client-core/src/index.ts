@@ -1,4 +1,5 @@
 export * from "./app-link";
+export * from "./attachments";
 export * from "./blocks";
 export * from "./callouts";
 export * from "./chat-list";
