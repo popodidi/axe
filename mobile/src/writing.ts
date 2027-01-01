@@ -7,7 +7,7 @@
 import type { Attachment, Chat, ChatMessage, Result, ThreadStartResult } from "@axe-os/api-types";
 import { flagsOf } from "@axe-os/api-types";
 import { DraftBook, draftKey, heldBack, sendKeyFor, type SendKey } from "@axe-os/client-core";
-import { discard, type Attached, type Attachments } from "./attachments";
+import { discard, keepSent, type Attached, type Attachments } from "./attachments";
 
 /** The message a reply is to, as its quote shows it: kept with the reply, so it does not need the chat's history. */
 export type Quoted = { id: number; sender: string; text: string };
@@ -251,6 +251,7 @@ export class Writing {
       this.mark(at, false);
       this.save();
       this.attachments.handOver(at, files);
+      await keepSent(files);
       discard(files);
       // What was typed on after it stays.
       const now = this.book.get(at);
@@ -286,6 +287,7 @@ export class Writing {
 
   private async attempt(at: string, chat: number, { key, text, reply, files }: Pick<Unsent, "key" | "text" | "reply" | "files">) {
     const r = await this.post(chat, text, sentAs(files ?? []), key, reply?.id).catch((e: unknown): Result<ChatMessage> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : String(e) }));
+    if (r.ok) await keepSent(files ?? []);
     const list = this.unsent[at];
     if (!list?.some((u) => u.key === key)) return;
     this.put(at, r.ok ? list.filter((u) => u.key !== key) : list.map((u) => (u.key === key ? { key, text, state: "failed", error: r.error, reply, files } : u)));
@@ -300,7 +302,7 @@ export class Writing {
     const left = notIn(list, messages, this.place().principal);
     if (left.length === list.length) return;
     this.put(at, left);
-    for (const u of list) if (!left.includes(u)) discard(u.files ?? []);
+    for (const u of list) if (!left.includes(u)) void keepSent(u.files ?? []).finally(() => discard(u.files ?? []));
   }
 
   /** Saves a draft still waiting to be: the app may end any time after it leaves the screen. */

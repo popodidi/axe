@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { attachmentRoom, filenameOfPastedText, freeName, heldBack, MAX_ATTACHMENTS, tooLarge, TOO_MANY_ATTACHMENTS } from "./attachments";
+import { attachmentRoom, filenameOfPastedText, freeName, heldBack, isImageAttachment, MAX_ATTACHMENTS, splitAttachments, tooLarge, TOO_MANY_ATTACHMENTS } from "./attachments";
 
 const files = (...all: ("uploading" | "ready" | "failed")[]) => all.map((status) => ({ status }));
 
@@ -30,4 +30,28 @@ test("two files of one message never share a name", () => {
   expect(freeName("notes", ["notes"])).toBe("notes-2");
   expect(freeName(".env", [".env"])).toBe(".env-2");
   expect(filenameOfPastedText(["pasted-text.txt"])).toBe("pasted-text-2.txt");
+});
+
+test("splits image attachments from other files", () => {
+  expect(isImageAttachment({ mime: "image/png" })).toBe(true);
+  expect(isImageAttachment({ mime: "IMAGE/JPEG; charset=binary" })).toBe(true);
+  expect(isImageAttachment({ mime: "application/pdf" })).toBe(false);
+  expect(isImageAttachment({ mime: null })).toBe(false);
+  expect(isImageAttachment({})).toBe(false);
+  const mixed = [
+    { name: "a.png", mime: "image/png" },
+    { name: "report.pdf", mime: "application/pdf" },
+    { name: "b.webp", mime: "image/webp" },
+    { name: "notes.txt", mime: undefined },
+  ];
+  expect(splitAttachments(mixed)).toEqual({
+    images: [
+      { name: "a.png", mime: "image/png" },
+      { name: "b.webp", mime: "image/webp" },
+    ],
+    files: [
+      { name: "report.pdf", mime: "application/pdf" },
+      { name: "notes.txt", mime: undefined },
+    ],
+  });
 });

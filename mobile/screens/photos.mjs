@@ -20,7 +20,7 @@ const PLACE = Buffer.from(
   "hex",
 );
 
-function picture([top, low, sun, ...hills]) {
+export function picture([top, low, sun, ...hills]) {
   const rows = Buffer.alloc(H * (1 + W * 3));
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
@@ -35,7 +35,9 @@ function picture([top, low, sun, ...hills]) {
   return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("eXIf", PLACE), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
 }
 
-const folder = process.argv[2];
-mkdirSync(folder, { recursive: true });
-writeFileSync(`${folder}/morning.png`, picture([[120, 180, 220], [250, 225, 190], [255, 244, 210], [126, 160, 140], [84, 126, 104], [48, 88, 72]]));
-writeFileSync(`${folder}/evening.png`, picture([[48, 44, 96], [240, 140, 96], [255, 214, 150], [116, 74, 104], [78, 50, 84], [40, 28, 56]]));
+if (process.argv[1]?.endsWith("/photos.mjs")) {
+  const folder = process.argv[2];
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(`${folder}/morning.png`, picture([[120, 180, 220], [250, 225, 190], [255, 244, 210], [126, 160, 140], [84, 126, 104], [48, 88, 72]]));
+  writeFileSync(`${folder}/evening.png`, picture([[48, 44, 96], [240, 140, 96], [255, 214, 150], [116, 74, 104], [78, 50, 84], [40, 28, 56]]));
+}

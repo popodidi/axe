@@ -8,7 +8,7 @@ import type { Attachment } from "@axe-os/api-types";
 import { attachmentRoom, filenameOfPastedText, freeName, LONG_PASTE_MIME, titleOfPastedText, tooLarge, TOO_MANY_ATTACHMENTS } from "@axe-os/client-core";
 import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
-import { fileName } from "./files-kept";
+import { fileName, keepCopy } from "./files-kept";
 import { cleaned, pictureKind } from "./photo";
 import type { Store } from "./writing";
 
@@ -62,6 +62,13 @@ const remove = (file: File) => {
     // The next start of the app sweeps it out.
   }
 };
+
+/** Copies each sent file into the phone's file cache so showing it in the chat needs no download. */
+export async function keepSent(files: readonly Attached[]): Promise<void> {
+  for (const a of files) {
+    if (a.file && a.att?.sha256) await keepCopy(a.att.sha256, a.name, kept(a.file));
+  }
+}
 
 /** Deletes the copies of what was sent or taken out. */
 export const discard = (files: readonly Attached[]) => files.forEach((a) => a.file && remove(kept(a.file)));

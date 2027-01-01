@@ -1,9 +1,10 @@
 /** One chat message: the words of Desktop's message-view.tsx, as native views. */
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
-import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, who, type Decision, type RefView } from "@axe-os/client-core";
+import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, splitAttachments, who, type Decision, type RefView } from "@axe-os/client-core";
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { uriOf } from "../attachments";
 import { usePress } from "../hooks";
 import { blobTarget, Follow, Hold, leads } from "../links";
 import { session } from "../session";
@@ -11,6 +12,7 @@ import { useTheme } from "../theme";
 import type { Unsent } from "../writing";
 import { Dot, Glyph, Mark } from "./glyphs";
 import { Markdown } from "./markdown";
+import { Pictures } from "./pictures";
 import { T } from "./text";
 
 export function clock(at: string, now = new Date()): string {
@@ -21,7 +23,7 @@ export function clock(at: string, now = new Date()): string {
 }
 
 /** A thing under a message: a tap opens it. */
-function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: string; note?: string; to: string | null }) {
+function Row({ icon, id, name, note, to, file = false }: { icon: Icon; id?: string; name: string; note?: string; to: string | null; file?: boolean }) {
   const follow = useContext(Follow);
   const hold = useContext(Hold);
   // Beside a large name the note would leave it no room.
@@ -42,8 +44,8 @@ function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: stri
           {id}
         </T>
       )}
-      <View style={under ? s.shrink : s.beside}>
-        <T size="body" numberOfLines={2} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
+      <View style={under ? s.under : s.beside}>
+        <T size="body" numberOfLines={file ? 1 : 2} ellipsizeMode={file ? "middle" : "tail"} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
           {name}
         </T>
         {!!note && (
@@ -60,7 +62,7 @@ const fileNote = (a: Attachment) => byteSize(a.size ?? null);
 
 const inText = (v: RefView) => (v.status === "found" ? [v.kind === "task" || v.kind === "run" ? v.idText : "", v.title].filter(Boolean).join(" ") : v.ref);
 
-function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
+function Body({ m, views, own }: { m: ChatMessage; views: Map<string, RefView>; own: boolean }) {
   const known = useMemo(() => ({ refs: new Set(views.keys()), title: (ref: string) => inText(views.get(ref)!) }), [views]);
   const f = flagsOf(m);
   if (f.deleted)
@@ -83,18 +85,20 @@ function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
       </T>
     );
   const atts = attachmentsOf(m);
-  const voice = atts.some(isVoice);
+  const { images, files } = splitAttachments(atts);
+  const voice = files.some(isVoice);
   const heard = f.transcript;
   return (
     <>
       {!!m.text.trim() && <Markdown text={m.text} known={known} selectable={false} />}
+      {images.length > 0 && <Pictures own={own} items={images.map((a, i) => ({ key: `${a.sha256} ${i}`, name: a.name, sha256: a.sha256 }))} />}
       {voice && (
         <T color={heard?.text?.trim() ? "textPrimary" : "textTertiary"}>
           {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
         </T>
       )}
-      {atts.map((a, i) => (
-        <Row key={`${a.sha256} ${i}`} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} />
+      {files.map((a, i) => (
+        <Row key={`${a.sha256} ${i}`} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} file={!isVoice(a)} />
       ))}
     </>
   );
@@ -229,8 +233,8 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
             </T>
           </View>
         )}
-        <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
-          <Body m={m} views={views} />
+        <View accessible={own && !attachmentsOf(m).length} accessibilityLabel={own && !attachmentsOf(m).length ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
+          <Body m={m} views={views} own={own} />
         </View>
         {own && f.edited_at && !f.deleted && (
           <T size="small" color="textTertiary">
@@ -322,12 +326,14 @@ export const Pending = memo(function Pending({ u, me, onRetry, onEdit }: { u: Un
       </T>
     </Pressable>
   );
+  const { images, files } = splitAttachments(u.files ?? []);
   return (
     <View testID="pending" style={[s.message, s.own]}>
       {u.reply && <Quote name={who(u.reply.sender, me)} text={u.reply.text} own />}
       <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${[u.text.trim(), ...(u.files ?? []).map((f) => f.name)].filter(Boolean).join(", ")}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
         {!!u.text.trim() && <Markdown text={u.text} />}
-        {u.files?.map((f) => <Row key={f.id} icon={kindIcons.blob} name={f.name} note={byteSize(f.size) ?? undefined} to={null} />)}
+        {images.length > 0 && <Pictures own items={images.map((f) => ({ key: f.id, name: f.name, uri: uriOf(f) }))} />}
+        {files.map((f) => <Row key={f.id} icon={kindIcons.blob} name={f.name} note={byteSize(f.size) ?? undefined} to={null} file />)}
       </View>
       {failed ? (
         <View style={s.failed}>
@@ -366,10 +372,11 @@ const s = StyleSheet.create({
   problem: { flexBasis: "100%" },
   reactions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   reaction: { borderRadius: 16, minHeight: 30, minWidth: controlHeight.touch, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
-  beside: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1 },
+  beside: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1, minWidth: 0 },
+  under: { flexShrink: 1, minWidth: 0 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch, maxWidth: "100%" },
   thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
-  shrink: { flexShrink: 1 },
+  shrink: { flexShrink: 1, minWidth: 0 },
   italic: { fontStyle: "italic" },
   pressed: { opacity: 0.6 },
 });

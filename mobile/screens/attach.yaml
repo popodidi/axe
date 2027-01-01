@@ -86,5 +86,11 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { notVisible: { id: "pending" }, timeout: 30000 }
 - waitForAnimationToEnd: { timeout: 5000 }
 - takeScreenshot: 52-sent-files-${MODE}
+# A bot replies with one picture and a long-named file.
+- runScript: { file: scene.js, env: { SCENE: "bot-photo" } }
+- extendedWaitUntil: { visible: ".*Here is the morning view.*", timeout: 15000 }
+- extendedWaitUntil: { visible: "morning-view.png, open image", timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 53-bot-photo-${MODE}
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }

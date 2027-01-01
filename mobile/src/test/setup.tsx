@@ -94,20 +94,25 @@ jest.mock("expo-image-picker", () => {
   };
 });
 /** Draws any picture anew as the smallest JPEG there is for these tests. */
-jest.mock("expo-image-manipulator", () => ({
-  SaveFormat: { JPEG: "jpeg" },
-  ImageManipulator: {
-    manipulate: jest.fn(() => ({
-      renderAsync: async () => ({
-        saveAsync: async () => {
-          const uri = "file:///cache/drawn.jpg";
-          require("expo-file-system").disk.set(uri, new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2, 7, 0xff, 0xd9]));
-          return { uri };
-        },
-      }),
-    })),
-  },
-}));
+jest.mock("expo-image-manipulator", () => {
+  const renderAsync = async () => ({
+    saveAsync: async () => {
+      const uri = "file:///cache/drawn.jpg";
+      require("expo-file-system").disk.set(uri, new Uint8Array([0xff, 0xd8, 0xff, 0xda, 0, 2, 7, 0xff, 0xd9]));
+      return { uri };
+    },
+    release: jest.fn(),
+  });
+  return {
+    SaveFormat: { JPEG: "jpeg" },
+    ImageManipulator: {
+      manipulate: jest.fn(() => ({
+        resize: jest.fn(() => ({ renderAsync })),
+        renderAsync,
+      })),
+    },
+  };
+});
 /** What a test pastes goes through the view's `onPasted`. */
 jest.mock("../../modules/attach", () => {
   const { View } = require("react-native");

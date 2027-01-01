@@ -13,8 +13,23 @@
  *   or message cap.
  */
 
+import type { Attachment } from "@axe-os/api-types";
 import { ATTACHMENT_CAP } from "./draft";
 import { byteSize } from "./ref-view";
+
+/** Whether a message attachment is shown as a picture. */
+export function isImageAttachment(a: Pick<Attachment, "mime">): boolean {
+  const ct = (a.mime?.split(";")[0] ?? "").trim().toLowerCase();
+  return ct.startsWith("image/");
+}
+
+/** Splits a message's attachments into pictures (shown in a grid) and other files. */
+export function splitAttachments<T extends Pick<Attachment, "mime">>(list: readonly T[]): { images: T[]; files: T[] } {
+  const images: T[] = [];
+  const files: T[] = [];
+  for (const a of list) (isImageAttachment(a) ? images : files).push(a);
+  return { images, files };
+}
 
 export const LONG_PASTE_THRESHOLD = 4000;
 export const MAX_ATTACHMENTS = ATTACHMENT_CAP;

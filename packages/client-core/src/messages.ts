@@ -4,6 +4,7 @@
  * Each client draws them its own way.
  */
 import { attachmentsOf, flagsOf, isVoice, type ChatMessage } from "@axe-os/api-types";
+import { isImageAttachment } from "./attachments";
 
 /** A sender as a chat shows it: "You", a bot by its name. */
 export const who = (p: string, me: string) => (p === me ? "You" : p.startsWith("bot:") ? p.slice(4) : p);
@@ -28,7 +29,7 @@ export function snippetOf(m: ChatMessage): string {
   const a = atts[0];
   if (!a) return "Message";
   if (isVoice(a)) return f.transcript?.text?.trim() || "Voice message";
-  const kind = a.mime?.startsWith("image/") ? "Photo" : a.mime?.startsWith("video/") ? "Video" : a.mime?.startsWith("audio/") ? "Audio" : a.name;
+  const kind = isImageAttachment(a) ? "Photo" : a.mime?.startsWith("video/") ? "Video" : a.mime?.startsWith("audio/") ? "Audio" : a.name;
   return atts.length > 1 ? `${kind} and ${atts.length - 1} more` : kind;
 }
 

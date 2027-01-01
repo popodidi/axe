@@ -1,9 +1,11 @@
 /** The tests' made-up server (src/test/server.ts) on a real port, for the app on an emulator or simulator. */
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { pictureKind } from "../src/photo.ts";
 import { NOW, Server } from "../src/test/server.ts";
+import { picture } from "./photos.mjs";
 import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
 
@@ -133,6 +135,20 @@ const SCENES = {
     go(new Error("held"));
   },
   "uploads-work": () => (fake.wait = undefined),
+  "bot-photo": () => {
+    const img = picture([[120, 180, 220], [250, 225, 190], [255, 244, 210], [126, 160, 140], [84, 126, 104], [48, 88, 72]]);
+    const imgSha = createHash("sha256").update(img).digest("hex");
+    const csv = Buffer.from("Week,Bookings\n1,412\n2,530\n");
+    const csvSha = createHash("sha256").update(csv).digest("hex");
+    fake.blobs[imgSha] = img;
+    fake.blobs[csvSha] = csv;
+    fake.post("bot:ledger", 1, "Here is the morning view and the full sheet.", {
+      attachments: [
+        { sha256: imgSha, name: "morning-view.png", mime: "image/png", size: img.length },
+        { sha256: csvSha, name: "december-bookings-summary-2026.csv", mime: "text/csv", size: csv.length },
+      ],
+    });
+  },
   pins: () => fake.setPins(PINS),
   overviews: () => fake.setPins([
     { item: "widget:axe.cost", size: "wide" },

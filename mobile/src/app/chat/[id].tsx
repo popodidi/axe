@@ -432,6 +432,9 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={s.list}
+            windowSize={5}
+            initialNumToRender={12}
+            maxToRenderPerBatch={6}
             maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
             onEndReached={older}
             onEndReachedThreshold={0.6}
