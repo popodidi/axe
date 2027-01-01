@@ -52,7 +52,11 @@ axe subscription rm --bot ci
 owner's only (a bot hears its chats as a member).
 
 Your own actions never notify you: acting on a task (as the owner) reads its
-notifications instead.
+notifications instead. A task that goes on without you, because a bot resumed
+it, reads its escalation too: nothing is left to answer.
+
+The notification of an escalated task says what it asks: the task's title,
+then its question. `data.question` has up to 600 characters of it.
 
 ## Reading, once for every surface
 
@@ -68,6 +72,43 @@ server, and every other surface hears it:
 A surface never echoes an event back to where it came from: each
 notification records its `origin_channel` (`axe_chat:<chat>`, empty for a
 task, service or routine event).
+
+## The Inbox
+
+The Inbox is the same log as one row per thing: a task that escalated twice, or
+a chat with ten new messages, is one row. It is the owner's alone; a bot or a
+task run gets a 403.
+
+```sh
+axe inbox list                    # new first, then earlier; * marks what is new or waits
+axe inbox show service:feed       # one thing's events, newest first; marks nothing read
+axe inbox read chat:4 task:12     # or --all; --upto EVENT leaves what came later new
+```
+
+| Group | Thing | Its events |
+|---|---|---|
+| `task:12`, `service:feed`, `routine:3` | as named | what you [subscribe to](#the-owners-subscriptions) |
+| `chat:4` | a chat or a thread, also one between two bots | messages, mentions |
+| `node:<id>`, `runtime:<node>:<name>` | a node, a runtime on it | [server notices](#server-notices) |
+| `server` | the server itself | every other server notice |
+
+- **Order.** What is new and what waits for you, newest first (at most 200),
+  then 50 earlier groups at a time. `count` is the number of things with news,
+  not of events.
+- **Waiting for you** is an escalated task, or a runtime that needs a login. It
+  stays on top until that is settled, also after you read it. The server asks
+  the task or the runtime each time. After a restart it knows a runtime's state
+  once the runtime's node reports again.
+- **Reading** names the newest event you saw (`upto`); what came after it stays
+  new. Reading a chat's group moves your read cursor in that chat as well. In a
+  chat between two bots you have none, so only the events are read.
+- **A muted chat** has no group while it is muted.
+- **A service's** row adds its failures up (`failures`): one event can report
+  several. When it runs again, its news stays and its `state` says `running`. The
+  notice that it keeps crashing joins the same row.
+
+What the log does not have, the Inbox does not show: with **Server notices** set
+to **Telegram**, they are not in it.
 
 ## Server notices
 
@@ -141,6 +182,9 @@ own app and shows it with **Undo**. See
 | `GET /api/notifications[?principal=&unread=1&after=ID&limit=N]` | `{principal, notifications, cursor: {last, read_seq, unread}}`, newest first (oldest first with `after`) |
 | `GET /api/notifications/{id}` | one |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read` | `{read: [ids]}` |
+| `GET /api/inbox[?before=ID]` | `{count, groups, next}`; each group: `group`, `kind`, `name`, `new`, `waiting`, `state`, `failures`, its newest five `events` and whether it has `more`. `before` (the answer's `next`): the next earlier groups |
+| `GET /api/inbox/events?group=G[&before=ID]` | `{group, events, next}`, 20 at a time, newest first |
+| `POST /api/inbox/read` | `{"group": "chat:4", "upto": ID}` or `{"all": true, "upto": ID}`; answers `{read: [ids]}` |
 | `GET /api/notification-sinks`, `POST /api/notification-sinks` | the delivery subscribers: `desktop` (on unless turned off, owner config includes `server_notices`) and `telegram` (`config`: `bot`, `delay_seconds`) |
 
 The owner's chat stream (`GET /api/chat/ws`, `chat_hub.rs`) carries
@@ -148,7 +192,9 @@ notifications too: `hello` names the log's cursor (`notifications: {last,
 read_seq, unread}`); `?after_notif=<id>` replays the unread ones after that
 id (`"replay": true`) after `ready`; then a `{"type":"notification",...}`
 frame for each new one and `{"type":"notification_read","ids":[...],
-"read_seq":N}` whenever any is read.
+"read_seq":N}` whenever any is read. With `?topics=1`, and on `/api/stream`, the
+topic `inbox` says that the Inbox changed: an event, a read, or what one of its
+things is now. A server with the capability `inbox` has all of this.
 
 ## Upgrading
 
@@ -156,3 +202,7 @@ Schema v54 moves every bot subscription to `subscriptions` with its bot,
 target, events, batch and context, so bots hear exactly what they heard
 before. It is one way: going back to a v53 binary means restoring the
 backup taken before the upgrade (`axe backup`).
+
+Schema v69 gives every notification its Inbox group, those already stored too.
+A failure stored before the upgrade counts as one, and an older notice that a
+service keeps crashing stays in the group `server`.

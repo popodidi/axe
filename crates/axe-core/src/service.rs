@@ -1382,13 +1382,16 @@ pub fn sync(
             "UPDATE services SET status=?2 WHERE id=?1",
             params![id, serde_json::to_string(&status)?],
         )?;
-        for (event, detail) in events(&old, &status) {
+        for (event, detail, times) in events(&old, &status) {
             let line = if detail.is_empty() {
                 name.to_string()
             } else {
                 format!("{name}: {detail}")
             };
-            crate::subscription::service_event(&tx, id, bot_id, event, &line)?;
+            crate::subscription::service_event(&tx, id, bot_id, event, &line, times)?;
+        }
+        if old.state != status.state {
+            crate::notification::inbox::changed(&tx, &format!("service:{name}"))?;
         }
     }
     let runs_here = |s: &Service, n: &str| s.enabled && !s.bot.is_empty() && bound_here(n);
@@ -1633,11 +1636,11 @@ pub fn report(
 }
 
 /// The service events between two reported statuses, oldest kind first, each
-/// with a detail: `failed` (counted by `failures`, which restarts at 0 with
+/// with a detail and how many times it happened: `failed` (counted by `failures`, which restarts at 0 with
 /// the node), `crash_loop`, `run_finished` (it ended and is not
 /// restarted, or a scheduled run ended: a new `finished_at`), `stopped` and
 /// `started` (a new process, seen by its start time).
-pub fn events(old: &Status, new: &Status) -> Vec<(&'static str, String)> {
+pub fn events(old: &Status, new: &Status) -> Vec<(&'static str, String, i64)> {
     let mut out = Vec::new();
     let failures = if new.failures >= old.failures {
         new.failures - old.failures
@@ -1655,12 +1658,13 @@ pub fn events(old: &Status, new: &Status) -> Vec<(&'static str, String)> {
         } else {
             String::new()
         };
-        out.push(("failed", format!("{why}{times}")));
+        out.push(("failed", format!("{why}{times}"), failures as i64));
     }
     if new.crash_loop_since.is_some() && new.crash_loop_since != old.crash_loop_since {
         out.push((
             "crash_loop",
             format!("crash looping, {} restarts", new.restarts),
+            1,
         ));
     }
     let new_run = new.started_at != old.started_at;
@@ -1669,15 +1673,17 @@ pub fn events(old: &Status, new: &Status) -> Vec<(&'static str, String)> {
         out.push((
             "run_finished",
             new.last_exit.clone().unwrap_or_else(|| "exited".into()),
+            1,
         ));
     }
     if new.state == "stopped" && !matches!(old.state.as_str(), "stopped" | "") {
-        out.push(("stopped", String::new()));
+        out.push(("stopped", String::new(), 1));
     }
     if new.state == "running" && (old.state != "running" || new_run) {
         out.push((
             "started",
             new.pid.map_or(String::new(), |p| format!("pid {p}")),
+            1,
         ));
     }
     out
@@ -2042,8 +2048,12 @@ mod tests {
         assert_eq!(
             e,
             [
-                ("failed", "timeout after 60s (signal 15)".to_string()),
-                ("run_finished", "timeout after 60s (signal 15)".to_string())
+                ("failed", "timeout after 60s (signal 15)".to_string(), 1),
+                (
+                    "run_finished",
+                    "timeout after 60s (signal 15)".to_string(),
+                    1
+                )
             ]
         );
     }

@@ -243,12 +243,12 @@ impl Rig {
                     new_status.failures
                 };
                 assert_eq!(
-                    evs.iter().any(|(k, _)| *k == "failed"),
+                    evs.iter().any(|(k, _, _)| *k == "failed"),
                     expected_fail_delta > 0,
                     "service::events failed-event oracle mismatch"
                 );
                 assert_eq!(
-                    evs.iter().any(|(k, _)| *k == "crash_loop"),
+                    evs.iter().any(|(k, _, _)| *k == "crash_loop"),
                     new_status.crash_loop_since.is_some()
                         && new_status.crash_loop_since != old.crash_loop_since,
                     "service::events crash_loop oracle mismatch"

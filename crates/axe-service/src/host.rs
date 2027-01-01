@@ -31,6 +31,11 @@ pub trait Host: Send + Sync + 'static {
         Default::default()
     }
 
+    /// What each runtime is now, by its Inbox group
+    /// ([`axe_core::notification::inbox::runtime_group`]), as its node last
+    /// reported it.
+    fn runtime_states(&self) -> std::collections::HashMap<String, String>;
+
     /// The Cost reports kept for reuse (`GET /api/stats/cost`).
     fn cost_cache(&self) -> &axe_core::usage::CostCache;
     /// Whether the owned-work gate refuses (`[server] owned_work =

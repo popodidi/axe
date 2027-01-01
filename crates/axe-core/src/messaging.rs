@@ -2999,25 +2999,9 @@ pub fn mark_read(
 ) -> Result<i64> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     visible(&tx, who, chat)?;
-    let last: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE chat_id=?1",
-        [chat],
-        |r| r.get(0),
-    )?;
-    let n = tx.execute(
-        "UPDATE chat_members SET read_seq=MAX(read_seq, ?3) WHERE chat_id=?1 AND principal=?2
-           AND left_at IS NULL",
-        params![chat, who, seq.min(last)],
-    )?;
-    if n == 0 {
+    let Some((_, now)) = move_read(&tx, who, chat, seq)? else {
         return Err(Forbidden(format!("{who} is not a member of chat {chat}")).into());
-    }
-    let now: i64 = tx.query_row(
-        "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal=?2",
-        params![chat, who],
-        |r| r.get(0),
-    )?;
-    crate::READ_SINK(&tx, chat, who, now)?;
+    };
     tx.commit()?;
     sink.emit(CoreEvent::ReadCursorUpdated {
         chat,
@@ -3025,6 +3009,40 @@ pub fn mark_read(
         seq: now,
     });
     Ok(now)
+}
+
+/// Moves `who`'s read cursor in chat `chat` up to `seq` (never back) inside
+/// the caller's transaction: where it was and where it is. `None`: `who` is
+/// no member.
+pub(crate) fn move_read(
+    tx: &Transaction,
+    who: &str,
+    chat: i64,
+    seq: i64,
+) -> Result<Option<(i64, i64)>> {
+    let old: Option<i64> = tx
+        .query_row(
+            "SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal=?2
+               AND left_at IS NULL",
+            params![chat, who],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(old) = old else {
+        return Ok(None);
+    };
+    let last: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(id),0) FROM chat_messages WHERE chat_id=?1",
+        [chat],
+        |r| r.get(0),
+    )?;
+    let now = old.max(seq.min(last));
+    tx.execute(
+        "UPDATE chat_members SET read_seq=?3 WHERE chat_id=?1 AND principal=?2",
+        params![chat, who, now],
+    )?;
+    crate::READ_SINK(tx, chat, who, now)?;
+    Ok(Some((old, now)))
 }
 
 /// Changes message `id` of chat `chat`: edit its text or buttons and delete
@@ -3154,6 +3172,26 @@ pub(crate) fn advance_reads(tx: &Connection, run: i64) -> Result<()> {
 pub fn title(conn: &Connection, chat: i64) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT title FROM chats WHERE id=?1", [chat], |r| r.get(0))
+        .optional()?)
+}
+
+/// What the owner calls chat `chat`, if it exists, and whether it is a
+/// thread: a thread's title, a chat's bots (both, between two of them).
+pub(crate) fn named(conn: &Connection, chat: i64) -> Result<Option<(String, bool)>> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT CASE WHEN kind='thread' AND title<>'' THEN title ELSE COALESCE((
+               SELECT group_concat(substr(principal,5), ' ↔ ') FROM (
+                 SELECT principal FROM chat_members WHERE chat_id=c.id AND left_at IS NULL
+                   AND principal LIKE 'bot:%' ORDER BY principal)), title) END, kind='thread'
+             FROM chats c WHERE id=?1",
+        )?
+        .query_row([chat], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get(1)?,
+            ))
+        })
         .optional()?)
 }
 

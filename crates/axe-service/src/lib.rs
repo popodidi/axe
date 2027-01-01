@@ -30,6 +30,7 @@ mod form_ops;
 mod goal_ops;
 mod host;
 mod iam_ops;
+mod inbox_ops;
 mod label_ops;
 mod meta_ops;
 mod node_access;
@@ -302,6 +303,9 @@ pub static OPS: &[&Op] = &[
     &pin_ops::ADD,
     &pin_ops::SET,
     &pin_ops::RM,
+    &inbox_ops::LIST,
+    &inbox_ops::SHOW,
+    &inbox_ops::READ,
     &label_ops::RENAME,
     &run_ops::RUN_LIST,
     &run_ops::RUN_LOG,
@@ -447,6 +451,9 @@ pub mod ops {
     }
     pub mod owner {
         pub use crate::owner_ops::{IDENTITIES, IDENTITY_RM};
+    }
+    pub mod inbox {
+        pub use crate::inbox_ops::{LIST, READ, SHOW};
     }
     pub mod pin {
         pub use crate::pin_ops::{Add, Set, ADD, LIST, RM, SET};

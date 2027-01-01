@@ -34,9 +34,10 @@ pub const PROTOCOL: u32 = 6;
 /// the chat WebSocket with `?rc=1` (`rc`: the `rc_*` frames, envelope level 1),
 /// server-side `kind` filtering on `GET /api/chats` (`chat_kind_filter`),
 /// node samples on their own topic (`node_samples_topic`,
-/// `?topics=1&node_samples=1`; without it they arrive as `node`), and find in
-/// one chat's messages (`chat_find`, `GET /api/chats/{id}/find`).
-pub const CAPABILITIES: [&str; 10] = [
+/// `?topics=1&node_samples=1`; without it they arrive as `node`), find in
+/// one chat's messages (`chat_find`, `GET /api/chats/{id}/find`), and the
+/// owner's Inbox with its `inbox` topic (`inbox`, `GET /api/inbox`).
+pub const CAPABILITIES: [&str; 11] = [
     "chat_ws_user",
     "chat_ws_topics",
     "chat_threads",
@@ -47,6 +48,7 @@ pub const CAPABILITIES: [&str; 10] = [
     "chat_kind_filter",
     "node_samples_topic",
     "chat_find",
+    "inbox",
 ];
 
 /// The oldest protocol level the server still serves a client (the CLI, Axe

@@ -1,6 +1,6 @@
 //! Server notices are addressed to the owner directly. The destination
 //! is independent of subscriptions and of the delayed Telegram fallback.
-use super::{insert, mark, sinks, New, OWNER};
+use super::{inbox, insert, mark, sinks, New, OWNER};
 use crate::{remote, runtime};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, TransactionBehavior};
@@ -30,7 +30,7 @@ pub fn destination(conn: &Connection) -> Result<Delivery> {
     delivery(&desktop.config)
 }
 
-fn notice(kind: &str, source_ref: String, text: &str, data: Value) -> New<'static> {
+fn notice(kind: &str, source_ref: String, group: String, text: &str, data: Value) -> New<'static> {
     let (title, body) = text.split_once('\n').unwrap_or((text, ""));
     // Long access and conflict explanations belong in the banner body.
     let (title, body) = if title.chars().count() > 90 {
@@ -50,15 +50,27 @@ fn notice(kind: &str, source_ref: String, text: &str, data: Value) -> New<'stati
         body: body.into(),
         severity: "high",
         data,
+        group,
+        inbox_only: false,
     }
+}
+
+/// What a server notice is about.
+#[derive(Clone, Copy, Debug)]
+pub enum About<'a> {
+    Server,
+    Node(&'a str),
+    /// These services keep crashing.
+    Services(&'a [String]),
 }
 
 /// The node watch sends periodic reminders. Keep only its latest status
 /// unread per node, without collapsing unrelated access or service events.
-pub fn owner(conn: &mut Connection, node: Option<&str>, text: &str) -> Result<()> {
+/// A notice of several services is one banner, and news of each of them.
+pub fn owner(conn: &mut Connection, about: About, text: &str) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let n = match node {
-        Some(id) => {
+    match about {
+        About::Node(id) => {
             let source = format!("node:{id}");
             mark(
                 &tx,
@@ -66,11 +78,38 @@ pub fn owner(conn: &mut Connection, node: Option<&str>, text: &str) -> Result<()
                 "kind='server.node' AND source_ref=json_extract(?2,'$')",
                 &json!(source),
             )?;
-            notice("server.node", source, text, json!({"node":id}))
+            let n = notice(
+                "server.node",
+                source.clone(),
+                source,
+                text,
+                json!({"node":id}),
+            );
+            insert(&tx, &n)?;
         }
-        None => notice("server.notice", "server".into(), text, json!({})),
-    };
-    insert(&tx, &n)?;
+        About::Services(names) if !names.is_empty() => {
+            for (i, name) in names.iter().enumerate() {
+                let n = New {
+                    inbox_only: i > 0,
+                    ..notice(
+                        "server.notice",
+                        inbox::SERVER.into(),
+                        format!("service:{name}"),
+                        text,
+                        json!({"event":"crash_loop","service":name}),
+                    )
+                };
+                insert(&tx, &n)?;
+            }
+        }
+        About::Server | About::Services(_) => {
+            let (source, group) = (inbox::SERVER.into(), inbox::SERVER.into());
+            insert(
+                &tx,
+                &notice("server.notice", source, group, text, json!({})),
+            )?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -86,7 +125,8 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
         return Ok(false);
     }
     let model = a["quota"]["model"].as_str();
-    let mut source = format!("runtime:{node}:{name}");
+    let group = inbox::runtime_group(node, name);
+    let mut source = group.clone();
     if let Some(m) = model {
         source.push_str(&format!(":model:{m}"));
     }
@@ -132,7 +172,7 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
             )?;
         }
         let data = json!({"node":node,"runtime":name,"provider":a["provider"],"window":window,"model":model});
-        insert(&tx, &notice(kind, source, text, data))?;
+        insert(&tx, &notice(kind, source, group, text, data))?;
     }
     tx.commit()?;
     Ok(text.is_some())

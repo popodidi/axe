@@ -922,6 +922,12 @@ pub(crate) fn watch_route(
 pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> {
     let (actor, event_id, task_id, kind) = (e.actor, e.id, e.task_id, e.kind);
     let (from, to, body) = (e.from, e.to, e.body);
+    if kind == "state" && from != to {
+        if from == Some("escalated") {
+            crate::notification::inbox::settled(conn, task_id)?;
+        }
+        crate::notification::inbox::changed(conn, &format!("task:{task_id}"))?;
+    }
     let Some(event) = event_name(kind, from, to, body) else {
         return Ok(());
     };
@@ -982,7 +988,8 @@ pub(crate) fn fan_out(conn: &Connection, e: &crate::db::NewEvent) -> Result<()> 
     )?;
     let label_vec = label_list(Some(&labels));
     let hears = owner_hears_task(conn, task_id, &labels, event)?;
-    crate::notification::task_event(conn, actor, task_id, event, &title, &label_vec, hears)?;
+    let asks = e.note.filter(|_| event == "escalated");
+    crate::notification::task_event(conn, actor, task_id, event, &title, &label_vec, hears, asks)?;
     for ((bot_id, name, .., context), (mode, batch)) in decided {
         if actor == format!("bot:{name}") {
             continue;
@@ -1071,6 +1078,7 @@ fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> R
         &label_list(labels.as_deref()),
         event,
         &line,
+        1,
         task_id,
         actor,
         |c, _| {
@@ -1089,13 +1097,15 @@ fn routine_event(conn: &Connection, actor: &str, task_id: i64, event: &str) -> R
 }
 
 /// Fans one service event out to its subscribers, inside the reporting
-/// transaction: `service_id` of bot `bot_id`, `line` saying what happened.
+/// transaction: `service_id` of bot `bot_id`, `line` saying what happened,
+/// and how many `times`.
 pub(crate) fn service_event(
     conn: &Connection,
     service_id: i64,
     bot_id: Option<i64>,
     event: &str,
     line: &str,
+    times: i64,
 ) -> Result<()> {
     let (name, labels): (String, String) = conn.query_row(
         "SELECT name, labels FROM services WHERE id=?1",
@@ -1109,6 +1119,7 @@ pub(crate) fn service_event(
         &label_list(Some(&labels)),
         event,
         line,
+        times,
         0,
         "dispatcher",
         // A service no bot owns: the event is the first hearing bot's.
@@ -1139,6 +1150,7 @@ fn fan_out_source(
     labels: &[String],
     event: &str,
     line: &str,
+    times: i64,
     task_id: i64,
     actor: &str,
     record: impl FnOnce(&Connection, i64) -> Result<i64>,
@@ -1181,7 +1193,7 @@ fn fan_out_source(
     if !crate::notification::is_owner_actor(actor)
         && owner_hears_source(conn, kind, id, &labels, event)?
     {
-        crate::notification::source_event(conn, kind, id, event, line, task_id)?;
+        crate::notification::source_event(conn, kind, id, event, line, task_id, times)?;
     }
     if targets.is_empty() {
         return Ok(());
@@ -1776,4 +1788,40 @@ pub(crate) fn owner_hears_chat(
         params![json!(chats).to_string(), bot],
     )?;
     Ok(owner_decides(&rows, None, events))
+}
+
+/// The owner's chats that are muted: chat and bot subscriptions with no
+/// events ([`owner_hears_chat`]).
+pub(crate) struct Mutes(std::collections::HashMap<(String, String), bool>);
+
+impl Mutes {
+    pub(crate) fn of_owner(conn: &Connection) -> Result<Mutes> {
+        let rows = conn
+            .prepare_cached(
+                "SELECT target_kind, target_id, wake_events FROM subscriptions
+                 WHERE principal='owner' AND target_kind IN ('chat','bot')",
+            )?
+            .query_map([], |r| {
+                let muted = parse_list(r.get(2)?).is_empty();
+                Ok(((r.get(0)?, r.get(1)?), muted))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Mutes(rows))
+    }
+
+    /// Nothing is muted.
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.0.values().any(|muted| *muted)
+    }
+
+    /// Whether `chat`, a thread of `parent`, is muted for messages of `bot`:
+    /// the most specific subscription decides.
+    pub(crate) fn chat(&self, chat: i64, parent: Option<i64>, bot: &str) -> bool {
+        let find = |kind: &str, id: &str| self.0.get(&(kind.to_string(), id.to_string()));
+        find("chat", &chat.to_string())
+            .or_else(|| find("chat", &parent?.to_string()))
+            .or_else(|| find("bot", bot))
+            .or_else(|| find("chat", ALL))
+            .is_some_and(|muted| *muted)
+    }
 }

@@ -14,7 +14,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-pub const SCHEMA_VERSION: i64 = 68;
+pub const SCHEMA_VERSION: i64 = 69;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 
@@ -214,6 +214,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::tunnel_session::SCHEMA)?;
     // v68: the owner's pins, with Pulse in them (additive).
     crate::pin::migrate(tx)?;
+    // v69: the group of each notification (additive).
+    crate::notification::inbox::migrate(tx)?;
     Ok(())
 }
 
@@ -1032,6 +1034,8 @@ pub struct NewEvent<'a> {
     pub from: Option<&'a str>,
     pub to: Option<&'a str>,
     pub body: Option<&'a str>,
+    /// The note that comes with a state change, and is stored after it.
+    pub note: Option<&'a str>,
 }
 
 /// Hears every task event inside the transaction that wrote it, so whatever
@@ -1047,6 +1051,21 @@ pub fn write_event(
     from: Option<&str>,
     to: Option<&str>,
     body: Option<&str>,
+) -> Result<()> {
+    write_noted_event(tx, actor, task_id, kind, from, to, body, None)
+}
+
+/// [`write_event`] of a change whose `note` follows as an event of its own.
+#[allow(clippy::too_many_arguments)]
+fn write_noted_event(
+    tx: &Transaction,
+    actor: &Actor,
+    task_id: i64,
+    kind: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+    body: Option<&str>,
+    note: Option<&str>,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO events (task_id, at, actor, session, kind, from_value, to_value, body)
@@ -1070,6 +1089,7 @@ pub fn write_event(
         from,
         to,
         body,
+        note,
     };
     crate::EVENT_SINK(tx, &event)
 }
@@ -2235,7 +2255,16 @@ pub fn apply_changes(
         if s != "in_progress" {
             tx.execute("UPDATE tasks SET claimed_by = NULL WHERE id = ?1", [id])?;
         }
-        write_event(tx, actor, id, "state", Some(&task.state), Some(s), None)?;
+        write_noted_event(
+            tx,
+            actor,
+            id,
+            "state",
+            Some(&task.state),
+            Some(s),
+            None,
+            c.note.as_deref(),
+        )?;
         if s == "done" {
             crate::tunnel::close_owned(
                 tx,

@@ -12,13 +12,13 @@ use serde_json::json;
 use crate::op::{Call, Who};
 use crate::{Class, Op, OpKind, Reply, Request, ServiceError, Work};
 
-fn principal_work(_: &Request) -> Work {
+pub(crate) fn principal_work(_: &Request) -> Work {
     Work::Principal
 }
 
 /// The principal a call acts on (`given`, else the caller's own), once the
 /// caller may: itself, anyone for the owner, another bot with `bot.control`.
-fn target(call: &Call, given: Option<&str>) -> Result<String, ServiceError> {
+pub(crate) fn target(call: &Call, given: Option<&str>) -> Result<String, ServiceError> {
     let conn = call.host.conn(true);
     let me = call.caller.chat_principal(&conn, None, None)?;
     let Some(p) = given.map(str::trim).filter(|p| !p.is_empty()) else {
@@ -62,7 +62,7 @@ fn why_of(principal: &str, why: Option<String>) -> Result<String, ServiceError> 
     }
 }
 
-fn num_query(req: &Request, k: &str) -> Result<Option<i64>, ServiceError> {
+pub(crate) fn num_query(req: &Request, k: &str) -> Result<Option<i64>, ServiceError> {
     req.query(k)
         .map(|v| {
             v.trim_start_matches('#')
