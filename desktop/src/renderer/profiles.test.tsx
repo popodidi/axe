@@ -404,4 +404,32 @@ describe("Recovery", () => {
     expect(api.calls.filter((c) => c.method === "restartDaemons")).toHaveLength(1);
     await eventually(() => expect(screen.queryByTestId("core-update")).toBeNull());
   });
+
+  it("drops an open quote reply and thread focus when switching profiles", async () => {
+    const api = twoProfiles();
+    const { user, hud } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    let msg!: HTMLElement;
+    await eventually(() => {
+      const el = [...document.querySelectorAll<HTMLElement>('[data-pane="primary"] article')].find((a) => a.textContent?.includes("Hello, I am"));
+      expect(el).toBeTruthy();
+      msg = el!;
+    });
+    act(() => {
+      hud.getState().toggleFull();
+      hud.getState().draftThread(Number(msg.dataset.messageId));
+      hud.getState().setThreadFocus(true);
+    });
+    await user.click(within(msg).getByRole("button", { name: "Reply" }));
+    await screen.findByTestId("reply-chip");
+    expect(hud.getState().reply).not.toBeNull();
+    expect(hud.getState().threadFocus).toBe(true);
+
+    // Switch to the second profile (both profiles share chat ID 1).
+    await act(async () => void api.switchProfile("hlab"));
+    await eventually(() => expect(hud.getState().chatId).toBe(1));
+    await eventually(() => expect(hud.getState().reply).toBeNull());
+    expect(screen.queryByTestId("reply-chip")).toBeNull();
+    expect(hud.getState().threadFocus).toBe(false);
+  });
 });
