@@ -1899,6 +1899,7 @@
       "axe-node/run_move.rs",
       "axe-node/run_workspace.rs",
       "axe-node/self_upgrade.rs",
+      "axe-node/shell_env.rs",
       "axe-node/stt.rs",
       "axe-node/task_inbox.rs",
       "axe-node/tunnel.rs",
