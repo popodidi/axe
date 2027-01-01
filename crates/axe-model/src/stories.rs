@@ -39,6 +39,7 @@ const fn story(
     }
 }
 
+/// Those at the end begin no sequence of a pull request: they come anyway.
 const STORIES: [Story; 22] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
         let p = &w.sys.nodes[n];
@@ -95,8 +96,16 @@ const STORIES: [Story; 22] = [
             _ => w.ends(n, s, c, true),
         }
     }),
-    story(kept::TIMED_BADLY, WILLING, 4, |w, n, s, c| {
-        w.ends(n, s, c, false)
+    story(kept::TOO_SHORT, WILLING, 0, |w, n, s, c| {
+        let least = *kept::ALMOST.start();
+        match c.age(w.sys.now) {
+            // It ran for too long already, or failed too often.
+            Some(age) if c.fails > 1 || (c.fails == 1 && age > *kept::ALMOST.end()) => {
+                vec![Do::All(Step::Later(15))]
+            }
+            Some(age) if c.fails == 1 && age < least => w.until(Some(w.sys.now + least - age)),
+            _ => w.ends(n, s, c, false),
+        }
     }),
     story(kept::TOLD_LATE, WILLING, 4, |w, _, _, c| w.runs_out(c)),
     story(kept::UNTIL_BADLY, STUBBORN, 1, |w, n, s, c| {
@@ -111,7 +120,7 @@ const STORIES: [Story; 22] = [
     story(kept::ONCE_BADLY, STUBBORN, 2, |w, n, s, c| {
         w.ends(n, s, c, false)
     }),
-    story(kept::UNTIL_WELL, STUBBORN, 1, |w, n, s, c| {
+    story(kept::TIMED_WELL, WILLING, 5, |w, n, s, c| {
         w.ends(n, s, c, true)
     }),
     story(kept::ITS_OWN, WILLING, 0, |w, n, s, c| {
@@ -139,18 +148,10 @@ const STORIES: [Story; 22] = [
         false if c.doing.started.is_some() => vec![Do::Kill(n)],
         false => w.until(c.doing.next),
     }),
-    story(kept::TOO_SHORT, WILLING, 0, |w, n, s, c| {
-        let least = *kept::ALMOST.start();
-        match c.age(w.sys.now) {
-            // It ran for too long already, or failed too often.
-            Some(age) if c.fails > 1 || (c.fails == 1 && age > *kept::ALMOST.end()) => {
-                vec![Do::All(Step::Later(15))]
-            }
-            Some(age) if c.fails == 1 && age < least => w.until(Some(w.sys.now + least - age)),
-            _ => w.ends(n, s, c, false),
-        }
+    story(kept::TIMED_BADLY, WILLING, 4, |w, n, s, c| {
+        w.ends(n, s, c, false)
     }),
-    story(kept::TIMED_WELL, WILLING, 5, |w, n, s, c| {
+    story(kept::UNTIL_WELL, STUBBORN, 1, |w, n, s, c| {
         w.ends(n, s, c, true)
     }),
 ];
