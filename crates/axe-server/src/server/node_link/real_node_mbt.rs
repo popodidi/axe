@@ -3220,7 +3220,7 @@ fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     is!(rig.b.model.at[n].services[&0].number.is_none());
     rig.all(Step::Silent(n))?;
     rig.all(Step::Later(40))?;
-    is!(alive(pid));
+    is!(alive(pid) != gone);
     rig.all(Step::Later(6))?;
     is!(!alive(pid));
     rig.live(20)?;
