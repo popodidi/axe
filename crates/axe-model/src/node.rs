@@ -550,6 +550,12 @@ impl Whole {
                 }
                 m.linked = Some(conn);
                 m.fresh = false;
+                // Unheard for so long, what it ran ends, connected or not.
+                if now - m.heard >= SELF_FENCE {
+                    m.forgot = true;
+                    let bots = m.runs.values_mut().filter(|r| r.work.0 == Kind::Bot);
+                    bots.for_each(|r| drop(r.ends.insert(End::NodeStopped)));
+                }
                 m.heard = now;
             }
             Do::Break(n) => {
