@@ -9,12 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use axe_core::db::{self, Actor};
-use axe_core::{bot, node_bind, remote, service};
+use axe_core::{bot, node_bind, remote, routine, service, tunnel};
 use axe_model::holder::State as Hold;
-use axe_model::parts::{Kind, Seen, TaskState, Work};
+use axe_model::parts::{Kind, Seen, Work};
+use axe_model::retry::Known;
 use axe_model::system::{
-    self, Ask, Call, Msg, Reply, Step, System, Told, Why, BOTS, NODES, QUEUES, SERVICES,
+    Ask, Call, Msg, Reply, Step, System, Told, Why, BOTS, NODES, QUEUES, SERVICES,
 };
+use axe_model::task::State as TaskState;
+use axe_model::tasks::{By, No};
 use axe_model::{Node, Secs};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -31,7 +34,8 @@ pub const BOT: [&str; BOTS] = ["ba", "bb"];
 pub const SERVICE: [&str; SERVICES] = ["s0", "s1"];
 
 /// What every sequence starts from: a database with the bots, tasks,
-/// services and nodes in it.
+/// services and nodes in it; or with tasks only: no services, and the bots
+/// that own them paused.
 pub struct Template {
     pub dir: tempfile::TempDir,
     pub generation: [String; NODES],
@@ -39,9 +43,9 @@ pub struct Template {
     pub contexts: Vec<i64>,
 }
 
-pub fn template() -> &'static Template {
-    static T: OnceLock<Template> = OnceLock::new();
-    T.get_or_init(|| {
+pub fn template(only_tasks: bool) -> &'static Template {
+    static T: [OnceLock<Template>; 2] = [const { OnceLock::new() }; 2];
+    T[usize::from(only_tasks)].get_or_init(|| {
         let dir = tempfile::tempdir().unwrap();
         let mut conn = db::open(&dir.path().join("axe.db")).unwrap();
         let owner = Actor::new("human");
@@ -60,7 +64,7 @@ pub fn template() -> &'static Template {
             node_bind::set_allowed(&tx, name, &NODE.map(node_bind::of_dispatcher)).unwrap();
         }
         tx.commit().unwrap();
-        for (i, name) in SERVICE.iter().enumerate() {
+        for (i, name) in SERVICE.iter().enumerate().filter(|_| !only_tasks) {
             let d = service::Declare {
                 owner: Some(format!("bot:{}", BOT[0])),
                 node: Some(NODE[i % NODES].into()),
@@ -94,6 +98,9 @@ pub fn template() -> &'static Template {
                     .unwrap()
             })
             .collect();
+        for name in BOT.iter().filter(|_| only_tasks) {
+            bot::change_in(&mut conn, &owner, name, "pause", None).unwrap();
+        }
         // Digests of events wake a bot too; that is no part of the models.
         conn.execute("DELETE FROM subscriptions", []).unwrap();
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -124,7 +131,7 @@ pub fn server(path: &Path) -> Arc<State> {
 /// database at `path`; the stores nothing here uses are shared.
 pub fn state(path: &Path) -> State {
     let shared = |name: &str| {
-        let p: PathBuf = template().dir.path().join(name);
+        let p: PathBuf = template(false).dir.path().join(name);
         Some(p.to_string_lossy().into_owned())
     };
     let mut cfg = crate::config::Config::default();
@@ -249,6 +256,7 @@ pub struct Beside<M> {
     pub dir: tempfile::TempDir,
     pub generation: [String; NODES],
     pub tasks: Vec<i64>,
+    pub routines: Vec<i64>,
     pub contexts: Vec<i64>,
     /// The model's runs, as the server numbers them.
     pub runs: BTreeMap<u64, i64>,
@@ -263,7 +271,7 @@ pub struct Beside<M> {
 impl<M: DerefMut<Target = System>> Beside<M> {
     /// A new sequence: its own copy of the template's database.
     pub fn new(model: M) -> Beside<M> {
-        let t = template();
+        let t = template(model.only_tasks);
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(t.dir.path().join("axe.db"), dir.path().join("axe.db")).unwrap();
         Beside {
@@ -272,6 +280,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             dir,
             generation: t.generation.clone(),
             tasks: t.tasks.clone(),
+            routines: vec![],
             contexts: t.contexts.clone(),
             runs: BTreeMap::new(),
             known: BTreeMap::new(),
@@ -313,7 +322,8 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             "bot_context" => Kind::Bot,
             _ => Kind::Service,
         };
-        system::works()
+        self.model
+            .works()
             .find(|w| w.0 == k && self.work_id(*w) == id)
             .unwrap_or_else(|| panic!("no work {kind} {id}"))
     }
@@ -555,6 +565,9 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{:?}", m.claim.map(|(n, _)| NODE[n])),
             )?;
         }
+        if self.model.only_tasks {
+            self.compare_tasks(&conn)?;
+        }
         for (b, m) in self.model.bots.iter().enumerate() {
             let run = one(
                 "SELECT live_run_id FROM bot_contexts WHERE id=?1",
@@ -575,7 +588,12 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 m.woken.to_string(),
             )?;
         }
-        for (s, m) in self.model.services.iter().enumerate() {
+        // With tasks only, no service was ever declared.
+        let services = match self.model.only_tasks {
+            true => &[],
+            false => &self.model.services[..],
+        };
+        for (s, m) in services.iter().enumerate() {
             let (on, seen) = self.service(&conn, s);
             same(
                 format!("what the server knows of service {s}"),
@@ -592,7 +610,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{:?}", Some(i64::from(m.key.is_some()))),
             )?;
         }
-        for (s, m) in self.model.services.iter().enumerate() {
+        for (s, m) in services.iter().enumerate() {
             let on: Option<String> = conn
                 .prepare_cached(
                     "SELECT node FROM tokens WHERE context_id=?1 AND revoked_at IS NULL",
@@ -650,15 +668,8 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         };
         let done: Result<(), String> = match *step {
             Step::Put(t, to, agent) => {
-                let open = self.model.tasks[t].open;
-                let may = to == TaskState::Escalated || open.is_none_or(|o| !o.stopping);
-                match self.put(t, to, agent) {
-                    Err(e) if !may && format!("{e:#}").contains("task must remain escalated") => {
-                        Ok(())
-                    }
-                    Ok(()) if !may => Err("moved on although its run is being aborted".into()),
-                    r => r.map_err(|e| format!("{e:#}")),
-                }
+                let r = self.put(t, to, agent);
+                self.let_in(step, r.map_err(|e| format!("{e:#}")))
             }
             Step::Protect(t, on) => {
                 let agent = Actor::new("agent");
@@ -724,9 +735,276 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     (may, _) => Err(format!("allowed: {may}, answered {}", text(&r))),
                 }
             }
-            _ => Ok(()),
+            _ => self.owner_of_tasks(step),
         };
         done.map_err(|e| format!("{step}: {e}"))
+    }
+
+    /// What the server said to `step`, when the model knows whether it is
+    /// refused and why.
+    fn let_in(&self, step: &Step, said: Result<(), String>) -> Result<(), String> {
+        let why = |no: No| match no {
+            No::Abort => "abort awaiting termination",
+            No::Unfinished => "unfinished prerequisite",
+            No::Circle => "cycle|blocked_by itself",
+            No::Held => "under a node claim",
+            No::State => "only blocked or escalated tasks|its tunnels are closed",
+            No::Who => "cannot approve|approves only with",
+            No::Archived => "archived",
+        };
+        match (self.model.refuses(step), said) {
+            (None, said) => said,
+            (Some(no), Err(e)) if why(no).split('|').any(|w| e.contains(w)) => Ok(()),
+            (Some(no), said) => Err(format!("not refused for {no:?}: {said:?}")),
+        }
+    }
+
+    /// What is done to tasks and routines when there is nothing else.
+    fn owner_of_tasks(&mut self, step: &Step) -> Result<(), String> {
+        let ask = |method: &str, path: String, body: Value| {
+            let r = call(self.st(), method, &format!("/api/{path}"), &body);
+            match r.status {
+                200..=299 => Ok(parsed(&r)),
+                _ => Err(text(&r)),
+            }
+        };
+        let id = |t: usize| self.tasks[t];
+        let owner = |q: usize| format!("bot:{}", BOT[q]);
+        let template = |r: usize, every: Secs, version: u32| {
+            json!({"template": {"name": "r", "cron": format!("*/{} * * * *", every / 60),
+                "title": format!("v{version}"), "detail": "d", "owner": owner(r)}})
+        };
+        let said = match *step {
+            Step::Follow(t, of, add) => {
+                let list = if add { "add" } else { "remove" };
+                let body = json!({ list: [id(of)] });
+                ask("POST", format!("tasks/{}/deps", id(t)), body)
+            }
+            Step::WaitOn(t, of) => {
+                let body = json!({"on": [id(of)], "note": "w", "actor": "agent"});
+                ask("POST", format!("tasks/{}/wait", id(t)), body)
+            }
+            Step::Approve(t, by) => {
+                let mut body = json!({"sha": "abc", "scope": "all"});
+                match by {
+                    By::Owner => {}
+                    By::Agent => body["actor"] = json!("agent"),
+                    By::Bot(says_why) => {
+                        body["actor"] = json!(owner(0));
+                        if says_why {
+                            body["approval_ref"] = json!("msg 1");
+                        }
+                    }
+                }
+                ask("POST", format!("tasks/{}/approve", id(t)), body)
+            }
+            Step::Edit(t) => {
+                let text = format!("text {}", self.model.cov.steps);
+                ask(
+                    "PATCH",
+                    format!("tasks/{}", id(t)),
+                    json!({ "detail": text }),
+                )
+            }
+            Step::Reset(t) => {
+                let body = json!({"reset_runs": true});
+                ask("PATCH", format!("tasks/{}", id(t)), body)
+            }
+            Step::Tunnel(t) => {
+                let owner = format!("task:{}", id(t));
+                let new = serde_json::from_value(json!({"target": "8080", "owner": owner}));
+                let add = |c: &mut Connection| {
+                    let human = Actor::new("human");
+                    let now = remote::epoch();
+                    tunnel::add(c, &human, &new?, None, 3600, tunnel::Caps::default(), now)
+                };
+                let r = self.write(add).map(|_| Value::Null);
+                r.map_err(|e| format!("{e:#}"))
+            }
+            Step::Add(q, state, of) => {
+                let before: Vec<i64> = of.iter().map(|t| id(*t)).collect();
+                let body = json!({"title": "more", "state": state.name(), "owner": owner(q),
+                    "blocked_by": before});
+                ask("POST", "tasks".into(), body)
+            }
+            Step::Routine(every) => {
+                let body = template(self.routines.len(), every, 1);
+                ask("POST", "routines".into(), body)
+            }
+            Step::Save(r, every) => {
+                let version = self.model.routines[r].version + 1;
+                let path = format!("routines/{}", self.routines[r]);
+                ask("PUT", path, template(r, every, version))
+            }
+            Step::Resume(r, on) => {
+                let verb = if on { "resume" } else { "pause" };
+                let path = format!("routines/{}/{verb}", self.routines[r]);
+                ask("POST", path, json!({}))
+            }
+            Step::Archive(r) => {
+                let path = format!("routines/{}", self.routines[r]);
+                ask("DELETE", path, json!({}))
+            }
+            Step::Trigger(r, key) => {
+                let path = format!("routines/{}/trigger", self.routines[r]);
+                ask("POST", path, json!({"key": key.to_string()}))
+            }
+            Step::Routines => {
+                // Housekeeping's part of the routines.
+                let r = self.write(|c| routine::tick(c, remote::epoch()));
+                r.map(|n| json!(n)).map_err(|e| format!("{e:#}"))
+            }
+            _ => return Ok(()),
+        };
+        let v = said.as_ref().ok().cloned().unwrap_or_default();
+        self.let_in(step, said.map(|_| ()))?;
+        if self.model.refuses(step).is_some() {
+            return Ok(());
+        }
+        match *step {
+            Step::Add(..) => self.tasks.push(v["id"].as_i64().ok_or("no id")?),
+            Step::Routine(_) => self.routines.push(v["id"].as_i64().ok_or("no id")?),
+            Step::Trigger(r, key) => {
+                let got = v["task_id"].as_i64().ok_or("no task")?;
+                match self.model.routines[r].ask(key) {
+                    Some(Known::Same(t)) if got != self.tasks[t] => {
+                        return Err(format!("another task {got}, not {}", self.tasks[t]));
+                    }
+                    Some(Known::Same(_)) => {}
+                    _ => self.tasks.push(got),
+                }
+            }
+            Step::Routines => self.find_new()?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Binds the tasks the routines made to those the model makes of them: in
+    /// the order of the routines, each in a queue of its own.
+    fn find_new(&mut self) -> Result<(), String> {
+        let known = self.tasks.iter().copied().max().unwrap_or(0);
+        let conn = self.st().conn();
+        let sql = "SELECT task_id, routine_id FROM routine_occurrences
+                    WHERE task_id > ?1 ORDER BY routine_id, task_id";
+        let mut q = conn.prepare_cached(sql).unwrap();
+        let rows = q.query_map([known], |r| r.get::<_, i64>(0)).unwrap();
+        let new: Vec<i64> = rows.map(Result::unwrap).collect();
+        drop(q);
+        drop(conn);
+        self.tasks.extend(new);
+        Ok(())
+    }
+
+    /// The part of the database that only the tasks' own suite looks at.
+    fn compare_tasks(&self, conn: &Connection) -> Result<(), String> {
+        let same = |what: String, got: String, want: String| match got == want {
+            true => Ok(()),
+            false => Err(format!("{what} is {got}, not {want}")),
+        };
+        let numbers = |sql: &str, id: i64| -> Vec<i64> {
+            let mut q = conn.prepare_cached(sql).unwrap();
+            let rows = q.query_map([id], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let count = |sql: &str, id: i64| numbers(sql, id)[0];
+        same(
+            "the number of tasks".into(),
+            count("SELECT COUNT(*) FROM tasks WHERE id > ?1", 0).to_string(),
+            self.model.tasks.len().to_string(),
+        )?;
+        for (t, m) in self.model.tasks.iter().enumerate() {
+            let id = self.tasks[t];
+            let mut after: Vec<i64> = m.after.keys().map(|of| self.tasks[*of]).collect();
+            after.sort_unstable();
+            same(
+                format!("what task {t} follows"),
+                format!(
+                    "{:?}",
+                    numbers(
+                        "SELECT prereq_id FROM deps WHERE task_id=?1 ORDER BY prereq_id",
+                        id
+                    )
+                ),
+                format!("{after:?}"),
+            )?;
+            same(
+                format!("how often task {t} was told that one before it is open again"),
+                count(
+                    "SELECT COUNT(*) FROM events WHERE task_id=?1 AND kind='dep_reopened'",
+                    id,
+                )
+                .to_string(),
+                m.told.to_string(),
+            )?;
+            same(
+                format!("the number of open tunnels of task {t}"),
+                count(
+                    "SELECT COUNT(*) FROM tunnels WHERE owner='task:'||?1 AND state='open'",
+                    id,
+                )
+                .to_string(),
+                self.model.tunnels[t].to_string(),
+            )?;
+            let approved = "SELECT COALESCE((SELECT kind='approval' FROM events
+                WHERE task_id=?1 AND kind IN ('approval', 'edit') ORDER BY id DESC LIMIT 1), 0)";
+            same(
+                format!("whether the approval of task {t} stands"),
+                (count(approved, id) == 1).to_string(),
+                m.approved.to_string(),
+            )?;
+            let made = conn
+                .prepare_cached(
+                    "SELECT o.routine_id, o.scheduled_at, t.title, t.owner
+                       FROM routine_occurrences o JOIN tasks t ON t.id=o.task_id
+                      WHERE o.task_id=?1",
+                )
+                .unwrap()
+                .query_row([id], |r| {
+                    let due: Option<i64> = r.get(1)?;
+                    let (title, owner): (String, String) = (r.get(2)?, r.get(3)?);
+                    Ok((r.get::<_, i64>(0)?, due.map(|d| d - BEGIN), title, owner))
+                })
+                .optional()
+                .unwrap();
+            let want = m.made.map(|m| {
+                let (due, title) = (m.due.map(|d| d as i64), format!("v{}", m.version));
+                (
+                    self.routines[m.routine],
+                    due,
+                    title,
+                    format!("bot:{}", BOT[m.routine]),
+                )
+            });
+            same(
+                format!("what made task {t} (routine, when due, how it read, for whom)"),
+                format!("{made:?}"),
+                format!("{want:?}"),
+            )?;
+        }
+        // What may start now, with an owner that may be out of nodes.
+        let now = self.model.now;
+        let ready = self.model.tasks.iter().enumerate();
+        let ready = ready.filter(|(_, m)| m.ready(now));
+        let mut ready: Vec<(i64, &str)> =
+            ready.map(|(t, m)| (self.tasks[t], BOT[m.queue])).collect();
+        ready.sort_unstable();
+        let got = db::ready_bot_owned(conn).map_err(|e| format!("{e:#}"))?;
+        let got: Vec<(i64, &str)> = got.iter().map(|(b, t)| (*t, b.as_str())).collect();
+        same(
+            "what may start now".into(),
+            format!("{got:?}"),
+            format!("{ready:?}"),
+        )?;
+        for (r, m) in self.model.routines.iter().enumerate() {
+            let got = routine::get(conn, self.routines[r]).map_err(|e| format!("{e:#}"))?;
+            same(
+                format!("routine {r} (on, archived, next time)"),
+                format!("{} {} {}", got.enabled, got.archived, got.next_at - BEGIN),
+                format!("{} {} {}", m.on, m.archived, m.next),
+            )?;
+        }
+        Ok(())
     }
 
     /// The server answered request `c` of node `n` (its `body`) with `r`:
@@ -774,7 +1052,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     run = v.as_i64();
                     Reply::Started(0)
                 }
-                Ask::Cut | Ask::GiveBack | Ask::Block => Reply::Said(v == true),
+                Ask::Cut | Ask::GiveBack | Ask::Block | Ask::Skip => Reply::Said(v == true),
                 Ask::Finish(_) => Reply::Said(v == true),
                 Ask::Key => {
                     let secret = v["token"].as_str().unwrap().to_string();

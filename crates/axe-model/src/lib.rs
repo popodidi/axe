@@ -8,6 +8,9 @@
 //! - [`system`]: two nodes with tasks, bots and services on them. It joins
 //!   the two models through what they announce, and adds the thin part of
 //!   each primitive ([`parts`]): what it needs to hold work and let it go.
+//! - [`task`] and [`routine`]: what is to be done, what comes of it when a
+//!   run ends, and what makes tasks. [`tasks`] is the system of them alone,
+//!   with all that is done to a task.
 //! - [`node`]: the node's program on top of that: what it runs, believes and
 //!   still has to say.
 //! - [`chat`]: who said what, who has read it, and which bot it wakes.
@@ -40,9 +43,12 @@ pub mod link;
 pub mod node;
 pub mod parts;
 pub mod retry;
+pub mod routine;
 pub mod stage;
 pub mod system;
 pub mod talk;
+pub mod task;
+pub mod tasks;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 pub mod wire;

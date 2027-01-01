@@ -623,6 +623,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVICE_NODE_ACCESS_RS = 196 [(name) = "axe-service/node_access.rs"];
   SOURCE_FILE_AXE_CORE_NOTIFICATION_INBOX_RS = 197 [(name) = "axe-core/notification/inbox.rs"];
   SOURCE_FILE_AXE_SERVICE_INBOX_OPS_RS = 198 [(name) = "axe-service/inbox_ops.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TASK_MBT_RS = 199 [(name) = "axe-server/server/node_link/task_mbt.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
