@@ -1593,6 +1593,8 @@ fn stop_hook(conn: &mut rusqlite::Connection, run: i64, now: i64) -> Option<Stri
 /// owner's reaction and a wake without a message let it end.
 #[test]
 fn a_telegram_run_ending_without_a_reply_is_told_once() {
+    // 2099-01-01: an edit and a reaction have the real time, which must be before.
+    const T0: i64 = 4_070_908_800;
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
