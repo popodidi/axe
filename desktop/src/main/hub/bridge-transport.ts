@@ -7,7 +7,7 @@ import type { ClientBridge } from "../client/client-bridge";
 
 export function bridgeTransport(bridge: ClientBridge): AxeTransport {
   return {
-    listChats: (signal) => bridge.listChats(signal),
+    listChats: (signal, archived) => bridge.listChats(signal, archived),
     pageChats: (q, signal) => bridge.pageChats(q, signal),
     listMessages: (chatId, q, signal) => bridge.listMessages(chatId, q, signal),
     findMessages: (chatId, q) => bridge.findMessages(chatId, q),

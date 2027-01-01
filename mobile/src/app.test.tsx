@@ -652,3 +652,100 @@ test("a held thread in the chat list is archived; a failure says so", async () =
   await pick("Archive");
   await waitFor(() => expect(screen.queryByTestId("thread-21")).toBeNull());
 });
+
+const holdThread = async (id: number) => fireEvent(await screen.findByTestId(`thread-${id}`), "longPress", { nativeEvent: { pageY: 300 } });
+
+test("rename an untitled thread from the list, then change it from its header", async () => {
+  server.thread(2, server.says("owner", 2, "What next?").id, 22, { title: "" });
+  server.says("owner", 22, "Two ideas.");
+  await launch();
+  await shown();
+  await expand();
+  await holdThread(22);
+  await pick("Rename");
+  const title = await findBox("Title");
+  expect(title.props.value).toBe("");
+  await fireEvent.changeText(title, "   ");
+  expect(stateOf("Save").disabled).toBe(true);
+  await fireEvent.changeText(title, "  Plans  ");
+  await fireEvent.press(button("Save"));
+  await fireEvent.press(await screen.findByLabelText(/^Plans, /));
+  await fireEvent.press(await screen.findByRole("button", { name: "Plans, harbor" }));
+  await pick("Rename");
+  const again = await findBox("Title");
+  expect(again.props.value).toBe("Plans");
+  await fireEvent.changeText(again, "Autumn plans");
+  server.fail(/^PATCH \/api\/chats\/22$/, { status: 403, error: "Cannot rename this thread" });
+  await fireEvent.press(button("Save"));
+  expect(await screen.findByText("Cannot rename this thread")).toBeTruthy();
+  expect(server.chats().find((c) => c.id === 22)?.title).toBe("Plans");
+  await fireEvent.press(button("Save"));
+  expect(await screen.findByRole("button", { name: "Autumn plans, harbor" })).toBeTruthy();
+  await fireEvent.press(button("Back"));
+  expect(await screen.findByLabelText(/^Autumn plans, /)).toBeTruthy();
+});
+
+test("Archived has chats and threads across bots, and restores a thread from its header or its row", async () => {
+  server.archive(21);
+  server.thread(1, 101, 22, { title: "Receipts" });
+  server.says("owner", 22, "Paid.");
+  server.archive(22);
+  server.archive(3);
+  await launch();
+  await shown();
+  expect(server.requests.some((r) => r.url.endsWith("/api/chats?archived=true"))).toBe(false);
+  await fireEvent.press(button("Archived"));
+  expect(await screen.findByLabelText(/^Receipts, ledger,/)).toBeTruthy();
+  expect(screen.getByLabelText(/^scout, Chat,/)).toBeTruthy();
+  expect(screen.queryByTestId("thread-20")).toBeNull();
+  await fireEvent.press(screen.getByLabelText(/^Slow checkout, harbor,/));
+  await screen.findByText("This thread is archived and cannot receive messages.");
+  await fireEvent.press(button("Slow checkout, harbor"));
+  server.fail(/^PATCH \/api\/chats\/21$/, "lose");
+  await pick("Unarchive");
+  expect(await screen.findByText("the server is unreachable")).toBeTruthy();
+  expect(queryBox("Reply in thread")).toBeNull();
+  await fireEvent.press(button("Slow checkout, harbor"));
+  await pick("Unarchive");
+  expect(await findBox("Reply in thread")).toBeTruthy();
+  await fireEvent.press(button("Back"));
+  await waitFor(() => expect(screen.queryByTestId("thread-21")).toBeNull());
+  await holdThread(22);
+  await pick("Unarchive");
+  await waitFor(() => expect(screen.queryByTestId("thread-22")).toBeNull());
+  expect(server.chats().find((c) => c.id === 22)?.archived_at).toBeNull();
+  await fireEvent.press(screen.getByTestId("archived-chat-3"));
+  await screen.findByText("This chat is archived and cannot receive messages.");
+  await fireEvent.press(button("scout"));
+  expect(menu()).not.toContain("Rename");
+  await pick("Unarchive");
+  expect(await findBox("Message scout")).toBeTruthy();
+  await fireEvent.press(button("Back"));
+  expect(await screen.findByText("No archived chats or threads")).toBeTruthy();
+});
+
+test("a read-only chat stays read-only in Archived", async () => {
+  server.archive(4);
+  await launch();
+  await shown();
+  await fireEvent.press(button("Archived"));
+  const row = await screen.findByTestId("archived-chat-4");
+  expect(row.props.onLongPress).toBeUndefined();
+  await fireEvent.press(row);
+  await fireEvent.press(await screen.findByRole("button", { name: /Read-only$/ }));
+  expect(menu()).not.toContain("Unarchive");
+});
+
+test("Include archived lets a held thread back into the ordinary list", async () => {
+  server.archive(21);
+  await launch();
+  await shown();
+  await expand();
+  await fireEvent.press(await screen.findByTestId("all-threads"));
+  await fireEvent(await screen.findByLabelText("Include archived"), "valueChange", true);
+  await holdThread(21);
+  await pick("Unarchive");
+  await waitFor(() => expect(screen.queryByLabelText(/^Slow checkout, Archived/)).toBeNull());
+  await fireEvent(screen.getByLabelText("Include archived"), "valueChange", false);
+  expect(await screen.findByLabelText(/^Slow checkout, /)).toBeTruthy();
+});

@@ -73,7 +73,7 @@ export type HubClock = {
 
 /** Injected transport that talks to the axe server (ClientBridge in Main, fetch in Web). */
 export type AxeTransport = {
-  listChats(signal?: AbortSignal): Promise<Result<Chat[]>>;
+  listChats(signal?: AbortSignal, archived?: boolean): Promise<Result<Chat[]>>;
   pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>>;
   /** The messages that show `q`, newest first (`CAP.chatFind`). */
@@ -185,7 +185,7 @@ export type RunKey = { source: RunSource; runId: number };
 
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
-  | { kind: "chats.summary" }
+  | { kind: "chats.summary"; /** Also load archived conversations into the shared list. */ archived?: boolean }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit: number }
   | { kind: "chat.threads"; parentChatId: number; q?: string; archived?: boolean; limit: number }
   | { kind: "search.resources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }

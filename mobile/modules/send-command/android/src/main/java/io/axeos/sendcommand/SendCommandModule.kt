@@ -38,4 +38,10 @@ class SendCommandView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     return true
   }
+
+  // The thread button stands partly in the padding, outside its row. React Native's own views cut off neither.
+  init {
+    clipChildren = false
+    clipToPadding = false
+  }
 }

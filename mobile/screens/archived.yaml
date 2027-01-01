@@ -1,0 +1,27 @@
+# From the home screen, with threads from two chats put away.
+appId: io.axeos.mobile.edge
+---
+- tapOn: "Archived"
+- extendedWaitUntil: { visible: "Winter newsletter, quill,.*", timeout: 10000 }
+- assertVisible: "New door signs, mason,.*"
+- takeScreenshot: 45-archived-${LOOK}
+- longPressOn: { id: "thread-8" }
+- tapOn: "Rename"
+- extendedWaitUntil: { visible: { id: "thread-title" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- eraseText: 30
+- inputText: "Room signs"
+- takeScreenshot: 46-rename-${LOOK}
+- tapOn: "Save"
+- extendedWaitUntil: { visible: "Room signs, mason,.*", timeout: 10000 }
+- tapOn: { id: "thread-8" }
+- extendedWaitUntil: { visible: "This thread is archived.*", timeout: 10000 }
+- tapOn: "Room signs, mason"
+- extendedWaitUntil: { visible: "Unarchive", timeout: 10000 }
+- takeScreenshot: 47-unarchive-${LOOK}
+- tapOn: "Unarchive"
+- extendedWaitUntil: { notVisible: "This thread is archived.*", timeout: 10000 }
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "Winter newsletter, quill,.*", timeout: 10000 }
+- assertNotVisible: { id: "thread-8" }
+- tapOn: { id: "back" }

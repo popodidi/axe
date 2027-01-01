@@ -70,7 +70,7 @@ export default function ThreadsScreen() {
           testID="threads"
           data={threads}
           keyExtractor={(t) => String(t.id)}
-          renderItem={({ item: t }) => <ThreadRow t={t} now={now} inset={GUTTER + 14} onPress={() => openChat(t.id, id)} />}
+          renderItem={({ item: t }) => <ThreadRow manage t={t} now={now} inset={GUTTER + 14} onPress={() => openChat(t.id, id)} />}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           contentContainerStyle={[s.list, !threads.length && s.grow]}

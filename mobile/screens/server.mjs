@@ -18,6 +18,11 @@ function past(s) {
   for (const bot of ["ledger", "harbor", "scout"]) s.makes("owner", bot);
   s.makes("bot:harbor", "scout");
   for (const bot of ["quill", "mason"]) s.makes("owner", bot);
+  for (const [id, chat, title] of [[7, 5, "Winter newsletter"], [8, 6, "New door signs"]]) {
+    s.thread(chat, s.says("owner", chat, title).id, id);
+    s.says("owner", id, "Ready for print.");
+    s.archive(id);
+  }
   s.at(1500);
   s.says("bot:mason", 6, "The door of room 3 closes again.");
   ["Spring newsletter", "Notes for new teachers", "The page about prices"].forEach((title, i) => {

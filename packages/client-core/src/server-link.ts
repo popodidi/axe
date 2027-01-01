@@ -725,8 +725,8 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
 
   // ---- the chat API ------------------------------------------------------
 
-  async listChats(signal?: AbortSignal): Promise<Result<Chat[]>> {
-    const r = await this.request<{ chats: Chat[] }>("GET", "/api/chats", undefined, signal);
+  async listChats(signal?: AbortSignal, archived = false): Promise<Result<Chat[]>> {
+    const r = await this.request<{ chats: Chat[] }>("GET", archived ? "/api/chats?archived=true" : "/api/chats", undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value?.chats) ? r.value.chats : [] } : r;
   }
 

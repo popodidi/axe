@@ -125,6 +125,18 @@ none yet. For one of those, `src/app/chat/[id].tsx` shows an empty chat and asks
 the server for the real one with the first message; the server gives the chat it
 has, so no second one is made.
 
+## Rename and unarchive
+
+Hold a thread in the list or tap its title when it is open to rename or archive
+it. The archive button beside Search opens **Archived**, with chats and threads
+from all bots. Hold a row there or tap the title after opening it to unarchive
+it. A single chat's **All threads** still has **Include archived**.
+
+While Archived is open, the phone asks for archived conversations in the same
+live list as the rest (`chats.summary` with `archived: true`). The hub's
+`updateChat` changes the lists and open chat together. If the server refuses,
+the old title or state stays and the phone shows the error.
+
 ## A thread from the message box
 
 The button at the left of the message box makes its text the first message of a

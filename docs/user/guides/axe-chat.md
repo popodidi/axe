@@ -100,6 +100,13 @@ owner's `axe chat prune --apply` deletes them (`GET` and `DELETE
 /api/chats/empty-threads`, `iam.admin`). Group chats are disabled: a chat with two
 other members, or a third member, is a 400.
 
+On the phone, hold a thread in the list or tap its title to **Rename** or
+**Archive** it. The archive button beside **Search** on the home screen opens
+**Archived**, with chats and threads from all bots. When Search is beside the
+time on iPhone Duo, the button is above the Bots list. Hold a row there or open
+it and tap its title to **Unarchive** it. To see archived threads of just one
+chat, turn on **Include archived** in **All threads**.
+
 ## Send photos and files from the phone
 
 In the phone app, **+** in the message box opens a small sheet:
