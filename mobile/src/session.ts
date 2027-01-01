@@ -5,6 +5,7 @@
  * for the messages since the last one seen.
  */
 import { ServerLink, type ConnState } from "@axe-os/client-core";
+import type { DocCommentWrite } from "@axe-os/client-core/doc-comments";
 import { botWrites } from "@axe-os/client-core/bot-manage";
 import { refusals } from "@axe-os/client-core/writes";
 import { AxeDataHub, type HubAction, type HubEvent } from "@axe-os/data-hub";
@@ -248,6 +249,15 @@ export class Session {
       onProgress: ({ bytesSent, totalBytes }) => onPart(totalBytes > 0 ? bytesSent / totalBytes : 0),
     });
   };
+
+  async comment(write: Exclude<DocCommentWrite, { op: "ask" }>) {
+    if (this.snapshot.conn.status !== "connected") return "Not connected";
+    const result = await this.link.docComment(write);
+    if (!result.ok) return result.error;
+    if (!result.value || !("path" in result.value)) return "The server did not confirm the change.";
+    this.hub.refreshDocComments(result.value.path);
+    return null;
+  }
 
   goalProgress = (name: string, signal: AbortSignal) => this.link.goalProgress(name, signal);
   desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);

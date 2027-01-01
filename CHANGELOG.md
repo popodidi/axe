@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Read and discuss docs on the phone.** Jump to a Markdown heading, read earlier versions, follow and reply to comments, and share the file you are reading. See [Docs](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
 - **Dictate in more languages on iPhone.** On iOS 26 or later, the phone app uses Apple's newer on-device speech recognition. You can download a language from the message box and release it later. With Traditional Chinese or Taiwan set, Mandarin gives Traditional characters. See [Dictate on the phone](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#dictate-on-the-phone).
 - **Connect the phone with a link.** Open the one-time link from `axe token pair` or paste it in the app, check the server address and tap **Connect**. There is no key to type. See [Connect from a link](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#5b-a-local-node-on-a-remote-server).
 - **Goals, Cost & Usage and Attention on the phone.** Open them from Search, a message link or a pin above the chats. Read a goal’s progress and budget, tap a day for its estimated spend or see which tasks and cards are waiting for you.
@@ -47,6 +48,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **A notification of an escalated task says what the task asks.** Its banner had only the task's title. It now has the question too, and a task that a bot resumed no longer counts as new.
 - **Every server notice is kept.** A notice about a node, a runtime or access that went to Telegram only, or to nobody because Telegram was not set up, is now in `axe inbox list` too. Banners stay as you set them, and sign-in links are never kept.
 - **Old notifications are removed.** The server now drops a notification 90 days after you read or archived it, and after a year if you never did. What still waits for you or what you marked unread stays, and so do your chats and tasks. See [The Inbox](https://github.com/popodidi/axe/blob/main/docs/user/concepts/notifications.md#the-inbox).
+- **See why a task waits.** A task that waits for a time now shows the reason its agent gave, in the portal's task list and in the open task, in `axe task list` and `axe task show`, and as `wait_reason` in the API. When the node tries a task again later, it says so in plain words, such as that the model's usage limit was reached, with the error. A task with unfinished prerequisites still shows only those. Needs a server of this release. Thanks to [@CliffLin](https://github.com/CliffLin). See [Task](https://github.com/popodidi/axe/blob/main/docs/user/concepts/tasks.md).
 - **A waiting task notices at once where it may run now.** When you let a bot use one more node, or changed a rule or the task's own `--use`, `--node`, labels or owner, a task that waited could stay where it was for another second. The server now looks again right away.
 
 ## v0.19.0

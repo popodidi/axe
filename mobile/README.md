@@ -263,6 +263,20 @@ attempt there first.
 `EXPO_PUBLIC_STORE_WIDGETS=off` at build time makes an app without them: each is
 offered on Desktop instead.
 
+## Reading a doc
+
+A doc opens from a link, search or a pin. **Contents** lists its Markdown
+headings, beside the text when there is room. **History** opens a version in
+place. **Current version** follows the latest again. **More → Share** hands
+the system a file with the stored text of the version in sight, frontmatter
+and all.
+
+**Comments** reads the threads live. Tap a quote to find it, or **Choose a
+passage** to comment on a block of Markdown. How quotes are matched and how
+to read and change a thread come from Desktop, in `packages/client-core`
+(`doc-comments.ts`, `server-link.ts`). The phone maps the words back to its own
+blocks in `src/item/passages.ts`. A write needs a connection and is never queued.
+
 ## What a link opens
 
 A ref or link in a message opens in one sheet over the chat (`src/app/open.tsx`,

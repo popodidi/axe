@@ -1981,7 +1981,7 @@ fn print_table(tasks: &[db::Task]) {
                     true => "-".into(),
                     false => one_line(&t.labels.join(",")),
                 },
-                dispatch::status_label(t),
+                dispatch::list_label(t),
                 t.runs.to_string(),
                 one_line(&t.title),
             ]

@@ -12,6 +12,7 @@
     "./bots": "./src/bots.ts",
     "./channels": "./src/channels.ts",
     "./cost": "./src/cost.ts",
+    "./doc-comments": "./src/doc-comments.ts",
     "./fleet-nodes": "./src/fleet-nodes.ts",
     "./node-manage": "./src/node-manage.ts",
     "./overviews": "./src/overviews.ts",

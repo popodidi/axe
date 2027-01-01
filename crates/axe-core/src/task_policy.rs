@@ -208,9 +208,10 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
             state: Some("pending".into()),
             not_before,
             note: Some(format!(
-                "run {run} ended on a model API error ({}); not counted against the \
+                "run {run} {} ({}); not counted against the \
                  run budget; {retry_note} \
                  (API failure run {streak} in a row)",
+                db::API_ERROR_NOTE,
                 crate::failure::note(&b["api_error"])
             )),
             ..Default::default()

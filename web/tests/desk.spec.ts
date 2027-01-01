@@ -175,3 +175,31 @@ test("timed waits have local labels, UTC titles and a distinct filter", async ({
   await expect(page.getByText("blocked (deps #4)", { exact: true })).toBeVisible();
   await expect(page.locator('[data-state="waiting"]')).toHaveCount(0);
 });
+
+test("a timed wait says why, whole in the detail and as plain text", async ({ page }) => {
+  const clipped = "<b>Build 12</b> is still running " + "and ".repeat(22) + "…";
+  const whole = "<b>Build 12</b> is still running\n" + "and ".repeat(60) + "then it is merged";
+  const rows = [
+    { ...timedTasks[0], wait_reason: clipped },
+    // An answer older than its prerequisite: the time is not what it waits for.
+    { ...timedTasks[1], wait_reason: "not shown" },
+  ];
+  await mockDesk(page, rows);
+  await page.route(`http://axe.test/api/tasks/${rows[0].id}`, (route) =>
+    route.fulfill({
+      json: { ...rows[0], wait_reason: whole },
+      headers: { "Access-Control-Allow-Origin": "*" },
+    }),
+  );
+  await page.goto(base);
+  const row = page.locator("tbody tr").filter({ has: page.locator('[data-state="waiting"]') });
+  await expect(row.getByText(clipped)).toBeVisible();
+  await expect(row.locator("b")).toHaveCount(0);
+  const line = await row.getByText(clipped).evaluate((e) => [e.clientWidth, e.scrollWidth]);
+  expect(line[1]).toBeGreaterThan(line[0]); // one cut line, not a wide column
+  await expect(page.getByText("not shown")).toHaveCount(0);
+  await page.getByRole("button", { name: rows[0].title, exact: true }).click();
+  const why = page.getByLabel("Dependencies").getByText("Reason: ");
+  await expect(why).toHaveText("Reason: " + whole, { useInnerText: true });
+  await expect(why.locator("b")).toHaveCount(0);
+});

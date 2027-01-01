@@ -81,6 +81,18 @@ and blobs may publish one, `axe doc log` keeps each version, and
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
+**On iPhone and Android.** Open a doc and tap **Contents** to jump to a
+Markdown heading. In a wide window the headings stay beside the text.
+**History** lists who changed the doc, when and why. Tap a version to read it
+and **Current version** to return. **More → Share** shares the file as it
+was stored in the version you are reading. On iPhone, choose **Save to Files**.
+
+Open **Comments** to read the same threads as on Desktop. Tap an underlined
+quote to go to its passage. Use **New comment** for the whole doc or
+**Choose a passage** to comment on a Markdown block. You can reply, resolve
+and reopen threads. The same deletion rules below apply on the phone.
+Changes arrive while you read. Sending needs a connection.
+
 **Comments.** The portal and Desktop's document pane share the same threads
 and text marks. On a Markdown doc select text and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc (an HTML doc takes no inline comments, so

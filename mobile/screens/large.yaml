@@ -5,6 +5,7 @@ appId: io.axeos.mobile.edge
 - launchApp
 - extendedWaitUntil: { visible: "Search", timeout: 240000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
+- runFlow: { file: doc.yaml, env: { MODE: large } }
 - takeScreenshot: 29-chats-large
 # Bots, and changes that stay: nothing below needs ledger or what harbor runs.
 # Clear of the bar at the bottom.

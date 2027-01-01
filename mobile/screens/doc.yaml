@@ -1,0 +1,25 @@
+# From a pin, after connecting to the made-up server.
+appId: io.axeos.mobile.edge
+---
+- tapOn: { id: "pin-doc:ops/slow-checkout.md" }
+- extendedWaitUntil: { visible: "Contents", timeout: 15000 }
+- takeScreenshot: 45-doc-${MODE}
+- tapOn: "Contents"
+- extendedWaitUntil: { visible: "Next Saturday", timeout: 10000 }
+- takeScreenshot: 46-contents-${MODE}
+- tapOn: "Next Saturday"
+- extendedWaitUntil: { visible: "History", timeout: 10000 }
+- tapOn: "History"
+- extendedWaitUntil: { visible: "First timings.*", timeout: 10000 }
+- takeScreenshot: 47-history-${MODE}
+- tapOn: "First timings.*"
+- extendedWaitUntil: { visible: "Before the index.", timeout: 10000 }
+- tapOn: "Current version"
+- extendedWaitUntil: { visible: "Contents", timeout: 10000 }
+- tapOn: "Comments"
+- extendedWaitUntil: { visible: "Show in document: It took.*", timeout: 10000 }
+- takeScreenshot: 48-comments-${MODE}
+- tapOn: "Show in document: It took.*"
+- extendedWaitUntil: { visible: "History", timeout: 10000 }
+- tapOn: "Close"
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }

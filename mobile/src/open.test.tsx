@@ -1,5 +1,6 @@
 /** What opens over a chat: each kind from a message's link, Back and close, a live run, a closed page, and what this version cannot show. */
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react-native";
+import { Alert, FlatList } from "react-native";
 import { router } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
 import * as Clipboard from "expo-clipboard";
@@ -261,6 +262,126 @@ test("a doc's checkboxes are drawn, done or not", async () => {
   expect(await screen.findByText("The help page is approved")).toBeTruthy();
   expect(screen.getAllByRole("checkbox").map((c) => c.props.accessibilityState.checked)).toEqual([false, true, true]);
   expect(screen.queryByText(/[☐☑]|\[.\]/)).toBeNull();
+});
+
+test("a doc opens at a heading, shows why it changed and shares the revision in sight", async () => {
+  await chat("See [the report](doc:ops/slow-checkout.md).");
+  await tap("the report");
+  await tap("Contents", "button");
+  const scroll = jest.spyOn(FlatList.prototype, "scrollToIndex");
+  await tap("What changed", "button");
+  expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ index: 1 }));
+  scroll.mockRestore();
+  expect(screen.getByTestId("doc")).toBeTruthy();
+  await tap("History", "button");
+  await tap(/First timings/, "button");
+  expect(await screen.findByText("Before the index.")).toBeTruthy();
+  await tap("More", "button");
+  await tap("Share", "menuitem");
+  await waitFor(() => expect(Sharing.shareAsync).toHaveBeenCalledWith(expect.stringMatching(/slow-checkout\.md$/), expect.anything()));
+  const { disk } = require("expo-file-system");
+  expect(new TextDecoder().decode(disk.get(jest.mocked(Sharing.shareAsync).mock.calls[0]![0]))).toBe("Before the index.");
+  await tap("Current version", "button");
+  expect(await screen.findByText(/It took 6.8 s/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
+test("a comment opens its passage, takes a reply and follows changes from another reader", async () => {
+  await chat("See [the report](doc:ops/slow-checkout.md).");
+  await tap("the report");
+  await tap("Comments", "button");
+  await tap(/Show in document: It took 6.8 s/, "button");
+  expect(screen.getByTestId("doc")).toBeTruthy();
+  await tap("Comments", "button");
+  await tap("Reply", "button");
+  await fireEvent.changeText(screen.getByLabelText("Your reply"), "On Saturday.");
+  await tap("Send", "button");
+  expect(await screen.findByText("On Saturday.")).toBeTruthy();
+  await tap("Resolve", "button");
+  expect(await screen.findByText("Reopen")).toBeTruthy();
+  await tap("Reopen", "button");
+  expect(await screen.findByText("Resolve")).toBeTruthy();
+  await act(async () => {
+    server.comments[0]!.body = "And on Sunday?";
+    server.touch("docs");
+    jest.advanceTimersByTime(3000);
+  });
+  expect(await screen.findByText("And on Sunday?")).toBeTruthy();
+});
+
+test("a refused comment keeps its text and its passage, even with repeated headings", async () => {
+  server.docs["ops/release.md"].content = "# One\n\nSame words.\n\n# One\n\nSame words.";
+  await chat("[notes](doc:ops/release.md)");
+  await tap("notes");
+  await tap("Comments", "button");
+  await tap("Choose a passage", "button");
+  await fireEvent.press(screen.getAllByRole("button", { name: "Same words." })[1]!);
+  await fireEvent.changeText(screen.getByLabelText("Your comment"), "Use fewer words.");
+  server.fail(/^POST \/api\/docs\/comments$/, { status: 403, error: "No write access" });
+  await tap("Send", "button");
+  expect(await screen.findByText("No write access")).toBeTruthy();
+  expect(screen.getByLabelText("Your comment").props.value).toBe("Use fewer words.");
+  await tap("Send", "button");
+  expect(await screen.findByText("Use fewer words.")).toBeTruthy();
+  expect(server.comments[0]).toMatchObject({ path: "ops/release.md", version: "v2", kind: "line", anchor: { quote: "Same words.", section: { id: "one-1" } } });
+  const scroll = jest.spyOn(FlatList.prototype, "scrollToIndex");
+  await tap("Show in document: Same words.", "button");
+  expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ index: 3 }));
+  scroll.mockRestore();
+});
+
+test("delete asks separately about a reply and a whole thread", async () => {
+  const ask = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await chat("[notes](doc:ops/totals.csv)");
+  await tap("notes");
+  await tap("Comments", "button");
+  expect(screen.queryByText("Choose a passage")).toBeNull();
+  await tap("New comment", "button");
+  await fireEvent.changeText(screen.getByLabelText("Your comment"), "Are these seconds?");
+  await tap("Send", "button");
+  expect(await screen.findByText("Are these seconds?")).toBeTruthy();
+  expect(server.comments[0]!.kind).toBe("general");
+  await tap("Reply", "button");
+  await fireEvent.changeText(screen.getByLabelText("Your reply"), "Yes.");
+  await tap("Send", "button");
+  const remove = async (label: string, title: string) => {
+    await tap(label, "button");
+    const [question, , choices] = ask.mock.calls.at(-1)!;
+    expect(question).toBe(title);
+    expect(screen.getByText("Are these seconds?")).toBeTruthy();
+    await act(async () => choices!.find((b) => b.text === "Delete")!.onPress!());
+  };
+  await remove("Delete reply", "Delete this reply?");
+  await waitFor(() => expect(screen.queryByText("Yes.")).toBeNull());
+  await remove("Delete", "Delete this comment?");
+  expect(await screen.findByText("No comments yet.")).toBeTruthy();
+  ask.mockRestore();
+});
+
+test("contents stays beside a wide doc and moves back into the sheet as the window narrows", async () => {
+  await chat("[notes](doc:ops/slow-checkout.md)");
+  await tap("notes");
+  const layout = (width: number) => fireEvent(screen.getByTestId("doc-view"), "layout", { nativeEvent: { layout: { width } } });
+  await layout(820);
+  expect(screen.queryByRole("button", { name: "Contents" })).toBeNull();
+  await tap("Next Saturday", "button");
+  expect(screen.getByTestId("doc")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Next Saturday" })).toBeTruthy();
+  await layout(360);
+  expect(screen.getByRole("button", { name: "Contents" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Next Saturday" })).toBeNull();
+});
+
+test("a stale quote stays readable without a jump or an offline write", async () => {
+  server.comments[0]!.placement = { status: "stale", version: "v2" };
+  await chat("[notes](doc:ops/slow-checkout.md)");
+  await tap("notes");
+  await tap("Comments", "button");
+  expect(await screen.findByText(/Outdated · left on version/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Show in document/ })).toBeNull();
+  await act(async () => { server.up = false; server.drop(); });
+  expect(screen.getByRole("button", { name: "Reply" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "New comment" })).toBeDisabled();
 });
 
 test.each([["cost", "Cost & Usage"], ["goals", "Goals"], ["attention", "Attention"]])("a link in a message opens %s over the chat", async (id, title) => {

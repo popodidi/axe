@@ -21,6 +21,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
 - extendedWaitUntil: { visible: "Fleet, .*", timeout: 10000 }
+- runFlow: doc.yaml
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
 - assertVisible: "Calendar sync bug.*"

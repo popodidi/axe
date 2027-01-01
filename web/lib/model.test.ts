@@ -8,6 +8,7 @@ import {
   formatDuration,
   taskStatus,
   taskStatusLabel,
+  timedWaitReason,
   taskStatusTitle,
   waitReason,
   mergeTaskList,
@@ -200,6 +201,14 @@ describe("timed waits", () => {
     expect(taskStatusLabel({ ...sleeping, not_before: null, waiting_on: [1] })).toBe("blocked (deps #1)");
     expect(taskStatusLabel({ ...sleeping, state: "blocked" })).toBe("blocked");
     expect(taskStatusLabel({ ...sleeping, state: "escalated", status: "escalated" })).toBe("escalated");
+  });
+  it("has a reason only while the time is what it waits for", () => {
+    const told = { ...sleeping, wait_reason: "check the build" };
+    expect(timedWaitReason(told)).toBe("check the build");
+    expect(timedWaitReason(sleeping)).toBeUndefined();
+    expect(timedWaitReason({ ...told, waiting_on: [1] })).toBeUndefined();
+    expect(timedWaitReason({ ...told, not_before: "2020-01-01T00:00:00Z" })).toBeUndefined();
+    expect(timedWaitReason({ ...told, state: "blocked" })).toBeUndefined();
   });
 });
 
