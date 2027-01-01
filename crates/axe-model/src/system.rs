@@ -2938,10 +2938,13 @@ impl System {
                     self.nodes[*n].asleep.is_none() && self.nodes[*n].services.contains_key(&i)
                 })
                 .collect();
-            // A removed node that had it to itself and did not get the last
-            // word cannot know: then the owner was told to stop it there.
-            let unaware =
-                |n: &Node| self.nodes[*n].removed && self.nodes[*n].services[&i].number.is_none();
+            // A removed node that had it to itself and whose link ended before
+            // it read the last word cannot know: then the owner was told to
+            // stop it there. While that word is on its way, nobody else runs it.
+            let unaware = |n: &Node| {
+                let p = &self.nodes[*n];
+                p.removed && p.link.state != Conn::Parting && p.services[&i].number.is_none()
+            };
             need!(
                 on.len() < 2 || on.iter().any(unaware),
                 "service {i} runs on both nodes"

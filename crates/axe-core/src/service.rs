@@ -1652,10 +1652,7 @@ pub fn left(
         .collect::<rusqlite::Result<_>>()?;
     let mut freed = 0;
     for name in left.iter().filter(|n| at_rest(r.statuses.get(*n))) {
-        freed += conn.execute(
-            "DELETE FROM work_leases WHERE work_kind=?1 AND work_id=?2 AND state=?3",
-            params![SERVICE, name, LEFT],
-        )?;
+        freed += usize::from(crate::lease::release(conn, SERVICE, name, dispatcher)?);
     }
     Ok((freed, r.statuses.values().any(|s| !at_rest(Some(s)))))
 }
