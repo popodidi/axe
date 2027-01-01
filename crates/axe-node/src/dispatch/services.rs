@@ -1386,6 +1386,11 @@ mod tests {
         });
         r.sup.apply(&[s], r.at(0.0));
         r.sup.tick(r.at(30.0));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !r.log().contains("run-s\n") {
+            assert!(Instant::now() < deadline, "never wrote output: {}", r.log());
+            std::thread::sleep(Duration::from_millis(10));
+        }
         r.sup.tick(r.at(90.0));
         r.until(100.0, |s| s.state == "scheduled");
         let how = "timeout after 70s (signal 15)";

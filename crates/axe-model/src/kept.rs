@@ -365,12 +365,12 @@ impl Whole {
         for n in 0..NODES {
             let over = 1 + 3 * state(n, State::Exited);
             out.push((3 * does(n) * over, Do::All(Step::Halt(n))));
-            for s in 0..SERVICES {
+            for (s, svc) in sys.services.iter().enumerate() {
                 // Only then is there more than one thing to do.
-                let once = sys.services[s].spec.restart != Restart::Always;
+                let once = svc.spec.restart != Restart::Always;
                 let well = if once { 50 } else { 15 };
                 out.push((well / lasts(s), Do::EndsWell(n, s)));
-                let often = match (sys.services[s].there, waits(s)) {
+                let often = match (svc.there, waits(s)) {
                     (false, _) => 16,
                     (_, true) => 0,
                     _ if loops(s) => 1,
