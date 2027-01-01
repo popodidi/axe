@@ -263,9 +263,28 @@
   cursor: pointer;
 }
 
+/* Why a task waits for its time, below its pill: one line, cut to the column. */
+.waitReason {
+  display: block;
+  max-width: 36ch;
+  margin-top: var(--space-half);
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @container bp-list-narrow {
   .optional {
     display: none;
+  }
+
+  /* As wide as the pill: it must not widen the column. */
+  .waitReason {
+    width: 0;
+    min-width: 100%;
   }
 }
 

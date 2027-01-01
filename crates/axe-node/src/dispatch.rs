@@ -451,7 +451,7 @@ fn dep_lines(label: &str, deps: &[db::DepRef]) -> String {
 /// read `waiting until <time>`; otherwise the derived status. The web mirrors it
 /// in `taskStatusLabel` (`web/lib/model.ts`).
 pub fn status_label(t: &Task) -> String {
-    if t.state == "pending" && t.waiting_on.is_empty() && t.sleeping() {
+    if t.waits_for_time() {
         return format!("waiting until {}", t.not_before.as_deref().unwrap_or("?"));
     }
     if t.waiting_on.is_empty() || t.status != "blocked" {
@@ -463,6 +463,16 @@ pub fn status_label(t: &Task) -> String {
         "deps"
     };
     format!("blocked ({kind} {})", db::ids(&t.waiting_on))
+}
+
+/// [`status_label`] with the start of a timed wait's reason: a row of
+/// `axe task list`.
+pub fn list_label(t: &Task) -> String {
+    let label = status_label(t);
+    match t.wait_reason.as_deref().filter(|_| t.waits_for_time()) {
+        Some(r) => format!("{label}: {}", db::clip_line(r, 32)),
+        None => label,
+    }
 }
 
 /// Why the task cannot be claimed, or `None` when it is ready, running or done.
@@ -477,7 +487,7 @@ pub fn wait_reason(t: &Task) -> Option<String> {
             Some("hold: resolve it explicitly, then set pending".into())
         }
         ("pending", Some(d)) => Some(format!("{d}; becomes ready automatically")),
-        ("pending", None) if t.sleeping() => {
+        ("pending", None) if t.waits_for_time() => {
             Some(format!("{}; becomes ready automatically", status_label(t)))
         }
         (_, Some(d)) => Some(format!("{d} (prerequisite reopened; not cancelled)")),
@@ -530,6 +540,9 @@ pub fn format_show(t: &Task) -> String {
     }
     if let Some(at) = &t.not_before {
         s.push_str(&format!("\nnot_before: {at}"));
+    }
+    if let Some(r) = t.wait_reason.as_deref().filter(|_| t.waits_for_time()) {
+        s.push_str(&format!("\nwait_reason: {}", one_line(r)));
     }
     let bare = |n: &str| one_line(n.strip_prefix("node:").unwrap_or(n));
     if let Some(n) = &t.requested_node {

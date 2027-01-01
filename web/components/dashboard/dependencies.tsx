@@ -1,5 +1,5 @@
 import type { DepRef, Task, TaskRow } from "../../lib/model";
-import { waitReason, taskStatus, taskStatusTitle } from "../../lib/model";
+import { timedWaitReason, waitReason, taskStatus, taskStatusTitle } from "../../lib/model";
 import { SectionLabel, StatusIcon, StatusPill } from "../ui";
 import styles from "./dependencies.module.css";
 // Task detail: prerequisites (blocked_by) and dependents (blocks) as aligned
@@ -55,6 +55,7 @@ export function Dependencies({
   onOpen: (id: number) => void;
 }) {
   const reason = waitReason(task);
+  const why = timedWaitReason(task);
   const deps = task.deps || { blocked_by: [], blocks: [] };
   if (!reason && !deps.blocked_by.length && !deps.blocks.length) return null;
   return (
@@ -65,6 +66,7 @@ export function Dependencies({
           <span>{reason}</span>
         </p>
       )}
+      {why && <p className={styles.why}>Reason: {why}</p>}
       {deps.blocked_by.length || deps.blocks.length ? (
         <>
           <DepList label="Blocked by" tasks={tasks} refs={deps.blocked_by} onOpen={onOpen} />

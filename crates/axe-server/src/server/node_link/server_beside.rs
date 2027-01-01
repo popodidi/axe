@@ -394,6 +394,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 TaskState::Pending(at) if at > now => Some(format!("+{}s", at - now)),
                 _ => None,
             },
+            note: matches!(to, TaskState::Pending(at) if at > now).then(|| "later".into()),
             ..Default::default()
         };
         let actor = Actor::new(if agent { "agent" } else { "human" });
@@ -988,6 +989,15 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 )
                 .to_string(),
                 self.model.tunnels[t].to_string(),
+            )?;
+            // Everyone who puts it off says why; while another task is in
+            // its way, that is all it waits for.
+            let waits = matches!(m.state, TaskState::Pending(at) if at > self.model.now);
+            let reason = db::get_task(conn, id).unwrap().wait_reason;
+            same(
+                format!("whether task {t} says why it waits for its time ({reason:?})"),
+                reason.is_some().to_string(),
+                (waits && m.clear()).to_string(),
             )?;
             let approved = "SELECT COALESCE((SELECT kind='approval' FROM events
                 WHERE task_id=?1 AND kind IN ('approval', 'edit') ORDER BY id DESC LIMIT 1), 0)";

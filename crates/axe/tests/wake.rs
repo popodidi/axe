@@ -71,6 +71,180 @@ fn state_change_clears_wake_time_and_logs_it() {
     );
 }
 
+/// The `wait_reason` of a task itself, of its list row and of a delta's row.
+fn reasons(conn: &rusqlite::Connection, id: i64) -> [Option<String>; 3] {
+    let all = db::Filter {
+        include_done: true,
+        ..Default::default()
+    };
+    let row = |since| {
+        let mut out = vec![];
+        db::write_task_list(conn, &all, db::ListShape::Summary, since, None, &mut out).unwrap();
+        let list: db::TaskList = serde_json::from_slice(&out).unwrap();
+        list.tasks
+            .into_iter()
+            .find(|t| t.id == id)
+            .unwrap()
+            .wait_reason
+    };
+    let task = db::get_task(conn, id).unwrap().wait_reason;
+    [task, row(None), row(Some(0))]
+}
+
+#[test]
+fn a_timed_wait_has_the_reason_it_was_set_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    let id = add(&mut conn, "a");
+    let (agent, human) = (Actor::new("agent"), Actor::new("human"));
+    let note = |text: &str| Changes {
+        note: Some(text.into()),
+        ..Default::default()
+    };
+    let until = |at: &str| Changes {
+        not_before: Some(at.into()),
+        ..Default::default()
+    };
+    let all = |r: Option<&str>| [(); 3].map(|()| r.map(String::from));
+    const AT: &str = "2099-01-01T00:00:00Z";
+
+    assert_eq!(reasons(&conn, id), all(None));
+    db::wait(&mut conn, &agent, id, &[], Some(AT), "check CI: 1 of 2").unwrap();
+    assert_eq!(reasons(&conn, id), all(Some("check CI: 1 of 2")));
+    // Notes that come later are not why it waits, a new wait for the same
+    // time is.
+    db::set_task(&mut conn, &agent, id, &note("looked at it")).unwrap();
+    assert_eq!(reasons(&conn, id), all(Some("check CI: 1 of 2")));
+    db::wait(&mut conn, &agent, id, &[], Some(AT), "check CI: 2 of 2").unwrap();
+    assert_eq!(reasons(&conn, id), all(Some("check CI: 2 of 2")));
+
+    // Unfinished prerequisites come first; the reason is back once they are done.
+    let first = add(&mut conn, "b");
+    db::edit_deps(&mut conn, &human, id, &[first], &[]).unwrap();
+    let t = db::get_task(&conn, id).unwrap();
+    assert!(t.sleeping() && !t.waits_for_time());
+    assert_eq!(reasons(&conn, id), all(None));
+    let label = format!("blocked (deps #{first})");
+    assert_eq!(axe::dispatch::list_label(&t), label);
+    let shown = axe::dispatch::format_show(&t);
+    assert!(!shown.contains("CI"), "{shown}");
+    let done = Changes {
+        state: Some("done".into()),
+        ..Default::default()
+    };
+    db::set_task(&mut conn, &human, first, &done).unwrap();
+    assert_eq!(reasons(&conn, id), all(Some("check CI: 2 of 2")));
+
+    // Another wake time: the note of that change, or nothing, never an older
+    // or a much later note.
+    let moved = Changes {
+        note: Some("after the release".into()),
+        ..until("2099-02-01T00:00:00Z")
+    };
+    db::set_task(&mut conn, &human, id, &moved).unwrap();
+    assert_eq!(reasons(&conn, id), all(Some("after the release")));
+    db::set_task(&mut conn, &human, id, &until("2099-03-01T00:00:00Z")).unwrap();
+    assert_eq!(reasons(&conn, id), all(None));
+    conn.execute(
+        "UPDATE events SET at = '2020-01-01T00:00:00.5Z' WHERE kind = 'wake'",
+        [],
+    )
+    .unwrap();
+    db::set_task(&mut conn, &human, id, &note("unrelated")).unwrap();
+    assert_eq!(reasons(&conn, id), all(None));
+
+    // A wake time that has passed is no reason to wait, and no field.
+    db::wait(&mut conn, &agent, id, &[], Some(AT), "soon").unwrap();
+    conn.execute_batch(
+        "UPDATE tasks SET not_before = '2020-01-01T00:00:00Z';
+         UPDATE events SET to_value = '2020-01-01T00:00:00Z' WHERE kind = 'wake'",
+    )
+    .unwrap();
+    assert_eq!(reasons(&conn, id), all(None));
+    let t = serde_json::to_value(db::get_task(&conn, id).unwrap()).unwrap();
+    assert!(t.get("wait_reason").is_none(), "{t}");
+}
+
+#[test]
+fn a_list_clips_a_long_reason_and_the_task_keeps_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    let id = add(&mut conn, "a");
+    let long = format!("<b>é</b>\nowner: me\n{}", "word ".repeat(2000));
+    db::wait(&mut conn, &Actor::new("agent"), id, &[], Some("+1h"), &long).unwrap();
+    let [task, row, delta] = reasons(&conn, id);
+    assert_eq!(task.as_deref(), Some(long.trim()));
+    assert_eq!(row, delta);
+    let row = row.unwrap();
+    assert!(
+        row.starts_with("<b>é</b> owner: me word word ") && row.ends_with('…'),
+        "{row}"
+    );
+    assert_eq!(row.chars().count(), db::LIST_REASON_MAX + 1);
+    // Lists of whole tasks too.
+    let tasks = db::list_tasks(&conn, &db::Filter::default()).unwrap();
+    assert_eq!(tasks[0].wait_reason.as_ref(), Some(&row));
+    assert_eq!(db::clip_line(" a\n\u{1b} b\tc ", 5), "a b c");
+    assert_eq!(db::clip_line("a b c", 4), "a b …");
+    // The command line shows it as one line: no field of its own in there.
+    let t = db::get_task(&conn, id).unwrap();
+    let shown = axe::dispatch::format_show(&t);
+    assert!(!shown.contains("\nowner: me"), "{shown}");
+    assert!(shown.contains("\nwait_reason: <b>é</b> owner: me word"));
+    assert!(axe::dispatch::list_label(&t).ends_with(": <b>é</b> owner: me word word wor…"));
+}
+
+/// The node's own retries read as plain English, with the error it got.
+#[test]
+fn a_dispatcher_retry_is_explained() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    let id = add(&mut conn, "a");
+    let held = format!("{}, retrying in 600s: claude-1 limited", db::HELD_NOTE);
+    let failed = |error: &str| {
+        format!(
+            "run 7 {} ({error}); not counted against the run budget; retrying in 60s \
+             (API failure run 1 in a row)",
+            db::API_ERROR_NOTE
+        )
+    };
+    let cases = [
+        (held, "No runtime this task may use is ready: claude-1 limited"),
+        (db::HELD_NOTE.into(), "No runtime this task may use is ready"),
+        (
+            failed("429 quota_exhausted: limit (5h) reached"),
+            "The model's usage limit was reached, so the task is tried again (429 quota_exhausted: limit (5h) reached)",
+        ),
+        (
+            failed("402 out_of_credit: top up"),
+            "The model account is out of credit, so the task is tried again (402 out_of_credit: top up)",
+        ),
+        (
+            failed("auth_invalid: signed out"),
+            "The model login was refused, so the task is tried again (auth_invalid: signed out)",
+        ),
+        (
+            failed("529 provider_unavailable: overloaded"),
+            "The model provider was unavailable, so the task is tried again (529 provider_unavailable: overloaded)",
+        ),
+        (
+            failed("500 new_class: x"),
+            "The model API returned an error, so the task is tried again (500 new_class: x)",
+        ),
+        ("pre-check stopped".into(), "pre-check stopped"),
+    ];
+    for (hours, (note, want)) in cases.into_iter().enumerate() {
+        let c = Changes {
+            not_before: Some(format!("+{}h", hours + 1)),
+            note: Some(note),
+            ..Default::default()
+        };
+        db::set_task(&mut conn, &Actor::new("dispatcher"), id, &c).unwrap();
+        let t = db::get_task(&conn, id).unwrap();
+        assert_eq!(t.wait_reason.as_deref(), Some(want));
+    }
+}
+
 #[test]
 fn wake_time_requires_pending() {
     let dir = tempfile::tempdir().unwrap();
@@ -222,8 +396,15 @@ fn cli_verbs_enforce_the_worker_protocol() {
     let wake = t["not_before"].as_str().unwrap();
     assert!(srv
         .ok(&["task", "list"])
-        .contains(&format!("waiting until {wake}")));
+        .contains(&format!("waiting until {wake}: check rollout ")));
+    assert_eq!(t["wait_reason"], "check rollout");
     let shown = srv.ok(&["task", "show", &id]);
+    assert!(
+        shown.contains(&format!(
+            "\nnot_before: {wake}\nwait_reason: check rollout\n"
+        )),
+        "{shown}"
+    );
     assert!(
         shown.contains(&format!("state: waiting until {wake} (stored pending)\n")),
         "{shown}"

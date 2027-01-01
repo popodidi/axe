@@ -1241,6 +1241,11 @@ session = "preset"
     let t = db::get_task(&conn, id).unwrap();
     assert_eq!((t.state.as_str(), t.runs), ("pending", 0), "{t:?}");
     assert!(t.not_before.is_some(), "retries after a backoff");
+    let why = t.wait_reason.as_deref().unwrap_or_default();
+    assert!(
+        why.starts_with("The model provider was unavailable, so the task is tried again (403 "),
+        "{why}"
+    );
     let session = db::session(&conn, id).unwrap().expect("session kept");
     let ev = db::events(&conn, id).unwrap();
     assert!(!ev
