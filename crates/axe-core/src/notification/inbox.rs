@@ -410,8 +410,9 @@ pub fn read(conn: &mut Connection, sink: &dyn EventSink, what: &ReadWhat) -> Res
 }
 
 /// The thing of `group` changed without an event of its own (a task was
-/// resumed, a service runs again): its row, if it has one, shows it.
-pub(crate) fn changed(conn: &Connection, group: &str) -> Result<()> {
+/// resumed, a service runs again, a runtime works): its row, if it has one,
+/// shows it.
+pub fn changed(conn: &Connection, group: &str) -> Result<()> {
     let has: bool = conn
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM notifications

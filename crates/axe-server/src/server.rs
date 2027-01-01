@@ -5,7 +5,7 @@
 use axe_core::telemetry::job;
 use axe_core::telemetry::names::Job;
 use axe_core::test_timer::timer;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -5066,6 +5066,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             // nothing for it): `node` for a visible change, `runtimes` when
             // the listed ones changed (runtime cards close on it).
             let mut topics: Vec<Topic> = Vec::new();
+            // The runtimes whose state changed: the Inbox shows it on a row.
+            let mut moved: BTreeSet<String> = BTreeSet::new();
             {
                 let id = remote::field(&b, "id")?.to_string();
                 let new = &b["admission"];
@@ -5073,12 +5075,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 let old = a.get(&id);
                 if old.is_none_or(|(old, _)| old["runtimes"] != new["runtimes"]) {
                     topics.push(Topic::Runtimes);
-                    let states = |r| reported_states(&id, r);
-                    if old.map(|(old, _)| states(&old["runtimes"]))
-                        != Some(states(&new["runtimes"]))
-                    {
-                        topics.push(Topic::Inbox);
-                    }
+                    let was = old.map(|(old, _)| reported_states(&id, &old["runtimes"]));
+                    let was = was.unwrap_or_default();
+                    let is = reported_states(&id, &new["runtimes"]);
+                    let gone = was.iter().filter(|r| !is.contains(r));
+                    let came = is.iter().filter(|r| !was.contains(r));
+                    moved.extend(gone.chain(came).map(|(group, _)| group.clone()));
                 }
                 if old.is_none_or(|(old, at)| {
                     at.elapsed() > admission::REPORT_STALE || !admission::same_view(old, new)
@@ -5087,6 +5089,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 }
                 a.insert(id.clone(), (new.clone(), Instant::now()));
                 st.heard(&id);
+            }
+            for group in &moved {
+                axe_core::notification::inbox::changed(&st.conn(), group)?;
             }
             if let Err(e) = notices::reported(
                 &mut st.conn(),

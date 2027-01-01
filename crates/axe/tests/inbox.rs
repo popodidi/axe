@@ -689,7 +689,10 @@ fn what_a_node_says_reaches_the_inbox() {
                 "list":[{"name":"claude-1","harness":"claude-code","state":state}]}}}),
         )
     };
+    let mut ws = socket(&srv, "topics=1");
+    next(&mut ws, |v| (v["type"] == "ready").then_some(()));
     admission("needs_login");
+    hears_inbox(&mut ws);
     let g = &srv.get("/api/inbox")["groups"][0];
     let row = (&g["group"], &g["state"], &g["waiting"]);
     assert_eq!(
@@ -701,6 +704,7 @@ fn what_a_node_says_reaches_the_inbox() {
         )
     );
     admission("ok");
+    hears_inbox(&mut ws);
     let g = &srv.get("/api/inbox")["groups"][1];
     assert_eq!(
         (&g["state"], &g["waiting"], &g["new"]),
