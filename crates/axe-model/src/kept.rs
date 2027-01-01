@@ -32,8 +32,8 @@ pub const PACE: Pace = Pace {
 /// A node knows by then whether it drains, if nothing it is told is held back.
 const KNOWN: Secs = 13;
 
-/// A node waits this long for an answer.
-const UNANSWERED: Secs = 62;
+/// A pending service notice waits at most this long for an answer.
+const NOTICE_WAIT: Secs = 12;
 
 /// What only some services come to, and the rules that say so.
 pub(crate) const ENDED_ANEW: &str = "its node starts anew: it had ended for good";
@@ -1121,12 +1121,25 @@ impl Whole {
         let drains = at.keeps.drains.iter().any(|d| d.0);
         let here = at.linked.is_some() && !p.link.silent;
         for (s, (c, _)) in &p.care {
-            // Its loop looks once in two requests that nobody answers. It sees
-            // that the process is gone, and starts another the next time.
+            let rests = at.rests.get(s).is_some_and(|t| *t >= now);
+            let held = match c.spec.plan {
+                Some(_) => drains,
+                None => !sure,
+            };
+            let due = c.is_due(now) && !c.alive() && !rests && !held;
+            // On a silent network, a service the node has to itself still
+            // restarts and runs on schedule without stalling on admission
+            // reports. Only a pending service notice (10 s timeout) may
+            // briefly hold the loop.
             let always = c.spec.restart == Restart::Always && c.spec.plan.is_none();
-            if p.link.silent && self.is_own(n, *s) && always && c.on && !c.alive() {
-                let what = format!("start service {s} again, which it has to itself");
-                out.push((what, 4 * UNANSWERED + LOOK, false));
+            if p.link.silent && self.is_own(n, *s) && c.on && !c.alive() && c.spec.sound {
+                if due {
+                    let what = format!("start service {s} while silent, due at {:?}", c.due);
+                    out.push((what, 2 * NOTICE_WAIT + LOOK, false));
+                } else if always && !rests && !held && at.keeps.unclear.contains_key(s) {
+                    let what = format!("start service {s} again, which it has to itself");
+                    out.push((what, PAUSE + 2 * NOTICE_WAIT + LOOK, false));
+                }
             }
             if at.keeps.unclear.contains_key(s) || (at.forgot && !self.is_own(n, *s)) {
                 continue;
@@ -1138,12 +1151,6 @@ impl Whole {
                     true,
                 ));
             }
-            let rests = at.rests.get(s).is_some_and(|t| *t >= now);
-            let held = match c.spec.plan {
-                Some(_) => drains,
-                None => !sure,
-            };
-            let due = c.is_due(now) && !c.alive() && !rests && !held;
             if due && c.spec.sound {
                 let what = format!("start service {s}, due at {:?}", c.due);
                 out.push((what, LOOK, true));
