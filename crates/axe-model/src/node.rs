@@ -645,8 +645,11 @@ impl Whole {
                 self.sys.cov.join(if long { LAPSED } else { NAP });
             }
             Do::All(Step::Allow) => {
-                let all = (0..NODES).flat_map(|n| (0..SERVICES).map(move |s| ((n, s), false)));
-                self.untold = all.collect();
+                for n in 0..NODES {
+                    // It may be connected again within this second.
+                    let away = self.away(n);
+                    self.untold.extend((0..SERVICES).map(|s| ((n, s), away)));
+                }
             }
             _ => {}
         }
@@ -656,6 +659,13 @@ impl Whole {
     /// hold: it did not listen for too long.
     pub fn deaf(&self, n: Node) -> bool {
         self.sys.now - self.at[n].heard >= DEAF
+    }
+
+    /// Nothing the server says gets to node `n` now.
+    fn away(&self, n: Node) -> bool {
+        let (at, peer) = (&self.at[n], &self.sys.nodes[n]);
+        let here = peer.link.connected() && at.linked == Some(peer.conn);
+        !here || peer.link.silent || at.frozen.is_some()
     }
 
     /// Nothing of `n` is open any more, in its books or the server's.
@@ -729,10 +739,9 @@ impl Whole {
     pub fn second(&mut self) {
         self.sys.second();
         let now = self.sys.now;
-        for ((n, _), away) in &mut self.untold {
-            let (at, peer) = (&self.at[*n], &self.sys.nodes[*n]);
-            let here = peer.link.connected() && at.linked == Some(peer.conn);
-            *away |= !here || peer.link.silent || at.frozen.is_some();
+        let away: Vec<bool> = (0..NODES).map(|n| self.away(n)).collect();
+        for ((n, _), was) in &mut self.untold {
+            *was |= away[*n];
         }
         for n in 0..NODES {
             if self.at[n].unread && !self.at[n].busy && self.at[n].frozen.is_none() {
@@ -819,10 +828,12 @@ impl Whole {
                         at.void.remove(&(t.service, f));
                     }
                 }
-                // What the list does not name, it stops.
-                self.untold.retain(|(m, s), _| {
+                // What the list does not name, it stops: one it may have lost
+                // before it heard of that, as soon as its loop looks.
+                self.untold.retain(|(m, s), away| {
                     let same = |t: &Told| t.service == *s && t.on && t.number.is_none();
-                    *m != n || list.iter().any(same)
+                    let runs = at.services.get(s).is_some_and(|p| p.number.is_none());
+                    *m != n || list.iter().any(same) || (*away && runs)
                 });
                 let old = std::mem::replace(&mut at.declared, list);
                 if !at.unread && !at.unsure && !at.leaves() {
@@ -1885,7 +1896,7 @@ impl Whole {
                     // Of a service's requests only a notice is made again.
                     let calls = &self.sys.nodes[n].calls;
                     let notice = calls.iter().any(|c| c.id == id && c.ask == Ask::Notice);
-                    let often = if notice { 40 } else { 12 };
+                    let often = if notice { 120 } else { 12 };
                     out.push((often, Do::Arrive(n, id, true)));
                 }
             }
