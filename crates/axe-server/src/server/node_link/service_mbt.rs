@@ -19,7 +19,7 @@ const TITLE: &str = "Service, and the node it runs on";
 
 /// Half as many again as the other suites: so much is declared here.
 fn cases() -> u64 {
-    holder_link_mbt::cases() * 3 / 2
+    holder_link_mbt::cases() * 2
 }
 
 /// Each sequence is about something else than the one before.
