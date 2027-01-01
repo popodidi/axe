@@ -14,11 +14,12 @@
 use crate::coverage::Declared;
 use crate::holder::State as Hold;
 use crate::link::State as Conn;
-use crate::parts::{End, Kind, Run, TaskState, Work};
+use crate::parts::{End, Kind, Run, Work};
 use crate::system::{
     works, Ask, Listed, Msg, Process, Report, Step, System, Told, Why, NODES, SELF_FENCE, SERVICES,
     TASKS,
 };
+use crate::task::State as TaskState;
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;

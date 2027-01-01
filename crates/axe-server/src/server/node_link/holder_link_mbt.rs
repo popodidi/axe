@@ -25,10 +25,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axe_core::remote;
-use axe_model::coverage::Coverage;
+use axe_model::coverage::{Coverage, Declared};
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::parts::{End, Kind, Work};
-use axe_model::system::{self, Ask, Call, Listed, Msg, Passed, Step, System, Tick, NODES};
+use axe_model::system::{self, Ask, Call, Listed, Msg, Passed, Step, System, Tick, LAST, NODES};
 use axe_model::{Node, Secs};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
@@ -44,6 +44,7 @@ use crate::topic::{Topic, Topics};
 /// pick a seed that reaches it.
 const SEED: u64 = 342;
 const STEPS: u64 = 180;
+const TITLE: &str = "Holder and Link";
 type Answer = Box<dyn FnOnce(Value) + Send>;
 
 /// The server's side of one connection, as its loop would hold it.
@@ -55,7 +56,7 @@ struct Wire {
     offers: BTreeMap<(Work, i64), Answer>,
 }
 
-struct Rig {
+pub(super) struct Rig {
     beside: Beside<Box<System>>,
     wires: [Option<Wire>; NODES],
     /// A link let in and not connected yet.
@@ -93,10 +94,10 @@ fn kind_name(k: Kind) -> &'static str {
 }
 
 impl Rig {
-    fn new() -> Rig {
+    pub(super) fn new(model: System) -> Rig {
         clock::set(Some(BEGIN));
         Rig {
-            beside: Beside::new(Box::new(System::new())),
+            beside: Beside::new(Box::new(model)),
             wires: [None, None],
             dialled: [None, None],
             old: [None, None],
@@ -239,7 +240,8 @@ impl Rig {
             ),
             Ask::Claim => (
                 "claim",
-                json!({"task": self.tasks[c.work.1], "claim": format!("dispatch:{}", c.id)}),
+                json!({"task": self.tasks[c.work.1], "claim": format!("dispatch:{}", c.id),
+                    "max_runs": self.model.most}),
             ),
             Ask::Start => (
                 "prepare",
@@ -280,6 +282,16 @@ impl Rig {
                         b["api_error"] = json!({"class": axe_core::failure::QUOTA_EXHAUSTED,
                             "retry_at": BEGIN + again as i64});
                     }
+                    End::Moved => {
+                        b["code"] = json!(1);
+                        b["api_error"] = json!({"class": axe_core::failure::QUOTA_EXHAUSTED,
+                            "retry_at": BEGIN + LAST as i64});
+                        b["quota_fallback"] = json!(true);
+                    }
+                    End::NoLogin => {
+                        b["code"] = json!(1);
+                        b["api_error"] = json!({"class": axe_core::failure::AUTH_INVALID});
+                    }
                     End::Drained => (b["code"], b["drained"]) = (json!(null), json!(true)),
                     End::Stopped => (b["code"], b["aborted"]) = (json!(null), json!(true)),
                     End::NodeStopped => {
@@ -294,7 +306,15 @@ impl Rig {
                 json!({"task": self.tasks[c.work.1], "claim": claim(), "wait": 1,
                     "note": "no runtime"}),
             ),
-            Ask::Block | Ask::Notice => unreachable!("not made up"),
+            Ask::Block | Ask::Skip => (
+                if c.ask == Ask::Skip {
+                    "pre_check_done"
+                } else {
+                    "block"
+                },
+                json!({"task": self.tasks[c.work.1], "claim": claim(), "note": "n"}),
+            ),
+            Ask::Notice => unreachable!("not made up"),
         };
         b["fence"] = json!(number);
         json!({"dispatcher": NODE[n], "generation": self.generation[n],
@@ -356,7 +376,12 @@ impl Rig {
                 seen.services[w.1] = Some((node, number, until));
             }
         }
-        for (s, known) in seen.known.iter_mut().enumerate() {
+        let declared = if self.model.only_tasks {
+            0
+        } else {
+            SERVICE.len()
+        };
+        for (s, known) in seen.known.iter_mut().enumerate().take(declared) {
             *known = self.service(&self.st().conn(), s).1;
         }
         for (n, sent) in seen.sent.iter_mut().enumerate() {
@@ -561,12 +586,13 @@ fn the_loop_waits_as_long_as_the_model() {
     assert_eq!(axe_core::lease::RUN_TTL as u64, system::GRACE);
 }
 
-fn number(var: &str) -> Option<u64> {
+pub(super) fn number(var: &str) -> Option<u64> {
     std::env::var(var).ok().and_then(|v| v.parse().ok())
 }
 
-/// The sequences of one seed; what they reached, or the one that failed.
-fn run(seed: u64, cases: u64) -> Coverage {
+/// The sequences of one seed on `model`; what they reached, or the one that
+/// failed.
+pub(super) fn run(seed: u64, cases: u64, model: fn() -> System) -> Coverage {
     let mut all = Coverage::default();
     let config = Config {
         seed,
@@ -576,7 +602,11 @@ fn run(seed: u64, cases: u64) -> Coverage {
         tries: u64::MAX,
     };
     clock::set(Some(BEGIN));
-    let r = explore(config, Rig::new, |rig: Rig| all.merge(&rig.model.cov));
+    let r = explore(
+        config,
+        || Rig::new(model()),
+        |rig: Rig| all.merge(&rig.model.cov),
+    );
     clock::set(None);
     if let Err(f) = r {
         panic!("the server and the model disagree\n{f}");
@@ -584,20 +614,21 @@ fn run(seed: u64, cases: u64) -> Coverage {
     all
 }
 
-fn cases() -> u64 {
+pub(super) fn cases() -> u64 {
     std::env::var("AXE_MBT_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(600)
 }
 
-/// The report on what `seed` reached, printed and (`AXE_MBT_REPORT`) kept.
-fn report(seed: u64, reached: &Coverage) {
-    let title = format!("Holder and Link, on the server (seed {seed})");
-    let report = reached.report(&title, &system::declared());
+/// The report on what `seed` reached, printed and (`AXE_MBT_REPORT`) kept as
+/// `name`.
+pub(super) fn report(name: &str, title: &str, seed: u64, reached: &Coverage, want: &Declared) {
+    let title = format!("{title}, on the server (seed {seed})");
+    let report = reached.report(&title, want);
     if let Ok(dir) = std::env::var("AXE_MBT_REPORT") {
         std::fs::create_dir_all(&dir).unwrap();
-        let file = format!("holder-link-{seed}.md");
+        let file = format!("{name}-{seed}.md");
         std::fs::write(Path::new(&dir).join(file), &report).unwrap();
     }
     println!("{report}");
@@ -607,9 +638,10 @@ fn report(seed: u64, reached: &Coverage) {
 /// must really have happened.
 #[test]
 fn a_task_a_bot_and_a_service_are_each_held_by_one_node() {
-    let reached = run(SEED, cases());
-    report(SEED, &reached);
-    let missing = reached.missing(&system::declared());
+    let reached = run(SEED, cases(), System::new);
+    let want = system::declared();
+    report("holder-link", TITLE, SEED, &reached, &want);
+    let missing = reached.missing(&want);
     assert!(missing.is_empty(), "never happened: {missing:#?}");
 }
 
@@ -618,6 +650,7 @@ fn a_task_a_bot_and_a_service_are_each_held_by_one_node() {
 fn another_seed_agrees_too() {
     let seed = number("AXE_MBT_SEED").or_else(|| number("PROPTEST_RNG_SEED"));
     if let Some(seed) = seed.filter(|s| *s != SEED) {
-        report(seed, &run(seed, cases()));
+        let reached = run(seed, cases(), System::new);
+        report("holder-link", TITLE, seed, &reached, &system::declared());
     }
 }

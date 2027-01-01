@@ -1,6 +1,6 @@
 mod common;
 
-use axe::db::{self, Actor, Changes, Claim, NewTask};
+use axe::db::{self, Actor, Changes, NewTask};
 use common::Server;
 
 fn add(conn: &mut rusqlite::Connection, label: &str) -> i64 {
@@ -26,51 +26,6 @@ fn add(conn: &mut rusqlite::Connection, label: &str) -> i64 {
 
 fn set(conn: &mut rusqlite::Connection, id: i64, c: Changes) -> anyhow::Result<bool> {
     db::set_task(conn, &Actor::new("agent"), id, &c)
-}
-
-fn claim(conn: &mut rusqlite::Connection) -> Option<i64> {
-    let tx = conn.transaction().unwrap();
-    let c = db::claim_in(&tx, &Actor::new("dispatcher"), db::Pick::Oldest, "d1", None).unwrap();
-    tx.commit().unwrap();
-    match c {
-        Claim::Claimed(t) => Some(t.id),
-        _ => None,
-    }
-}
-
-#[test]
-fn sleeping_task_is_not_claimable_until_its_wake_time() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let id = add(&mut conn, "a");
-    set(
-        &mut conn,
-        id,
-        Changes {
-            not_before: Some("+1h".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let t = db::get_task(&conn, id).unwrap();
-    assert!(t.sleeping() && !t.ready());
-    assert_eq!(t.status, "blocked");
-    assert!(db::ready_tasks(&conn).unwrap().is_empty());
-    assert_eq!(claim(&mut conn), None);
-
-    set(
-        &mut conn,
-        id,
-        Changes {
-            not_before: Some("2000-01-01T00:00:00Z".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(db::get_task(&conn, id).unwrap().ready());
-    assert_eq!(claim(&mut conn), Some(id));
-    // A claim clears the passed wake time.
-    assert_eq!(db::get_task(&conn, id).unwrap().not_before, None);
 }
 
 #[test]

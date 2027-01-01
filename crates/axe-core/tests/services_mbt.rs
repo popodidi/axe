@@ -1,25 +1,17 @@
-//! Model-based test of service recovery/reporting and routine scheduling
-//! against the real SQLite implementation (`axe_core::service`, `axe_core::routine`).
+//! Model-based test of service recovery/reporting against the real SQLite
+//! implementation (`axe_core::service`).
 //!
 //! Independent reference model verifies after every transition:
-//! - Services:
-//!   - Unique names globally; `declare` creates or updates without clobbering
-//!     unrelated services; `set_enabled(false)` / `set_enabled(true)` toggles
-//!     enabled state cleanly (including recovery after `exited`).
-//!   - `report` enforces dispatcher ownership (`generation` must match the live
-//!     dispatcher row); stale generations fail closed and mutate zero statuses.
-//!   - `service::events(old, new)` emits `failed` on positive failure deltas
-//!     (handling node restart counter resets where `new.failures < old.failures`),
-//!     `crash_loop` once per `crash_loop_since` episode, `run_finished` on
-//!     exited/scheduled completion, and `started` on new `started_at`.
-//!   - `remove` deletes the service; subsequent `get`/`set_enabled` fail.
-//! - Routines:
-//!   - `tick(now)` fires only `enabled && !archived && next_at <= now`, creates
-//!     at most one task per `(routine, scheduled:<at>)`, and advances `next_at > now`.
-//!   - `trigger(id, key)` is idempotent for the same `key` (even after archive!),
-//!     while new keys on an archived routine are rejected.
-//!   - `pause` prevents `tick` from firing; `resume` recomputes `next_at > now`
-//!     without a missed-run catch-up storm; `archive` is terminal.
+//! - Unique names globally; `declare` creates or updates without clobbering
+//!   unrelated services; `set_enabled(false)` / `set_enabled(true)` toggles
+//!   enabled state cleanly (including recovery after `exited`).
+//! - `report` enforces dispatcher ownership (`generation` must match the live
+//!   dispatcher row); stale generations fail closed and mutate zero statuses.
+//! - `service::events(old, new)` emits `failed` on positive failure deltas
+//!   (handling node restart counter resets where `new.failures < old.failures`),
+//!   `crash_loop` once per `crash_loop_since` episode, `run_finished` on
+//!   exited/scheduled completion, and `started` on new `started_at`.
+//! - `remove` deletes the service; subsequent `get`/`set_enabled` fail.
 //!
 //! `AXE_MBT_CASES` sets the number of sequences (default 300).
 
@@ -27,7 +19,6 @@ use std::collections::BTreeMap;
 
 use axe_core::bot;
 use axe_core::db::{self, Actor};
-use axe_core::routine::{self, Template};
 use axe_core::service::{self, Declare, NewService, Status};
 use proptest::prelude::*;
 use rusqlite::{params, Connection};
@@ -57,21 +48,6 @@ enum Action {
     RemoveService {
         idx: usize,
     },
-    SaveRoutine {
-        slot: usize,
-        every_mins: u8,
-    },
-    ChangeRoutine {
-        slot: usize,
-        kind: u8, // 0=pause, 1=resume, 2=archive
-    },
-    TriggerRoutine {
-        slot: usize,
-        key_idx: u8,
-    },
-    AdvanceAndTick {
-        dt: i64,
-    },
 }
 
 fn action() -> impl Strategy<Value = Action> {
@@ -85,13 +61,6 @@ fn action() -> impl Strategy<Value = Action> {
                 Action::ReportStatus { idx, stale_gen, state, failures, crash_loop, new_start }
             }),
         1 => (0..SVC_NAMES.len()).prop_map(|idx| Action::RemoveService { idx }),
-        2 => (0usize..3, prop_oneof![Just(5u8), Just(15u8), Just(30u8)])
-            .prop_map(|(slot, every_mins)| Action::SaveRoutine { slot, every_mins }),
-        2 => (0usize..3, 0u8..3)
-            .prop_map(|(slot, kind)| Action::ChangeRoutine { slot, kind }),
-        3 => (0usize..3, 0u8..4)
-            .prop_map(|(slot, key_idx)| Action::TriggerRoutine { slot, key_idx }),
-        3 => (0i64..1800).prop_map(|dt| Action::AdvanceAndTick { dt }),
     ]
 }
 
@@ -102,22 +71,10 @@ struct ModelService {
     status: Status,
 }
 
-#[derive(Debug, Clone)]
-struct ModelRoutine {
-    id: i64,
-    enabled: bool,
-    archived: bool,
-    next_at: i64,
-    manual_tasks: BTreeMap<String, i64>,
-    scheduled_count: usize,
-}
-
 struct Rig {
     conn: Connection,
-    now: i64,
     start_seq: u64,
     services: BTreeMap<String, ModelService>,
-    routines: BTreeMap<usize, ModelRoutine>,
     _dir: tempfile::TempDir,
 }
 
@@ -148,10 +105,8 @@ impl Rig {
         .unwrap();
         Self {
             conn,
-            now: T0,
             start_seq: 0,
             services: BTreeMap::new(),
-            routines: BTreeMap::new(),
             _dir: dir,
         }
     }
@@ -278,156 +233,6 @@ impl Rig {
                     assert!(res.is_err(), "remove on missing service {name} must fail");
                 }
             }
-            Action::SaveRoutine { slot, every_mins } => {
-                let tpl = Template {
-                    agent: None,
-                    name: format!("rt-{slot}"),
-                    cron: format!("*/{every_mins} * * * *"),
-                    timezone: "UTC".into(),
-                    title: format!("Routine {slot}"),
-                    detail: "scheduled check".into(),
-                    workload: None,
-                    owner: Some("bot:ops".into()),
-                    repos: None,
-                    labels: vec![],
-                    pre_check: None,
-                    model: None,
-                    effort: None,
-                    skills: None,
-                    uses: None,
-                };
-                let existing = self.routines.get(&slot).map(|r| (r.id, r.archived));
-                let res = routine::save(
-                    &mut self.conn,
-                    &human(),
-                    existing.map(|(id, _)| id),
-                    &tpl,
-                    self.now,
-                );
-                if existing.is_some_and(|(_, archived)| archived) {
-                    assert!(
-                        res.is_err(),
-                        "archived routine in slot {slot} must reject save/edit"
-                    );
-                    return;
-                }
-                let id = res.unwrap_or_else(|e| panic!("routine::save(slot={slot}) failed: {e}"));
-                let sut = routine::get(&self.conn, id).unwrap();
-                self.routines
-                    .entry(slot)
-                    .and_modify(|mr| {
-                        mr.next_at = sut.next_at;
-                    })
-                    .or_insert(ModelRoutine {
-                        id,
-                        enabled: true,
-                        archived: false,
-                        next_at: sut.next_at,
-                        manual_tasks: BTreeMap::new(),
-                        scheduled_count: 0,
-                    });
-            }
-            Action::ChangeRoutine { slot, kind } => {
-                let Some(mr) = self.routines.get_mut(&slot) else {
-                    return;
-                };
-                let action_str = match kind % 3 {
-                    0 => "pause",
-                    1 => "resume",
-                    _ => "archive",
-                };
-                let res = routine::change(&mut self.conn, &human(), mr.id, action_str, self.now);
-                if mr.archived {
-                    assert!(
-                        res.is_err(),
-                        "archived routine {} must reject {action_str}",
-                        mr.id
-                    );
-                } else {
-                    res.unwrap_or_else(|e| {
-                        panic!("routine::change({}, {action_str}) failed: {e}", mr.id)
-                    });
-                    match action_str {
-                        "pause" => mr.enabled = false,
-                        "resume" => {
-                            let was_paused = !mr.enabled;
-                            mr.enabled = true;
-                            if was_paused {
-                                let sut = routine::get(&self.conn, mr.id).unwrap();
-                                assert!(
-                                    sut.next_at > self.now,
-                                    "resuming paused routine must set next_at > now"
-                                );
-                                mr.next_at = sut.next_at;
-                            }
-                        }
-                        "archive" => {
-                            mr.enabled = false;
-                            mr.archived = true;
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-            }
-            Action::TriggerRoutine { slot, key_idx } => {
-                let Some(mr) = self.routines.get_mut(&slot) else {
-                    return;
-                };
-                let key = format!("k-{}", key_idx % 4);
-                let res = routine::trigger(&mut self.conn, &human(), mr.id, &key);
-                if let Some(&prev_task) = mr.manual_tasks.get(&key) {
-                    let got = res
-                        .expect("idempotent retry of manual trigger must succeed even if archived");
-                    assert_eq!(
-                        got, prev_task,
-                        "duplicate trigger key must return original task id"
-                    );
-                } else if mr.archived {
-                    assert!(
-                        res.is_err(),
-                        "new trigger key on archived routine {} must fail",
-                        mr.id
-                    );
-                } else {
-                    let tid =
-                        res.unwrap_or_else(|e| panic!("trigger({}, {key}) failed: {e}", mr.id));
-                    mr.manual_tasks.insert(key, tid);
-                }
-            }
-            Action::AdvanceAndTick { dt } => {
-                self.now += dt;
-                let expected_due: Vec<usize> = self
-                    .routines
-                    .iter()
-                    .filter(|(_, r)| r.enabled && !r.archived && r.next_at <= self.now)
-                    .map(|(&s, _)| s)
-                    .collect();
-                let fired = routine::tick(&mut self.conn, self.now).unwrap();
-                assert_eq!(
-                    fired,
-                    expected_due.len(),
-                    "routine::tick fired count mismatch"
-                );
-                for s in expected_due {
-                    let mr = self.routines.get_mut(&s).unwrap();
-                    let sut = routine::get(&self.conn, mr.id).unwrap();
-                    assert!(
-                        sut.next_at > self.now,
-                        "routine {} next_at ({}) must advance strictly past now ({})",
-                        mr.id,
-                        sut.next_at,
-                        self.now
-                    );
-                    mr.next_at = sut.next_at;
-                    mr.scheduled_count += 1;
-                }
-                // Immediate second tick at same `now` must fire zero routines (idempotency).
-                let second = routine::tick(&mut self.conn, self.now).unwrap();
-                assert_eq!(
-                    second, 0,
-                    "duplicate tick at same timestamp must fire 0 routines"
-                );
-            }
         }
     }
 
@@ -474,23 +279,6 @@ impl Rig {
                 "service {name} dispatcher mismatch"
             );
         }
-        for mr in self.routines.values() {
-            let r = routine::get(&self.conn, mr.id).unwrap();
-            assert_eq!(r.enabled, mr.enabled, "routine {} enabled mismatch", mr.id);
-            assert_eq!(
-                r.archived, mr.archived,
-                "routine {} archived mismatch",
-                mr.id
-            );
-            assert_eq!(r.next_at, mr.next_at, "routine {} next_at mismatch", mr.id);
-            let hist = routine::history(&self.conn, mr.id, 100).unwrap();
-            assert_eq!(
-                hist.len(),
-                mr.manual_tasks.len() + mr.scheduled_count,
-                "routine {} occurrence history count mismatch",
-                mr.id
-            );
-        }
     }
 }
 
@@ -504,7 +292,7 @@ fn cases() -> u32 {
 proptest! {
     #![proptest_config(ProptestConfig { cases: cases(), failure_persistence: None, ..ProptestConfig::default() })]
     #[test]
-    fn services_and_routines_keep_recovery_and_schedule_invariants(
+    fn services_keep_recovery_invariants(
         actions in proptest::collection::vec(action(), 1..45),
     ) {
         let mut rig = Rig::new();
@@ -520,7 +308,7 @@ proptest! {
 /// stale dispatcher reports do not mutate persisted service status, exited
 /// services recover via stop -> start, and the oracle detects status drift.
 #[test]
-fn services_and_routines_oracle_and_stale_report_guard() {
+fn services_oracle_and_stale_report_guard() {
     let mut rig = Rig::new();
     rig.apply(&Action::DeclareService { idx: 0, restart: 2 });
     rig.apply(&Action::ReportStatus {

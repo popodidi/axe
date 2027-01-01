@@ -614,6 +614,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_CHAT_RETRY_MBT_RS = 194 [(name) = "axe-server/server/node_link/chat_retry_mbt.rs"];
   SOURCE_FILE_AXE_CORE_NODE_WORK_RS = 195 [(name) = "axe-core/node_work.rs"];
   SOURCE_FILE_AXE_SERVICE_NODE_ACCESS_RS = 196 [(name) = "axe-service/node_access.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TASK_MBT_RS = 197 [(name) = "axe-server/server/node_link/task_mbt.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

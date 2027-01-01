@@ -55,7 +55,7 @@ class SelectTest(unittest.TestCase):
         got = select('crates/axe-node/src/dispatch.rs')
         self.assertEqual({p.partition(':')[2] for p in got if p.startswith('unit:')}, {'axe-node', 'axe-server', 'axe-os'})
         self.assertLessEqual({'test:self_upgrade_mbt', 'test:telegram'} | ALL_CHECKS, got)
-        self.assertNotIn('test:task_lifecycle_mbt', got)
+        self.assertNotIn('test:services_mbt', got)
         self.assertEqual({p for p in select('crates/axe/src/main.rs') if p.startswith('unit:')}, {'unit:axe-os'})
 
     def test_the_telemetry_crate_selects_itself_and_what_depends_on_it(self):
@@ -76,7 +76,7 @@ class SelectTest(unittest.TestCase):
                      'crates/axe/tests/no_such_test.rs'):
             got = select(path)
             self.assertLessEqual(WS.programs_of['axe-os'], got, path)
-            self.assertNotIn('test:task_lifecycle_mbt', got, path)
+            self.assertNotIn('test:services_mbt', got, path)
 
     def test_the_build_and_ci_select_everything(self):
         for path in ('Cargo.lock', 'Cargo.toml', 'crates/axe-node/Cargo.toml', 'crates/axe/build.rs',
@@ -158,7 +158,7 @@ class RandomTestsTest(unittest.TestCase):
     MBT = sorted({p for p in WS.programs() if p.endswith('_mbt')} | set(ci_rust.UNIT_MBT))
 
     def test_the_count_of_every_program_is_found(self):
-        self.assertGreaterEqual(len(self.MBT), 9)
+        self.assertGreaterEqual(len(self.MBT), 8)
         for program in self.MBT:
             self.assertIsNotNone(ci_rust.mbt_cases(program, WS), program)
 

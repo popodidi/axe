@@ -1363,53 +1363,6 @@ mod tests {
     }
 
     #[test]
-    fn a_done_task_closes_its_tunnels() {
-        let (_d, mut c) = conn();
-        let a = Actor::new("human");
-        let n = task(&mut c);
-        let other = task(&mut c);
-        let mk = |c: &mut Connection, owner: String| {
-            let new = NewTunnel {
-                target: "3000".into(),
-                owner,
-                ..Default::default()
-            };
-            add(
-                c,
-                &a,
-                &new,
-                None,
-                DEFAULT_TTL,
-                Caps::default(),
-                crate::remote::epoch(),
-            )
-            .unwrap()
-        };
-        let mine = mk(&mut c, format!("task:{n}"));
-        let theirs = mk(&mut c, format!("task:{other}"));
-        db::set_task(
-            &mut c,
-            &Actor::new("dispatcher"),
-            n,
-            &db::Changes {
-                state: Some("done".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let mine = get(&c, &mine.id).unwrap();
-        assert_eq!(mine.state, "closed");
-        let ev = events(&c, &mine.id).unwrap();
-        let last = ev.last().unwrap();
-        assert_eq!(
-            (last.kind.as_str(), last.actor.as_str()),
-            ("close", "dispatcher")
-        );
-        assert_eq!(last.body.as_deref(), Some(&*format!("task {n} done")));
-        assert_eq!(get(&c, &theirs.id).unwrap().state, "open");
-    }
-
-    #[test]
     fn owners_and_the_server_have_a_cap_on_open_tunnels() {
         let (_d, mut c) = conn();
         let a = Actor::new("test");

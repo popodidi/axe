@@ -43,11 +43,12 @@ use std::time::{Duration, Instant};
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
-use axe_model::parts::{End, Kind, Run, TaskState, Work};
+use axe_model::parts::{End, Kind, Run, Work};
 use axe_model::system::{
     Ask, Listed, Msg, Passed, Process, Reply, Report, Step, MAX_RUNS, NODES, SELF_FENCE, SERVICES,
     TASKS,
 };
+use axe_model::task::State as TaskState;
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
