@@ -233,6 +233,8 @@ pub struct Call {
     pub(crate) ending: Option<Ending>,
     /// What a notice is about, with services only.
     pub alert: Option<Alert>,
+    /// Other services named in the same notice, in order, with their fences.
+    pub also: Vec<(Work, Option<i64>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1612,6 +1614,7 @@ impl System {
             answered: None,
             ending: None,
             alert: None,
+            also: Vec::new(),
         });
     }
 
@@ -2179,6 +2182,36 @@ impl System {
     }
 
     fn service_call(&mut self, n: Node, call: &Call) -> Reply {
+        if call.ask == Ask::Notice && !call.also.is_empty() {
+            for (work, number) in
+                std::iter::once((call.work, call.number)).chain(call.also.iter().copied())
+            {
+                let h = &self.hold[&work];
+                let s = &self.services[work.1];
+                if !s.there {
+                    return Reply::Refused;
+                }
+                let here = s.on_node == Some(n);
+                let holds = match (number, h.node()) {
+                    (Some(f), Some(_)) => h.counts(n, f),
+                    (None, Some(m)) => m == n,
+                    (_, None) => here,
+                } && !h.left_by(n);
+                if !holds {
+                    self.cov.guard("a number counts: service", false);
+                    return match h.node().is_some() {
+                        true => Reply::Stale,
+                        false => Reply::Refused,
+                    };
+                }
+            }
+            self.cov.guard("a number counts: service", true);
+            if !self.only_services && call.answered != Some(Reply::Done) {
+                self.bots[0].woken = true;
+                self.cov.join("a service's trouble, its bot is woken");
+            }
+            return Reply::Done;
+        }
         let h = &self.hold[&call.work];
         let s = &self.services[call.work.1];
         if !s.there {
@@ -2353,6 +2386,15 @@ impl System {
         let mut calls = self.nodes[n].calls.iter_mut();
         if let Some(c) = calls.find(|c| c.id == id) {
             c.answered = Some(Reply::Done);
+        }
+    }
+
+    /// Other services named in notice `id` of `n`, in order, with their fences.
+    /// Every named service must hold when the notice arrives.
+    pub fn notice_also(&mut self, n: Node, id: u64, also: Vec<(Work, Option<i64>)>) {
+        let mut calls = self.nodes[n].calls.iter_mut();
+        if let Some(c) = calls.find(|c| c.id == id) {
+            c.also = also;
         }
     }
 

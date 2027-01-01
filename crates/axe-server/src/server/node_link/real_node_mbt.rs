@@ -609,17 +609,11 @@ impl Rig {
                 return Ok(Heard::Ask(w, v["fence"].as_i64(), None, Ask::Key));
             }
             ["api", "dispatcher", "service-notice"] => {
-                // One that does not count spoils the notice.
                 let mut about = None;
                 for name in v["services"].as_array().into_iter().flatten() {
                     let w = service(name)?;
                     let number = v["fences"][name.as_str().unwrap()].as_i64();
-                    let h = &self.b.model.hold[&w];
-                    let n = NODE.iter().position(|n| v["id"] == **n).unwrap();
-                    let counts = number.is_none_or(|f| h.counts(n, f));
-                    if about.is_none() || !counts {
-                        about = Some(Heard::Ask(w, number, None, Ask::Notice));
-                    }
+                    about.get_or_insert(Heard::Ask(w, number, None, Ask::Notice));
                 }
                 return about.ok_or("a notice about nothing".into());
             }
@@ -827,6 +821,21 @@ impl Rig {
             }
             let what = match self.understand(r)? {
                 Heard::Ask(work, number, run, ask) => {
+                    let also: Vec<(Work, Option<i64>)> = if ask == Ask::Notice {
+                        v["services"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .skip(1)
+                            .map(|name| {
+                                let s = name.as_str().unwrap();
+                                let i = SERVICE.iter().position(|n| *n == s).unwrap();
+                                (Work(Kind::Service, i), v["fences"][s].as_i64())
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let name = match ask {
                         Ask::Notice => v["key"].as_str(),
                         _ => v["operation_id"].as_str(),
@@ -865,6 +874,9 @@ impl Rig {
                             id
                         }
                     };
+                    if ask == Ask::Notice {
+                        self.b.model.notice_also(n, id, also);
+                    }
                     What::Known(id)
                 }
                 Heard::Loop(noted) => {
@@ -1790,15 +1802,23 @@ fn a_share_of_the_suite() {
     let clock = Shared::create(&dir.path().join("clock"), BEGIN);
     let mut all = Coverage::default();
     let story = STORIES.iter().find(|(name, _)| *name == share);
-    let failed = match (story, share.split_once(' ')) {
-        (Some((_, story)), _) => {
+    let svc_story = SERVICE_STORIES.iter().find(|(name, _)| *name == share);
+    let failed = match (story, svc_story, share.split_once(' ')) {
+        (Some((_, story)), _, _) => {
             let mut rig = Rig::new(clock);
             let r = story(&mut rig).map_err(|e| rig.explain(e));
             let r = r.and_then(|()| rig.end());
             all.merge(&rig.b.model.cov);
             r.err()
         }
-        (_, Some((seed, cases))) => {
+        (_, Some((_, story)), _) => {
+            let mut rig = Rig::of(Whole::of_services(), clock);
+            let r = story(&mut rig).map_err(|e| rig.explain(e));
+            let r = r.and_then(|()| rig.end());
+            all.merge(&rig.b.model.cov);
+            r.err()
+        }
+        (_, _, Some((seed, cases))) => {
             let (cases, services) = match cases.strip_suffix(SERVICES_ONLY) {
                 Some(cases) => (cases, true),
                 None => (cases, false),
@@ -2291,9 +2311,18 @@ const STORIES: &[(&str, Story)] = &[
     ),
 ];
 
+const SERVICE_STORIES: &[(&str, Story)] = &[(
+    "told to stop after one of its services is deleted",
+    stopped_after_service_deleted,
+)];
+
 #[test]
 fn the_named_sequences_hold() {
-    let names: Vec<String> = STORIES.iter().map(|s| s.0.to_string()).collect();
+    let names: Vec<String> = STORIES
+        .iter()
+        .chain(SERVICE_STORIES)
+        .map(|s| s.0.to_string())
+        .collect();
     run(&names);
 }
 
@@ -3526,5 +3555,23 @@ fn update_and_protected(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Protect(0, false))?;
     rig.live(15)?;
     is!(!alive(kept));
+    Ok(())
+}
+
+/// A node running two services of one bot is told to stop after the owner
+/// deletes one of them, before the node hears of the deletion: its batched
+/// stopping notice names both services and is refused by the server.
+fn stopped_after_service_deleted(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.all(Step::Declare(0, 0, n))?;
+    rig.all(Step::Declare(1, 0, n))?;
+    rig.live(20)?;
+    is!(rig.serves(n, 0) && rig.serves(n, 1));
+    rig.all(Step::Delete(1))?;
+    rig.step(&Do::Halt(n))?;
+    rig.live(10)?;
+    is!(rig.b.model.at[n].life == Life::Off);
     Ok(())
 }
