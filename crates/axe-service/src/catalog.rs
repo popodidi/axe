@@ -256,7 +256,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "routine.list" => &["owner", "label", "all"],
         "routine.log" => &["limit", "before"],
         "doc.list" => &["prefix"],
-        "doc.show" => &["path", "version"],
+        "doc.show" => &["path", "version", "have"],
         "doc.log" => &["path"],
         "doc.diff" => &["path", "from", "to"],
         "doc.attachments" => &["scope"],

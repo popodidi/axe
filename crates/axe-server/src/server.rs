@@ -4478,7 +4478,7 @@ fn file_name_param(n: &str) -> String {
 /// `GET /api/docs/file?path=P[&version=V]&download=1`: the doc's stored
 /// bytes as a file named after its last path segment (the portal's Export,
 /// task 2853), with the same read rights as the JSON read. A folder has no
-/// single file to export.
+/// single file to export. Always the whole file: `have` is the JSON read's.
 fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
     let caller = access::caller_of(st, req);
     let call = axe_service::Request {
@@ -4488,7 +4488,7 @@ fn doc_download(st: &State, w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16
         query: req
             .query
             .iter()
-            .filter(|(_, v)| !v.is_empty())
+            .filter(|(k, v)| !v.is_empty() && *k != "have")
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         body: json!({}),

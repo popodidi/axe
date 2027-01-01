@@ -153,6 +153,13 @@ names its content's id (`object`), and the node keeps bodies by that id under
 now, so a doc that was detached or removed is not in the next run even while
 the node still holds its body.
 
+`axe doc show` keeps what it reads in the same folder of the machine it runs
+on, readable by your user only. Every read still asks the server, with the id
+of the content it holds (`GET /api/docs/file?path=<path>&have=<object>`); when
+that is still the doc's content, the reply says `"unchanged": true` and leaves
+the body out. A doc that was removed, or that you may no longer read, is an
+error as before, and `--version` always downloads.
+
 **The axe skill.** [`skills/axe`](../../../skills/axe/SKILL.md) loads into the store
 like any skill, so runs get it from there instead of a machine install:
 `axe doc set skills/axe skills/axe`, then `axe doc attach skills/axe global`.
