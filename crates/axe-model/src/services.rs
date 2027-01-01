@@ -96,6 +96,11 @@ pub const MEETS: [&str; 13] = [
     GONE,
     "the server restarts",
 ];
+/// What is easily left out of a sequence.
+pub(crate) const LATE: &str =
+    "its node tells of a crash loop under an old number, and has it again: refused";
+const ANEW: &str = "its node counts its failures anew, and it failed since";
+
 const ON: &str = "it is turned on";
 const TURNED_OFF: &str = "it is turned off";
 const CHANGED: &str = "it is changed";
@@ -287,6 +292,9 @@ impl System {
     pub(crate) fn heard_of(&mut self, i: usize, doing: Option<Doing>) {
         let Some(doing) = doing else { return };
         let was = self.services[i].seen.and_then(|s| s.doing);
+        if (1..was.map_or(0, |d| d.failures)).contains(&doing.failures) {
+            self.cov.join(ANEW);
+        }
         for (e, times) in events(was.as_ref(), &doing) {
             *self.words.entry((i, e)).or_default() += times;
             self.cov
@@ -577,20 +585,31 @@ impl System {
     pub(crate) fn service_steps(&self) -> Vec<(u64, Step)> {
         let unread = self.nodes.iter().any(|p| !p.link.idle() && !p.link.silent);
         let long = if unread { 1 } else { 5 };
+        let tells = |p: &Peer| p.calls.iter().any(|c| c.alert.is_some());
+        // Until its number is void.
+        let cut = self.nodes.iter().any(|p| p.link.silent && tells(p));
         let mut all = vec![
             (30, Step::Pass),
             (12, Step::Later(1)),
             (long + 4, Step::Later(6)),
             (long, Step::Later(15)),
-            (long, Step::Later(47)),
+            (if cut { 90 } else { long }, Step::Later(47)),
             (2, Step::Restart),
         ];
         for n in 0..NODES {
             let p = &self.nodes[n];
             let dial = if p.link.open() { 1 } else { 60 };
             let rare = 4 * self.rare(n);
+            // A word of a crash loop that is long on its way, and failures
+            // that a new program does not know of.
+            let cut = if tells(p) { 30 } else { 0 };
+            let failed = p
+                .care
+                .values()
+                .any(|c| c.0.doing.failures > 1 && !c.0.alive());
+            let dies = if failed { 15 } else { 0 };
             all.extend([
-                (1 + rare, Step::Silent(n)),
+                (1 + rare + cut, Step::Silent(n)),
                 (1 + rare, Step::Sleep(n)),
                 (8, Step::Back(n)),
                 (dial, Step::Dial(n)),
@@ -598,15 +617,16 @@ impl System {
                 (60, Step::Read(n, true)),
                 (60, Step::Hear(n)),
                 (60, Step::HearOld(n)),
-                (2 + rare, Step::Crash(n)),
+                (2 + rare + dies, Step::Crash(n)),
                 (2 + rare, Step::Drain(n, true)),
                 (2 + rare, Step::Halt(n)),
                 (12, Step::Drain(n, false)),
                 (30, Step::Tell(n)),
             ]);
             for c in &p.calls {
-                all.push((24, Step::Arrive(n, c.id, false)));
-                all.push((8, Step::Arrive(n, c.id, true)));
+                let soon = if c.alert.is_some() { 1 } else { 8 };
+                all.push((3 * soon, Step::Arrive(n, c.id, false)));
+                all.push((soon, Step::Arrive(n, c.id, true)));
             }
             for s in 0..SERVICES {
                 all.extend([
@@ -664,6 +684,8 @@ pub fn declared() -> Declared {
         "given up, taken by the other node: service",
         "its time came while it ran: no run",
         "asked for one that is not there: refused",
+        LATE,
+        ANEW,
         "its time came while its node drains: no run yet",
         "link lost, the node stops it: service",
         "node removed, taken away: service",

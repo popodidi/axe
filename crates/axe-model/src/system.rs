@@ -2180,6 +2180,9 @@ impl System {
         if ok && call.ask == Ask::Key {
             self.services[call.work.1].key = Some(n);
         }
+        if call.alert.is_some() && !ok && h.node() == Some(n) {
+            self.cov.join(crate::services::LATE);
+        }
         if let Some(a) = call.alert.filter(|_| ok) {
             self.alerted(call.work.1, a);
         }

@@ -655,6 +655,8 @@ impl Whole {
                 self.fault_on("node stopped under", n);
             }
             Do::Freeze(n, asleep) => {
+                // What ended just before, its loop may see only after that.
+                self.hears(n);
                 self.at[n].frozen = Some((now, asleep));
                 let what = if asleep { "asleep" } else { "paused" };
                 self.fault_on(&format!("node {what} under"), n);
