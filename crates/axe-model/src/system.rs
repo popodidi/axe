@@ -2498,6 +2498,13 @@ impl System {
             let mut on = self.nodes[n].runs.iter();
             on.any(|(w, p)| w.0 == Kind::Task && p.stage == Stage::Running)
         };
+        // The server restarts while a removed node's services wait.
+        let left = self.hold.values().any(|h| h.name() == "left");
+        // A node is removed with work it said yes to and did not claim.
+        let held = |n: Node| {
+            let mut all = self.hold.values();
+            all.any(|h| h.name() == "held" && h.node() == Some(n))
+        };
         let mut all: Vec<(u64, Step)> = vec![
             (30, Step::Pass),
             (8, Step::Later(1)),
@@ -2505,7 +2512,7 @@ impl System {
             (long, Step::Later(15)),
             (long, Step::Later(47)),
             (if forgot { 12 } else { long / 3 }, Step::Later(125)),
-            (1, Step::Restart),
+            (if left { 3 } else { 1 }, Step::Restart),
         ];
         for n in 0..NODES {
             let dial = match self.nodes[n].link.state {
@@ -2581,7 +2588,10 @@ impl System {
         }
         if self.now > 100 {
             for n in 0..NODES {
-                all.extend([(1, Step::Remove(n, false)), (1, Step::Remove(n, true))]);
+                all.extend([
+                    (1, Step::Remove(n, false)),
+                    (if held(n) { 4 } else { 1 }, Step::Remove(n, true)),
+                ]);
             }
         }
         all.retain(|(_, s)| self.can(s));

@@ -41,7 +41,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`System::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 342;
+const SEED: u64 = 164;
 const STEPS: u64 = 180;
 type Answer = Box<dyn FnOnce(Value) + Send>;
 
