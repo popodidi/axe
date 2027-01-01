@@ -295,7 +295,14 @@ impl System {
         if (1..was.map_or(0, |d| d.failures)).contains(&doing.failures) {
             self.cov.join(ANEW);
         }
-        for (e, times) in events(was.as_ref(), &doing, self.real) {
+        let heard = events(was.as_ref(), &doing, false);
+        if self.real {
+            // Two starts that read as the same second may not be.
+            let all = events(was.as_ref(), &doing, true);
+            let more = all.into_iter().filter(|e| !heard.contains(e));
+            self.perhaps.extend(more.map(|(e, _)| (i, e)));
+        }
+        for (e, times) in heard {
             *self.words.entry((i, e)).or_default() += times;
             self.cov
                 .join(format!("those who follow it hear: {}", e.name()));

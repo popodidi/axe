@@ -601,6 +601,8 @@ pub struct System {
     /// How often those who follow each service heard of each event, and the
     /// alerts its bot was woken with.
     pub words: BTreeMap<(usize, Word), u64>,
+    /// What they may have heard once more.
+    pub(crate) perhaps: Vec<(usize, Word)>,
     pub alerts: BTreeSet<(usize, Alert)>,
     /// What the server had heard of each when it last looked at a node's.
     before: Vec<Option<Doing>>,
@@ -715,6 +717,7 @@ impl System {
             only_tasks: false,
             only_services: false,
             words: BTreeMap::new(),
+            perhaps: vec![],
             alerts: BTreeSet::new(),
             before: vec![],
             met: Met::default(),
@@ -1258,7 +1261,7 @@ impl System {
     }
 
     /// Whether what `seen` shows of the services is what this system has.
-    fn synced(&self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
+    fn synced(&mut self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
         for i in 0..self.services.len() {
             let got = &seen.services[i];
             let mut h = self.hold[&Work(Kind::Service, i)].clone();
@@ -1289,6 +1292,13 @@ impl System {
                 got == want,
                 "the server takes service {i} to do {got:?}, not {want:?}"
             );
+        }
+        for w in std::mem::take(&mut self.perhaps) {
+            let count = self.words.get(&w).copied().unwrap_or(0);
+            let words = seen.words.as_ref();
+            if words.is_some_and(|all| all.get(&w).is_some_and(|got| *got > count)) {
+                self.words.insert(w, count + 1);
+            }
         }
         if let Some(words) = &seen.words {
             need!(
