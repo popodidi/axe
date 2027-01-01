@@ -87,9 +87,19 @@ and token requests are refused. A node that cannot reach the server for
 45 seconds kills such services, before the server may hand them to
 another node, and starts none of them until it is back in touch and the
 server has told it again what to run. Time in which the node's machine was
-asleep counts too: one that wakes after 45 seconds or more kills such
-services within a second, one that wakes sooner keeps them. A service of a
-bot on one node keeps running while the server is away, as before.
+asleep counts too, from the last word of the server: a laptop that wakes
+after 45 seconds or more without one kills such services within a second. A
+service of a bot on one node keeps running while the server is away, as
+before.
+
+In two cases a node cannot know that it lost a service, and runs it until it
+is connected to the server again:
+
+- The node is a virtual machine that was paused or restored from a saved
+  state: its clocks may not show how long that was.
+- The bot was allowed on this node only, and you allowed it on a second one
+  and moved the service there while this node was cut off or asleep. Connect
+  the node first, or stop `axe node` there.
 
 ## Restart policy
 

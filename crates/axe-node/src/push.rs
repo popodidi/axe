@@ -13,7 +13,7 @@
 //! its services do changes, after applying a push and on each new link.
 //!
 //! The self-fence ([`watch`]): when the socket has heard nothing from the
-//! server for [`SELF_FENCE`] ([`Moment`], store doc OD-5 option A),
+//! server for [`SELF_FENCE`] ([`Moment`]),
 //! the node kills its live bot runs and its services under a lease fence
 //! before the server's leases on them lapse
 //! ([`axe_core::lease::RUN_TTL`]) and the server hands them on. Task runs
@@ -169,11 +169,15 @@ impl Push {
     }
 
     /// The server answered or asked something, `at` that moment: it is there,
-    /// and renewed the node's leases before it did.
+    /// and renewed the node's leases before it did. After the self-fence time
+    /// it may have handed them on: what runs under them ends first, as
+    /// [`watch`] may not have looked since the machine woke.
     pub fn heard(&self, at: Moment) {
         let mut heard = self.heard.lock().unwrap();
-        if at.since(*heard) >= self_fence() {
+        let silent = at.since(*heard);
+        if silent >= self_fence() {
             self.lapsed.store(true, Ordering::SeqCst);
+            fence(self, silent);
         }
         *heard = at;
     }
@@ -384,30 +388,35 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     while !push.ending(&stop) {
         std::thread::sleep(Duration::from_millis(500));
         let silent = push.silent();
-        if silent < limit {
+        if silent >= limit {
+            fence(&push, silent);
+        }
+    }
+}
+
+/// Kills the live bot runs and the services under a lease fence, the server
+/// silent for `silent`.
+fn fence(push: &Push, silent: Duration) {
+    fence_services(push, silent);
+    let pids: Vec<(i64, u32)> = push
+        .pids
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(r, p)| (*r, *p))
+        .collect();
+    for (run, pid) in pids {
+        if !push.fenced.lock().unwrap().insert(run) {
             continue;
         }
-        fence_services(&push, silent);
-        let pids: Vec<(i64, u32)> = push
-            .pids
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(r, p)| (*r, *p))
-            .collect();
-        for (run, pid) in pids {
-            if !push.fenced.lock().unwrap().insert(run) {
-                continue;
-            }
-            axe_core::warn!(
-                "axe node: bot run {run}: no word from the server for {}s; fencing it",
-                silent.as_secs()
-            );
-            // Each run is its own process group (`agent_proc::command`).
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-            }
+        axe_core::warn!(
+            "axe node: bot run {run}: no word from the server for {}s; fencing it",
+            silent.as_secs()
+        );
+        // Each run is its own process group (`agent_proc::command`).
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
         }
     }
 }

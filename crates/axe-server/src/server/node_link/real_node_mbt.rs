@@ -2122,6 +2122,10 @@ const STORIES: &[(&str, Story)] = &[
         "a service's first number, and its node falls asleep",
         first_number_then_asleep,
     ),
+    (
+        "a node that wakes, connected before it looks",
+        wakes_connected,
+    ),
     ("a node that sleeps for a moment", naps),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
@@ -3009,6 +3013,42 @@ fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     is!(!rig.serves(n, s));
     rig.live(30)?;
     is!(rig.serves(1 - n, s) && rig.serves(n, 1));
+    Ok(())
+}
+
+/// A node falls asleep while it asks to be let in, and its loop waits for the
+/// key of a service. The server answers the moment it wakes, before it looked
+/// how long it heard nothing: what it ran ends all the same.
+fn wakes_connected(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    let waits = |m: &Whole, d: &Do| {
+        let key = m.asks(d, Work(Kind::Service, 1), Ask::Key);
+        key || *d == Do::Connect(n)
+    };
+    let asks = |rig: &Rig| {
+        let mut all = rig.requests()[n].clone().into_iter();
+        all.any(|d| rig.b.model.asks(&d, Work(Kind::Service, 1), Ask::Key))
+    };
+    rig.boot()?;
+    rig.live(6)?;
+    rig.both_on(n)?;
+    rig.step(&Do::Fail(n, 1))?;
+    rig.step(&Do::Break(n))?;
+    for _ in 0..8 {
+        rig.all(Step::Later(1))?;
+        rig.flow(waits)?;
+    }
+    is!(asks(rig) && rig.requests()[n].contains(&Do::Connect(n)) && rig.serves(n, s));
+    rig.step(&Do::Freeze(n, true))?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.beside(n, 80)?;
+    is!(rig.serves(1 - n, s));
+    rig.step(&Do::Thaw(n))?;
+    rig.step(&Do::Connect(n))?;
+    rig.all(Step::Later(1))?;
+    is!(asks(rig) && !rig.serves(n, s) && rig.serves(1 - n, s));
+    rig.live(30)?;
+    is!(rig.serves(n, 1) && !rig.serves(n, s));
     Ok(())
 }
 

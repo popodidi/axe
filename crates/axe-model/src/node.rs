@@ -476,8 +476,9 @@ pub struct Whole {
     /// starts them.
     pub keyless: BTreeSet<usize>,
     /// The services a node may have without a number, and was not told yet
-    /// that another one may have them too.
-    untold: BTreeSet<(Node, usize)>,
+    /// that another one may have them too. `true`: it was out of reach
+    /// since, so the server may have taken them from it.
+    untold: BTreeMap<(Node, usize), bool>,
 }
 
 impl std::ops::Deref for Whole {
@@ -506,7 +507,7 @@ impl Whole {
             at: vec![Machine::new(); NODES],
             goal: None,
             keyless: BTreeSet::new(),
-            untold: BTreeSet::new(),
+            untold: BTreeMap::new(),
         }
     }
 
@@ -636,7 +637,7 @@ impl Whole {
                 self.sys.cov.join(if long { LAPSED } else { NAP });
             }
             Do::All(Step::Allow) => {
-                let all = (0..NODES).flat_map(|n| (0..SERVICES).map(move |s| (n, s)));
+                let all = (0..NODES).flat_map(|n| (0..SERVICES).map(move |s| ((n, s), false)));
                 self.untold = all.collect();
             }
             _ => {}
@@ -720,6 +721,11 @@ impl Whole {
     pub fn second(&mut self) {
         self.sys.second();
         let now = self.sys.now;
+        for ((n, _), away) in &mut self.untold {
+            let (at, peer) = (&self.at[*n], &self.sys.nodes[*n]);
+            let here = peer.link.connected() && at.linked == Some(peer.conn);
+            *away |= !here || peer.link.silent || at.frozen.is_some();
+        }
         for n in 0..NODES {
             if self.at[n].unread && !self.at[n].busy && self.at[n].frozen.is_none() {
                 self.at[n].unread = false;
@@ -806,7 +812,7 @@ impl Whole {
                     }
                 }
                 // What the list does not name, it stops.
-                self.untold.retain(|(m, s)| {
+                self.untold.retain(|(m, s), _| {
                     let same = |t: &Told| t.service == *s && t.on && t.number.is_none();
                     *m != n || list.iter().any(same)
                 });
@@ -1682,7 +1688,8 @@ impl Whole {
                 if w.0 == Kind::Service {
                     let p = at.services.get(&w.1);
                     // See the table: it cannot know.
-                    let p = p.filter(|p| p.number.is_some() || !self.untold.contains(&(n, w.1)));
+                    let cannot = self.untold.get(&(n, w.1)).is_some_and(|away| *away);
+                    let p = p.filter(|p| p.number.is_some() || !cannot);
                     on.extend(p.map(|p| (n, p.number)));
                 }
             }
@@ -1804,7 +1811,7 @@ impl Whole {
             Do::Leave(n) | Do::Halt(n) => {
                 goes(n) && at(n).life == Life::On && at(n).linked.is_some()
             }
-            Do::Freeze(n, _) => goes(n) && at(n).life == Life::On && at(n).linked.is_some(),
+            Do::Freeze(n, _) => goes(n) && at(n).life == Life::On && !at(n).fresh,
             Do::Thaw(n) => at(n).frozen.is_some(),
         }
     }
