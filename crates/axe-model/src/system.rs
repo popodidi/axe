@@ -1235,6 +1235,10 @@ impl System {
     fn placement(&self) -> Placement {
         let of = |(i, v): (usize, &Service)| {
             let h = &self.hold[&Work(Kind::Service, i)];
+            // What one that is not there was says nothing.
+            if !v.there {
+                return (false, None, h.number(), None);
+            }
             let reads = (v.there, v.spec, v.asked);
             let reads = self.only_services.then_some(reads);
             (v.on, v.on_node, h.number(), reads)

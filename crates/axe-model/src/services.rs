@@ -550,7 +550,7 @@ impl System {
                 let w = Work(Kind::Service, s);
                 // It may be changed where it is, or declared anew; not moved
                 // and changed at once.
-                let here = self.services[s].on_node == Some(n);
+                let here = there(s) && self.services[s].on_node == Some(n);
                 let goes = here || (!there(s) && self.may_still_run(s, n).is_none());
                 goes && !self.nodes[n].removed && self.allowed(w, n)
             }

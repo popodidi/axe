@@ -28,8 +28,8 @@ pub const PACE: Pace = Pace {
     quick: 2,
     patience: 30,
 };
-/// A node knows by then whether it drains.
-const KNOWN: Secs = 12;
+/// A node knows by then whether it drains, if nothing it is told is held back.
+const KNOWN: Secs = 13;
 
 /// What is noted of a node's services beside their [`Care`].
 #[derive(Debug, Clone)]
@@ -49,6 +49,9 @@ pub(crate) struct Keeps {
     unclear: BTreeMap<usize, Secs>,
     /// How often these failed in a row is not known.
     vague: BTreeMap<usize, u32>,
+    /// These may have a run to make up for, which their node does not say.
+    /// Until then, in seconds in which its loop was free and not drained.
+    behind: BTreeMap<usize, Secs>,
     /// Whether it drains, and stops its services for that: all it may take
     /// for true now, and for how long it could have heard the last of it.
     drains: BTreeSet<(bool, bool)>,
@@ -68,6 +71,7 @@ impl Default for Keeps {
             said: BTreeMap::new(),
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
+            behind: BTreeMap::new(),
             drains: BTreeSet::from([(false, false)]),
             last: (false, false),
             heard: 0,
@@ -379,6 +383,12 @@ impl Whole {
         let at = &self.at[n];
         let draining = at.keeps.drains.iter().any(|d| d.0);
         let sure = at.keeps.drains.iter().all(|d| d.0 == draining);
+        let free = at.free;
+        let behind = &mut self.at[n].keeps.behind;
+        match draining {
+            true => behind.values_mut().for_each(|until| *until = free + LOOK),
+            false => behind.retain(|_, until| *until > free),
+        }
         let mut skipped = vec![];
         for (s, (c, _)) in &mut self.sys.nodes[n].care {
             c.passes(&PACE, now);
@@ -426,7 +436,8 @@ impl Whole {
         self.drains_told();
         for n in 0..NODES {
             let p = &self.sys.nodes[n];
-            let here = p.link.open() && !p.link.silent && self.at[n].linked == Some(p.conn);
+            let open = p.link.open() && !p.link.silent && p.link.down.is_empty();
+            let here = open && self.at[n].linked == Some(p.conn);
             let (goes, busy) = (self.at[n].goes(), self.at[n].busy);
             let silence = self.sys.now - self.at[n].heard;
             let keeps = &mut self.at[n].keeps;
@@ -470,7 +481,8 @@ impl Whole {
         if !fits(self) && self.sys.nodes[n].halted && self.at[n].keeps.may_run() {
             self.halts(n, false);
         }
-        let known = !self.at[n].keeps.unclear.contains_key(&s);
+        let behind = self.at[n].keeps.behind.remove(&s).is_some();
+        let known = !behind && !self.at[n].keeps.unclear.contains_key(&s);
         let drains = self.at[n].keeps.drains.iter().all(|d| d.0);
         let Some(c) = self.care(n, s) else {
             return Err(format!(
@@ -615,7 +627,14 @@ impl Whole {
                     "node {n} says that service {s} is {d:?}, and it reads {:?}",
                     c.spec
                 );
-                self.at[n].keeps.unclear.remove(s);
+                let timed = d.state == State::Scheduled;
+                let makes_up = timed && c.spec.plan.is_some_and(|p| p.catch_up);
+                let until = self.at[n].free + LOOK;
+                let keeps = &mut self.at[n].keeps;
+                keeps.unclear.remove(s);
+                if makes_up {
+                    keeps.behind.insert(*s, until);
+                }
                 self.noted(n, *s);
                 continue;
             }
@@ -623,7 +642,11 @@ impl Whole {
             let Some(c) = self.care(n, *s) else { continue };
             // Nobody sees it try to start, but it says how often it did.
             while !c.spec.sound && !c.alive() && c.is_due(now) && c.doing.failures < d.failures {
-                let at = c.due.expect("it is due");
+                let due = c.due.expect("it is due");
+                // A drain may have held it back.
+                let last = c.doing.failures + 1 == d.failures;
+                let at = d.started.filter(|at| last && (due..=now).contains(at));
+                let at = at.unwrap_or(due);
                 c.fails_to_start(&PACE, at);
             }
             let waits = c.doing.state == State::Waiting && d.state == State::Waiting;

@@ -578,7 +578,8 @@ impl Care {
             self.spec = self.then.take().unwrap_or(self.spec);
         }
         (self.doing, self.on, self.late) = (*d, on && d.state != State::Stopped, false);
-        self.stops = (d.state == State::Stopping).then_some(now);
+        // Nobody knows for how long already.
+        self.stops = (d.state == State::Stopping).then_some(0);
         self.then = self.then.filter(|_| d.process.is_some());
         self.due = match d.state {
             State::Starting => Some(now),

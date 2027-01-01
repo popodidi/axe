@@ -1548,8 +1548,12 @@ impl Whole {
                 for (s, p) in &r.runs {
                     // `0`: it is about to start.
                     let real = at.services.get(s);
+                    // It may have said that, and read the next list, which
+                    // starts another one, before anybody looked.
+                    let now = self.sys.now;
+                    let next = |q: &Serves| r.seq < at.seq && q.since == now;
                     need!(
-                        p.process == 0 || real.is_none_or(|q| q.pid == p.process),
+                        p.process == 0 || real.is_none_or(|q| q.pid == p.process || next(q)),
                         "node {n} says service {s} is process {}, not {real:?}",
                         p.process
                     );

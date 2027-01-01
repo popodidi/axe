@@ -395,7 +395,7 @@ impl Rig {
             // What the model knows of one that is not there says nothing.
             *known = match self.there(&conn, s) {
                 true => self.service(&conn, s).1,
-                false => self.model.services[s].seen,
+                false => self.model.services.get(s).and_then(|v| v.seen),
             };
         }
         for (n, sent) in seen.sent.iter_mut().enumerate() {
