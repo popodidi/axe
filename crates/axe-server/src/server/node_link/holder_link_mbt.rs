@@ -592,8 +592,10 @@ impl Subject for Rig {
         let said = |e: String| format!("then, with every node back and all said: {e}");
         // What a removed node left goes on for as long as a hold lasts.
         let left = |rig: &Rig| rig.model.hold.values().any(|h| h.name() == "left");
+        // One that will not stop is made to before it goes elsewhere.
+        let rounds = if self.model.only_services { 7 } else { 4 };
         let (mut calm, mut waited) = (0, 0);
-        while calm < 4 {
+        while calm < rounds {
             match left(self) && waited < 16 {
                 true => waited += 1,
                 false => calm += 1,
@@ -728,7 +730,7 @@ pub(super) fn number(var: &str) -> Option<u64> {
 
 /// The sequences of one seed on `model`; what they reached, or the one that
 /// failed.
-pub(super) fn run(seed: u64, cases: u64, model: fn() -> System) -> Coverage {
+pub(super) fn run(seed: u64, cases: u64, mut model: impl FnMut() -> System) -> Coverage {
     let mut all = Coverage::default();
     let config = Config {
         seed,

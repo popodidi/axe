@@ -7,6 +7,7 @@
 //! a sequence gets far with them. The nodes are the model's: that a real one
 //! does what they do is for [`super::real_node_mbt`]. Left out of it: what
 //! `axe_model::services` says.
+use axe_model::coverage::Coverage;
 use axe_model::services;
 use axe_model::system::System;
 
@@ -21,10 +22,20 @@ fn cases() -> u64 {
     holder_link_mbt::cases() * 3 / 2
 }
 
+/// Each sequence is about something else than the one before.
+fn agree(seed: u64) -> Coverage {
+    let mut i = 0;
+    let model = move || {
+        i += 1;
+        System::of_services().about(i)
+    };
+    run(seed, cases(), model)
+}
+
 /// Every declared state, rule, fault and join must really have happened.
 #[test]
 fn whatever_happens_what_its_owner_asked_for_is_what_runs() {
-    let reached = run(SEED, cases(), System::of_services);
+    let reached = agree(SEED);
     let want = services::declared();
     report("service", TITLE, SEED, &reached, &want);
     let missing = reached.missing(&want);
@@ -36,7 +47,7 @@ fn whatever_happens_what_its_owner_asked_for_is_what_runs() {
 fn another_seed_agrees_too() {
     let seed = number("AXE_MBT_SEED").or_else(|| number("PROPTEST_RNG_SEED"));
     if let Some(seed) = seed.filter(|s| *s != SEED) {
-        let reached = run(seed, cases(), System::of_services);
+        let reached = agree(seed);
         report("service", TITLE, seed, &reached, &services::declared());
     }
 }

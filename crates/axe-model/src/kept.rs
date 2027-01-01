@@ -77,6 +77,10 @@ pub(crate) struct Keeps {
     said: BTreeMap<(usize, bool), Secs>,
     /// The last crash loop it told of at all: it does not have to again.
     told: BTreeMap<(usize, bool), Secs>,
+    /// The last crash loop of each that went on for so long that its owner is
+    /// to hear of it. They may hear only when it is over: what it tells waits
+    /// for the answer to what it told before.
+    ripe: BTreeMap<usize, Secs>,
     /// Since when these fail again and again, as it last said.
     loops: BTreeMap<usize, Secs>,
     /// Nobody can tell what it does for these, until it says so.
@@ -112,6 +116,7 @@ impl Default for Keeps {
             says: vec![],
             said: BTreeMap::new(),
             told: BTreeMap::new(),
+            ripe: BTreeMap::new(),
             loops: BTreeMap::new(),
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
@@ -540,6 +545,11 @@ impl Whole {
             true => behind.values_mut().for_each(|until| *until = free + LOOK),
             false => behind.retain(|_, until| *until + LOOK > free),
         }
+        let ripe = self.sys.nodes[n].care.iter().filter_map(|(s, (c, _))| {
+            let since = c.doing.looping?;
+            (now >= since + PACE.patience).then_some((*s, since))
+        });
+        self.at[n].keeps.ripe.extend(ripe);
         let mut skipped = vec![];
         for (s, (c, _)) in &mut self.sys.nodes[n].care {
             c.passes(&PACE, now);
@@ -959,11 +969,12 @@ impl Whole {
             .says
             .iter()
             .any(|(of, b)| (*of, b.owner) == (s, a.owner));
+        let ripe = a.owner && keeps.ripe.get(&s) == Some(&a.since);
         // Nobody saw it try, or can tell how often it failed.
         let c = self.sys.nodes[n].care.get(&s);
         let unseen = keeps.vague.contains_key(&s) || c.is_none_or(|c| !c.0.spec.sound);
         need!(
-            (due || unseen) && a.since <= now,
+            (due || unseen || ripe) && a.since <= now,
             "node {n} tells {who} of a crash loop of service {s} since {}, which is {c:?}",
             a.since
         );

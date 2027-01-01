@@ -658,8 +658,14 @@ impl Whole {
                 self.fault_on("node stopped under", n);
             }
             Do::Freeze(n, asleep) => {
-                // What ended just before, its loop may see only after that.
+                // What ended just before, its loop may see only after that;
+                // and read a list only then, if it says nothing of it yet.
                 self.hears(n);
+                let at = &self.at[n];
+                let read = at.report.as_ref().map(|r| r.seq) == Some(at.seq);
+                if !read && self.sys.only_services {
+                    self.all_unclear(n, false);
+                }
                 self.at[n].frozen = Some((now, asleep));
                 let what = if asleep { "asleep" } else { "paused" };
                 self.fault_on(&format!("node {what} under"), n);

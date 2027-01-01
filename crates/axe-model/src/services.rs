@@ -75,9 +75,9 @@ pub const SITUATIONS: [&str; 8] = [
     WAITS,
 ];
 pub(crate) const RUNS: &str = "running";
-const STOPPING: &str = "stopping";
+pub(crate) const STOPPING: &str = "stopping";
 pub(crate) const TIMED: &str = "running by the clock";
-const OFF: &str = "off";
+pub(crate) const OFF: &str = "off";
 pub(crate) const WAITS: &str = "not with its node yet";
 
 /// What can happen to it.
@@ -99,10 +99,12 @@ pub const MEETS: [&str; 13] = [
 /// What is easily left out of a sequence.
 pub(crate) const LATE: &str =
     "its node tells of a crash loop under an old number, and has it again: refused";
-const ANEW: &str = "its node counts its failures anew, and it failed since";
+pub(crate) const NEWS: &str = "a crash loop is told to its bot: a new one";
+pub(crate) const SKIPS: &str = "its time came while it ran: no run";
+pub(crate) const ANEW: &str = "its node counts its failures anew, and it failed since";
 
-const ON: &str = "it is turned on";
-const TURNED_OFF: &str = "it is turned off";
+pub(crate) const ON: &str = "it is turned on";
+pub(crate) const TURNED_OFF: &str = "it is turned off";
 const CHANGED: &str = "it is changed";
 const SAME: &str = "it is declared as it was";
 const MOVED: &str = "it is moved";
@@ -112,7 +114,7 @@ pub(crate) const SLEEPS: &str = "its node sleeps";
 pub(crate) const DIES: &str = "its node dies";
 const DRAINS: &str = "its node drains";
 const HALTS: &str = "its node drains and stops it";
-const GONE: &str = "its node is removed";
+pub(crate) const GONE: &str = "its node is removed";
 
 /// What the nodes do wrong, and the model expects of them.
 pub const UNREAD: &str = "ended, and asked for again unread: it does not run again";
@@ -139,6 +141,13 @@ impl System {
         s.hold.retain(|w, _| w.0 == Kind::Service);
         s.only_services = true;
         s
+    }
+
+    /// The `i`th sequence of a suite: each goes for something else than the
+    /// one before (see [`crate::aims`]).
+    pub fn about(mut self, i: usize) -> System {
+        self.aim = Some(i);
+        self
     }
 
     // --- The node.
@@ -237,7 +246,7 @@ impl System {
                 *number = told.map_or(*number, |t| t.number);
             }
             if timed && skips && was.process.is_some() && care.due != Some(now) {
-                joins.push("its time came while it ran: no run");
+                joins.push(SKIPS);
             }
             if timed && skips && holds && care.due.is_some_and(|d| d <= now) {
                 joins.push("its time came while its node drains: no run yet");
@@ -317,9 +326,7 @@ impl System {
         let new = self.alerts.insert((s, a));
         match a.owner {
             true => self.cov.join("a crash loop is told to its owner"),
-            false => self
-                .cov
-                .guard("a crash loop is told to its bot: a new one", new),
+            false => self.cov.guard(NEWS, new),
         }
     }
 
@@ -379,6 +386,12 @@ impl System {
 
     /// `step` is about to happen to some services.
     pub(crate) fn meets(&mut self, step: &Step) {
+        let new = self.would_meet(step);
+        self.met.0.extend(new);
+    }
+
+    /// What `step` would happen to now: services, and what each just does.
+    pub(crate) fn would_meet(&self, step: &Step) -> Vec<(usize, &'static str, &'static str)> {
         let on = |n: Node| self.on(n);
         let (of, what) = match *step {
             Step::Turn(s, true) => (vec![s], ON),
@@ -394,10 +407,15 @@ impl System {
             Step::Halt(n) => (on(n), HALTS),
             Step::Remove(n, force) if self.removes(n, force) => (on(n), GONE),
             Step::Restart => ((0..SERVICES).collect(), MEETS[12]),
-            _ => return,
+            _ => return vec![],
         };
-        let new: Vec<_> = of.iter().map(|s| (*s, self.situation(*s), what)).collect();
-        self.met.0.extend(new);
+        let all = of.into_iter().map(|s| (s, self.situation(s), what));
+        all.collect()
+    }
+
+    /// Whether that was done, and is counted once the service is as asked for.
+    pub(crate) fn waits_for(&self, m: &(usize, &'static str, &'static str)) -> bool {
+        self.met.0.contains(m)
     }
 
     /// What was done to the services that are as asked for now is counted.
@@ -688,6 +706,12 @@ impl System {
             *w = 1;
         }
         all.retain(|(_, s)| self.can(s));
+        let next = self.aims(&all);
+        let sum: u64 = all.iter().map(|o| o.0).sum();
+        let each = 3 * sum / (next.len() as u64).max(1);
+        for (w, _) in all.iter_mut().filter(|(_, s)| next.contains(s)) {
+            *w += each;
+        }
         all
     }
 }
@@ -699,7 +723,7 @@ pub fn declared() -> Declared {
     let mut joins = own(&[
         UNREAD,
         "given up, taken by the other node: service",
-        "its time came while it ran: no run",
+        SKIPS,
         "asked for one that is not there: refused",
         LATE,
         ANEW,
@@ -751,7 +775,7 @@ pub fn declared() -> Declared {
         states,
         transitions: to.into_iter().flat_map(said).collect(),
         guards: own(&[
-            "a crash loop is told to its bot: a new one",
+            NEWS,
             "a node may connect",
             "a removed node's service is free: the server was up",
             "a removed node's word counts: it read its last list",

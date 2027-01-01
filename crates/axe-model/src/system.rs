@@ -598,6 +598,8 @@ pub struct System {
     pub only_tasks: bool,
     /// Services and no tasks or bots: see [`crate::services`].
     pub only_services: bool,
+    /// With services only, what this sequence goes for.
+    pub(crate) aim: Option<usize>,
     /// How often those who follow each service heard of each event, and the
     /// alerts its bot was woken with.
     pub words: BTreeMap<(usize, Word), u64>,
@@ -716,6 +718,7 @@ impl System {
             most: None,
             only_tasks: false,
             only_services: false,
+            aim: None,
             words: BTreeMap::new(),
             perhaps: vec![],
             alerts: BTreeSet::new(),
