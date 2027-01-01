@@ -71,6 +71,8 @@ pub(crate) struct Keeps {
     /// still goes on.
     says: Vec<(usize, Alert)>,
     said: BTreeMap<(usize, bool), Secs>,
+    /// Since when these fail again and again, as it last said.
+    loops: BTreeMap<usize, Secs>,
     /// Nobody can tell what it does for these, until it says so.
     /// Since when, in seconds in which its loop was free.
     unclear: BTreeMap<usize, Secs>,
@@ -100,6 +102,7 @@ impl Default for Keeps {
             ended: BTreeMap::new(),
             says: vec![],
             said: BTreeMap::new(),
+            loops: BTreeMap::new(),
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
             behind: BTreeMap::new(),
@@ -391,7 +394,10 @@ impl Whole {
             keeps.vague.remove(&s);
         }
         for a in std::mem::take(&mut c.says) {
-            let clear = !keeps.vague.contains_key(&s);
+            // What the node says of a crash loop is enough to know when its
+            // owner is to hear of it.
+            let said = a.owner && known && keeps.loops.get(&s) == Some(&a.since);
+            let clear = said || !keeps.vague.contains_key(&s);
             if clear && !keeps.said.contains_key(&(s, a.owner)) {
                 keeps.says.push((s, a));
             }
@@ -405,6 +411,17 @@ impl Whole {
                 self.at[n].rests.insert(s, at + longer);
             }
             _ => drop(self.at[n].rests.remove(&s)),
+        }
+    }
+
+    /// `s` was given its next time by the clock: if that is almost now, the
+    /// node may have read it a moment later, and found the one after.
+    fn just_planned(&mut self, n: Node, s: usize) {
+        let now = self.sys.now;
+        let c = self.care(n, s).expect("just planned");
+        let soon = |at: Secs| at > now && at <= now + LOOK;
+        if c.spec.plan.is_some() && c.doing.next.is_some_and(soon) {
+            self.unclear(n, s);
         }
     }
 
@@ -441,6 +458,12 @@ impl Whole {
             let gone = self.at[n].keeps.dropped.remove(&s);
             if gone.is_some_and(|at| now <= at + LOOK) {
                 self.unclear(n, s);
+            }
+        }
+        for (s, c) in &after {
+            let due = before.get(s).and_then(|c| c.due);
+            if c.due != due {
+                self.just_planned(n, *s);
             }
         }
         let all: Vec<usize> = after.into_keys().collect();
@@ -722,6 +745,9 @@ impl Whole {
             _ => format!("{}{late}", how.name()),
         };
         c.gone(how, &PACE, now);
+        if anew {
+            self.just_planned(n, s);
+        }
         let skipped = self.at[n].keeps.skipped.remove(&s);
         if known {
             self.sys.cov.join(format!("its process ends: {what}"));
@@ -761,6 +787,10 @@ impl Whole {
                 // The one it told of is over.
                 self.at[n].keeps.said.retain(|of, _| of.0 != *s);
             }
+            match d.looping.filter(|_| clear) {
+                Some(at) => drop(self.at[n].keeps.loops.insert(*s, at)),
+                None => drop(self.at[n].keeps.loops.remove(s)),
+            }
             let unclear = self.at[n].keeps.unclear.contains_key(s);
             let may_halt = self.at[n].keeps.may_halt();
             let on = self.at[n].wants(*s).is_some();
@@ -796,6 +826,9 @@ impl Whole {
             }
             let vague = self.at[n].keeps.vague.contains_key(s);
             let Some(c) = self.care(n, *s) else { continue };
+            if vague && clear {
+                c.loops_since(d.looping);
+            }
             // Nobody sees it try to start, but it says how often it did.
             while !c.spec.sound && !c.alive() && c.is_due(now) && c.doing.failures < d.failures {
                 let due = c.due.expect("it is due");
@@ -851,8 +884,11 @@ impl Whole {
         let keeps = &self.at[n].keeps;
         let who = if a.owner { "its owner" } else { "its bot" };
         if let Some(since) = keeps.said.get(&(s, a.owner)) {
+            // It may be another one, but none that began after the last it
+            // spoke of.
+            let last = keeps.loops.get(&s).is_none_or(|at| a.since <= at + 1);
             need!(
-                *since == a.since || keeps.vague.contains_key(&s),
+                *since == a.since || (keeps.vague.contains_key(&s) && last),
                 "node {n} tells {who} of the crash loop of service {s} since {}, and told of the one since {since}",
                 a.since
             );

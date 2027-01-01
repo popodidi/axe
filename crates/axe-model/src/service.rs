@@ -577,6 +577,7 @@ impl Care {
         if d.process.is_none() {
             self.spec = self.then.take().unwrap_or(self.spec);
         }
+        self.alerted &= d.looping == self.doing.looping;
         (self.doing, self.on, self.late) = (*d, on && d.state != State::Stopped, false);
         // Nobody knows for how long already.
         self.stops = (d.state == State::Stopping).then_some(0);
@@ -638,7 +639,7 @@ impl Care {
     /// Its crash loop began then.
     pub fn loops_since(&mut self, at: Option<Secs>) {
         if self.doing.looping != at {
-            (self.doing.looping, self.loops) = (at, at);
+            (self.doing.looping, self.loops, self.alerted) = (at, at, false);
         }
     }
 
