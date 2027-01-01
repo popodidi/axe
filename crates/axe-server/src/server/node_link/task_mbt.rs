@@ -12,7 +12,7 @@ use axe_model::tasks;
 use super::holder_link_mbt::{self, number, report, run};
 
 /// The pinned seed: see [`super::holder_link_mbt`].
-const SEED: u64 = 3018;
+const SEED: u64 = 102;
 const TITLE: &str = "Task, with every way a run can end";
 /// A task may run so often.
 const MOST: u32 = 2;
