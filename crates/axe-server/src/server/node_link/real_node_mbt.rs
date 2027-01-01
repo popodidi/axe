@@ -65,7 +65,7 @@ use super::server_beside::{
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
-const SEED: u64 = 502;
+const SEED: u64 = 2000;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
@@ -2037,7 +2037,8 @@ const PROCESSES: u64 = 4;
 fn sequences(seed: u64) -> Coverage {
     let cases = number("AXE_MBT_CASES").unwrap_or(600);
     // One takes as long as many of the suite beside, whose count this is.
-    let each = 3 + cases / 30;
+    // Six for 60: every goal comes up twice at least ([`GOALS`]).
+    let each = 4 + cases / 30;
     let shares: Vec<String> = (0..PROCESSES)
         .map(|i| format!("{} {each}", seed.wrapping_add(i)))
         .collect();
