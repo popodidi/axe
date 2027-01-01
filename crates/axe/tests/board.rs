@@ -75,6 +75,10 @@ fn escalate(c: &mut Connection, id: i64) {
 
 /// An outbound card (a text message with buttons) of bot `cos`.
 fn card(c: &mut Connection, text: &str, task: Option<i64>) -> i64 {
+    card_at(c, text, task, T0)
+}
+
+fn card_at(c: &mut Connection, text: &str, task: Option<i64>, at: i64) -> i64 {
     let mut flags = json!({"buttons": [["Yes", "yes"]], "html": false});
     if let Some(t) = task {
         flags["task"] = json!(t);
@@ -88,7 +92,7 @@ fn card(c: &mut Connection, text: &str, task: Option<i64>) -> i64 {
         flags,
         ..Default::default()
     };
-    bot::record_message(c, &Actor::new("owner"), "cos", &m, T0)
+    bot::record_message(c, &Actor::new("owner"), "cos", &m, at)
         .unwrap()
         .0
 }
@@ -552,7 +556,8 @@ fn card_wake_asks_for_the_card_and_the_decide_line() {
         "{note}"
     );
     assert!(!note.contains("server posts"), "{note}");
-    card(&mut c, "Deploy now?", Some(t));
+    // Sent after the escalation, which has the real clock's time.
+    card_at(&mut c, "Deploy now?", Some(t), axe::routine::now());
     assert!(board::card_needs(&c, "cos").unwrap().is_empty());
 }
 

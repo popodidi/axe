@@ -318,8 +318,8 @@ CREATE TABLE routines (
  archived INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
-INSERT INTO "routines" VALUES(1,'{"cron":"0 9 * * *","detail":"## Outcome\nreport","labels":["trading","acme"],"name":"nightly","owner":"bot:cos","timezone":"UTC","title":"Nightly report"}',1,0,1893488400,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z');
-INSERT INTO "routines" VALUES(2,'{"cron":"0 9 * * 1","detail":"d","labels":["axe-os"],"name":"weekly","timezone":"UTC","title":"Weekly"}',0,0,1893488400,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z');
+INSERT INTO "routines" VALUES(1,'{"cron":"0 9 * * *","detail":"## Outcome\nreport","labels":["trading","acme"],"name":"nightly","owner":"bot:cos","timezone":"UTC","title":"Nightly report"}',1,0,4070941200,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z');
+INSERT INTO "routines" VALUES(2,'{"cron":"0 9 * * 1","detail":"d","labels":["axe-os"],"name":"weekly","timezone":"UTC","title":"Weekly"}',0,0,4070941200,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z');
 CREATE TABLE rule_events (
  id INTEGER PRIMARY KEY, rule_id INTEGER, at TEXT NOT NULL, actor TEXT NOT NULL,
  session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL
