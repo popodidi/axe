@@ -1727,7 +1727,8 @@ impl System {
     }
 
     /// The removed node `n` says what it still runs. Once it has read that no
-    /// service is its own, what it does not run is free for the other node.
+    /// service is its own, what it does not run is free for the other node. It
+    /// speaks for its own program: what one before it held runs out.
     fn last_word(&mut self, n: Node, r: &Report) {
         let read = r.seq == self.nodes[n].side.seq;
         self.cov
@@ -1735,7 +1736,9 @@ impl System {
         if !read {
             return;
         }
-        for i in (0..self.services.len()).filter(|i| !r.runs.contains_key(i)) {
+        let past = self.nodes[n].past.clone();
+        let may = |i: &usize| !r.runs.contains_key(i) && !past.contains(i);
+        for i in (0..self.services.len()).filter(may) {
             let w = Work(Kind::Service, i);
             if self.hold[&w].left_by(n) {
                 self.holder(w, "its removed node stopped", |h| h.stopped(n));
@@ -2556,7 +2559,7 @@ impl System {
         let now = self.now;
         let told = self.nodes[n].link.connected().then_some(now);
         // That word is for its program, and for what that one may run.
-        let past = std::mem::take(&mut self.nodes[n].past);
+        let past = self.nodes[n].past.clone();
         // Only what is open is settled at once; an offer runs out.
         let all = self.unresolved(n);
         for w in self.works().filter(|w| all || w.0 == Kind::Service) {
