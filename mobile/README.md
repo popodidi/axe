@@ -221,6 +221,16 @@ Opening a goal reads its ten latest progress entries. A link such as
 `[Spend](widget:axe.cost)` opens the built-in view even on a phone that does
 not run widgets from the store.
 
+## Pulse
+
+The page adds to the tile’s live work a bot filter, each node’s runtimes and
+quota windows, 14 days of activity, services and routines. Tap a day for its
+numbers, a task to open it or a routine for its latest task. The phone and
+Desktop read daily and hourly totals with the same code in
+`packages/client-core/src/pulse-stats.ts`. Only the page reads history.
+The dots stop when the graph leaves the screen, when the connection drops or
+when Reduce Motion is on.
+
 ## Widgets bots make
 
 A widget from the store runs as it does on Desktop: the same bundle, manifest

@@ -177,6 +177,7 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "pin-widget:axe.pulse" }
 - extendedWaitUntil: { visible: { id: "tab-widget:axe.fleet" }, timeout: 10000 }
 - takeScreenshot: 14-pulse-${MODE}
+- runFlow: pulse.yaml
 - tapOn: { id: "tab-widget:axe.fleet" }
 - extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
 - tapOn: "Close"

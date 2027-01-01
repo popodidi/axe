@@ -6875,7 +6875,7 @@ enum BotCmd {
         /// label or --all subscription also takes). "" for none
         #[arg(long)]
         wake: Option<String>,
-        /// Events that only ride along on the next run; same names. "" for
+        /// Events that only ride along on the next `background` run; same names. "" for
         /// none. Task events only
         #[arg(long)]
         ride: Option<String>,

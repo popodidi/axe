@@ -14,7 +14,11 @@
 //! - no wake is lost: at the end, with the bot resumed and every run
 //!   finished, claims deliver every wake still queued;
 //! - a notes write with a stale `notes_rev` always fails with
-//!   `NotesConflict` and changes nothing; a fresh one bumps the revision.
+//!   `NotesConflict` and changes nothing; a fresh one bumps the revision;
+//! - a task event that only rides along never causes a run: it waits in no
+//!   wake of its own, the next `background` run that starts for another
+//!   reason gets all waiting ones in one digest, a run in a chat gets none,
+//!   and a run that fails hands them back.
 //!
 //! Multi-node (store doc
 //! harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §4.3, Phase 3):
@@ -31,7 +35,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use axe_core::bot::{self, NewMessage};
-use axe_core::db::{self, Actor};
+use axe_core::db::{self, Actor, Fields, NewTask};
+use axe_core::subscription::{self, Change};
 use proptest::prelude::*;
 use rusqlite::Connection;
 
@@ -50,6 +55,8 @@ enum Action {
     WakeOn(usize, usize),
     /// An owner message in chat `CHATS[i]` (i ≥ 1).
     Message(usize),
+    /// A task event the bot's subscription only lets ride along.
+    Ride,
     /// Node `NODES[n]` claims the bot's next ready context.
     Claim(usize),
     /// Live run `i` (mod live runs) takes its inbox through a hook.
@@ -80,6 +87,7 @@ fn action() -> impl Strategy<Value = Action> {
         3 => (0..3usize).prop_map(Action::Wake),
         2 => (0..3usize, 0..2usize).prop_map(|(i, n)| Action::WakeOn(i, n)),
         3 => (1..3usize).prop_map(Action::Message),
+        2 => Just(Action::Ride),
         4 => (0..2usize).prop_map(Action::Claim),
         3 => (0..4usize, 0..3usize).prop_map(|(run, hook)| Action::Take { run, hook }),
         3 => (0..4usize, 0..3u8).prop_map(|(run, how)| Action::Finish { run, how }),
@@ -111,6 +119,9 @@ struct Rig {
     /// of its latest run.
     saved_by: BTreeMap<String, String>,
     last_node: BTreeMap<String, String>,
+    /// Ride-along events no run has, and those a live run got.
+    riding: usize,
+    rode: BTreeMap<i64, usize>,
     _dir: tempfile::TempDir,
 }
 
@@ -126,6 +137,11 @@ impl Rig {
         bot::create(&mut conn, &who(), &nb, T0).unwrap();
         conn.execute("UPDATE bots SET max_concurrent_runs=?1", [max])
             .unwrap();
+        let all = Change {
+            all: true,
+            ..Default::default()
+        };
+        subscription::subscribe(&mut conn, &who(), "b", &all, "test", T0).unwrap();
         let tx = conn.transaction().unwrap();
         let allowed: Vec<String> = NODES.iter().map(|n| format!("node:{n}")).collect();
         axe_core::node_bind::set_allowed(&tx, "b", &allowed).unwrap();
@@ -144,6 +160,8 @@ impl Rig {
             wake_node: BTreeMap::new(),
             saved_by: BTreeMap::new(),
             last_node: BTreeMap::new(),
+            riding: 0,
+            rode: BTreeMap::new(),
             _dir: dir,
         };
         // Wakes `create` queued (the first run's).
@@ -266,8 +284,22 @@ impl Rig {
         assert_eq!(c.prev_node, prev, "claim on {node} of {ctx}");
         self.last_node.insert(ctx.clone(), node.clone());
         self.live_node.insert(c.run, node);
+        let (digests, caused): (Vec<_>, Vec<_>) = c
+            .wakes
+            .iter()
+            .partition(|w| w.body.starts_with("Task events since"));
+        assert!(!caused.is_empty(), "only ride-alongs caused run {}", c.run);
+        let got: Vec<&str> = digests.iter().map(|w| w.body.as_str()).collect();
+        if ctx == "background" && self.riding > 0 {
+            assert_eq!(got.len(), 1, "run {} in {ctx}: {got:?}", c.run);
+            let all = format!("new {} (", self.riding);
+            assert!(got[0].contains(&all), "{all:?} not in {got:?}");
+            self.rode.insert(c.run, std::mem::take(&mut self.riding));
+        } else {
+            assert!(got.is_empty(), "run {} in {ctx}: {got:?}", c.run);
+        }
         let ids: Vec<(i64, Option<String>)> =
-            c.wakes.iter().map(|w| (w.id, w.context.clone())).collect();
+            caused.iter().map(|w| (w.id, w.context.clone())).collect();
         self.delivered(c.run, &ctx, &ids);
         self.live.insert(c.run, ctx);
         true
@@ -305,6 +337,10 @@ impl Rig {
         self.live.remove(&run);
         self.live_node.remove(&run);
         self.returned(run);
+        let rode = self.rode.remove(&run).unwrap_or(0);
+        if how == 1 {
+            self.riding += rode;
+        }
     }
 
     fn apply(&mut self, a: &Action) {
@@ -353,6 +389,20 @@ impl Rig {
                         .unwrap();
                 self.wakes
                     .insert(wake.unwrap(), format!("telegram:{}", CHATS[*i]));
+            }
+            Action::Ride => {
+                let t = NewTask {
+                    title: "t",
+                    detail: "",
+                    state: "pending",
+                    agent: None,
+                };
+                let f = Fields {
+                    owner: Some("bot:b".into()),
+                    ..Default::default()
+                };
+                db::add_task_full(&mut self.conn, &who(), &t, &[], None, None, &f).unwrap();
+                self.riding += 1;
             }
             Action::Claim(n) => {
                 self.claim(*n);
@@ -549,6 +599,15 @@ impl Rig {
             )
             .unwrap();
         assert_eq!(orphans, 0, "a wake without a context");
+        let digests: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM bot_wakes WHERE run_id IS NULL AND key LIKE 'ride:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(digests, 0, "a ride-along digest waits to cause a run");
     }
 
     /// No lost wakes: resumed, with every run ended, claims (as the node

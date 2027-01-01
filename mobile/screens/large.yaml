@@ -104,6 +104,7 @@ appId: io.axeos.mobile.edge
 - tapOn: "Back|Close search"
 - tapOn: { id: "pin-widget:axe.pulse" }
 - extendedWaitUntil: { visible: { id: "tab-widget:axe.pulse" }, timeout: 10000 }
+- runFlow: { file: pulse.yaml, env: { MODE: "large" } }
 - repeat: { times: 4, commands: [{ swipe: { start: "85%,93%", end: "15%,93%", duration: 400 } }] }
 - tapOn: { id: "tab-widget:calendar-load" }
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 240000 }

@@ -94,9 +94,18 @@ fake.loads["office-mini"] = {
   node_version: "0.18.0",
 };
 fake.runtimes = [
-  { name: "claude-1", harness: "claude-code", state: "ok", healthy: true },
+  {
+    name: "claude-1", harness: "claude-code", state: "ok", healthy: true,
+    quota: { window: "seven_day", utilization: 0.42 },
+    model_limits: [
+      { model: "Opus", utilization: 1, held: true, resets_at: Math.floor(started / 1000) + 7200 },
+      { model: "Sonnet", utilization: 0.32, held: false },
+    ],
+  },
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
+
+fake.services = [{ name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } }];
 
 fake.about.harbor.allowed_nodes = ["office-mini"];
 fake.about.ledger = { agent: "claude-1", allowed_nodes: ["office-mini"] };

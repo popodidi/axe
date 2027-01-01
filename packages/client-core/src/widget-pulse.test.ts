@@ -64,3 +64,12 @@ describe("axe.pulse where there is little room", () => {
     expect(textsOf(none)).toContain("Unable to load nodes: 403 forbidden");
   });
 });
+
+it("one bot’s graph, counts and tasks agree, while the fleet stays in sight", () => {
+  const p = pulseOf(data, "harbor");
+  expect(p.runs).toBe(3);
+  expect(p.flow.agents.map((a) => a.key)).toEqual(["harbor"]);
+  expect(p.tasks.running.map((t) => t.id)).toEqual([418]);
+  expect(p.escalated).toBe(0);
+  expect(p.nodesOn).toBe("1/2");
+});

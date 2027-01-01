@@ -3070,7 +3070,7 @@ pub fn claim_context_ms(
         "UPDATE bot_contexts SET live_run_id=?1, last_run_at=?2 WHERE id=?3",
         params![run, ts(now), ctx],
     )?;
-    crate::subscription::attach_ride(tx, bot_id, run, now)?;
+    crate::subscription::attach_ride(tx, bot_id, ctx, run, now)?;
     crate::subscription::refresh_batches(tx, bot_id, now)?;
     // A wake for another node waits for a run there (`axe bot wake --node`).
     tx.execute(

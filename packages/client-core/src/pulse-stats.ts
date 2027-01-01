@@ -4,7 +4,7 @@
  * from the stats views.
  */
 import type { StatsData, TaskSummary } from "@axe-os/api-types";
-import { ownerKey } from "@axe-os/client-core";
+import { ownerKey } from "./pulse";
 
 export const DAYS = 14;
 
