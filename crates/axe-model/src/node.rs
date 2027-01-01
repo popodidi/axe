@@ -2087,11 +2087,12 @@ impl Whole {
             }
             out.retain(|(_, d)| Whole::helps(d));
         } else if self.sys.only_services && self.sys.cov.steps >= GOAL_FROM {
-            let mut next = self.tells();
-            next.retain(|d| self.can(d));
+            // Of what can be done now, no more: a node dials by itself.
+            let next = self.tells();
             let sum: u64 = out.iter().map(|o| o.0).sum();
+            let mut next: Vec<_> = out.iter_mut().filter(|o| next.contains(&o.1)).collect();
             let each = 3 * sum / (next.len() as u64).max(1);
-            out.extend(next.into_iter().map(|d| (each, d)));
+            next.iter_mut().for_each(|o| o.0 += each);
         }
         out
     }
