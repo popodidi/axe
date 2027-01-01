@@ -92,7 +92,16 @@ after 45 seconds or more without one kills such services within a second. A
 service of a bot on one node keeps running while the server is away, as
 before.
 
-In two cases a node cannot know that it lost a service, and runs it until it
+Removing a node (`axe node rm`) takes effect at once: its keys stop working
+and the server tells it to stop its services. You can declare them on another
+node right away. Each starts there as soon as the removed node said that it
+stopped it, within seconds if the node is connected. If the node is cut off or
+does not answer, the service starts once the removed node must have stopped it
+by itself: at most 60 seconds after the server's last word to it, so without a
+wait when the node had been silent for longer. Removing the node again,
+declaring the service anew or restarting the server does not change that wait.
+
+In three cases a node cannot know that it lost a service, and runs it until it
 is connected to the server again:
 
 - The node is a virtual machine that was paused or restored from a saved
@@ -100,6 +109,9 @@ is connected to the server again:
 - The bot was allowed on this node only, and you allowed it on a second one
   and moved the service there while this node was cut off or asleep. Connect
   the node first, or stop `axe node` there.
+- The bot was allowed on this node only, and you removed the node while it was
+  cut off or asleep. A removed node cannot connect again: stop `axe node` there
+  before you declare the service on another node.
 
 ## Restart policy
 

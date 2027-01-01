@@ -582,8 +582,7 @@ impl Whole {
             }
             Do::Kill(n) => {
                 self.fault_on("node dies under", n);
-                if self.sys.nodes[n].link.open()
-                    || self.sys.nodes[n].link.state == Conn::Connecting
+                if self.sys.nodes[n].link.open() || self.sys.nodes[n].link.state == Conn::Connecting
                 {
                     self.sys.broken(n);
                 }

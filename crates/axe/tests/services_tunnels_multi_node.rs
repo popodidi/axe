@@ -511,6 +511,82 @@ fn service_tokens_die_when_their_node_goes() {
     assert!(!works(&t), "removing the node revokes it");
 }
 
+/// A removed node that says nothing more may still run its service: nobody
+/// gets it before its lease ran out. Not by removing the node again, nor by
+/// declaring the service anew, nor by a new node of the same name; and a
+/// server that starts in between still knows.
+#[test]
+fn a_removed_nodes_service_waits_until_its_lease_ran_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let srv = start(&base, &[]);
+    let (a, b) = two_nodes(&srv, &base);
+    let set = |srv: &Server, node: &str| {
+        srv.ok(&[
+            "service",
+            "set",
+            "xs",
+            "--owner",
+            "bot:x",
+            "--command",
+            "sleep 30",
+            "--node",
+            node,
+        ]);
+    };
+    let fence = |srv: &Server, n: &Node| {
+        let d = n.report(srv, json!({}), json!({}));
+        d.get("xs").and_then(|s| s["fence"].as_i64())
+    };
+    let until = |srv: &Server| -> i64 {
+        axe::db::open(&srv.db)
+            .unwrap()
+            .query_row(
+                "SELECT expires_at FROM work_leases WHERE work_kind='service' AND work_id='xs'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    set(&srv, "b");
+    let old = fence(&srv, &b).unwrap();
+    b.report(&srv, json!({"xs": running(7)}), json!({"xs": old}));
+    let ends = until(&srv);
+    srv.ok(&["node", "rm", "b", "--force", "--note", "test"]);
+    set(&srv, "a");
+    assert_eq!(fence(&srv, &a), None, "b may still run it");
+    let out = srv.run(&["node", "rm", "b", "--force", "--note", "again"]);
+    assert!(!out.status.success());
+    assert_eq!(fence(&srv, &a), None, "removed twice");
+    srv.ok(&["service", "stop", "xs"]);
+    srv.ok(&["service", "start", "xs"]);
+    assert_eq!(fence(&srv, &a), None, "switched off and on");
+    srv.ok(&["service", "rm", "xs"]);
+    assert_eq!(fence(&srv, &a), None, "deleted");
+    set(&srv, "a");
+    assert_eq!(fence(&srv, &a), None, "declared anew");
+    drop(srv);
+    let srv = start(&base, &[]);
+    assert_eq!(fence(&srv, &a), None, "the server started again");
+    // Another machine under the removed node's name is not that node.
+    let b = Node::register(&srv, "b", enroll(&srv, "b"));
+    srv.ok(&["bot", "set", "x", "--allow-node", "b", "--why", "test"]);
+    set(&srv, "b");
+    assert_eq!(fence(&srv, &b), None, "a new node of the same name");
+    assert_eq!(until(&srv), ends, "none of it makes the wait longer");
+    // The time is over.
+    axe::db::open(&srv.db)
+        .unwrap()
+        .execute(
+            "UPDATE work_leases SET expires_at=?1",
+            [axe::remote::epoch()],
+        )
+        .unwrap();
+    wait("the new node gets it", 30, || {
+        fence(&srv, &b).is_some_and(|f| f > old)
+    });
+}
+
 /// S3 and ST-2 B: a node that stops reporting loses its service leases
 /// after the lease time; the token goes with them and the service's node
 /// takes it again under a new fence.

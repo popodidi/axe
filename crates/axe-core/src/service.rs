@@ -1398,9 +1398,7 @@ pub fn sync(
     // Leases this node holds on services it no longer runs go once it has
     // stopped them.
     let mine: Vec<String> = tx
-        .prepare(
-            "SELECT work_id FROM work_leases WHERE work_kind=?1 AND node_id=?2 AND state<>?3",
-        )?
+        .prepare("SELECT work_id FROM work_leases WHERE work_kind=?1 AND node_id=?2 AND state<>?3")?
         .query_map(params![SERVICE, dispatcher, lease::LEFT], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for name in mine {

@@ -77,7 +77,9 @@ Its actions, each confirmed in a dialog (a refusal stays in the dialog):
   its services' API tokens stop working, so its bots can move. Refused while it is live.
 - **Remove…** (`DELETE /api/nodes/<id>`, an optional reason): refused while
   a bot lives on it or it holds open runs; *Force* reconciles its runs and
-  pauses and unbinds its bots.
+  pauses and unbinds its bots. Its services start on another node only once
+  it stopped them, or after at most 60 seconds
+  ([Service](../primitives/service.md#which-node-runs-it)).
 
 ### Speech-to-text
 

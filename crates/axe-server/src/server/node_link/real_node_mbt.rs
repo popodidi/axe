@@ -2150,10 +2150,7 @@ const STORIES: &[(&str, Story)] = &[
         alone_through_an_outage,
     ),
     ("a removed node that is cut off", removed_while_cut_off),
-    (
-        "a removed node that is connected",
-        removed_while_connected,
-    ),
+    ("a removed node that is connected", removed_while_connected),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
     ("told to stop, its last answer lost", stopped_unanswered),

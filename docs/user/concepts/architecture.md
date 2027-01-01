@@ -99,7 +99,11 @@ node's bot and service leases just before each frame it sends, at least
 every 10 s, so a lease always outlasts the node's 45 s self-fence; a moved
 service's lease goes to its new node only once the old one applied the last
 list and stopped it (`service::Pushed`, `lease::renew`, `push_work` in
-`server/scheduler.rs`).
+`server/scheduler.rs`). A removed node (`axe node rm`) gets one last, empty list;
+its service leases are free once it applied that, or when they end. That is
+60 s after the server's last word, and not the node's 45 s: the server does not
+know when the node read that word (`lease::leave_services`,
+`node_link::dismiss`).
 
 **Tuple routing.** A rule picks an ordered list of (node, runtime) tuples,
 and work runs on the first usable one (`crates/axe-core/src/placement.rs`:

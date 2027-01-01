@@ -353,7 +353,7 @@ node runs) is a 409 `stale_fence`. A node that has not heard from the server for
 45 seconds kills those it runs under a fence (`push::watch`). A lease that
 lapses revokes the token of a service whose bot is allowed on several
 nodes (`lease::expire_services`); disallowing its node, reconciling its
-node and `axe node rm` revoke any service token minted there. A service token records its node (`tokens.node`).
+node and `axe node rm` revoke any service token minted there. After `axe node rm` the lease stays (state `left`) until the node says that it stopped the service, or the lease ends (`service::left`, `lease::expire_left`). A service token records its node (`tokens.node`).
 `POST /api/tunnels` takes `"node"`: from a run the tunnel binds to the
 run's node (another is 403); otherwise it must be one of the owner's
 allowed nodes, and is required (400) when the owner is allowed on several
@@ -484,7 +484,7 @@ remove nodes and nothing else of IAM:
 | `axe node logs ID -n N` | `GET /api/nodes/<id>/logs?lines=N` | The node's own process log, relayed from it (the last N lines, default 200, at most 2000; 503 when it is not connected) |
 | `axe node rotate-key ID --grace 10m` | `POST /api/nodes/<id>/rotate-key` | A new key (shown once); the old ones work for the grace (default 1 h; `0` revokes them now) |
 | `axe node reconcile ID --note …` | `POST /api/nodes/<id>/reconcile` | For a dead node: its claimed tasks are escalated (`runtime`), its runs and bot runs end, and the API tokens of services started there stop working (a service gets a new one when it starts). Refused while its lease is held |
-| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys and pinned identity, ends its link, closes its tunnels and the sealed forms it signed that are still open (`closed_forms`), drops its lease and its samples; archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
+| `axe node rm ID --note …` | `DELETE /api/nodes/<id>` | Revokes its keys and pinned identity, ends its link, closes its tunnels and the sealed forms it signed that are still open (`closed_forms`), drops its lease and its samples; another node starts its services only once it stopped them, or after at most 60 s ([which node runs it](../primitives/service.md#which-node-runs-it)); archived bots on it are unbound. Refused while a bot (not archived) lives on it or it holds open runs. `--force` (a dead or compromised host) reconciles its runs, pauses and unbinds its bots (`node:none`, no node runs them) and alerts the owner |
 
 A node's row keeps what it said at its last register (`last_build`,
 `last_protocol`, `os`, `arch`), its `labels`, its pinned `pubkey` and

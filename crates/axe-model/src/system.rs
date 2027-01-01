@@ -2071,9 +2071,7 @@ impl System {
                     if now < p.known.1 {
                         (p.known.1, p.spared) = (now, now + 60);
                     }
-                    if self.nodes[n].link.open()
-                        || self.nodes[n].link.state == Conn::Connecting
-                    {
+                    if self.nodes[n].link.open() || self.nodes[n].link.state == Conn::Connecting {
                         self.cut(n, "the server restarts");
                     }
                     self.nodes[n].old = None;
@@ -2740,6 +2738,7 @@ pub fn declared() -> Declared {
             "link: live --the node is removed--> parting",
             "link: parting --it runs no service any more--> refused",
             "link: parting --no answer--> refused",
+            "link: parting --the server restarts--> refused",
             "link: live --the server restarts--> down",
         ]),
         guards: own(&[
