@@ -604,7 +604,9 @@ impl Care {
         };
         self.since = d.started.map(|at| at + self.slept);
         self.ever = d.started.is_some() || d.failures > 0;
-        self.perhaps = !self.alive() && d.failures == 0 && d.restarts == 0;
+        // Nor does a run by the clock that could not start count as one.
+        let none = d.failures == 0 || d.refused;
+        self.perhaps = !self.alive() && none && d.restarts == 0;
         // That many at least.
         self.fails = u32::from(d.state == State::Waiting || d.looping.is_some());
         let over = self
