@@ -16,7 +16,7 @@ use crate::coverage::Declared;
 use crate::holder::State as Hold;
 use crate::parts::{Kind, Work};
 use crate::service::{events, Alert, Care, Doing, Event, How, Pace, Plan, Restart, Spec, State};
-use crate::system::{Call, Peer, Process, Step, System, Told, NODES, SERVICES};
+use crate::system::{Ask, Call, Peer, Process, Step, System, Told, NODES, SERVICES};
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -99,6 +99,7 @@ pub const MEETS: [&str; 13] = [
 /// What is easily left out of a sequence.
 pub(crate) const LATE: &str =
     "its node tells of a crash loop under an old number, and has it again: refused";
+pub(crate) const OLD: &str = "its key is asked for under an old number: refused";
 pub(crate) const NEWS: &str = "a crash loop is told to its bot: a new one";
 pub(crate) const SKIPS: &str = "its time came while it ran: no run";
 pub(crate) const ANEW: &str = "its node counts its failures anew, and it failed since";
@@ -610,11 +611,12 @@ impl System {
     pub(crate) fn service_steps(&self) -> Vec<(u64, Step)> {
         let unread = self.nodes.iter().any(|p| !p.link.idle() && !p.link.silent);
         let long = if unread { 1 } else { 5 };
-        // A word of a crash loop that is long on its way: until its number is
-        // void, and after.
+        // A word of a crash loop, or a question for a key, that is long on its
+        // way: until its number is void, and after.
+        let slow = |c: &Call| c.alert.is_some() || c.ask == Ask::Key;
         let void = |c: &Call| c.number.is_some() && self.hold[&c.work].number() != c.number;
         let tells = |p: &Peer, late: bool| {
-            let mut all = p.calls.iter().filter(|c| c.alert.is_some());
+            let mut all = p.calls.iter().filter(|c| slow(c));
             all.any(|c| c.number.is_some() && void(c) == late)
         };
         let cut = self.nodes.iter().any(|p| p.link.silent && tells(p, false));
@@ -655,10 +657,10 @@ impl System {
             ]);
             for c in &p.calls {
                 let held = self.hold[&c.work].node() == Some(n);
-                let soon = match c.alert {
-                    Some(_) if void(c) && held => 30,
-                    Some(_) => 1,
-                    None => 8,
+                let soon = match slow(c) {
+                    true if void(c) && held => 30,
+                    true => 1,
+                    false => 8,
                 };
                 all.push((3 * soon, Step::Arrive(n, c.id, false)));
                 all.push((soon, Step::Arrive(n, c.id, true)));
@@ -726,6 +728,7 @@ pub fn declared() -> Declared {
         SKIPS,
         "asked for one that is not there: refused",
         LATE,
+        OLD,
         ANEW,
         "its time came while its node drains: no run yet",
         "link lost, the node stops it: service",

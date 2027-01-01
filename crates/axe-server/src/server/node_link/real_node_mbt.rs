@@ -1819,6 +1819,9 @@ fn a_share_of_the_suite() {
                     rig.b.model.goal = goals.next();
                     rig.b.model.story = stories.next().unwrap_or(0) as usize;
                     (0..SERVICES).for_each(|s| rig.keyless(s));
+                    if rig.b.model.begins_alone() {
+                        rig.alone_on(0);
+                    }
                     return rig;
                 }
                 let mut rig = Rig::new(clock.clone());
@@ -2096,10 +2099,10 @@ fn run(shares: &[String]) -> Coverage {
 /// The sequences are shared out: each process begins with its own seed.
 const PROCESSES: u64 = 4;
 
-/// Services only, and all that can be done to them: two thirds as many.
+/// Services only, and all that can be done to them: nearly as many.
 fn of_services(seed: u64) -> Coverage {
     let cases = number("AXE_MBT_CASES").unwrap_or(600);
-    let each = 2 + cases / 30;
+    let each = 3 + cases / 30;
     let share = |i| format!("{} {each}{SERVICES_ONLY}", seed.wrapping_add(i));
     let shares: Vec<String> = (0..PROCESSES).map(share).collect();
     let reached = run(&shares);

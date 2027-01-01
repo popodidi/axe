@@ -2193,6 +2193,7 @@ impl System {
             Ask::Key => here && s.on,
             _ => h.node().is_some(),
         };
+        let old = call.number.is_some() && here && s.on && h.node() == Some(n);
         // A removed node's word of it does not count any more.
         let holds = holds && !h.left_by(n);
         let ok = match call.ask {
@@ -2202,6 +2203,9 @@ impl System {
         self.cov.guard("a number counts: service", holds);
         if ok && call.ask == Ask::Key {
             self.services[call.work.1].key = Some(n);
+        }
+        if call.ask == Ask::Key && !ok && old {
+            self.cov.join(crate::services::OLD);
         }
         if call.alert.is_some() && !ok && h.node() == Some(n) {
             self.cov.join(crate::services::LATE);

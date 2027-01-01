@@ -6,9 +6,9 @@
 use crate::parts::{Kind, Work};
 use crate::service::{Spec, State};
 use crate::services::{
-    ANEW, GONE, KINDS, LATE, MEETS, NEWS, ON, RUNS, SKIPS, STOPPING, TIMED, UNREAD,
+    ANEW, GONE, KINDS, LATE, MEETS, NEWS, OLD, ON, RUNS, SKIPS, STOPPING, TIMED, UNREAD,
 };
-use crate::system::{Call, Step, System, SERVICES, SURE};
+use crate::system::{Ask, Call, Step, System, SERVICES, SURE};
 
 /// An aim, in the words it is counted with.
 #[derive(Debug, Clone, Copy)]
@@ -36,6 +36,7 @@ fn aims() -> Vec<Aim> {
         KEY_ENDS,
         ANEW,
         LATE,
+        OLD,
         SKIPS,
         UNREAD,
         SURE,
@@ -44,10 +45,10 @@ fn aims() -> Vec<Aim> {
     ]
     .into_iter()
     .cycle()
-    .take(24)
+    .take(27)
     .enumerate()
     {
-        aims.insert(i * 4, Aim::Once(what));
+        aims.insert(i * 3, Aim::Once(what));
     }
     aims
 }
@@ -97,10 +98,16 @@ impl System {
             of.cloned().collect()
         };
         let time = || of(&|d| matches!(d, Step::Later(15 | 47)));
-        // A word of a crash loop that is to come too late.
-        let word = |c: &&Call| c.alert.is_some() && c.number.is_some() && c.work.1 == s;
+        // A word of a crash loop, or a question for a key, that is to come too late.
+        let word = |c: &&Call| {
+            let it = match aim {
+                Aim::Once(LATE) => c.alert.is_some(),
+                Aim::Once(OLD) => c.ask == Ask::Key,
+                _ => false,
+            };
+            it && c.number.is_some() && c.work == Work(Kind::Service, s)
+        };
         let word = self.nodes[n].calls.iter().find(word);
-        let word = word.filter(|_| matches!(aim, Aim::Once(LATE)));
         let late =
             |d: &Step| matches!(*d, Step::Arrive(_, id, _) if word.is_some_and(|c| c.id == id));
         // What is between the server and the nodes, and then a while.
@@ -191,14 +198,14 @@ impl System {
                     moves => moves,
                 }
             }
-            Aim::Once(KEY_ENDS) if runs => {
+            Aim::Once(KEY_ENDS | OLD) if runs => {
                 of(&|d| *d == Step::ServiceKey(n, s) || matches!(d, Step::Allow))
             }
             // Its node knows of none of the failures the server heard of.
             Aim::Once(ANEW) if seen > 1 && care.is_some_and(|c| c.doing.failures > 1) => {
                 of(&|d| *d == Step::Crash(n))
             }
-            Aim::Once(LATE) if word.is_some() => match word.map(|c| (c.id, c.number)) {
+            Aim::Once(LATE | OLD) if word.is_some() => match word.map(|c| (c.id, c.number)) {
                 Some((_, number)) if number == hold.number() => cut(),
                 Some((id, _)) if hold.node() == Some(n) => {
                     of(&|d| *d == Step::Arrive(n, id, false))

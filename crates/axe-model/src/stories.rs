@@ -39,7 +39,7 @@ const fn story(
     }
 }
 
-const STORIES: [Story; 16] = [
+const STORIES: [Story; 22] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
         let p = &w.sys.nodes[n];
         match (c.doing.state, p.draining || p.halted) {
@@ -114,12 +114,59 @@ const STORIES: [Story; 16] = [
     story(kept::UNTIL_WELL, STUBBORN, 1, |w, n, s, c| {
         w.ends(n, s, c, true)
     }),
+    story(kept::ITS_OWN, WILLING, 0, |w, n, s, c| {
+        match w.sys.nodes[n].link.silent {
+            false => vec![Do::All(Step::Silent(n))],
+            true if w.at[n].is_lost(w.sys.now) && c.alive() => vec![Do::Fail(n, s)],
+            true => vec![Do::All(Step::Later(47))],
+        }
+    }),
+    story(kept::LONGEST, WILLING, 0, |w, n, s, c| {
+        w.ends(n, s, c, false)
+    }),
+    story(kept::FRESH, WILLING, 4, |_, _, s, _| {
+        vec![Do::All(Step::Delete(s))]
+    }),
+    story(kept::CALMED, WILLING, 0, |w, n, s, c| {
+        let calmed = w.at[n].keeps.is_calmed(s);
+        match c.age(w.sys.now) {
+            Some(_) if c.fails > 0 && !calmed => vec![Do::All(Step::Later(15))],
+            _ => w.ends(n, s, c, false),
+        }
+    }),
+    story(kept::LEFT_OUT, WILLING, 5, |w, n, s, c| match c.alive() {
+        true => vec![Do::EndsWell(n, s), Do::Fail(n, s)],
+        false if c.doing.started.is_some() => vec![Do::Kill(n)],
+        false => w.until(c.doing.next),
+    }),
+    story(kept::TOO_SHORT, WILLING, 0, |w, n, s, c| {
+        let least = *kept::ALMOST.start();
+        match c.age(w.sys.now) {
+            // It ran for too long already, or failed too often.
+            Some(age) if c.fails > 1 || (c.fails == 1 && age > *kept::ALMOST.end()) => {
+                vec![Do::All(Step::Later(15))]
+            }
+            Some(age) if c.fails == 1 && age < least => w.until(Some(w.sys.now + least - age)),
+            _ => w.ends(n, s, c, false),
+        }
+    }),
     story(kept::TIMED_WELL, WILLING, 5, |w, n, s, c| {
         w.ends(n, s, c, true)
     }),
 ];
 
 impl Whole {
+    /// Whether this sequence is to begin with one node for the owner of its
+    /// services.
+    pub fn begins_alone(&self) -> bool {
+        STORIES[self.story % STORIES.len()].end == kept::ITS_OWN
+    }
+
+    /// That story is not over yet.
+    pub(crate) fn is_to_be_alone(&self) -> bool {
+        self.begins_alone() && !self.sys.cov.joins.contains_key(kept::ITS_OWN)
+    }
+
     /// Time goes by, but not past `at`.
     fn until(&self, at: Option<Secs>) -> Vec<Do> {
         let left = at.map_or(0, |at| at.saturating_sub(self.sys.now));
@@ -150,7 +197,11 @@ impl Whole {
     pub(crate) fn tells(&self, on_offer: &[(u64, Do)]) -> Vec<Do> {
         let from = self.story;
         let all = (0..STORIES.len()).map(|i| &STORIES[(from + i) % STORIES.len()]);
-        let mut left = all.filter(|t| !self.sys.cov.joins.contains_key(t.end));
+        // Only where its owner may use one node alone is it that one's own.
+        let can = |t: &&Story| t.end != kept::ITS_OWN || self.sys.alone.is_some();
+        let mut left = all
+            .filter(can)
+            .filter(|t| !self.sys.cov.joins.contains_key(t.end));
         let Some(t) = left.next() else {
             return vec![];
         };
@@ -184,9 +235,14 @@ impl Whole {
         if on.is_empty() {
             on = vec![all(Step::Pass), all(Step::Later(4)), all(Step::Later(1))];
         }
+        // Its node is to know nothing of it.
+        let known = self.sys.nodes.iter().any(|p| p.care.contains_key(&s));
+        if t.end == kept::FRESH && !v.there && known {
+            return on;
+        }
         // A run that is to be missed.
         let off = matches!(self.at[n].life, Life::Off);
-        if let (kept::MISSED, true, Some(p)) = (t.end, off, v.spec.plan) {
+        if let (kept::MISSED | kept::LEFT_OUT, true, Some(p)) = (t.end, off, v.spec.plan) {
             let seen = v.seen.and_then(|s| s.doing);
             let last = seen.and_then(|d| d.started).unwrap_or(v.asked);
             let due = after(p.every, last);
@@ -223,6 +279,11 @@ impl Whole {
             return vec![all(Step::Drain(n, false))];
         }
         let knows = |c: &&Care| c.on && c.then.unwrap_or(c.spec).version == v.spec.version;
+        // Cut off, it goes on with it.
+        let lone = t.end == kept::ITS_OWN && p.link.silent;
+        if let Some(c) = care.filter(knows).filter(|_| lone) {
+            return (t.next)(self, n, s, c);
+        }
         let quiet = p.link.connected() && p.link.idle() && !p.link.silent;
         let clear = quiet && !self.at[n].unread && !self.at[n].keeps.is_unclear(s);
         match care.filter(knows).filter(|_| clear) {

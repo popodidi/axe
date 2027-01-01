@@ -17,6 +17,7 @@ use crate::services::{KINDS, RUNS, TIMED, WAITS};
 use crate::system::{Process, Report, Step, System, NODES, SELF_FENCE, SERVICES};
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 /// How the real nodes go about their services when there is nothing else
 /// (their config).
@@ -30,6 +31,9 @@ pub const PACE: Pace = Pace {
 };
 /// A node knows by then whether it drains, if nothing it is told is held back.
 const KNOWN: Secs = 13;
+
+/// A node waits this long for an answer.
+const UNANSWERED: Secs = 62;
 
 /// What only some services come to, and the rules that say so.
 pub(crate) const ENDED_ANEW: &str = "its node starts anew: it had ended for good";
@@ -50,6 +54,16 @@ pub(crate) const TIMED_WELL: &str = "its process ends: well, it runs by the cloc
 pub(crate) const UNTIL_WELL: &str = "ended well, it stays so: it is to be up until it ends well";
 pub(crate) const UNTIL_BADLY: &str =
     "its process starts: waiting to restart, it is to be up until it ends well";
+pub(crate) const LONGEST: &str = "its process starts: after the longest pause, for the fifth time";
+pub(crate) const CALMED: &str = "it fails once after it ran for long: no crash loop";
+pub(crate) const TOO_SHORT: &str = "it fails again after it ran almost long enough: a crash loop";
+pub(crate) const LEFT_OUT: &str = "its node starts anew after a time of its clock: no run for it";
+pub(crate) const FRESH: &str = "its node gets to know it after a time of its clock: no run for it";
+pub(crate) const ITS_OWN: &str =
+    "its process starts: its node has it to itself, and was long unheard";
+/// It ran for this long: not long enough, and nobody can take it for a quick
+/// failure at half the time.
+pub(crate) const ALMOST: RangeInclusive<Secs> = 12..=(PACE.stable - LOOK - 1);
 pub(crate) const ONCE_BADLY: &str = "ended badly, it stays so: it is to run once";
 
 /// What becomes of it when it ends, in the words of its owner.
@@ -91,8 +105,10 @@ pub(crate) struct Keeps {
     /// These may have a run to make up for, which their node does not say.
     /// Until then, in seconds in which its loop was free and not drained.
     behind: BTreeMap<usize, Secs>,
-    /// These ended for good: what is counted when they still are so at a time
-    /// at which they would have started again.
+    /// These failed, and then ran for so long that it does not count.
+    calmed: BTreeSet<usize>,
+    /// These ended for good, or wait for their time: what is counted when they
+    /// still do at a time at which they would have started again.
     over: BTreeMap<usize, (Secs, String)>,
     /// When these were gone, and their node may still know them.
     dropped: BTreeMap<usize, Secs>,
@@ -121,6 +137,7 @@ impl Default for Keeps {
             unclear: BTreeMap::new(),
             vague: BTreeMap::new(),
             behind: BTreeMap::new(),
+            calmed: BTreeSet::new(),
             over: BTreeMap::new(),
             dropped: BTreeMap::new(),
             skipped: BTreeSet::new(),
@@ -135,6 +152,10 @@ impl Default for Keeps {
 impl Keeps {
     pub(crate) fn has_skipped(&self, s: usize) -> bool {
         self.skipped.contains(&s)
+    }
+
+    pub(crate) fn is_calmed(&self, s: usize) -> bool {
+        self.calmed.contains(&s)
     }
 
     pub(crate) fn just_ended(&self, s: usize, now: Secs) -> bool {
@@ -460,19 +481,38 @@ impl Whole {
         let either = keeps.may_halt() && keeps.may_run();
         let p = &mut self.sys.nodes[n];
         let before: BTreeMap<usize, Care> = p.care.iter().map(|(s, c)| (*s, c.0.clone())).collect();
+        // Gone just now, and not to run here: its node may have forgotten it or not.
+        let here = |s: &usize| p.listed.iter().any(|t| t.service == *s);
+        let gone = before.iter().filter(|(s, c)| !c.alive() && !here(s));
+        let gone: Vec<usize> = gone.map(|(s, _)| *s).collect();
         System::follows(p, list, Some(&was), now);
         let after = p.care.iter().map(|(s, c)| (*s, c.0.clone()));
         let after: BTreeMap<usize, Care> = after.collect();
         let changed = before != after;
         let mut joins = vec![];
+        let by = self.at[n].free + LOOK + 1;
         for (s, c) in &after {
-            let ran = was.get(s).is_some_and(|d| d.started.is_some());
+            let last = was.get(s).and_then(|d| d.started);
+            let ran = last.is_some();
             let between = |c: &Care| c.doing.state == State::Scheduled && c.on;
             match before.get(s) {
                 None if c.doing.state == State::Exited => joins.push(ENDED_ANEW),
                 None if between(c) && ran && c.due == c.doing.next => joins.push(NONE_MISSED),
                 Some(b) if between(b) && !c.on => joins.push(OFF_BETWEEN),
                 _ => {}
+            }
+            // A time came since, or there was one before it was asked for.
+            let none = match (c.spec.plan, last) {
+                (Some(p), Some(last))
+                    if !p.catch_up && crate::routine::after(p.every, last) <= now =>
+                {
+                    LEFT_OUT
+                }
+                (Some(p), None) if p.catch_up && c.due == c.doing.next => FRESH,
+                _ => continue,
+            };
+            if !before.contains_key(s) && between(c) {
+                self.at[n].keeps.over.insert(*s, (by, none.to_string()));
             }
         }
         joins.into_iter().for_each(|j| self.sys.cov.join(j));
@@ -483,6 +523,11 @@ impl Whole {
                 self.unclear(n, s);
             }
         }
+        for s in gone.into_iter().filter(|s| after.contains_key(s)) {
+            self.unclear(n, s);
+        }
+        let lost = before.keys().filter(|s| !after.contains_key(s));
+        self.at[n].keeps.dropped.extend(lost.map(|s| (*s, now)));
         for (s, c) in &after {
             let was = before.get(s);
             if c.due != was.and_then(|c| c.due) {
@@ -552,7 +597,11 @@ impl Whole {
         self.at[n].keeps.ripe.extend(ripe);
         let mut skipped = vec![];
         for (s, (c, _)) in &mut self.sys.nodes[n].care {
+            let failed = c.fails > 0;
             c.passes(&PACE, now);
+            if failed && c.fails == 0 {
+                self.at[n].keeps.calmed.insert(*s);
+            }
             let skips = c.spec.plan.is_some() && c.alive() && c.is_due(now);
             if skips && !draining {
                 c.plans(now);
@@ -580,7 +629,8 @@ impl Whole {
         }
         for (s, (by, what)) in std::mem::take(&mut self.at[n].keeps.over) {
             let care = self.sys.nodes[n].care.get(&s);
-            let is = care.is_some_and(|c| c.0.doing.state == State::Exited);
+            let rests = [State::Exited, State::Scheduled];
+            let is = care.is_some_and(|c| rests.contains(&c.0.doing.state));
             match is && !self.at[n].keeps.unclear.contains_key(&s) {
                 true if self.at[n].free >= by => self.sys.cov.join(what),
                 true => drop(self.at[n].keeps.over.insert(s, (by, what))),
@@ -709,9 +759,19 @@ impl Whole {
         );
         let was = c.doing.state;
         let asked = asked(c);
+        let fifth = was == State::Waiting && c.fails >= 5;
         let missed = c.spec.plan.is_some() && c.due != c.doing.next;
         c.runs_as(version);
         c.starts(pid, now);
+        let at = &self.at[n];
+        let clear = known && !at.keeps.vague.contains_key(&s);
+        let own = was == State::Waiting && now - at.heard >= SELF_FENCE && self.is_own(n, s);
+        if clear && fifth {
+            self.sys.cov.join(LONGEST);
+        }
+        if own {
+            self.sys.cov.join(ITS_OWN);
+        }
         if known {
             match missed {
                 true => self.sys.cov.join(MISSED),
@@ -745,8 +805,19 @@ impl Whole {
         if ended.is_none() && silent && self.forgets_lost(n, Some(s)) {
             return Ok(false);
         }
+        let drains = &self.at[n].keeps.drains;
+        let (holds, sure) = (drains.iter().any(|d| d.0), drains.len() == 1);
         if let Some(c) = self.care(n, s) {
             c.passes(&PACE, now);
+            // The look that ended it for its time was the one that saw the
+            // next time come, if it stood still since.
+            if ended.is_none() && c.is_over() && c.is_due(now) {
+                match holds {
+                    false => c.plans(now),
+                    true if sure => {}
+                    true => self.unclear(n, s),
+                }
+            }
         }
         let told = |w: &mut Whole| w.care(n, s).is_none_or(|c| c.stops.is_some());
         if ended.is_none() && !told(self) && self.at[n].unread {
@@ -794,11 +865,24 @@ impl Whole {
         };
         let asked = asked(c);
         c.gone(how, &PACE, now);
+        let fails = c.fails;
+        let short = fails == 2 && ran.is_some_and(|ran| ALMOST.contains(&ran));
         let over = c.doing.state == State::Exited;
         if anew {
             self.just_planned(n, s);
         }
         let skipped = self.at[n].keeps.skipped.remove(&s);
+        // The run that calmed it ends first, and then a quick one.
+        let calmed = fails > 0 && self.at[n].keeps.calmed.remove(&s);
+        let clear = known && !self.at[n].keeps.vague.contains_key(&s);
+        if clear && how == How::Badly {
+            if calmed && fails == 1 {
+                self.sys.cov.join(CALMED);
+            }
+            if short {
+                self.sys.cov.join(TOO_SHORT);
+            }
+        }
         if known {
             self.sys.cov.join(format!("its process ends: {what}"));
             if timed && anew && ended.is_some() {
@@ -1018,6 +1102,13 @@ impl Whole {
         let drains = at.keeps.drains.iter().any(|d| d.0);
         let here = at.linked.is_some() && !p.link.silent;
         for (s, (c, _)) in &p.care {
+            // Its loop looks once in a request that nobody answers. It sees
+            // that the process is gone, and starts another the next time.
+            let always = c.spec.restart == Restart::Always && c.spec.plan.is_none();
+            if p.link.silent && self.is_own(n, *s) && always && c.on && !c.alive() {
+                let what = format!("start service {s} again, which it has to itself");
+                out.push((what, 2 * UNANSWERED + LOOK, false));
+            }
             if at.keeps.unclear.contains_key(s) || (at.forgot && !self.is_own(n, *s)) {
                 continue;
             }
@@ -1089,6 +1180,12 @@ pub fn declared() -> Declared {
         UNTIL_WELL,
         UNTIL_BADLY,
         ONCE_BADLY,
+        LONGEST,
+        CALMED,
+        TOO_SHORT,
+        LEFT_OUT,
+        FRESH,
+        ITS_OWN,
         TIMED_WELL,
         TIMED_BADLY,
         TOLD_LATE,

@@ -280,6 +280,11 @@ impl Machine {
         }
     }
 
+    /// It was unheard for so long that it stops what may be taken from it.
+    pub(crate) fn is_lost(&self, now: Secs) -> bool {
+        now - self.heard >= SELF_FENCE
+    }
+
     pub(crate) fn leaves(&self) -> bool {
         matches!(self.life, Life::Draining(_) | Life::Stopping(_))
     }
@@ -2075,7 +2080,12 @@ impl Whole {
         }
         // It tells most when a service runs, which then gets its first number.
         let serves = self.at.iter().any(|m| !m.services.is_empty());
-        out.push(all(if serves { 30 } else { 1 }, Step::Allow));
+        let allow = match serves {
+            _ if self.sys.only_services && self.is_to_be_alone() => 0,
+            true => 30,
+            false => 1,
+        };
+        out.push(all(allow, Step::Allow));
         if self.sys.now > 100 {
             for n in 0..NODES {
                 out.push(all(3, Step::Remove(n, true)));
