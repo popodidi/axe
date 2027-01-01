@@ -3,7 +3,10 @@ appId: io.axeos.mobile.edge
 ---
 - openLink: "axe-desktop-edge://connect?server=https%3A%2F%2Faxe.example.com&pair=axe_p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 - tapOn: { text: "Open", optional: true }
-- extendedWaitUntil: { visible: "axe.example.com", timeout: 15000 }
+# iOS on a busy Mac took 21 s to hand the link over. The host alone is also the
+# example in the empty address field.
+- extendedWaitUntil: { visible: "Connect to this server?", timeout: 120000 }
+- assertVisible: "axe.example.com"
 - assertVisible: "Cancel"
 - takeScreenshot: 45-pair-${MODE}
 - tapOn: "Cancel"
