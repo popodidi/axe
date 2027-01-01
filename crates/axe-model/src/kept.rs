@@ -887,7 +887,7 @@ impl Whole {
             let vague = self.at[n].keeps.vague.contains_key(s);
             let behind = self.at[n].keeps.behind.contains_key(s);
             let Some(c) = self.care(n, *s) else { continue };
-            c.ran_first(d);
+            c.runs_since(d);
             if vague && clear {
                 c.loops_since(d.looping);
             }
@@ -919,6 +919,9 @@ impl Whole {
             let waits = c.doing.state == State::Waiting && d.state == State::Waiting;
             if waits && c.doing.failures == d.failures {
                 if let (Some(said), Some(from)) = (d.again, c.due) {
+                    // It may have failed once less in a row than is assumed.
+                    let less = if vague { c.pause(&PACE) / 2 } else { 0 };
+                    let from = from - less;
                     need!(
                         said >= from,
                         "node {n} says it starts service {s} at {said}, not {from} or later"

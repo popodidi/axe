@@ -607,12 +607,16 @@ impl Care {
         }
     }
 
-    /// What its node says once it runs: whether it ever had before.
-    pub fn ran_first(&mut self, d: &Doing) {
-        let runs = self.alive() && d.process == self.doing.process;
-        if runs && std::mem::take(&mut self.perhaps) && d.restarts + 1 == self.doing.restarts {
+    /// What its node says once it runs: whether it ever had before, and since
+    /// when it does. A process is seen only once it got going.
+    pub fn runs_since(&mut self, d: &Doing) {
+        if !self.alive() || d.process != self.doing.process {
+            return;
+        }
+        if std::mem::take(&mut self.perhaps) && d.restarts + 1 == self.doing.restarts {
             self.doing.restarts = d.restarts;
         }
+        self.since = self.since.min(d.started.or(self.since));
     }
 
     /// It is known how often it failed in a row: `calms` is a count of how
