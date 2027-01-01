@@ -532,6 +532,8 @@ test("a store item fills the pane height", async ({ page }) => {
 });
 
 test("store rows stay on one line and docs browse as folders", async ({ page }) => {
+  // The year of the sample data: a date of this year is shown without it.
+  await page.clock.setFixedTime("2026-11-20T09:00:00Z");
   await mockDesk(page);
   await mockStore(page, true);
   await page.setViewportSize({ width: 1280, height: 900 });
