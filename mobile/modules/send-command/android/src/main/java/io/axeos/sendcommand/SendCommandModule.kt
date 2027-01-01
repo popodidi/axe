@@ -27,11 +27,6 @@ class SendCommandView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onMeasure(width: Int, height: Int) = setMeasuredDimension(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
-  // The thread button stands partly in the padding.
-  init {
-    clipToPadding = false
-  }
-
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     val enter = event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
     if (!enter || !event.hasModifiers(KeyEvent.META_CTRL_ON)) return super.dispatchKeyEvent(event)
@@ -42,5 +37,10 @@ class SendCommandView(context: Context, appContext: AppContext) : ExpoView(conte
       onSendCommand(Unit)
     }
     return true
+  }
+
+  // The thread button stands partly in the padding.
+  init {
+    clipToPadding = false
   }
 }
