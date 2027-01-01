@@ -68,7 +68,7 @@ use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
 const SEED: u64 = 2000;
-const SERVICE_SEED: u64 = 42072;
+const SERVICE_SEED: u64 = 42097;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.

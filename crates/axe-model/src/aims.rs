@@ -6,7 +6,7 @@
 use crate::parts::{Kind, Work};
 use crate::service::{Spec, State};
 use crate::services::{
-    ANEW, GONE, KINDS, LATE, MEETS, NEWS, OLD, ON, RUNS, SKIPS, STOPPING, TIMED, UNREAD,
+    ANEW, GONE, KINDS, LATE, MEETS, NEWS, OLD, ON, REARMED, RUNS, SKIPS, STOPPING, TIMED,
 };
 use crate::system::{Ask, Call, Step, System, SERVICES, SURE};
 
@@ -38,7 +38,7 @@ fn aims() -> Vec<Aim> {
         LATE,
         OLD,
         SKIPS,
-        UNREAD,
+        REARMED,
         SURE,
         NEWS,
         ENDED_THEN_TIMED,
@@ -59,7 +59,7 @@ fn kind(aim: Aim) -> usize {
         Aim::Meets(TIMED, _) => 5,
         Aim::Meets(was, _) if was == State::Scheduled.name() => 4,
         Aim::Meets(was, _) if was == State::Exited.name() => 2,
-        Aim::Once(UNREAD | ENDED_THEN_TIMED) => 2,
+        Aim::Once(REARMED | ENDED_THEN_TIMED) => 2,
         Aim::Once(SKIPS) => 5,
         _ => 0,
     }
@@ -148,7 +148,14 @@ impl System {
         let care = self.nodes[n].care.get(&s).map(|c| &c.0);
         let ended = care.is_some_and(|c| c.doing.state == State::Exited);
         let on = |on: bool| of(&|d| *d == Step::Turn(s, on));
-        if matches!(aim, Aim::Once(UNREAD)) && ended {
+        if matches!(aim, Aim::Once(REARMED)) && ended {
+            let pending = care.is_some_and(|c| c.doing.started < Some(v.begun));
+            if v.on && pending {
+                return goes_on();
+            }
+            if !v.on && care.is_some_and(|c| c.doing.started == Some(self.now)) {
+                return of(&|d| matches!(d, Step::Later(1)));
+            }
             return on(!v.on);
         }
         let heard = v.seen.and_then(|s| s.doing);

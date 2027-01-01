@@ -302,7 +302,8 @@ impl Care {
         let over = on
             && before.state == State::Exited
             && spec.restart != Restart::Always
-            && spec.plan.is_none();
+            && spec.plan.is_none()
+            && before.started >= Some(asked);
         if over || spec.plan.is_some() {
             (c.doing.started, c.doing.exit) = (before.started, before.exit);
         }
@@ -363,8 +364,13 @@ impl Care {
 
     /// Its node was told that it is to run so, or (`on`) not at all.
     /// `anew`: its hold is another one, under which nothing old may run.
-    pub fn told(&mut self, spec: Spec, on: bool, anew: bool, now: Secs) {
+    /// `asked`: when its owner last changed or toggled it.
+    pub fn told(&mut self, spec: Spec, on: bool, anew: bool, asked: Secs, now: Secs) {
         let changed = self.then.unwrap_or(self.spec) != spec;
+        let rearmed = !self.alive()
+            && self.spec.plan.is_none()
+            && self.doing.state == State::Exited
+            && self.doing.started < Some(asked);
         match (on, self.on) {
             (true, true) if anew && self.alive() => {
                 self.calm();
@@ -398,6 +404,11 @@ impl Care {
                         self.arm(now);
                     }
                 }
+            }
+            (true, true) if rearmed => {
+                self.calm();
+                self.spec = spec;
+                self.arm(now);
             }
             _ => {}
         }
