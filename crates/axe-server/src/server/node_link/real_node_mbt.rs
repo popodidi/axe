@@ -2123,6 +2123,14 @@ const STORIES: &[(&str, Story)] = &[
         first_number_then_asleep,
     ),
     (
+        "a service's first number, and its node is cut off before it looks",
+        |rig| told_while_it_waits(rig, false),
+    ),
+    (
+        "a service's node changes, and is cut off before it looks",
+        |rig| told_while_it_waits(rig, true),
+    ),
+    (
         "a node that wakes, connected before it looks",
         wakes_connected,
     ),
@@ -3013,6 +3021,53 @@ fn first_number_then_asleep(rig: &mut Rig) -> Result<(), String> {
     is!(!rig.serves(n, s));
     rig.live(30)?;
     is!(rig.serves(1 - n, s) && rig.serves(n, 1));
+    Ok(())
+}
+
+/// A bot may use one node, and its owner lets it use another. The node gets
+/// the list that says so while its loop waits for an answer, and is cut off:
+/// a service with its first number in that list, or not in it any more, ends
+/// before the other node may run it, and one it still has to itself goes on.
+fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
+    let n = 0;
+    let key = |m: &Whole, d: &Do| m.asks(d, Work(Kind::Service, 1), Ask::Key);
+    rig.keyless(0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    let pid = rig.b.model.at[n].services[&0].pid;
+    rig.step(&Do::Fail(n, 1))?;
+    for _ in 0..5 {
+        rig.all(Step::Later(1))?;
+        rig.flow(key)?;
+    }
+    rig.all(Step::Allow)?;
+    if gone {
+        rig.all(Step::Move(0, 1 - n))?;
+    }
+    rig.all(Step::Pass)?;
+    rig.flow(key)?;
+    is!(rig.requests()[n].iter().any(|d| key(&rig.b.model, d)));
+    is!(rig.b.model.at[n].services[&0].number.is_none());
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Later(40))?;
+    is!(alive(pid));
+    rig.all(Step::Later(6))?;
+    is!(!alive(pid));
+    if !gone {
+        rig.all(Step::Move(0, 1 - n))?;
+    }
+    rig.live(80)?;
+    is!(rig.serves(1 - n, 0));
+    rig.all(Step::Back(n))?;
+    // Connected again, it has no new list yet: the old one starts nothing.
+    for _ in 0..8 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Carry(n))?;
+    }
+    is!(rig.b.model.at[n].linked.is_some() && !rig.serves(n, 0));
+    rig.live(30)?;
+    is!(!rig.serves(n, 0) && rig.serves(n, 1));
     Ok(())
 }
 

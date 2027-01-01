@@ -96,6 +96,15 @@ pub struct Declared {
     pub services: Vec<Service>,
 }
 
+/// A live service, as the self-fence sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Live {
+    /// Its process group.
+    pub group: u32,
+    /// It runs under a lease fence.
+    pub fenced: bool,
+}
+
 /// What the control socket and the node loop share for pushed dispatch.
 pub struct Push {
     pub inbox: Mutex<VecDeque<Dispatch>>,
@@ -116,9 +125,13 @@ pub struct Push {
     /// The socket connection on which the server ended the last
     /// [`Push::ask_pass`]; 0: not yet.
     pass_done: std::sync::atomic::AtomicU64,
-    /// Live services under a lease fence: name -> process group. Each start
-    /// adds its own; the node loop refreshes it each tick.
-    pub service_pids: Mutex<HashMap<String, u32>>,
+    /// The live services by name. Each start adds its own; the node loop
+    /// refreshes it each tick.
+    pub live: Mutex<HashMap<String, Live>>,
+    /// The services no other node may run: the last list has them on and
+    /// without a fence. Kept from when the socket read it, as the node loop
+    /// may wait for the server until long after. `None`: no list yet.
+    own: Mutex<Option<HashSet<String>>>,
     /// Services the self-fence killed; the loop then forgets them until the
     /// server declares them again.
     pub services_fenced: Mutex<HashSet<String>>,
@@ -150,7 +163,8 @@ impl Default for Push {
             services: Mutex::default(),
             voices: Mutex::default(),
             pass_done: std::sync::atomic::AtomicU64::new(0),
-            service_pids: Mutex::default(),
+            live: Mutex::default(),
+            own: Mutex::default(),
             services_fenced: Mutex::default(),
             lapsed: AtomicBool::new(false),
             sent: Mutex::default(),
@@ -201,9 +215,23 @@ impl Push {
         self.lapsed.load(Ordering::SeqCst) || heard.elapsed() >= self_fence()
     }
 
-    /// The loop has just listed a service in [`Push::service_pids`]. If the
-    /// machine slept since the loop last looked, [`Push::heard`] may have
-    /// ended what was listed before: this one ends too.
+    /// The server declared the services of this node.
+    pub fn declared(&self, d: Declared) {
+        let own = d.services.iter().filter(|s| s.enabled && s.fence.is_none());
+        *self.own.lock().unwrap() = Some(own.map(Service::key).collect());
+        *self.services.lock().unwrap() = Some(d);
+    }
+
+    /// Whether service `key` goes on after the self-fence time: it runs
+    /// without a fence, and the last list leaves it to this node alone.
+    pub fn keeps(&self, key: &str, fenced: bool) -> bool {
+        let own = self.own.lock().unwrap();
+        !fenced && own.as_ref().is_none_or(|o| o.contains(key))
+    }
+
+    /// The loop has just listed a service in [`Push::live`]. If the machine
+    /// slept since the loop last looked, [`Push::heard`] may have ended what
+    /// was listed before: this one ends too.
     pub fn listed(&self) {
         if self.lapsed() {
             fence_services(self, self_fence());
@@ -388,8 +416,9 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
 }
 
 /// The self-fence: kills every live bot run once the socket has heard
-/// nothing for [`self_fence`], and every service under a lease fence (store
-/// doc ST-2 B). Runs on its own thread, so a node loop blocked on an unreachable server still fences.
+/// nothing for [`self_fence`], and every service another node may run (store
+/// doc ST-2 B; [`Push::keeps`]). Runs on its own thread, so a node loop
+/// blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
     // A node told to stop may still wait for the server's answer to a
@@ -433,11 +462,12 @@ fn fence(push: &Push, silent: Duration) {
 /// Kills the services under a lease fence, the server silent for `silent`.
 fn fence_services(push: &Push, silent: Duration) {
     let pids: Vec<(String, u32)> = push
-        .service_pids
+        .live
         .lock()
         .unwrap()
         .iter()
-        .map(|(k, p)| (k.clone(), *p))
+        .filter(|(k, p)| !push.keeps(k, p.fenced))
+        .map(|(k, p)| (k.clone(), p.group))
         .collect();
     for (name, pid) in pids {
         if !push.services_fenced.lock().unwrap().insert(name.clone()) {

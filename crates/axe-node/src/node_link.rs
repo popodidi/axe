@@ -802,7 +802,7 @@ impl Store {
                             json!({"ok": true})
                         } else if kind == "services" {
                             // Whole: only the last one counts.
-                            *push.services.lock().unwrap() = Some(crate::push::Declared {
+                            push.declared(crate::push::Declared {
                                 seq: q["seq"].as_u64().unwrap_or_default(),
                                 services: serde_json::from_value(q["services"].clone())?,
                             });

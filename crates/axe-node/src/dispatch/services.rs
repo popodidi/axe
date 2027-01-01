@@ -50,7 +50,7 @@ use anyhow::{bail, Context, Result};
 use axe_core::run_roots::RunRoots;
 
 use crate::config::Services as Cfg;
-use crate::push::Push;
+use crate::push::{Live, Push};
 use crate::service::{Notice, Service, Status};
 
 /// Variables a service never inherits from the node: they belong to
@@ -445,13 +445,14 @@ impl Supervisor {
     /// kills every service running under a lease fence (SIGKILL to its
     /// process group) and forgets it, so nothing restarts it until the
     /// server, reached again, declares it to this node. Services with no
-    /// fence (a bot on one node, an older server) keep running. Returns the
-    /// services fenced.
-    pub fn fence(&mut self) -> Vec<String> {
+    /// fence (a bot on one node, an older server) keep running, unless the
+    /// last list said otherwise ([`Push::keeps`]). Returns the services
+    /// fenced.
+    pub fn fence(&mut self, push: &Push) -> Vec<String> {
         let fenced: Vec<String> = self
             .procs
             .iter()
-            .filter(|(_, p)| p.svc.fence.is_some())
+            .filter(|(k, p)| !push.keeps(k, p.svc.fence.is_some()))
             .map(|(k, _)| k.clone())
             .collect();
         for k in &fenced {
@@ -466,14 +467,15 @@ impl Supervisor {
         fenced
     }
 
-    /// The live services under a lease fence: name -> process group, for
-    /// the self-fence watcher ([`crate::push::watch`]).
-    pub fn fenced_pids(&self) -> std::collections::HashMap<String, u32> {
-        self.procs
-            .iter()
-            .filter(|(_, p)| p.svc.fence.is_some())
-            .filter_map(|(k, p)| Some((k.clone(), p.child.as_ref()?.id())))
-            .collect()
+    /// The live services, for the self-fence watcher
+    /// ([`crate::push::watch`]).
+    pub fn live(&self) -> std::collections::HashMap<String, Live> {
+        let live = |(k, p): (&String, &Proc)| {
+            let group = p.child.as_ref()?.id();
+            let fenced = p.svc.fence.is_some();
+            Some((k.clone(), Live { group, fenced }))
+        };
+        self.procs.iter().filter_map(live).collect()
     }
 
     /// What each service is doing, keyed by name.
@@ -995,8 +997,8 @@ fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String
         .context("mint the service's API token")
 }
 
-/// Starts `svc` ([`spawn`]) with its token. `None`: it has a lease fence and
-/// the server was silent for the self-fence time, so another node may run it;
+/// Starts `svc` ([`spawn`]) with its token. `None`: the server was silent for
+/// the self-fence time, and another node may run it ([`Push::keeps`]);
 /// the loop forgets it on its next tick. Looked at last: the services before
 /// it and its own token may each have waited for the server.
 fn start(
@@ -1008,16 +1010,18 @@ fn start(
     server_url: Option<&str>,
 ) -> Option<Result<(Child, PathBuf)>> {
     let token = service_token(minter, svc);
-    let push = push.filter(|_| svc.fence.is_some());
-    if push.is_some_and(Push::lapsed) {
+    let (key, fenced) = (svc.key(), svc.fence.is_some());
+    if push.is_some_and(|p| p.lapsed() && !p.keeps(&key, fenced)) {
         return None;
     }
     let started = token.and_then(|t| spawn(svc, log_root, run_roots, server_url, t.as_deref()));
     if let (Some(push), Ok((child, _))) = (push, &started) {
         // At once: the rest of this tick may wait past the self-fence time.
-        let mut pids = push.service_pids.lock().unwrap();
-        pids.insert(svc.key(), child.id());
-        drop(pids);
+        let group = child.id();
+        push.live
+            .lock()
+            .unwrap()
+            .insert(key, Live { group, fenced });
         push.listed();
     }
     Some(started)
@@ -1237,16 +1241,16 @@ mod tests {
             assert!(st.pid.is_none() && st.failures == 0, "{name}: {st:?}");
         }
         assert!(r.state("s").pid.is_some());
-        assert!(push.service_pids.lock().unwrap().is_empty());
+        let live = || push.live.lock().unwrap().clone();
+        assert_eq!(live().keys().collect::<Vec<_>>(), ["s"]);
 
         // The loop looks, and the server declares them again.
         assert!(push.take_lapse() && !push.lapsed());
-        assert_eq!(r.sup.fence(), ["held", "timed"]);
+        assert_eq!(r.sup.fence(&push), ["held", "timed"]);
         r.sup.apply(&all, r.at(61.0));
         r.sup.tick(r.at(121.0));
-        let pids = push.service_pids.lock().unwrap().clone();
-        assert_eq!(pids, r.sup.fenced_pids());
-        assert_eq!(pids.len(), 2);
+        assert_eq!(live(), r.sup.live());
+        assert_eq!(live().values().filter(|l| l.fenced).count(), 2);
         r.sup.kill_all();
     }
 

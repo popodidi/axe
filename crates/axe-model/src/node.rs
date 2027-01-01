@@ -1614,7 +1614,8 @@ impl Whole {
     }
 
     /// What it runs under a number ends when the server is long unheard,
-    /// whatever its loop waits for.
+    /// whatever its loop waits for. So does a service that its last list does
+    /// not leave to it alone, though its loop may not have looked.
     fn unheard(&self, n: Node, out: &mut Vec<(String, Secs, bool)>) {
         let at = &self.at[n];
         let now = self.sys.now;
@@ -1628,12 +1629,15 @@ impl Whole {
                     ));
                 }
             }
-            // It may have read that the service needs no number any more.
-            let lost = |s: &usize| {
-                let none = |t: &Told| t.service == *s && t.number.is_none();
-                at.unsure && at.declared.iter().any(none)
+            let own = |s: &usize| {
+                let own = |t: &Told| t.service == *s && t.on && t.number.is_none();
+                at.declared.iter().any(own)
             };
-            let held = |(s, p): &(&usize, &Serves)| p.number.is_some() && !lost(s);
+            // It may have read that the service needs no number any more.
+            let held = |(s, p): &(&usize, &Serves)| match p.number {
+                Some(_) => !(at.unsure && own(s)),
+                None => !own(s),
+            };
             for (s, p) in at.services.iter().filter(held) {
                 out.push((
                     format!("end process {} of service {s}, long unheard", p.pid),
@@ -1909,7 +1913,9 @@ impl Whole {
         for s in 0..SERVICES {
             out.extend([all(1, Step::Turn(s, false)), all(4, Step::Turn(s, true))]);
         }
-        out.push(all(6, Step::Allow));
+        // It tells most when a service runs, which then gets its first number.
+        let serves = self.at.iter().any(|m| !m.services.is_empty());
+        out.push(all(if serves { 30 } else { 1 }, Step::Allow));
         if self.sys.now > 100 {
             for n in 0..NODES {
                 out.push(all(3, Step::Remove(n, true)));
