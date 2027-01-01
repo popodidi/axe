@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Connect the phone with a link.** Open the one-time link from `axe token pair` or paste it in the app, check the server address and tap **Connect**. There is no key to type. See [Connect from a link](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#5b-a-local-node-on-a-remote-server).
 - **Goals, Cost & Usage and Attention on the phone.** Open them from Search, a message link or a pin above the chats. Read a goal’s progress and budget, tap a day for its estimated spend or see which tasks and cards are waiting for you.
 - **Send from a keyboard on the phone.** Command+Return on iPhone and iPad or Ctrl+Enter on Android sends a message or saves an edit. Return alone starts a new line.
 - **Read a thread beside its chat on a wide phone or tablet.** In a wider window the Bots list stays in sight too. Drag a divider to resize the panes or double-tap to reset it. The phone remembers the widths.

@@ -7,6 +7,7 @@
  * ciphertext. A key travels the other way once, from the field the user
  * typed it in, and Main encrypts it before it touches the disk.
  */
+import { pairingFields } from "@axe-os/client-core";
 import { botNameProblem } from "./api-types";
 import { BUILT_ICON } from "./app-icon";
 import { InvalidPayload } from "./ipc";
@@ -308,13 +309,6 @@ export function joinCode(v: unknown): string {
   return c;
 }
 
-/** A pairing code (`POST /api/tokens/pairing`): `axe_p_` and 43
- * base64url characters. */
-export function pairCode(v: unknown): string {
-  if (typeof v !== "string" || !/^axe_p_[A-Za-z0-9_-]{43}$/.test(v.trim())) throw new InvalidPayload("pair: a pairing code");
-  return v.trim();
-}
-
 /** A node's public key as Settings shows it: `ed25519:7c4e…a91b` (the
  * first and last two bytes of the base64url key, in hex). */
 export function shortKey(pubkey: string): string {
@@ -328,29 +322,18 @@ export function shortKey(pubkey: string): string {
   return `ed25519:${hex.slice(0, 4)}…${hex.slice(-4)}`;
 }
 
-/** Axe's and Axe Edge's pairing link schemes (src/main/app-identity.ts). */
-export const PAIRING_SCHEMES = ["axe-desktop", "axe-desktop-edge"];
-
 /** An `axe-desktop://connect?server=<url or host>&pair=<pairing code>`
  * link (Axe Edge's: `axe-desktop-edge://connect?…`) (or `&code=<join
  * code>`, or both), checked like anything typed: a
  * bare host means `https://`; the URL passes `serverUrl`; nothing else in
  * the link is used. Null: not one. */
 export function pairingLink(link: string): PairingRequest | null {
-  let u: URL;
-  try {
-    u = new URL(link);
-  } catch {
-    return null;
-  }
-  if (!PAIRING_SCHEMES.some((s) => u.protocol === `${s}:`) || u.hostname !== "connect" || link.length > 4096) return null;
-  const raw = u.searchParams.get("server")?.trim();
-  const code = u.searchParams.get("code");
-  const pair = u.searchParams.get("pair");
-  if (!raw || (!code && !pair)) return null;
+  const fields = pairingFields(link);
+  if (!fields) return null;
+  const { server: raw, code, pair } = fields;
   try {
     const server = serverUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
-    return { server, host: new URL(server).host, ...(code ? { code: joinCode(code) } : {}), ...(pair ? { pair: pairCode(pair) } : {}) };
+    return { server, host: new URL(server).host, ...(code ? { code: joinCode(code) } : {}), ...(pair ? { pair } : {}) };
   } catch {
     return null;
   }

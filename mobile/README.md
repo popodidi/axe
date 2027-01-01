@@ -1,12 +1,13 @@
 # Axe for iPhone and Android
 
-Connects to an Axe server with its address and an API key, shows Desktop's chat
-list, reads a chat live and sends messages. It opens and starts threads, replies
-to a message, lists all threads of a chat and the runs of its bot, presses a
-bot's buttons and opens what a message links to. Drafts, replies and messages
-that were not sent are kept on the phone (`src/writing.ts`); a press that is
-tried again is still one press (`src/presses.ts`). What a message says and
-offers comes from `packages/client-core/src/messages.ts`, for Desktop too.
+Connects to an Axe server with a pairing link or an address and API key,
+shows Desktop's chat list, reads a chat live and sends messages. It opens and
+starts threads, replies to a message, lists all threads of a chat and the runs
+of its bot, presses a bot's buttons and opens what a message links to.
+Drafts, replies and messages that were not sent are kept on the phone
+(`src/writing.ts`). A press that is tried again is still one press
+(`src/presses.ts`). What a message says and offers comes from
+`packages/client-core/src/messages.ts`, for Desktop too.
 
 Expo SDK 58, React Native 0.88.2 and `expo-router`, with no Expo cloud service.
 It has its own `npm install`: React Native needs one exact React version, which
@@ -43,8 +44,23 @@ Both write a native project (`android/`, `ios/`) from `app.config.ts`; neither
 is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 `AXE_MOBILE_VARIANT=stable` makes **Axe** (`io.axeos.mobile`).
 
-On the server, `axe token create --label phone` prints a key. An Android
-emulator reaches the computer it runs on at `10.0.2.2`.
+## Connect from a link
+
+On a computer signed in as the owner, run `axe token pair`. Open the link on
+the phone, or copy it and tap **Paste pairing link**. Check the address before
+tapping **Connect**. Axe opens `axe-desktop://` links and Axe Edge opens
+`axe-desktop-edge://` links. Either can paste both. A link works once, for ten
+minutes. Anyone who gets it can use it for an owner key, including another app
+that opens that kind of link. If in doubt, paste it in the app yourself.
+
+The router hands the link to `src/pairing.ts` before navigation. Desktop and
+the phone share the link and request in `packages/client-core/src/pairing.ts`.
+The phone checks the address as below, asks before contacting it and keeps
+only the address and key in SecureStore. To change servers, disconnect first.
+
+Or run `axe token create --label phone` and enter the address and key. Use an
+address the phone can reach. An Android emulator reaches the computer it runs
+on at `10.0.2.2`.
 
 ## Test builds and pictures from CI
 

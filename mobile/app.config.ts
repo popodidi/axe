@@ -21,7 +21,7 @@ const config: ExpoConfig = {
   name: stable ? "Axe" : "Axe Edge",
   slug: "axe-mobile",
   version: appVersion,
-  scheme: id,
+  scheme: [id, stable ? "axe-desktop" : "axe-desktop-edge"],
   orientation: "default",
   userInterfaceStyle: "automatic",
   icon,
