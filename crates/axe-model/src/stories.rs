@@ -1,0 +1,189 @@
+//! What only some services on real nodes come to, and how a sequence gets
+//! there. A sequence begins at random and brings about its fault
+//! ([`crate::node::GOALS`]); then it goes for these one after the other, with
+//! other steps in between. They only make it likely that something happens:
+//! what must come of it, [`crate::kept`] says.
+use crate::kept;
+use crate::node::{Do, Life, Whole};
+use crate::routine::after;
+use crate::service::{Care, Spec, State};
+use crate::services::KINDS;
+use crate::system::{Step, NODES};
+use crate::{Node, Secs};
+
+/// The service with a process that ends when it is told to, and the other.
+const WILLING: usize = 0;
+const STUBBORN: usize = 1;
+
+/// A story of a service of one of the [`KINDS`]: what is reached at its end,
+/// and what is to be done on its node while that runs it so.
+struct Story {
+    /// What is counted then ([`crate::coverage`]).
+    end: &'static str,
+    service: usize,
+    kind: usize,
+    next: fn(&Whole, Node, usize, &Care) -> Vec<Do>,
+}
+
+const fn story(
+    end: &'static str,
+    service: usize,
+    kind: usize,
+    next: fn(&Whole, Node, usize, &Care) -> Vec<Do>,
+) -> Story {
+    Story {
+        end,
+        service,
+        kind,
+        next,
+    }
+}
+
+const STORIES: [Story; 14] = [
+    story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
+        match (c.doing.state, w.sys.nodes[n].halted) {
+            (State::Exited, false) => vec![Do::All(Step::Halt(n))],
+            _ => w.ends(n, s, c, true),
+        }
+    }),
+    story(kept::MISSED, WILLING, 4, |_, n, _, _| vec![Do::Kill(n)]),
+    story(kept::GOES_ON, STUBBORN, 3, |_, _, _, _| {
+        vec![Do::All(Step::Later(15)), Do::All(Step::Later(4))]
+    }),
+    story(kept::SKIPPED, WILLING, 5, |w, n, s, c| {
+        match w.at[n].keeps.has_skipped(s) {
+            true => vec![Do::EndsWell(n, s), Do::Fail(n, s)],
+            false => w.until(c.doing.next),
+        }
+    }),
+    story(kept::HELD, STUBBORN, 4, |w, n, _, c| {
+        match w.sys.nodes[n].draining {
+            false if !c.alive() => vec![Do::All(Step::Drain(n, true))],
+            _ => w.until(c.doing.next),
+        }
+    }),
+    story(kept::MADE_LATE, STUBBORN, 4, |w, _, _, c| w.runs_out(c)),
+    story(kept::OLD_RUN, WILLING, 5, |w, n, s, c| {
+        match (c.alive(), c.then) {
+            (false, _) => w.until(c.doing.next),
+            (_, None) => vec![Do::All(Step::Declare(s, 4, n))],
+            _ => vec![Do::EndsWell(n, s), Do::Fail(n, s)],
+        }
+    }),
+    story(kept::ENDED_ANEW, WILLING, 1, |w, n, s, c| {
+        let seen = w.sys.services[s].seen.and_then(|s| s.doing);
+        let knows = seen.is_some_and(|d| d.state == State::Exited);
+        match c.doing.state {
+            State::Exited if knows => vec![Do::Kill(n), Do::Leave(n)],
+            _ => w.ends(n, s, c, true),
+        }
+    }),
+    story(kept::TIMED_BADLY, WILLING, 4, |w, n, s, c| {
+        w.ends(n, s, c, false)
+    }),
+    story(kept::TOLD_LATE, WILLING, 4, |w, _, _, c| w.runs_out(c)),
+    story(kept::UNTIL_BADLY, STUBBORN, 1, |w, n, s, c| {
+        w.ends(n, s, c, false)
+    }),
+    story(kept::OFF_BETWEEN, WILLING, 5, |w, _, s, c| {
+        match c.alive() {
+            true => w.until(c.doing.next),
+            false => vec![Do::All(Step::Turn(s, false))],
+        }
+    }),
+    story(kept::ONCE_BADLY, STUBBORN, 2, |w, n, s, c| {
+        w.ends(n, s, c, false)
+    }),
+    story(kept::TIMED_WELL, WILLING, 5, |w, n, s, c| {
+        w.ends(n, s, c, true)
+    }),
+];
+
+impl Whole {
+    /// Time goes by, but not past `at`.
+    fn until(&self, at: Option<Secs>) -> Vec<Do> {
+        let left = at.map_or(0, |at| at.saturating_sub(self.sys.now));
+        let fits = [125, 47, 15, 4].into_iter().find(|n| *n <= left);
+        vec![Do::All(Step::Later(fits.unwrap_or(1)))]
+    }
+
+    /// Its process is to end by itself, once it runs.
+    fn ends(&self, n: Node, s: usize, c: &Care, well: bool) -> Vec<Do> {
+        match (c.alive(), well) {
+            (true, true) => vec![Do::EndsWell(n, s)],
+            (true, false) => vec![Do::Fail(n, s)],
+            _ => self.until(c.due),
+        }
+    }
+
+    /// Its run by the clock is to take too long.
+    fn runs_out(&self, c: &Care) -> Vec<Do> {
+        match c.alive() {
+            true => vec![Do::All(Step::Later(15)), Do::All(Step::Later(4))],
+            false => self.until(c.due),
+        }
+    }
+
+    /// The steps towards the end of the story this sequence is at.
+    pub(crate) fn tells(&self) -> Vec<Do> {
+        let from = self.story;
+        let all = (0..STORIES.len()).map(|i| &STORIES[(from + i) % STORIES.len()]);
+        let mut left = all.filter(|t| !self.sys.cov.joins.contains_key(t.end));
+        let Some(t) = left.next() else {
+            return vec![];
+        };
+        let s = t.service;
+        let v = &self.sys.services[s];
+        let there = |n: &Node| !self.sys.nodes[*n].removed;
+        let free = (0..NODES).find(|n| self.can(&Do::All(Step::Declare(s, t.kind, *n))));
+        let Some(n) = v.on_node.filter(|n| v.there && there(n)).or(free) else {
+            return vec![];
+        };
+        let all = |s: Step| Do::All(s);
+        // Nothing of what is between it and the server is left undone.
+        let calls = self.sys.nodes[n].calls.iter();
+        let mut on: Vec<Do> = calls.map(|c| Do::Arrive(n, c.id, false)).collect();
+        on.extend([Do::Boot(n), Do::Reconcile(n), Do::Thaw(n), Do::Dial(n)]);
+        on.extend([Do::Connect(n), Do::Carry(n), Do::Hear(n)]);
+        on.extend([all(Step::Back(n)), all(Step::Pass), all(Step::Later(1))]);
+        // A run that is to be missed.
+        let off = matches!(self.at[n].life, Life::Off);
+        if let (kept::MISSED, true, Some(p)) = (t.end, off, v.spec.plan) {
+            let seen = v.seen.and_then(|s| s.doing);
+            let last = seen.and_then(|d| d.started).unwrap_or(v.asked);
+            let due = after(p.every, last);
+            if due > self.sys.now {
+                return self.until(Some(due));
+            }
+        }
+        let care = self.sys.nodes[n].care.get(&s).map(|c| &c.0);
+        let is = |k: usize| {
+            let version = v.spec.version;
+            v.spec
+                == Spec {
+                    version,
+                    ..KINDS[k].1
+                }
+        };
+        // Its run ends under what it was before.
+        let changed = t.end == kept::OLD_RUN && care.is_some_and(|c| c.then.is_some());
+        if !v.there || !(is(t.kind) || changed) {
+            return vec![all(Step::Declare(s, t.kind, n))];
+        }
+        if !v.on {
+            return vec![all(Step::Turn(s, true))];
+        }
+        let p = &self.sys.nodes[n];
+        let held = [kept::HELD, kept::ENDED_DRAIN].contains(&t.end);
+        if p.draining && !(t.end == kept::HELD) && !(held && !p.halted) {
+            return vec![all(Step::Drain(n, false))];
+        }
+        let knows = |c: &&Care| c.on && c.then.unwrap_or(c.spec).version == v.spec.version;
+        let quiet = p.link.connected() && p.link.idle() && !p.link.silent;
+        let clear = quiet && !self.at[n].unread && !self.at[n].keeps.is_unclear(s);
+        match care.filter(knows).filter(|_| clear) {
+            Some(c) => (t.next)(self, n, s, c),
+            None => on,
+        }
+    }
+}

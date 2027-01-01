@@ -484,6 +484,8 @@ pub struct Whole {
     pub at: Vec<Machine>,
     /// The fault this sequence brings about for sure ([`GOALS`]).
     pub goal: Option<Goal>,
+    /// With services only, the first of the [`crate::stories`] it goes for.
+    pub story: usize,
     /// The services that need no key: their node asks nobody before it
     /// starts them.
     pub keyless: BTreeSet<usize>,
@@ -518,6 +520,7 @@ impl Whole {
             sys: System::of_real_nodes(),
             at: vec![Machine::new(); NODES],
             goal: None,
+            story: 0,
             keyless: BTreeSet::new(),
             untold: BTreeMap::new(),
         }
@@ -2083,6 +2086,12 @@ impl Whole {
                 return vec![(1, d)];
             }
             out.retain(|(_, d)| Whole::helps(d));
+        } else if self.sys.only_services && self.sys.cov.steps >= GOAL_FROM {
+            let mut next = self.tells();
+            next.retain(|d| self.can(d));
+            let sum: u64 = out.iter().map(|o| o.0).sum();
+            let each = 3 * sum / (next.len() as u64).max(1);
+            out.extend(next.into_iter().map(|d| (each, d)));
         }
         out
     }

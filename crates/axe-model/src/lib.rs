@@ -51,6 +51,7 @@ pub mod routine;
 pub mod service;
 pub mod services;
 pub mod stage;
+mod stories;
 pub mod system;
 pub mod talk;
 pub mod task;

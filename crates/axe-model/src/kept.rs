@@ -32,15 +32,21 @@ pub const PACE: Pace = Pace {
 const KNOWN: Secs = 13;
 
 /// What only some services come to, and the rules that say so.
-const ENDED_ANEW: &str = "its node starts anew: it had ended for good";
-const ENDED_DRAIN: &str = "its node drains no more: it had ended for good";
-const MISSED: &str = "its process starts: for a run that was missed";
-const NONE_MISSED: &str = "its node starts anew between two runs: it missed none";
-const OLD_RUN: &str = "its run by the clock ends, and it was changed meanwhile";
-const SKIPPED: &str = "its time came while it ran, and its run ended before the next";
-const HELD: &str = "its time came while its node drains: no run yet";
-const OFF_BETWEEN: &str = "it is turned off between two runs";
-const GOES_ON: &str = "a crash loop goes on, and its owner knows";
+pub(crate) const ENDED_ANEW: &str = "its node starts anew: it had ended for good";
+pub(crate) const ENDED_DRAIN: &str = "its node drains no more: it had ended for good";
+pub(crate) const MISSED: &str = "its process starts: for a run that was missed";
+pub(crate) const NONE_MISSED: &str = "its node starts anew between two runs: it missed none";
+pub(crate) const OLD_RUN: &str = "its run by the clock ends, and it was changed meanwhile";
+pub(crate) const SKIPPED: &str = "its time came while it ran, and its run ended before the next";
+pub(crate) const HELD: &str = "its time came while its node drains: no run yet";
+pub(crate) const OFF_BETWEEN: &str = "it is turned off between two runs";
+pub(crate) const GOES_ON: &str = "a crash loop goes on, and its owner knows";
+pub(crate) const MADE_LATE: &str = "its process ends: made to, its time was over";
+pub(crate) const TOLD_LATE: &str = "its process ends: told to, its time was over";
+pub(crate) const TIMED_BADLY: &str = "its process ends: badly, it runs by the clock";
+pub(crate) const TIMED_WELL: &str = "its process ends: well, it runs by the clock";
+pub(crate) const ONCE_BADLY: &str = "its process ends: badly, it is to run once";
+pub(crate) const UNTIL_BADLY: &str = "its process ends: badly, it is to be up until it ends well";
 
 /// What becomes of it when it ends, in the words of its owner.
 fn asked(c: &Care) -> &'static str {
@@ -105,6 +111,14 @@ impl Default for Keeps {
 }
 
 impl Keeps {
+    pub(crate) fn has_skipped(&self, s: usize) -> bool {
+        self.skipped.contains(&s)
+    }
+
+    pub(crate) fn is_unclear(&self, s: usize) -> bool {
+        self.unclear.contains_key(&s)
+    }
+
     fn may_halt(&self) -> bool {
         self.drains.iter().any(|d| d.1)
     }
@@ -770,6 +784,14 @@ impl Whole {
                 let at = at.unwrap_or(due);
                 c.fails_to_start(&PACE, at);
             }
+            // A try that fails is never seen: only this says it came too soon.
+            need!(
+                c.spec.sound || c.alive() || vague || d.failures <= c.doing.failures,
+                "node {n} tried {} times to start service {s}, and {} times it was to: it is due at {:?}",
+                d.failures,
+                c.doing.failures,
+                c.due
+            );
             let waits = c.doing.state == State::Waiting && d.state == State::Waiting;
             if waits && c.doing.failures == d.failures {
                 if let (Some(said), Some(from)) = (d.again, c.due) {
@@ -827,9 +849,7 @@ impl Whole {
             "node {n} tells {who} of a crash loop of service {s} since {}, which is {c:?}",
             a.since
         );
-        if due {
-            self.sys.cov.join(format!("its node tells {who}"));
-        }
+        self.sys.cov.join(format!("its node tells {who}"));
         let keeps = &mut self.at[n].keeps;
         keeps.says.retain(|(of, b)| (*of, b.owner) != (s, a.owner));
         if c.is_some_and(|c| c.0.fails > 0 || unseen) {

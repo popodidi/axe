@@ -585,9 +585,14 @@ impl System {
     pub(crate) fn service_steps(&self) -> Vec<(u64, Step)> {
         let unread = self.nodes.iter().any(|p| !p.link.idle() && !p.link.silent);
         let long = if unread { 1 } else { 5 };
-        let tells = |p: &Peer| p.calls.iter().any(|c| c.alert.is_some());
-        // Until its number is void.
-        let cut = self.nodes.iter().any(|p| p.link.silent && tells(p));
+        // A word of a crash loop that is long on its way: until its number is
+        // void, and after.
+        let void = |c: &Call| c.number.is_some() && self.hold[&c.work].number() != c.number;
+        let tells = |p: &Peer, late: bool| {
+            let mut all = p.calls.iter().filter(|c| c.alert.is_some());
+            all.any(|c| c.number.is_some() && void(c) == late)
+        };
+        let cut = self.nodes.iter().any(|p| p.link.silent && tells(p, false));
         let mut all = vec![
             (30, Step::Pass),
             (12, Step::Later(1)),
@@ -600,9 +605,9 @@ impl System {
             let p = &self.nodes[n];
             let dial = if p.link.open() { 1 } else { 60 };
             let rare = 4 * self.rare(n);
-            // A word of a crash loop that is long on its way, and failures
-            // that a new program does not know of.
-            let cut = if tells(p) { 30 } else { 0 };
+            let cut = if tells(p, false) { 30 } else { 0 };
+            let back = if tells(p, true) { 90 } else { 8 };
+            // Failures that a new program does not know of.
             let failed = p
                 .care
                 .values()
@@ -611,7 +616,7 @@ impl System {
             all.extend([
                 (1 + rare + cut, Step::Silent(n)),
                 (1 + rare, Step::Sleep(n)),
-                (8, Step::Back(n)),
+                (back, Step::Back(n)),
                 (dial, Step::Dial(n)),
                 (80, Step::Connect(n)),
                 (60, Step::Read(n, true)),
@@ -624,7 +629,12 @@ impl System {
                 (30, Step::Tell(n)),
             ]);
             for c in &p.calls {
-                let soon = if c.alert.is_some() { 1 } else { 8 };
+                let held = self.hold[&c.work].node() == Some(n);
+                let soon = match c.alert {
+                    Some(_) if void(c) && held => 30,
+                    Some(_) => 1,
+                    None => 8,
+                };
                 all.push((3 * soon, Step::Arrive(n, c.id, false)));
                 all.push((soon, Step::Arrive(n, c.id, true)));
             }

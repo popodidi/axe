@@ -1809,10 +1809,12 @@ fn a_share_of_the_suite() {
             // The processes begin at different goals, and go round.
             let from = seed % PROCESSES * GOALS.len() as u64 / PROCESSES;
             let mut goals = GOALS.into_iter().cycle().skip(from as usize);
+            let mut stories = (seed % PROCESSES..).step_by(PROCESSES as usize);
             let new = || {
                 if services {
                     let mut rig = Rig::of(Whole::of_services(), clock.clone());
                     rig.b.model.goal = goals.next();
+                    rig.b.model.story = stories.next().unwrap_or(0) as usize;
                     (0..SERVICES).for_each(|s| rig.keyless(s));
                     return rig;
                 }
