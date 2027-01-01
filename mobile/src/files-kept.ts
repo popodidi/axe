@@ -217,7 +217,9 @@ export function imageSize(b: Uint8Array): { width: number; height: number } | nu
   return null;
 }
 
-const RESIZE_UNKNOWN_BYTES = 128 * 1024;
+const RESIZE_ABOVE_PX = 1280;
+const RESIZE_UNKNOWN_BYTES = 256 * 1024;
+const THUMB_TIMEOUT_MS = 4000;
 
 /** A chat picture sized for its tile (`maxSide` px on its longer side), keeping the original for the sheet. */
 export async function keptThumb(sha256: string, name: string, maxSide: number, get: () => Promise<Response>): Promise<File> {
@@ -249,7 +251,7 @@ export async function keptThumb(sha256: string, name: string, maxSide: number, g
       return file;
     }
     const dims = imageSize(head);
-    if (dims && Math.max(dims.width, dims.height) <= maxSide) {
+    if (dims && Math.max(dims.width, dims.height) <= Math.max(maxSide, RESIZE_ABOVE_PX)) {
       smallEnough.add(key);
       return file;
     }
@@ -260,27 +262,36 @@ export async function keptThumb(sha256: string, name: string, maxSide: number, g
     const resize = dims && dims.height > dims.width ? { height: maxSide } : { width: maxSide };
     const next = thumbTurn.then(async () => {
       if (thumb.exists) return thumb;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const rendered = await ImageManipulator.manipulate(file.uri).resize(resize).renderAsync();
-        let saved: { uri: string };
-        try {
-          saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
-        } finally {
-          (rendered as { release?: () => void }).release?.();
-        }
-        const out = new File(saved.uri);
-        try {
-          dir.create({ intermediates: true, idempotent: true });
-          if (!thumb.exists) await out.move(thumb);
-          else out.delete();
-        } catch {
+        const job = (async () => {
+          const rendered = await ImageManipulator.manipulate(file.uri).resize(resize).renderAsync();
+          let saved: { uri: string };
           try {
-            if (out.exists) out.delete();
-          } catch {}
-        }
-        return thumb.exists ? thumb : file;
+            saved = await rendered.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+          } finally {
+            (rendered as { release?: () => void }).release?.();
+          }
+          const out = new File(saved.uri);
+          try {
+            dir.create({ intermediates: true, idempotent: true });
+            if (!thumb.exists) await out.move(thumb);
+            else out.delete();
+          } catch {
+            try {
+              if (out.exists) out.delete();
+            } catch {}
+          }
+          return thumb.exists ? thumb : file;
+        })();
+        const timeout = new Promise<File>((resolve) => {
+          timer = setTimeout(() => resolve(file), THUMB_TIMEOUT_MS);
+        });
+        return await Promise.race([job, timeout]);
       } catch {
         return file;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
     });
     thumbTurn = next.catch(() => {});

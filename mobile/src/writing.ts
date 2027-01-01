@@ -222,6 +222,7 @@ export class Writing {
     this.book.set(at, "");
     this.book.flush();
     this.tell();
+    void keepSent(files);
     void this.attempt(at, chat, { key, text, reply, files });
   }
 
