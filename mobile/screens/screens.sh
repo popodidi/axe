@@ -73,6 +73,8 @@ found = [d["udid"] for _, ds in sorted(json.load(sys.stdin)["devices"].items()) 
 print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVICE"]))')
     xcrun simctl bootstatus "$device" -b
     xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+    # iOS asks before a link opens the app, and on a busy Mac passes the link on a minute after the answer: allow it beforehand.
+    xcrun simctl spawn "$device" defaults write com.apple.launchservices.schemeapproval 'com.apple.CoreSimulator.CoreSimulatorBridge-->axe-desktop-edge' -string io.axeos.mobile.edge
     xcrun simctl install "$device" "$app"
     # A simulator asks through its Mac.
     look() { dscacheutil -q host -a name "$1" > /dev/null || true; }

@@ -2,9 +2,6 @@
 appId: io.axeos.mobile.edge
 ---
 - openLink: "axe-desktop-edge://connect?server=https%3A%2F%2Faxe.example.com&pair=axe_p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-- tapOn: { text: "Open", optional: true }
-# iPhone hands the link over late while the walk keeps reading the screen: leave it alone for a moment.
-- evalScript: "${var end = Date.now() + 5000; while (Date.now() < end);}"
 # The host is also the placeholder of the Address field, so wait for the question.
 - extendedWaitUntil: { visible: "Connect to this server.*", timeout: 60000 }
 - assertVisible: "axe.example.com"
