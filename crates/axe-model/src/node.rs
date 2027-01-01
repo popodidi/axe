@@ -665,7 +665,7 @@ impl Whole {
     /// Nothing the server says gets to node `n` now.
     fn away(&self, n: Node) -> bool {
         let (at, peer) = (&self.at[n], &self.sys.nodes[n]);
-        let here = peer.link.connected() && at.linked == Some(peer.conn);
+        let here = peer.link.open() && at.linked == Some(peer.conn);
         !here || peer.link.silent || at.frozen.is_some()
     }
 

@@ -551,9 +551,11 @@ impl Subject for Rig {
         let said = |e: String| format!("then, with every node back and all said: {e}");
         // What a removed node left goes on for as long as a hold lasts.
         let left = |rig: &Rig| rig.model.hold.values().any(|h| h.name() == "left");
-        for round in 0..20 {
-            if round >= 4 && !left(self) && self.model.calmed().is_ok() {
-                break;
+        let (mut calm, mut waited) = (0, 0);
+        while calm < 4 {
+            match left(self) && waited < 16 {
+                true => waited += 1,
+                false => calm += 1,
             }
             for _ in 0..500 {
                 let Some(s) = self.model.calm() else { break };

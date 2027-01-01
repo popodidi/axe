@@ -211,30 +211,32 @@ pub(super) fn dismiss(st: &State, id: &str) {
     drop(relay);
     if relay_ids(st, id) {
         let (ttl, now) = (axe_core::lease::run_ttl(), remote::epoch());
-        // First: its self-fence counts from this word.
-        match axe_core::lease::extend_left(&st.conn(), id, now + ttl) {
+        let (generation, query) = st.push.dismiss(id, &slot.connection);
+        // Before it goes out: the node's self-fence counts from this word.
+        match axe_core::lease::extend_left(&st.conn(), id, &generation, now + ttl) {
             Ok(_) => {
-                let query = st.push.dismiss(id, &slot.connection);
                 let reply = Box::new(|_| {});
                 if slot.sender.try_send(Job { query, reply }).is_err() {
                     st.push.parted(&slot.connection);
                 }
             }
-            Err(e) => axe_core::warn!("axe server: node {id}: telling it to stop: {e:#}"),
+            Err(e) => {
+                axe_core::warn!("axe server: node {id}: telling it to stop: {e:#}");
+                st.push.parted(&slot.connection);
+            }
         }
     }
     st.push.disconnected(id, &slot.connection);
     st.changes.bump(&Topics::of([Topic::Node]));
 }
 
-/// A heartbeat of the link's node. That it was removed does not end the link
-/// here: [`dismiss`] does.
+/// A heartbeat of the link's node. One that was removed has none, but its link
+/// stays while the server waits for its last word ([`dismiss`]).
 fn heartbeat(st: &State, link: &Link) -> Result<()> {
-    let conn = st.conn();
-    remote::heartbeat(&conn, &link.id, &link.generation).or_else(|e| {
-        match axe_core::node_bind::state(&conn, &link.id)?.as_deref() {
-            Some("removed") => Ok(()),
-            _ => Err(e),
+    remote::heartbeat(&st.conn(), &link.id, &link.generation).or_else(|e| {
+        match st.push.dismissed(&link.connection) {
+            true => Ok(()),
+            false => Err(e),
         }
     })
 }

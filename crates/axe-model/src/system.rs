@@ -618,7 +618,12 @@ impl System {
 
     /// The nodes the services' owner may use.
     fn several(&self) -> bool {
-        self.alone.is_none() && self.nodes.iter().filter(|n| !n.removed).count() > 1
+        self.alone.is_none() && self.two()
+    }
+
+    /// Neither node was removed.
+    fn two(&self) -> bool {
+        self.nodes.iter().all(|n| !n.removed)
     }
 
     /// Whether the owner of `w` may use node `n`.
@@ -2472,7 +2477,7 @@ impl System {
                 let p = peer(n);
                 p.draining != on && !p.removed && p.drained < self.now
             }
-            Step::Remove(n, _) => !peer(n).removed && self.several(),
+            Step::Remove(..) => self.two(),
         }
     }
 

@@ -2150,6 +2150,7 @@ const STORIES: &[(&str, Story)] = &[
         alone_through_an_outage,
     ),
     ("a removed node that is cut off", removed_while_cut_off),
+    ("a removed node, the only one of its bot", removed_alone),
     ("a removed node that is connected", removed_while_connected),
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
@@ -3191,6 +3192,26 @@ fn removed_while_connected(rig: &mut Rig) -> Result<(), String> {
         is!(rig.b.model.now < from + 15);
     }
     println!("connected: {} s", rig.b.model.now - from);
+    is!(!rig.serves(n, s));
+    Ok(())
+}
+
+/// The bot may use only the node the owner removes. That one stops its service
+/// because it is told to: it would not by itself.
+fn removed_alone(rig: &mut Rig) -> Result<(), String> {
+    let (n, s) = (0, 0);
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.live(20)?;
+    is!(rig.serves(n, s));
+    rig.all(Step::Remove(n, true))?;
+    rig.all(Step::Allow)?;
+    rig.all(Step::Move(s, 1 - n))?;
+    let from = rig.b.model.now;
+    while !rig.serves(1 - n, s) {
+        rig.live(1)?;
+        is!(rig.b.model.now < from + 15);
+    }
     is!(!rig.serves(n, s));
     Ok(())
 }

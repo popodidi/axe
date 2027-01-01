@@ -287,12 +287,14 @@ pub fn leave_services(conn: &Connection, node: &str) -> Result<usize> {
     )?)
 }
 
-/// The server has one more word for the removed node `node`, which counts
-/// its self-fence from it: what it [left](LEFT) is held until `until`.
-pub fn extend_left(conn: &Connection, node: &str, until: i64) -> Result<usize> {
+/// The server has one more word for the removed node `node` (its process of
+/// `generation`), which counts its self-fence from it: what it [left](LEFT)
+/// is held until `until`.
+pub fn extend_left(conn: &Connection, node: &str, generation: &str, until: i64) -> Result<usize> {
     Ok(conn.execute(
-        "UPDATE work_leases SET expires_at=?4 WHERE work_kind=?1 AND node_id=?2 AND state=?3",
-        params![SERVICE, node, LEFT, until],
+        "UPDATE work_leases SET expires_at=?5
+          WHERE work_kind=?1 AND node_id=?2 AND generation=?3 AND state=?4",
+        params![SERVICE, node, generation, LEFT, until],
     )?)
 }
 

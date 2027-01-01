@@ -96,7 +96,8 @@ Removing a node (`axe node rm`) takes effect at once: its keys stop working
 and the server tells it to stop its services. You can declare them on another
 node right away. Each starts there as soon as the removed node said that it
 stopped it, within seconds if the node is connected. If the node is cut off or
-does not answer, the service starts once the removed node must have stopped it
+does not answer, or takes longer than about 20 seconds to stop the service, the
+service starts once the removed node must have stopped it
 by itself: at most 60 seconds after the server's last word to it, so without a
 wait when the node had been silent for longer. Removing the node again,
 declaring the service anew or restarting the server does not change that wait.

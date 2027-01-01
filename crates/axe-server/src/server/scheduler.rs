@@ -323,8 +323,8 @@ impl Push {
     }
 
     /// Node `node` was removed, and its link `connection` carries one more
-    /// message, which this returns: a list of no services.
-    pub(super) fn dismiss(&self, node: &str, connection: &str) -> Value {
+    /// message: a list of no services. Returns its generation and that list.
+    pub(super) fn dismiss(&self, node: &str, connection: &str) -> (String, Value) {
         let entry = self.entries().remove(node);
         let mut e = entry
             .filter(|e| e.connection == connection)
@@ -332,8 +332,9 @@ impl Push {
         e.services.unsent();
         let seq = e.services.push(&[]).expect("nothing counts as sent");
         self.dismissals()
-            .insert(connection.to_string(), (e.generation, seq));
-        json!({"kind": "services", "seq": seq, "services": []})
+            .insert(connection.to_string(), (e.generation.clone(), seq));
+        let list = json!({"kind": "services", "seq": seq, "services": []});
+        (e.generation, list)
     }
 
     fn dismissals(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, u64)>> {
