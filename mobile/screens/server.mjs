@@ -125,6 +125,7 @@ fake.pins = PINS;
 /** What a walk changes on the server while the app looks on (scene.js). */
 const uploads = (answer) => (fake.wait = (url) => (url.endsWith("/api/blobs") ? answer() : undefined));
 let go = () => {};
+let oldApp = false;
 const SCENES = {
   // Uploads stand still, then all of them fail, then they arrive again.
   "uploads-wait": () => uploads(() => new Promise((_, no) => (go = no))),
@@ -150,15 +151,17 @@ const SCENES = {
     fake.touch("docs");
   },
   "sync-drop": () => {
+    oldApp = false;
     fake.up = false;
     fake.drop();
   },
   "sync-up": () => {
+    oldApp = false;
     fake.up = true;
   },
   "sync-old-app": () => {
+    oldApp = true;
     fake.up = true;
-    fake.minProtocol = 99;
     fake.drop();
   },
 };
@@ -191,6 +194,10 @@ const http = createServer(async (req, res) => {
     if (!all) return void res.writeHead(400).end(console.error(`not a report of the break-out widget: ${body.slice(0, 200)}`));
     said[req.url.slice("/said/".length)] = all;
     return void res.end();
+  }
+  if (oldApp && req.url === "/api/version") {
+    res.writeHead(426, { "content-type": "application/json" });
+    return void res.end(JSON.stringify({ code: "upgrade_required", error: "This server requires a newer Axe. Update the app.", min_protocol: 99 }));
   }
   const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body }).catch(() => null);
   if (!r) return void req.socket.destroy();
