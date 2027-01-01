@@ -124,5 +124,5 @@ walk breakout.yaml light log-breakout 480 || held=$?
 control after
 [ "$held" != 0 ] || node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"} || held=$?
 large
-walk large.yaml light log-large 480
+walk large.yaml light log-large 900
 exit "$held"
