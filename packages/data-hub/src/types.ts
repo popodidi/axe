@@ -558,6 +558,7 @@ export type RunsListSnapshot = {
 };
 
 export type AsksListSnapshot = {
+  errorStatus?: number;
   kind: "asks.list";
   since?: string;
   unrated?: boolean;
@@ -610,6 +611,7 @@ export type NodeMetricsSnapshot = {
 };
 
 export type GoalsListSnapshot = {
+  errorStatus?: number;
   kind: "goals.list";
   state?: string;
   bot?: string;
@@ -635,6 +637,7 @@ export type TasksListQuery = { state?: string; owner?: string; label?: string; n
 export type TasksListSort = "updated" | "created" | "id";
 
 export type TasksListSnapshot = {
+  errorStatus?: number;
   kind: "tasks.list";
   state?: string;
   owner?: string;
@@ -676,6 +679,7 @@ export type PinsListSnapshot = {
 };
 
 export type StatsCostSnapshot = {
+  errorStatus?: number;
   kind: "stats.cost";
   since?: string;
   until?: string;

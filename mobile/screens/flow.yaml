@@ -236,6 +236,7 @@ appId: io.axeos.mobile.edge
 - tapOn: "Close"
 # The search page: an arrow on Android, a cross on iOS.
 - tapOn: "Back|Close search"
+- runFlow: { file: overviews.yaml, env: { SIZE: "${MODE}" } }
 - tapOn: "Server localhost.*"
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }

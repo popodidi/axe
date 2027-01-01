@@ -68,7 +68,7 @@ export class Pins {
 
 /** The pin an opened item can become, or null. */
 export function pinOf(item: Item): string | null {
-  const ref = item.kind === "widget" ? `widget:${item.id}` : item.kind === "pulse" ? "widget:axe.pulse" : item.kind === "doc" ? `doc:${item.path}` : item.kind === "store" ? `widget:${item.id}` : item.kind === "other" ? item.ref : "";
+  const ref = item.kind === "widget" || item.kind === "overview" ? `widget:${item.id}` : item.kind === "pulse" ? "widget:axe.pulse" : item.kind === "doc" ? `doc:${item.path}` : item.kind === "store" ? `widget:${item.id}` : item.kind === "other" ? item.ref : "";
   return pinSizes(ref).length > 0 ? ref : null;
 }
 

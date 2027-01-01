@@ -4,6 +4,7 @@ import { useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { itemOf, type Item } from "../links";
 import { useTheme } from "../theme";
+import { OverviewView } from "../tiles/overviews";
 import { PulseView } from "../tiles/pulse";
 import { BlobView } from "./blob";
 import { DocView } from "./doc";
@@ -26,6 +27,8 @@ function ItemView({ item }: { item: Item }) {
       return <BlobView item={item} />;
     case "widget":
       return <WidgetView entry={widgetOf(item.id) as DescribedWidget} />;
+    case "overview":
+      return <OverviewView id={item.id} goal={item.goal} />;
     case "pulse":
       return <PulseView />;
     case "store":

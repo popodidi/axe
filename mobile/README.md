@@ -152,10 +152,9 @@ built-in ones it draws, then those bots made, with who made each.
 
 ## Overviews
 
-Tasks, Fleet, Runs, Services and Pulse open from search in the same sheet as a
-link, and full screen from a pin above the chats (`src/tiles/`, `src/pins.ts`;
-the list is the server's: [Pins](../docs/user/reference/api.md#pins)). All but
-Pulse, which has its own view, are described once in `packages/client-core`
+An overview opens from search or a link in a sheet, and full screen from a
+pin above the chats (`src/tiles/`, `src/pins.ts`, [Pins](../docs/user/reference/api.md#pins)).
+Tasks, Fleet, Runs and Services are described once in `packages/client-core`
 (`widgets.ts`): what to read, the filters and the blocks to draw.
 `src/item/widget.tsx` reads that live while the sheet is in sight, and
 `src/item/blocks.tsx` has one native component for each type of block. A block
@@ -163,6 +162,14 @@ type without one does not compile, nor does a widget with its own view on
 Desktop that `src/links.ts` neither shows nor calls "desktop-only". Both apps
 test the blocks on one sample (`widget-sample.ts`): the same words and the same
 things to press.
+
+Pulse, Goals, Attention and Cost & Usage have their own views. The last three
+use the same blocks for their tiles and pages (`src/tiles/overviews.tsx`), with
+the daily chart in `src/tiles/cost.tsx`. Desktop and the phone share the queue,
+budget and cost rules in `packages/client-core` (`overviews.ts`, `cost.ts`).
+Opening a goal reads its ten latest progress entries. A link such as
+`[Spend](widget:axe.cost)` opens the built-in view even on a phone that does
+not run widgets from the store.
 
 ## Widgets bots make
 

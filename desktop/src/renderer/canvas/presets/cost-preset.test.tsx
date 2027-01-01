@@ -5,7 +5,8 @@ import type { StatsCostSnapshot, ViewSnapshotFor, ViewSpec } from "@axe-os/data-
 import type { CanvasBoxHost, PaneBadge } from "@axe-os/client-core";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { decodeCost } from "@axe-os/client-core/cost";
-import { CostPreset, sharePct, topRows } from "./cost-preset";
+import { sharePct, topRows } from "@axe-os/client-core/cost";
+import { CostPreset } from "./cost-preset";
 
 afterEach(cleanup);
 

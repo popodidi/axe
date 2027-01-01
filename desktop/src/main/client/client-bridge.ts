@@ -400,22 +400,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
   }
 
-  /** `GET /api/asks`: escalations and cards in a window (the server's default: 7 days). */
-  async listAsks(
-    q?: import("@axe-os/data-hub").AsksQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").Ask[]>> {
-    const p = new URLSearchParams();
-    if (q?.since) p.set("since", q.since);
-    if (q?.unrated) p.set("unrated", "1");
-    if (q?.bot) p.set("bot", q.bot);
-    if (q?.label) p.set("label", q.label);
-    const qs = p.toString();
-    const r = await this.request<unknown>("GET", `/api/asks${qs ? `?${qs}` : ""}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
-  }
-
   getTunnel(tunnelId: string, signal?: AbortSignal) {
     return this.request<import("@axe-os/api-types").TunnelDetail>("GET", `/api/tunnels/${encodeURIComponent(tunnelId)}`, undefined, signal);
   }

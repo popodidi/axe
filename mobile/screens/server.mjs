@@ -110,6 +110,11 @@ fake.pins = PINS;
 /** What a walk changes on the server while the app looks on (scene.js). */
 const SCENES = {
   pins: () => fake.setPins(PINS),
+  overviews: () => fake.setPins([
+    { item: "widget:axe.cost", size: "wide" },
+    { item: "widget:axe.goals", size: "small" },
+    { item: "widget:axe.attention", size: "small" },
+  ]),
   tiles: () => {
     addTiles(fake);
     fake.touch("docs");

@@ -428,6 +428,13 @@ store widgets, links a web page sends to a new window, and notifications
   one list for all your phones and tablets, and `axe pin` changes it too. The
   items are missing on a server without pins, and in a pane that
   shows one task, run, chat, file or web page.
+  On iPhone and Android, open **Goals**, **Cost & Usage** or **Attention** from
+  a pin, a link in a message or **Search**. Tap a goal for its intent, weekly
+  budget and recent progress. In **Cost & Usage**, pick **Model**, **Runtime**
+  or **Bot** and tap a daily bar for the amount. The chart scrolls sideways.
+  **Attention** lists all escalated tasks and the unrated cards from the
+  selected period. Both spend and cards have **24h**, **7d** and **30d**.
+  The daily chart is there for **7d** and **30d**.
 - **Right-click a row in ⌘K** for the menu of what it opens.
 - **Right-click text:** selected text has **Copy** and, on a Mac, **Look up**,
   the system's dictionary. Text fields have **Cut**, **Copy**, **Paste** and

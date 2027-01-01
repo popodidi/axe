@@ -262,3 +262,11 @@ test("a doc's checkboxes are drawn, done or not", async () => {
   expect(screen.getAllByRole("checkbox").map((c) => c.props.accessibilityState.checked)).toEqual([false, true, true]);
   expect(screen.queryByText(/[☐☑]|\[.\]/)).toBeNull();
 });
+
+test.each([["cost", "Cost & Usage"], ["goals", "Goals"], ["attention", "Attention"]])("a link in a message opens %s over the chat", async (id, title) => {
+  await chat(`Check [this overview](widget:axe.${id}).`);
+  await tap("this overview");
+  expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+  await tap("Close", "button");
+  expect(path()).toBe("/chat/2");
+});

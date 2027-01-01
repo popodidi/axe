@@ -109,6 +109,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 21-widget-pin-large
 - tapOn: "Close"
+- runFlow: { file: overviews.yaml, env: { SIZE: "large" } }
 - runScript: { file: scene.js, env: { SCENE: "tiles" } }
 - extendedWaitUntil: { visible: "Services, .*payments.*", timeout: 15000 }
 - waitForAnimationToEnd: { timeout: 5000 }

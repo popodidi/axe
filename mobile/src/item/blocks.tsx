@@ -171,7 +171,9 @@ function RowWords({ row: r }: { row: Item }) {
       {r.state}
     </T>
   );
-  const facts = [r.id, r.title && r.name, r.time && state, r.by, r.where, r.took].filter(Boolean);
+  // At large text sizes the trailing column can leave only a letter or two for the title.
+  const stacked = scale > 1.3;
+  const facts = [r.id, r.title && r.name, (r.time || stacked) && r.state && state, r.by, r.where, r.took, stacked && r.time?.text].filter(Boolean);
   return (
     <>
       <View style={[s.lead, { width: lead }]}>
@@ -192,12 +194,12 @@ function RowWords({ row: r }: { row: Item }) {
           </T>
         )}
         {!!r.detail && (
-          <T size="sub" color="textSecondary" numberOfLines={2}>
+          <T size="sub" color="textSecondary" numberOfLines={r.whole ? undefined : 2}>
             {r.detail}
           </T>
         )}
       </View>
-      {r.time ? (
+      {stacked ? null : r.time ? (
         <T size="sub" color="textTertiary" style={s.numbers}>
           {r.time.text}
         </T>

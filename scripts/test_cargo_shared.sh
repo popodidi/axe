@@ -4,7 +4,8 @@
 #
 # Usage: scripts/test_cargo_shared.sh
 set -eu
-unset AXE_TARGET_CAP_GIB AXE_TARGET_DIR   # a caller's settings must not leak in
+unset AXE_TARGET_CAP_GIB AXE_TARGET_DIR AXE_TARGET_MIN_FREE_GIB
+unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_TEST_DEBUG CARGO_BUILD_RUSTFLAGS   # a caller's settings must not leak in
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 src_script=$root/scripts/cargo_shared.sh
@@ -50,13 +51,31 @@ fi
 if [ -n "${STUB_READY:-}" ]; then
   printf '%s\n' "$$" > "$STUB_READY"
 fi
+printf 'debug dev=%s test=%s flags=%s\n' "${CARGO_PROFILE_DEV_DEBUG:-}" "${CARGO_PROFILE_TEST_DEBUG:-}" \
+  "${CARGO_BUILD_RUSTFLAGS:-}" >> "$log"
 printf 'start %s %s %s\n' "${STUB_TAG:-run}" "$CARGO_TARGET_DIR" "$*" >> "$log"
 if [ -n "${STUB_SLEEP:-}" ]; then
   sleep "$STUB_SLEEP"
 fi
 printf 'end %s %s\n' "${STUB_TAG:-run}" "$CARGO_TARGET_DIR" >> "$log"
 EOF
-chmod 755 "$stub/cargo"
+# A disk with STUB_FREE_GIB free (default: plenty), plus what the target dir
+# held once it is cleaned. STUB_HELD_GIB is that size (default: the real one).
+cat > "$stub/df" <<'EOF'
+#!/bin/sh
+free=${STUB_FREE_GIB:-1000}
+[ -e "$CARGO_TARGET_DIR/held" ] || free=$((free + ${STUB_HELD_GIB:-0}))
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo "/dev/stub 0 0 $((free * 1048576)) 0% /"
+EOF
+cat > "$stub/du" <<'EOF'
+#!/bin/sh
+[ -n "${STUB_HELD_GIB:-}" ] || exec /usr/bin/du "$@"
+held=0
+[ ! -e "$CARGO_TARGET_DIR/held" ] || held=$STUB_HELD_GIB
+printf '%s\t%s\n' "$((held * 1048576))" "$CARGO_TARGET_DIR"
+EOF
+chmod 755 "$stub/cargo" "$stub/df" "$stub/du"
 
 cache=$work/cache
 mkdir -p "$cache"
@@ -138,7 +157,7 @@ echo "ok: size cap triggers cargo clean"
 echo dep > "$cache/axe-target/dep"
 env PATH="$base_path" XDG_CACHE_HOME="$cache" STUB_LOG="$log" STUB_TAG="switch" \
   sh "$co1/scripts/cargo_shared.sh" check >"$work/out6" 2>&1
-order=$(awk '{print $1}' "$log" | tr '\n' ' ')
+order=$(awk '$1 != "debug" {print $1}' "$log" | tr '\n' ' ')
 test "$order" = "clean-workspace clean-workspace start end " || { cat "$log"; fail "switch did not clean the workspace first: $order"; }
 grep -q "^clean-workspace .*--manifest-path $co1/Cargo.toml .*--profile dev" "$log" || { cat "$log"; fail "dev artifacts not cleaned"; }
 grep -q "^clean-workspace .*--profile release" "$log" || { cat "$log"; fail "release artifacts not cleaned"; }
@@ -158,3 +177,63 @@ grep -q "could not delete the last checkout's dev artifacts" "$work/out7" || { c
 grep -q "^start failed-clean " "$log" || { cat "$log"; fail "command did not run after a failed clean"; }
 test "$(stat -c %Y "$co2/tracked.rs")" -gt "$old_tracked" || fail "files not touched after a failed clean"
 echo "ok: failed workspace clean does not block or stale the build"
+
+# 8-12: a disk with $1 GiB free and $2 GiB in the target dir, needing 20 GiB
+# free unless the caller sets AXE_TARGET_MIN_FREE_GIB.
+on_disk() {
+  free=$1 held=$2
+  shift 2
+  : > "$log"
+  mkdir -p "$cache/axe-target"
+  echo "$co1" > "$cache/axe-target/.checkout"
+  touch "$cache/axe-target/held"
+  env PATH="$base_path" XDG_CACHE_HOME="$cache" STUB_LOG="$log" STUB_TAG="disk" STUB_FREE_GIB="$free" \
+    STUB_HELD_GIB="$held" AXE_TARGET_MIN_FREE_GIB="${min_free-20}" CARGO_PROFILE_DEV_DEBUG="${debug-}" \
+    sh "$co1/scripts/cargo_shared.sh" "$@" >"$work/out_disk" 2>&1
+}
+events() { awk '$1 != "debug" {print $1}' "$log" | tr '\n' ' '; }
+fail_disk() { cat "$work/out_disk" "$log"; fail "$*"; }
+
+# 8. Just enough space: runs, cleans nothing. One GiB less, nothing to clean: stops.
+on_disk 20 5 check || fail_disk "stopped with enough space"
+test "$(events)" = "start end " || fail_disk "did not just run with enough space"
+if on_disk 19 0 check; then fail_disk "ran one GiB below the limit"; fi
+echo "ok: runs with just enough free space"
+
+# 9. Too little, but the target dir holds the rest: cleans it, then runs.
+on_disk 16 5 check || fail_disk "stopped although cleaning frees enough"
+test "$(events)" = "clean start end " || fail_disk "did not clean first"
+grep -q "16 GiB free, 20 GiB needed: cleaning" "$work/out_disk" || fail_disk "no cleaning message"
+echo "ok: cleans the target dir when that frees enough space"
+
+# 10. Too little even after a clean: stops before cargo, keeps the build and
+# says why. `clean` itself still runs.
+if on_disk 14 5 check; then fail_disk "ran on a disk that is too full"; fi
+test ! -s "$log" || fail_disk "called cargo on a disk that is too full"
+grep -q "14 GiB free, 20 GiB needed" "$work/out_disk" || fail_disk "sizes missing"
+grep -q "holds 5 GiB" "$work/out_disk" || fail_disk "size of the target dir missing"
+grep -q "AXE_TARGET_MIN_FREE_GIB" "$work/out_disk" || fail_disk "override not named"
+on_disk 14 5 clean || fail_disk "refused to clean a full disk"
+echo "ok: stops before the build when the disk is too full"
+
+# 11. The check is on by default; AXE_TARGET_MIN_FREE_GIB=0 turns it off.
+if min_free='' on_disk 14 0 check; then fail_disk "no check by default"; fi
+min_free=0
+on_disk 1 5 check || fail_disk "override did not run"
+test "$(events)" = "start end " || fail_disk "override did not just run"
+unset min_free
+echo "ok: AXE_TARGET_MIN_FREE_GIB overrides the check"
+
+# 12. Dev and test builds carry line tables only, compressed on Linux, unless
+# the caller asks for more. Release builds get no extra flags.
+on_disk 20 5 test || fail_disk "stopped with enough space"
+grep -q "^debug dev=line-tables-only test=line-tables-only " "$log" || fail_disk "debug info not reduced"
+if [ "$(uname -s)" = Linux ]; then
+  grep -q "^debug .*--compress-debug-sections=zlib$" "$log" || fail_disk "debug info not compressed"
+fi
+on_disk 20 5 build --release || fail_disk "release build failed"
+grep -q "^debug .* flags=$" "$log" || fail_disk "release build got extra flags"
+debug=full
+on_disk 20 5 test || fail_disk "full debug info failed"
+grep -q "^debug dev=full test=full " "$log" || fail_disk "the caller's debug level was not kept"
+echo "ok: small debug info by default"
