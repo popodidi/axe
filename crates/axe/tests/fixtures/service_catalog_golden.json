@@ -3990,7 +3990,7 @@
     {
       "id": "doc.show",
       "kind": "read",
-      "summary": "Read a doc or folder (`?path=`, `?version=`; `?download=1` streams the file)",
+      "summary": "Read a doc or folder (`?path=`, `?version=`; `?have=<object>` leaves out a body the caller holds; `?download=1` streams the file)",
       "http": {
         "method": "GET",
         "path": "/api/docs/file"
@@ -4007,7 +4007,8 @@
       },
       "query_params": [
         "path",
-        "version"
+        "version",
+        "have"
       ],
       "mcp_name": "doc_show",
       "annotations": {
@@ -4020,6 +4021,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "have": {
+            "description": "Query parameter `have`",
+            "type": "string"
+          },
           "path": {
             "description": "Query parameter `path`",
             "type": "string"

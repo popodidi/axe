@@ -132,7 +132,8 @@ pub static LIST: Op = read(
 
 pub static SHOW: Op = read(
     "doc.show",
-    "Read a doc or folder (`?path=`, `?version=`; `?download=1` streams the file)",
+    "Read a doc or folder (`?path=`, `?version=`; `?have=<object>` leaves out a body the caller \
+     holds; `?download=1` streams the file)",
     "/api/docs/file",
     Some(["doc", "show"]),
     show,
@@ -287,12 +288,22 @@ fn list(call: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(call.host.docs().list(call.req.query("prefix"))?)
 }
 
+/// With `?have=` the content id (`object`) the doc still has, the reply says
+/// `unchanged` in place of the body. All else is as without it: the caller's
+/// rights, the lookup, and the whole reply when the id differs.
 fn show(call: &Call) -> Result<Reply, ServiceError> {
-    let got = call
+    let mut got = call
         .host
         .docs()
         .get(need_query(call, "path")?, call.req.query("version"))?;
-    let v = serde_json::to_value(&got).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
+    let unchanged = call.req.query("have") == Some(got.object.as_str());
+    if unchanged {
+        (got.content, got.files) = (None, None);
+    }
+    let mut v = serde_json::to_value(&got).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
+    if unchanged {
+        v["unchanged"] = true.into();
+    }
     Reply::ok(with_url(call, v, &got.path))
 }
 

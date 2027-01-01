@@ -1530,11 +1530,17 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             output,
             json,
         } => {
-            let mut q = vec![("path", path.as_str())];
-            if let Some(v) = version {
-                q.push(("version", v.as_str()));
-            }
-            let v: Value = c.get_private(&op::SHOW.url(&[]), &q)?;
+            let v: Value = match version {
+                Some(v) => c.get_private(
+                    &op::SHOW.url(&[]),
+                    &[("path", path.as_str()), ("version", v.as_str())],
+                )?,
+                None => {
+                    // A config that does not load only means no cache.
+                    let cfg = config::default_path().and_then(|p| Config::load(&p));
+                    axe_node::doc_cache::show(c, cfg.ok().as_ref(), path)?
+                }
+            };
             if *link {
                 let url = v["url"].as_str().context(
                     "no share link: the server has no [server] domain (control plane off)",

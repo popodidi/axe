@@ -14,7 +14,7 @@ use axe_core::{
 pub mod agent_proc;
 pub mod context;
 pub mod dispatch;
-mod doc_cache;
+pub mod doc_cache;
 pub mod node_link;
 pub mod pty;
 pub mod push;

@@ -13,7 +13,7 @@
 //! its services do changes, after applying a push and on each new link.
 //!
 //! The self-fence ([`watch`]): when the socket has heard nothing from the
-//! server for [`SELF_FENCE`] (a monotonic clock, store doc OD-5 option A),
+//! server for [`SELF_FENCE`] ([`Moment`]),
 //! the node kills its live bot runs and its services under a lease fence
 //! before the server's leases on them lapse
 //! ([`axe_core::lease::RUN_TTL`]) and the server hands them on. Task runs
@@ -40,6 +40,39 @@ pub fn self_fence() -> Duration {
         .map_or(SELF_FENCE, Duration::from_secs)
 }
 
+/// A moment on a monotonic clock that also counts the time the machine is
+/// asleep, as the server's leases do. `Instant` does not, on Linux or macOS: a
+/// laptop that wakes after an hour would take the server for just heard.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment(Duration);
+
+impl Moment {
+    pub fn now() -> Moment {
+        #[cfg(target_os = "linux")]
+        const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+        // macOS: it goes on while the system is asleep (clock_gettime(3)).
+        #[cfg(not(target_os = "linux"))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC_RAW;
+        let mut t = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: a place for one time.
+        let done = unsafe { libc::clock_gettime(CLOCK, &mut t) };
+        assert_eq!(done, 0, "the system has clock {CLOCK}");
+        Moment(Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+
+    /// How long after `earlier` it is.
+    pub fn since(self, earlier: Moment) -> Duration {
+        self.0.saturating_sub(earlier.0)
+    }
+
+    pub fn elapsed(self) -> Duration {
+        Moment::now().since(self)
+    }
+}
+
 /// A pushed dispatch waiting for the node loop.
 #[derive(Debug, Clone)]
 pub struct Dispatch {
@@ -63,6 +96,15 @@ pub struct Declared {
     pub services: Vec<Service>,
 }
 
+/// A live service, as the self-fence sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Live {
+    /// Its process group.
+    pub group: u32,
+    /// It runs under a lease fence.
+    pub fenced: bool,
+}
+
 /// What the control socket and the node loop share for pushed dispatch.
 pub struct Push {
     pub inbox: Mutex<VecDeque<Dispatch>>,
@@ -71,7 +113,7 @@ pub struct Push {
     /// Bot runs the server cancelled (`cancel_run`): (run, reason).
     pub cancels: Mutex<Vec<(i64, String)>>,
     /// When the socket last heard from the server.
-    pub heard: Mutex<Instant>,
+    pub heard: Mutex<Moment>,
     /// Live pushed bot runs: run id -> process group.
     pub pids: Mutex<HashMap<i64, u32>>,
     /// Bot runs the self-fence killed; the loop finishes them `fenced`.
@@ -83,9 +125,13 @@ pub struct Push {
     /// The socket connection on which the server ended the last
     /// [`Push::ask_pass`]; 0: not yet.
     pass_done: std::sync::atomic::AtomicU64,
-    /// Live services under a lease fence: name -> process group. Each start
-    /// adds its own; the node loop refreshes it each tick.
-    pub service_pids: Mutex<HashMap<String, u32>>,
+    /// The live services by name. Each start adds its own; the node loop
+    /// refreshes it each tick.
+    pub live: Mutex<HashMap<String, Live>>,
+    /// The services no other node may run: the last list has them on and
+    /// without a fence. Kept from when the socket read it, as the node loop
+    /// may wait for the server until long after. `None`: no list yet.
+    own: Mutex<Option<HashSet<String>>>,
     /// Services the self-fence killed; the loop then forgets them until the
     /// server declares them again.
     pub services_fenced: Mutex<HashSet<String>>,
@@ -111,13 +157,14 @@ impl Default for Push {
             inbox: Mutex::default(),
             outbox: Mutex::default(),
             cancels: Mutex::default(),
-            heard: Mutex::new(Instant::now()),
+            heard: Mutex::new(Moment::now()),
             pids: Mutex::default(),
             fenced: Mutex::default(),
             services: Mutex::default(),
             voices: Mutex::default(),
             pass_done: std::sync::atomic::AtomicU64::new(0),
-            service_pids: Mutex::default(),
+            live: Mutex::default(),
+            own: Mutex::default(),
             services_fenced: Mutex::default(),
             lapsed: AtomicBool::new(false),
             sent: Mutex::default(),
@@ -135,14 +182,18 @@ impl Push {
         self.link.load(Ordering::SeqCst)
     }
 
-    /// The server answered or asked something: it is there, and renewed
-    /// the node's leases before it did.
-    pub fn heard(&self) {
+    /// The server answered or asked something, `at` that moment: it is there,
+    /// and renewed the node's leases before it did. After the self-fence time
+    /// it may have handed them on: what runs under them ends first, as
+    /// [`watch`] may not have looked since the machine woke.
+    pub fn heard(&self, at: Moment) {
         let mut heard = self.heard.lock().unwrap();
-        if heard.elapsed() >= self_fence() {
+        let silent = at.since(*heard);
+        if silent >= self_fence() {
             self.lapsed.store(true, Ordering::SeqCst);
+            fence(self, silent);
         }
-        *heard = Instant::now();
+        *heard = at;
     }
 
     /// How long the server has been silent.
@@ -153,7 +204,7 @@ impl Push {
     /// For tests: the server was last heard `d` ago.
     #[cfg(test)]
     pub fn silent_for(&self, d: Duration) {
-        *self.heard.lock().unwrap() = Instant::now().checked_sub(d).unwrap();
+        *self.heard.lock().unwrap() = Moment(Moment::now().0.checked_sub(d).unwrap());
     }
 
     /// The server was silent for the self-fence time since the loop last
@@ -162,6 +213,36 @@ impl Push {
     pub fn lapsed(&self) -> bool {
         let heard = self.heard.lock().unwrap();
         self.lapsed.load(Ordering::SeqCst) || heard.elapsed() >= self_fence()
+    }
+
+    /// The server declared the services of this node.
+    pub fn declared(&self, d: Declared) {
+        let own = d.services.iter().filter(|s| s.enabled && s.fence.is_none());
+        *self.own.lock().unwrap() = Some(own.map(Service::key).collect());
+        *self.services.lock().unwrap() = Some(d);
+    }
+
+    /// Bot run `run` is over, and the loop knows how it ended. A mark the
+    /// self-fence set since would keep the loop awake for good.
+    pub fn ended(&self, run: i64) {
+        self.pids.lock().unwrap().remove(&run);
+        self.fenced.lock().unwrap().remove(&run);
+    }
+
+    /// Whether service `key` goes on after the self-fence time: it runs
+    /// without a fence, and the last list leaves it to this node alone.
+    pub fn keeps(&self, key: &str, fenced: bool) -> bool {
+        let own = self.own.lock().unwrap();
+        !fenced && own.as_ref().is_none_or(|o| o.contains(key))
+    }
+
+    /// The loop has just listed a service in [`Push::live`]. If the machine
+    /// slept since the loop last looked, [`Push::heard`] may have ended what
+    /// was listed before: this one ends too.
+    pub fn listed(&self) {
+        if self.lapsed() {
+            fence_services(self, self_fence());
+        }
     }
 
     /// Whether the server was heard again after such a silence; the loop
@@ -342,8 +423,9 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
 }
 
 /// The self-fence: kills every live bot run once the socket has heard
-/// nothing for [`self_fence`], and every service under a lease fence (store
-/// doc ST-2 B). Runs on its own thread, so a node loop blocked on an unreachable server still fences.
+/// nothing for [`self_fence`], and every service another node may run (store
+/// doc ST-2 B; [`Push::keeps`]). Runs on its own thread, so a node loop
+/// blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
     // A node told to stop may still wait for the server's answer to a
@@ -351,42 +433,44 @@ pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     while !push.ending(&stop) {
         std::thread::sleep(Duration::from_millis(500));
         let silent = push.silent();
-        if silent < limit {
-            continue;
-        }
-        fence_services(&push, silent);
-        let pids: Vec<(i64, u32)> = push
-            .pids
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(r, p)| (*r, *p))
-            .collect();
-        for (run, pid) in pids {
-            if !push.fenced.lock().unwrap().insert(run) {
-                continue;
-            }
-            axe_core::warn!(
-                "axe node: bot run {run}: no word from the server for {}s; fencing it",
-                silent.as_secs()
-            );
-            // Each run is its own process group (`agent_proc::command`).
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGKILL);
-            }
+        if silent >= limit {
+            fence(&push, silent);
         }
     }
 }
 
-/// Kills the services under a lease fence, the server silent for `silent`.
+/// Kills the live bot runs, and the services another node may run, the server
+/// silent for `silent`.
+fn fence(push: &Push, silent: Duration) {
+    fence_services(push, silent);
+    // Held until all are marked: none of a run that is over ([`Push::ended`]).
+    let pids = push.pids.lock().unwrap();
+    for (&run, &pid) in pids.iter() {
+        if !push.fenced.lock().unwrap().insert(run) {
+            continue;
+        }
+        axe_core::warn!(
+            "axe node: bot run {run}: no word from the server for {}s; fencing it",
+            silent.as_secs()
+        );
+        // Each run is its own process group (`agent_proc::command`).
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+}
+
+/// Kills the services another node may run ([`Push::keeps`]), the server
+/// silent for `silent`.
 fn fence_services(push: &Push, silent: Duration) {
     let pids: Vec<(String, u32)> = push
-        .service_pids
+        .live
         .lock()
         .unwrap()
         .iter()
-        .map(|(k, p)| (k.clone(), *p))
+        .filter(|(k, p)| !push.keeps(k, p.fenced))
+        .map(|(k, p)| (k.clone(), p.group))
         .collect();
     for (name, pid) in pids {
         if !push.services_fenced.lock().unwrap().insert(name.clone()) {
@@ -441,6 +525,24 @@ mod tests {
         p.reconnected();
         p.telemetry(json!({"tasks_free": 0}));
         assert_eq!(drain(&p), 1);
+    }
+
+    #[test]
+    fn a_run_fenced_as_it_ends_leaves_no_mark() {
+        use std::os::unix::process::CommandExt;
+        let p = Push::default();
+        let mut run = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        p.pids.lock().unwrap().insert(1, run.id());
+        p.silent_for(SELF_FENCE);
+        p.heard(Moment::now());
+        assert!(!run.wait().unwrap().success());
+        assert_eq!(p.fenced.lock().unwrap().len(), 1);
+        p.ended(1);
+        assert!(p.fenced.lock().unwrap().is_empty());
     }
 
     #[test]

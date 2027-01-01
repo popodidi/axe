@@ -393,6 +393,16 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         })
     }
 
+    /// The bot that owns the services may use `nodes`, and no other.
+    pub fn allow(&self, nodes: &[&str]) -> anyhow::Result<()> {
+        let nodes: Vec<String> = nodes.iter().map(|n| node_bind::of_dispatcher(n)).collect();
+        self.write(|c| {
+            let tx = c.unchecked_transaction()?;
+            node_bind::set_allowed(&tx, BOT[0], &nodes)?;
+            Ok(tx.commit()?)
+        })
+    }
+
     /// (kind, work, node, number, state, until).
     pub fn leases(&self) -> Vec<(String, String, Node, i64, String, Secs)> {
         let conn = self.st().conn();
@@ -685,6 +695,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 let path = format!("/api/nodes/{}/{verb}", NODE[n]);
                 ok(call(self.st(), "POST", &path, &json!({})))
             }
+            Step::Allow => self.allow(&NODE).map_err(|e| format!("{e:#}")),
             Step::Remove(n, force) => {
                 let path = format!("/api/nodes/{}", NODE[n]);
                 let body = json!({"force": force, "note": "gone"});
