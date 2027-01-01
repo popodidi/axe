@@ -286,6 +286,9 @@ enum Operation {
   OPERATION_INBOX_LIST = 266 [(name) = "inbox.list"];
   OPERATION_INBOX_SHOW = 267 [(name) = "inbox.show"];
   OPERATION_INBOX_READ = 268 [(name) = "inbox.read"];
+  OPERATION_INBOX_UNREAD = 269 [(name) = "inbox.unread"];
+  OPERATION_INBOX_ARCHIVE = 270 [(name) = "inbox.archive"];
+  OPERATION_INBOX_UNARCHIVE = 271 [(name) = "inbox.unarchive"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.

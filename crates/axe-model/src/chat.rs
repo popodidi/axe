@@ -795,6 +795,25 @@ impl Chats {
         Ok(now)
     }
 
+    /// Back to before the newest message of a bot. The whole chat is told: a
+    /// read position alone only moves on.
+    pub fn mark_unread(&mut self, who: Who, chat: Id) -> Yes<Id> {
+        let c = self.seen(who, chat)?;
+        self.wrote_in(&c, who)?;
+        let newest = self.said(chat).filter(|m| m.sender != who).next_back();
+        let newest = newest.map(|m| m.id).ok_or(No::Bad)?;
+        let before = self.said(chat).filter(|m| m.id < newest).next_back();
+        let before = before.map_or(0, |m| m.id);
+        let back = c.member(who).unwrap().read >= newest;
+        if back {
+            let c = self.chats.get_mut(&chat).unwrap();
+            let me = c.members.iter_mut().find(|(m, _)| m.who == who);
+            me.unwrap().0.read = before;
+            self.say(Event::Changed { chat });
+        }
+        Ok(before)
+    }
+
     fn set_read(&mut self, chat: Id, who: Who, seq: Id) {
         let c = self.chats.get_mut(&chat).unwrap();
         if let Some((m, _)) = c.members.iter_mut().find(|(m, _)| m.who == who) {

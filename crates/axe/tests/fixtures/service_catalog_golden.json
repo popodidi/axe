@@ -11280,7 +11280,7 @@
     {
       "id": "inbox.list",
       "kind": "read",
-      "summary": "The owner's Inbox: what is new, one group per thing",
+      "summary": "The owner's Inbox, or its archive: what is new, one group per thing",
       "http": {
         "method": "GET",
         "path": "/api/inbox"
@@ -11296,7 +11296,8 @@
         "mcp": true
       },
       "query_params": [
-        "before"
+        "before",
+        "archived"
       ],
       "mcp_name": "inbox_list",
       "annotations": {
@@ -11309,6 +11310,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "archived": {
+            "description": "Query parameter `archived`",
+            "type": "string"
+          },
           "before": {
             "description": "Query parameter `before`",
             "type": "string"
@@ -11341,7 +11346,8 @@
       },
       "query_params": [
         "group",
-        "before"
+        "before",
+        "archived"
       ],
       "mcp_name": "inbox_show",
       "annotations": {
@@ -11354,6 +11360,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "archived": {
+            "description": "Query parameter `archived`",
+            "type": "string"
+          },
           "before": {
             "description": "Query parameter `before`",
             "type": "string"
@@ -11394,6 +11404,114 @@
       "mcp_name": "inbox_read",
       "annotations": {
         "title": "inbox.read",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.unread",
+      "kind": "write",
+      "summary": "Mark an Inbox group unread: its newest event is new again (`{\"group\"}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/unread"
+      },
+      "cli": [
+        "inbox",
+        "unread"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_unread",
+      "annotations": {
+        "title": "inbox.unread",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.archive",
+      "kind": "write",
+      "summary": "Archive an Inbox group up to an event (`{\"group\", \"upto\"}`); the answer undoes it",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/archive"
+      },
+      "cli": [
+        "inbox",
+        "archive"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_archive",
+      "annotations": {
+        "title": "inbox.archive",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "id": "inbox.unarchive",
+      "kind": "write",
+      "summary": "Bring an Inbox group back (`{\"group\"}`), or undo an archive (its answer)",
+      "http": {
+        "method": "POST",
+        "path": "/api/inbox/unarchive"
+      },
+      "cli": [
+        "inbox",
+        "unarchive"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "mcp_name": "inbox_unarchive",
+      "annotations": {
+        "title": "inbox.unarchive",
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,

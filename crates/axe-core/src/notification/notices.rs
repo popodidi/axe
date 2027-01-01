@@ -1,5 +1,6 @@
 //! Server notices are addressed to the owner directly. The destination
 //! is independent of subscriptions and of the delayed Telegram fallback.
+//! Every notice is logged; one that Desktop does not show is `inbox_only`.
 use super::{inbox, insert, mark, sinks, New, OWNER};
 use crate::{remote, runtime};
 use anyhow::{Context, Result};
@@ -28,6 +29,21 @@ pub fn destination(conn: &Connection) -> Result<Delivery> {
         .find(|s| s.sink == "desktop")
         .expect("every sink listed");
     delivery(&desktop.config)
+}
+
+/// Whether the owner has this very notice unread already, as the last word on
+/// its thing (the server has no such: its notices are about many). Asked for
+/// one that goes to Telegram only: its sender tries again until Telegram took
+/// it, which without Telegram is never.
+fn told(conn: &Connection, n: &New) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM notifications WHERE principal=?1 AND group_ref=?2
+           AND read_at IS NULL AND kind=?3 AND title=?4 AND body=?5
+           AND (?2=?6 OR id=(SELECT MAX(id) FROM notifications
+             WHERE principal=?1 AND group_ref=?2)))",
+        params![n.principal, n.group, n.kind, n.title, n.body, inbox::SERVER],
+        |r| r.get(0),
+    )?)
 }
 
 fn notice(kind: &str, source_ref: String, group: String, text: &str, data: Value) -> New<'static> {
@@ -67,29 +83,36 @@ pub enum About<'a> {
 /// The node watch sends periodic reminders. Keep only its latest status
 /// unread per node, without collapsing unrelated access or service events.
 /// A notice of several services is one banner, and news of each of them.
-pub fn owner(conn: &mut Connection, about: About, text: &str) -> Result<()> {
+/// Without `banner` only the Inbox shows it.
+pub fn owner(conn: &mut Connection, about: About, text: &str, banner: bool) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    match about {
-        About::Node(id) => {
-            let source = format!("node:{id}");
+    let add = |n: New| -> Result<()> {
+        let n = New {
+            inbox_only: n.inbox_only || !banner,
+            ..n
+        };
+        if !banner && told(&tx, &n)? {
+            return Ok(());
+        }
+        if n.kind == "server.node" {
             mark(
                 &tx,
                 OWNER,
                 "kind='server.node' AND source_ref=json_extract(?2,'$')",
-                &json!(source),
+                &json!(n.source_ref),
             )?;
-            let n = notice(
-                "server.node",
-                source.clone(),
-                source,
-                text,
-                json!({"node":id}),
-            );
-            insert(&tx, &n)?;
+        }
+        insert(&tx, &n).map(drop)
+    };
+    match about {
+        About::Node(id) => {
+            let source = format!("node:{id}");
+            let data = json!({"node":id});
+            add(notice("server.node", source.clone(), source, text, data))?;
         }
         About::Services(names) if !names.is_empty() => {
             for (i, name) in names.iter().enumerate() {
-                let n = New {
+                add(New {
                     inbox_only: i > 0,
                     ..notice(
                         "server.notice",
@@ -98,16 +121,12 @@ pub fn owner(conn: &mut Connection, about: About, text: &str) -> Result<()> {
                         text,
                         json!({"event":"crash_loop","service":name}),
                     )
-                };
-                insert(&tx, &n)?;
+                })?;
             }
         }
         About::Server | About::Services(_) => {
             let (source, group) = (inbox::SERVER.into(), inbox::SERVER.into());
-            insert(
-                &tx,
-                &notice("server.notice", source, group, text, json!({})),
-            )?;
+            add(notice("server.notice", source, group, text, json!({})))?;
         }
     }
     tx.commit()?;
@@ -116,8 +135,15 @@ pub fn owner(conn: &mut Connection, about: About, text: &str) -> Result<()> {
 
 /// A runtime alert can close a previous notice even after a destination
 /// change or when a login result belongs to a Telegram chat. Only persist
-/// the fields needed for display, deduplication and recovery.
-pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>) -> Result<bool> {
+/// the fields needed for display, deduplication and recovery. Without
+/// `banner` only the Inbox shows it. Whether it is new.
+pub fn runtime(
+    conn: &mut Connection,
+    node: &str,
+    a: &Value,
+    text: Option<&str>,
+    banner: bool,
+) -> Result<bool> {
     let name = a["runtime"].as_str().unwrap_or_default();
     let nearly = a["class"] == runtime::NEARLY_OUT;
     let recovered = a["state"] == runtime::OK && !nearly;
@@ -133,7 +159,8 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let window = a["quota"]["resets_at"].as_i64().or(a["until"].as_i64());
     // Include read rows too: dismissing a banner or restarting the node
-    // must not make the same family, class and window eligible again.
+    // must not make the same family, class and window eligible again. One
+    // that only the Inbox showed was no banner yet.
     let kind = if nearly {
         "server.nearly_out"
     } else if recovered || a["state"] == runtime::REMOVED {
@@ -144,12 +171,25 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
     if (nearly || model.is_some())
         && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM notifications WHERE principal=?1
-         AND kind=?2 AND source_ref=?3 AND json_extract(data,'$.window') IS ?4)",
-            params![OWNER, kind, source, window],
+         AND kind=?2 AND source_ref=?3 AND json_extract(data,'$.window') IS ?4
+         AND (inbox_only=0 OR NOT ?5))",
+            params![OWNER, kind, source, window, banner],
             |r| r.get::<_, bool>(0),
         )?
     {
         return Ok(false);
+    }
+    let new = text.map(|text| {
+        let data = json!({"node":node,"runtime":name,"provider":a["provider"],"window":window,"model":model});
+        New {
+            inbox_only: !banner,
+            ..notice(kind, source.clone(), group, text, data)
+        }
+    });
+    if let Some(n) = &new {
+        if !banner && told(&tx, n)? {
+            return Ok(false);
+        }
     }
     // Replace an earlier warning for the same login, including when
     // the node retries after the Telegram half of a dual delivery failed.
@@ -162,7 +202,7 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
             &json!({"source":source, "provider":a["provider"]}),
         )?;
     }
-    if let Some(text) = text {
+    if let Some(n) = &new {
         if nearly || model.is_some() {
             mark(
                 &tx,
@@ -171,8 +211,7 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
                 &json!(source),
             )?;
         }
-        let data = json!({"node":node,"runtime":name,"provider":a["provider"],"window":window,"model":model});
-        insert(&tx, &notice(kind, source, group, text, data))?;
+        insert(&tx, n)?;
     }
     tx.commit()?;
     Ok(text.is_some())

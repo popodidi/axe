@@ -5309,6 +5309,9 @@ enum InboxCmd {
         /// The next earlier groups: before this event
         #[arg(long, value_name = "EVENT")]
         before: Option<i64>,
+        /// What you archived instead
+        #[arg(long)]
+        archived: bool,
         #[arg(long)]
         json: bool,
     },
@@ -5319,6 +5322,9 @@ enum InboxCmd {
         /// The next older events: before this one
         #[arg(long, value_name = "EVENT")]
         before: Option<i64>,
+        /// Its archived events instead
+        #[arg(long)]
+        archived: bool,
         #[arg(long)]
         json: bool,
     },
@@ -5333,6 +5339,26 @@ enum InboxCmd {
         /// Leave what came after this event new [default: the newest event now]
         #[arg(long, value_name = "EVENT")]
         upto: Option<i64>,
+    },
+    /// Mark groups unread: the newest event of each is new again, a chat from there on
+    Unread {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
+    },
+    /// Put groups away, read; each comes back when something new happens
+    ///
+    /// Removes nothing: `axe inbox list --archived` has them for 90 days
+    Archive {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
+        /// Leave what came after this event [default: the newest event now]
+        #[arg(long, value_name = "EVENT")]
+        upto: Option<i64>,
+    },
+    /// Bring archived groups back; they stay read
+    Unarchive {
+        #[arg(required = true, value_name = "GROUP")]
+        groups: Vec<String>,
     },
 }
 
@@ -5358,27 +5384,38 @@ fn inbox_ago(n: &crate::notification::Notification) -> String {
 }
 
 fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
-    use crate::notification::inbox::{Events, Inbox, ReadWhat};
+    use crate::notification::inbox::{ArchiveWhat, Archived, Events, Inbox, ReadWhat};
     use axe_service::ops::inbox as op;
-    let fetch = |before: Option<i64>| -> Result<Inbox> {
+    let fetch = |before: Option<i64>, archived: bool| -> Result<Inbox> {
         let before = before.map(|b| b.to_string());
-        let q: Vec<(&str, &str)> = before.iter().map(|b| ("before", b.as_str())).collect();
+        let mut q: Vec<(&str, &str)> = before.iter().map(|b| ("before", b.as_str())).collect();
+        q.extend(archived.then_some(("archived", "1")));
         c.get(&op::LIST.url(&[]), &q)
     };
-    let events = |group: &str, before: Option<i64>| -> Result<Events> {
+    let events = |group: &str, before: Option<i64>, archived: bool| -> Result<Events> {
         let before = before.map(|b| b.to_string());
         let mut q = vec![("group", group)];
         q.extend(before.iter().map(|b| ("before", b.as_str())));
+        q.extend(archived.then_some(("archived", "1")));
         c.get(&op::SHOW.url(&[]), &q)
     };
+    let newest =
+        |g: &str| -> Result<i64> { Ok(events(g, None, false)?.events.first().map_or(0, |n| n.id)) };
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
     match command {
-        InboxCmd::List { before, json } => {
-            let v = fetch(*before)?;
+        InboxCmd::List {
+            before,
+            archived,
+            json,
+        } => {
+            let v = fetch(*before, *archived)?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 return Ok(());
             }
-            println!("{} new", v.count);
+            if !archived {
+                println!("{} new", v.count);
+            }
             for g in &v.groups {
                 let mut is = vec![];
                 match g.failures {
@@ -5394,7 +5431,10 @@ fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
                         .as_ref()
                         .map(|s| format!("now {}", s.replace('_', " "))),
                 );
-                let mark = if g.new > 0 || g.waiting { "*" } else { " " };
+                let mark = match g.new > 0 || g.waiting && !archived {
+                    true => "*",
+                    false => " ",
+                };
                 let last = g.events.first();
                 println!(
                     "{mark} {}\t{}\t{}\t{}\t{}",
@@ -5406,15 +5446,17 @@ fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
                 );
             }
             if let Some(next) = v.next {
-                println!("earlier: axe inbox list --before {next}");
+                let archived = if *archived { " --archived" } else { "" };
+                println!("earlier: axe inbox list{archived} --before {next}");
             }
         }
         InboxCmd::Show {
             group,
             before,
+            archived,
             json,
         } => {
-            let v = events(group, *before)?;
+            let v = events(group, *before, *archived)?;
             if *json {
                 println!("{}", serde_json::to_string_pretty(&v)?);
                 return Ok(());
@@ -5424,7 +5466,8 @@ fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
                 println!("{mark} {}\t{}\t{}", n.id, inbox_ago(n), inbox_event(n));
             }
             if let Some(next) = v.next {
-                println!("older: axe inbox show {group} --before {next}");
+                let archived = if *archived { " --archived" } else { "" };
+                println!("older: axe inbox show {group}{archived} --before {next}");
             }
         }
         InboxCmd::Read { groups, all, upto } => {
@@ -5435,10 +5478,10 @@ fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
                     upto,
                 };
                 let v: Value = c.send(op::READ.method(), &op::READ.url(&[]), json!(what))?;
-                Ok(v["read"].as_array().map_or(0, Vec::len))
+                Ok(count(&v["read"]))
             };
             if *all {
-                let newest = fetch(None)?
+                let newest = fetch(None, false)?
                     .groups
                     .iter()
                     .filter_map(|g| g.events.first().map(|n| n.id))
@@ -5450,10 +5493,36 @@ fn run_inbox(c: &Client, command: &InboxCmd) -> Result<()> {
                 println!("{n} read");
             }
             for g in groups {
-                let newest =
-                    || -> Result<i64> { Ok(events(g, None)?.events.first().map_or(0, |n| n.id)) };
-                let n = read(Some(g), upto.map_or_else(newest, Ok)?)?;
+                let n = read(Some(g), upto.map_or_else(|| newest(g), Ok)?)?;
                 println!("{g}: {n} read");
+            }
+        }
+        InboxCmd::Unread { groups } => {
+            for g in groups {
+                let url = op::UNREAD.url(&[]);
+                let v: Value = c.send(op::UNREAD.method(), &url, json!({"group": g}))?;
+                match count(&v["unread"]) {
+                    0 => println!("{g}: new already"),
+                    _ => println!("{g}: unread"),
+                }
+            }
+        }
+        InboxCmd::Archive { groups, upto } => {
+            for g in groups {
+                let what = ArchiveWhat {
+                    group: g.clone(),
+                    upto: upto.map_or_else(|| newest(g), Ok)?,
+                };
+                let url = op::ARCHIVE.url(&[]);
+                let v: Archived = c.send(op::ARCHIVE.method(), &url, json!(what))?;
+                println!("{g}: {} archived", v.archived.map_or(0, |a| a.len()));
+            }
+        }
+        InboxCmd::Unarchive { groups } => {
+            for g in groups {
+                let url = op::UNARCHIVE.url(&[]);
+                let v: Value = c.send(op::UNARCHIVE.method(), &url, json!({"group": g}))?;
+                println!("{g}: {} back", count(&v["unarchived"]));
             }
         }
     }

@@ -673,6 +673,8 @@ pub struct App {
     has_read: Option<(Id, Id)>,
     /// The server told it how much is unread, in this step.
     counts_told: bool,
+    /// A chat that was just told whole, last of all, with something unread.
+    unread_told: Option<Id>,
     /// When it last left a chat.
     left: Option<Ms>,
     /// From which epoch on it is set to this server.
@@ -814,6 +816,7 @@ impl App {
             begins: None,
             has_read: None,
             counts_told: false,
+            unread_told: None,
             left: None,
             first_epoch: 0,
             watch: None,
@@ -1306,6 +1309,10 @@ impl App {
                 if let Some(seq) = c.log(chat).into_iter().next_back().filter(|_| who != me) {
                     add(10, Ask::Read { chat, seq });
                 }
+                let bots = |id: &Id| c.message(*id).unwrap().sender != who;
+                if who == Who::Owner && c.is_member(chat, who) && c.log(chat).iter().any(bots) {
+                    add(6, Ask::Unread { chat });
+                }
                 for id in c.log(chat).into_iter().rev().take(3) {
                     if c.message(id).unwrap().sender == who {
                         let text = text.clone();
@@ -1499,6 +1506,7 @@ impl App {
         self.heard_before = self.heard;
         (self.began, self.changed, self.begins) = (None, None, None);
         (self.has_read, self.counts_told) = (None, false);
+        self.unread_told = None;
         let before = self.shape();
         let carried = [Step::Arrive(0), Step::Reply(0), Step::Rest].map(|s| s.kind());
         if !carried.contains(&step.kind()) && *step != Step::Later(2000) {
@@ -2554,6 +2562,10 @@ impl App {
                 }
             }
             self.told(&f, at, version.protocol)?;
+            self.unread_told = match &f {
+                Frame::Changed(_, c) => Some(c.id).filter(|_| c.unread > 0),
+                _ => None,
+            };
             if let Frame::Message(_, m) = &f {
                 if let Some(key) = m.key.as_ref().filter(|_| m.sender == who) {
                     self.has(m.chat, key);
@@ -2872,6 +2884,7 @@ impl App {
         self.judge()?;
         self.outbox(out)?;
         self.read_is_read(watched)?;
+        self.unread_is_unread()?;
         if let Some(b) = self.began.take() {
             self.shows_thread(b)?;
         }
@@ -3335,6 +3348,17 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// A chat that another device marked unread is not read here, though
+    /// nothing was said in it: the whole chat tells so, at once.
+    fn unread_is_unread(&self) -> Result<(), String> {
+        match self.unread_told {
+            Some(c) if self.unread(c) == Some(0) => Err(format!(
+                "it was told that chat {c} is unread, and shows it read"
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// What it did to a chat or a message it shows at once.

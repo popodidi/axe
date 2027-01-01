@@ -11,7 +11,7 @@ use std::time::Duration;
 use axe::bot;
 use axe::db::{self, Actor, Changes, NewTask};
 use axe::messaging::{self as chat, NewChat, NoopSink, Post};
-use axe::notification::inbox::{self, Group, Inbox, ReadWhat};
+use axe::notification::inbox::{self, ArchiveWhat, Archived, Group, Inbox, ReadWhat, View};
 use axe::notification::notices::{self, About};
 use axe::notification::{self, Query};
 use axe::remote::epoch;
@@ -114,7 +114,7 @@ fn report(c: &mut Connection, name: &str, state: &str, failures: u64, error: &st
 }
 
 fn list(c: &Connection) -> Inbox {
-    inbox::list(c, &HashMap::new(), None).unwrap()
+    inbox::list(c, &HashMap::new(), View::Inbox, None).unwrap()
 }
 
 fn one(c: &Connection, group: &str) -> Group {
@@ -170,11 +170,11 @@ fn one_of_each(c: &mut Connection) -> Vec<(String, &'static str, String)> {
     .unwrap();
     let between = with(c, "bot:ada", "bo");
     say(c, "bot:ada", between, "Your turn");
-    notices::owner(c, About::Node("n"), "axe: node n is silent").unwrap();
+    notices::owner(c, About::Node("n"), "axe: node n is silent", true).unwrap();
     let out = json!({"runtime":"claude-1","state":"limited","class":"quota_exhausted",
         "quota":{"model":"Fable","resets_at":epoch() + 9000}});
-    notices::runtime(c, "n", &out, Some("Fable is used up")).unwrap();
-    notices::owner(c, About::Server, "A new key was made").unwrap();
+    notices::runtime(c, "n", &out, Some("Fable is used up"), true).unwrap();
+    notices::owner(c, About::Server, "A new key was made", true).unwrap();
     let mut want = vec![
         (format!("task:{ship}"), "task", "Ship the site".to_string()),
         ("service:feed".into(), "service", "feed".into()),
@@ -344,7 +344,13 @@ fn a_service_that_keeps_crashing_is_one_row() {
     services(&mut c, &["feed", "pay"]);
     report(&mut c, "feed", "backoff", 1, "exit 7");
     let names = ["feed".to_string(), "pay".to_string()];
-    notices::owner(&mut c, About::Services(&names), "feed, pay keep crashing").unwrap();
+    notices::owner(
+        &mut c,
+        About::Services(&names),
+        "feed, pay keep crashing",
+        true,
+    )
+    .unwrap();
     let v = list(&c);
     let rows: Vec<_> = v.groups.iter().map(|g| (g.group.as_str(), g.new)).collect();
     assert_eq!(rows, [("service:pay", 1), ("service:feed", 2)]);
@@ -368,7 +374,7 @@ fn a_runtime_waits_for_its_login() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = open(&dir);
     let a = json!({"runtime":"claude-1","state":"needs_login","class":"auth_invalid"});
-    notices::runtime(&mut c, "n", &a, Some("claude-1 needs a login")).unwrap();
+    notices::runtime(&mut c, "n", &a, Some("claude-1 needs a login"), true).unwrap();
     let group = inbox::runtime_group("n", "claude-1");
     read(&mut c, &group, 1);
     for (state, waiting) in [("needs_login", true), ("ok", false)] {
@@ -377,7 +383,7 @@ fn a_runtime_waits_for_its_login() {
             (group.clone(), state.to_string()),
             (inbox::runtime_group("n", "codex-1"), "needs_login".into()),
         ]);
-        let v = inbox::list(&c, &now, None).unwrap();
+        let v = inbox::list(&c, &now, View::Inbox, None).unwrap();
         let got: Vec<_> = v.groups.iter().map(|g| (&g.group, g.waiting)).collect();
         assert_eq!(got, [(&group, waiting)]);
         assert_eq!(v.groups[0].state.as_deref(), Some(state));
@@ -389,7 +395,7 @@ fn earlier_groups_and_old_events_come_in_pages() {
     let dir = tempfile::tempdir().unwrap();
     let mut c = open(&dir);
     for i in 0..120 {
-        notices::owner(&mut c, About::Node(&format!("n{i}")), "silent").unwrap();
+        notices::owner(&mut c, About::Node(&format!("n{i}")), "silent", true).unwrap();
     }
     let all = ReadWhat {
         all: true,
@@ -399,7 +405,7 @@ fn earlier_groups_and_old_events_come_in_pages() {
     assert_eq!(inbox::read(&mut c, &NoopSink, &all).unwrap().len(), 115);
     let (mut before, mut got, mut pages) = (None, vec![], vec![]);
     loop {
-        let v = inbox::list(&c, &HashMap::new(), before).unwrap();
+        let v = inbox::list(&c, &HashMap::new(), View::Inbox, before).unwrap();
         assert_eq!(v.count, 5);
         pages.push(v.groups.len());
         got.extend(v.groups.iter().map(|g| g.events[0].id));
@@ -412,21 +418,21 @@ fn earlier_groups_and_old_events_come_in_pages() {
     assert_eq!(got, (1..=120).rev().collect::<Vec<i64>>());
     // One thing with 40 events.
     for i in 0..40 {
-        notices::owner(&mut c, About::Server, &format!("Notice {i}")).unwrap();
+        notices::owner(&mut c, About::Server, &format!("Notice {i}"), true).unwrap();
     }
     let g = one(&c, "server");
     assert_eq!((g.new, g.events.len(), g.more), (40, inbox::NEWEST, true));
     let mut ids: Vec<i64> = g.events.iter().map(|n| n.id).collect();
     let mut before = ids.last().copied();
     while before.is_some() {
-        let v = inbox::events(&c, "server", before).unwrap();
+        let v = inbox::events(&c, "server", View::Inbox, before).unwrap();
         ids.extend(v.events.iter().map(|n| n.id));
         before = v.next;
     }
     assert_eq!(ids, (121..=160).rev().collect::<Vec<i64>>());
     // At most 200 new ones; the count has them all.
     for i in 0..210 {
-        notices::owner(&mut c, About::Node(&format!("m{i}")), "silent").unwrap();
+        notices::owner(&mut c, About::Node(&format!("m{i}")), "silent", true).unwrap();
     }
     let v = list(&c);
     assert_eq!(
@@ -485,6 +491,9 @@ fn only_the_owner_sees_it() {
         ("GET", "/api/inbox".to_string()),
         ("GET", format!("/api/inbox/events?group=chat:{chat}")),
         ("POST", "/api/inbox/read".into()),
+        ("POST", "/api/inbox/unread".into()),
+        ("POST", "/api/inbox/archive".into()),
+        ("POST", "/api/inbox/unarchive".into()),
     ] {
         for key in [&bot, &node] {
             let (s, v) = send(&srv, key, method, &path, upto.clone());
@@ -502,10 +511,26 @@ fn only_the_owner_sees_it() {
         let (s, v) = send(&srv, TOKEN, "POST", "/api/inbox/read", body.clone());
         assert_eq!(s, status, "{body}: {v}");
     }
+    let chat = format!("chat:{chat}");
+    for (verb, body, status) in [
+        ("archive", json!({"group": chat}), 400),
+        ("archive", json!({"group": chat, "upto": 0}), 400),
+        ("archive", json!({"group": "task:99", "upto": 1}), 404),
+        ("unarchive", json!({"group": "task:99"}), 404),
+        ("unarchive", json!({"group": chat, "read": [1]}), 400),
+        ("unread", json!({}), 400),
+        ("unread", json!({"group": "task:99"}), 404),
+    ] {
+        let path = format!("/api/inbox/{verb}");
+        let (s, v) = send(&srv, TOKEN, "POST", &path, body.clone());
+        assert_eq!(s, status, "{verb} {body}: {v}");
+    }
     for (path, status) in [
         ("/api/inbox/events", 400),
         ("/api/inbox/events?group=task:99", 404),
         ("/api/inbox?before=x", 400),
+        ("/api/inbox?archived=yes", 400),
+        ("/api/inbox/events?group=task:99&archived=1", 404),
     ] {
         assert_eq!(send(&srv, TOKEN, "GET", path, Value::Null).0, status);
     }
@@ -584,6 +609,361 @@ fn next<T>(ws: &mut Ws, mut f: impl FnMut(&Value) -> Option<T>) -> T {
             }
         }
     }
+}
+
+fn archive(c: &mut Connection, group: &str, upto: i64) -> Archived {
+    let what = ArchiveWhat {
+        group: group.into(),
+        upto,
+    };
+    inbox::archive(c, &NoopSink, &what).unwrap()
+}
+
+/// What the log, its deliveries and the owner's read marks hold, but for the
+/// numbers of the reads.
+fn stored(c: &Connection) -> Vec<String> {
+    let all = |sql: &str| -> Vec<String> {
+        let mut q = c.prepare(sql).unwrap();
+        let n = q.column_count();
+        let rows = q.query_map([], |r| {
+            let row = (0..n).map(|i| r.get::<_, rusqlite::types::Value>(i));
+            Ok(format!("{:?}", row.collect::<Result<Vec<_>, _>>()?))
+        });
+        rows.unwrap().map(Result::unwrap).collect()
+    };
+    let mut v = all("SELECT id, read_at, archived_at, inbox_only FROM notifications");
+    v.extend(all("SELECT * FROM notification_deliveries"));
+    v.extend(all("SELECT chat_id, principal, read_seq FROM chat_members"));
+    v
+}
+
+fn telegram(c: &mut Connection) {
+    let sink = serde_json::from_value(
+        json!({"sink":"telegram","enabled":true,"config":{"bot":"ada","delay_seconds":0}}),
+    );
+    notification::set_sink(c, "owner", &sink.unwrap()).unwrap();
+}
+
+fn due(c: &Connection) -> Vec<i64> {
+    let due = notification::due_telegram(c, epoch()).unwrap();
+    due.into_iter().map(|d| d.notification.id).collect()
+}
+
+/// Every kind of thing: archived it is gone from the Inbox and in the archive,
+/// undone everything is as it was, the reminder on Telegram too.
+#[test]
+fn undo_restores_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(&dir);
+    telegram(&mut c);
+    let all = one_of_each(&mut c);
+    let waits = due(&c);
+    assert!(!waits.is_empty());
+    for (g, ..) in &all {
+        let (was, at) = (list(&c), stored(&c));
+        let done = archive(&mut c, g, i64::MAX);
+        let now = list(&c);
+        assert_eq!(now.count, was.count - 1, "{g}");
+        assert!(now.groups.iter().all(|x| x.group != *g));
+        let kept = inbox::list(&c, &HashMap::new(), View::Archive, None).unwrap();
+        assert_eq!((kept.count, kept.groups.len()), (now.count, 1));
+        assert_eq!((&kept.groups[0].group, kept.groups[0].new), (g, 0));
+        inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
+        assert_eq!(list(&c), was, "{g}");
+        assert_eq!(stored(&c), at, "{g}");
+    }
+    assert_eq!(due(&c), waits);
+}
+
+/// Telegram repeats what stays unread, never what the owner has seen.
+#[test]
+fn telegram_does_not_repeat_what_is_marked_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(&dir);
+    telegram(&mut c);
+    let chat = with(&mut c, "owner", "ada");
+    let g = format!("chat:{chat}");
+    say(&mut c, "bot:ada", chat, "Hello");
+    assert_eq!(due(&c), [1]);
+    read(&mut c, &g, 1);
+    assert_eq!(inbox::unread(&mut c, &NoopSink, &g).unwrap(), [1]);
+    assert_eq!(one(&c, &g).new, 1);
+    assert!(due(&c).is_empty());
+    // Nor does an archive of it that is undone: an earlier read called it off.
+    c.execute(
+        "UPDATE notification_deliveries SET sent_at='2020-01-01T00:00:00Z'",
+        [],
+    )
+    .unwrap();
+    let done = archive(&mut c, &g, 1);
+    inbox::unarchive(&mut c, &NoopSink, &done).unwrap();
+    assert_eq!(one(&c, &g).new, 1);
+    assert!(due(&c).is_empty());
+}
+
+fn set_time(c: &Connection, id: i64, column: &str, days: i64) {
+    let at = bot::ts(epoch() - days * 86_400);
+    c.execute(
+        &format!("UPDATE notifications SET {column}=?2 WHERE id=?1"),
+        rusqlite::params![id, at],
+    )
+    .unwrap();
+}
+
+fn ids(c: &Connection) -> Vec<i64> {
+    let mut q = c
+        .prepare("SELECT id FROM notifications ORDER BY id")
+        .unwrap();
+    let rows = q.query_map([], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+#[test]
+fn old_events_go_but_not_what_waits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = open(&dir);
+    telegram(&mut c);
+    let prune = |c: &mut Connection, runtimes: &HashMap<String, String>| {
+        inbox::prune(c, runtimes, epoch(), inbox::PRUNE_BATCH).unwrap()
+    };
+    let node = |c: &mut Connection, i: i64| {
+        notices::owner(c, About::Node(&format!("n{i}")), "silent", true).unwrap();
+    };
+    // 1: read long ago. 2: read lately, though old. 3: archived lately, though
+    // read long ago. 4: unread for months. 5: unread for over a year.
+    (1..=5).for_each(|i| node(&mut c, i));
+    for i in 1..=5 {
+        set_time(&c, i, "created_at", 400);
+    }
+    for i in 1..=3 {
+        read(&mut c, &format!("node:n{i}"), i);
+    }
+    archive(&mut c, "node:n3", 3);
+    set_time(&c, 1, "read_at", 91);
+    set_time(&c, 2, "read_at", 89);
+    set_time(&c, 3, "read_at", 91);
+    set_time(&c, 4, "created_at", 364);
+    // 6: the question of a task that still waits, with its delivery.
+    let t = task(&mut c, "Ship it");
+    state(&mut c, "agent", t, "escalated", None);
+    // 7, 8: a runtime's login.
+    for node in ["a", "b"] {
+        let a = json!({"runtime":"claude-1","state":"needs_login","class":"auth_invalid"});
+        notices::runtime(&mut c, node, &a, Some("needs a login"), true).unwrap();
+    }
+    for i in 6..=8 {
+        set_time(&c, i, "created_at", 400);
+    }
+    // 9: the newest read, 10: the newest event.
+    (9..=10).for_each(|i| node(&mut c, i));
+    for g in [
+        "task:1",
+        "runtime:a:claude-1",
+        "runtime:b:claude-1",
+        "node:n9",
+    ] {
+        read(&mut c, g, 9);
+    }
+    for i in 6..=9 {
+        set_time(&c, i, "read_at", 200);
+    }
+    set_time(&c, 10, "created_at", 400);
+    // No node has said yet what its runtimes are.
+    let before = notification::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(prune(&mut c, &HashMap::new()), 2);
+    assert!(notification::GENERATION.load(std::sync::atomic::Ordering::Relaxed) > before);
+    assert_eq!(ids(&c), [2, 3, 4, 6, 7, 8, 9, 10]);
+    let states = HashMap::from([
+        ("runtime:a:claude-1".to_string(), "needs_login".to_string()),
+        ("runtime:b:claude-1".to_string(), "ok".to_string()),
+    ]);
+    assert_eq!(prune(&mut c, &states), 1);
+    assert_eq!(ids(&c), [2, 3, 4, 6, 7, 9, 10]);
+    // The next event and the next read follow the highest numbers.
+    node(&mut c, 11);
+    assert_eq!(ids(&c).last(), Some(&11));
+    read(&mut c, "node:n11", 11);
+    let seq = |c: &Connection, id| notification::get(c, "owner", id).unwrap().read_seq;
+    assert_eq!(seq(&c, 11), seq(&c, 9).map(|s| s + 1));
+    // The task is settled: its event and delivery go.
+    state(&mut c, "agent", t, "in_progress", None);
+    assert_eq!(prune(&mut c, &states), 2);
+    assert_eq!(ids(&c), [2, 3, 4, 7, 11]);
+    let left: i64 = c
+        .query_row("SELECT COUNT(*) FROM notification_deliveries", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// One device archives a chat as it showed it while another reads on: every
+/// event is read, and undo keeps what was read there.
+#[test]
+fn one_device_archives_while_another_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, chat) = served(&dir);
+    let g = format!("chat:{chat}");
+    let post = |verb: &str, body: Value| {
+        let (s, v) = send(&srv, TOKEN, "POST", &format!("/api/inbox/{verb}"), body);
+        assert_eq!(s, 200, "{verb}: {v}");
+        v
+    };
+    for round in 0..6 {
+        let sent: Vec<i64> = (0..3)
+            .map(|i| posts(&srv, chat, &format!("Message {round} {i}")))
+            .collect();
+        let v = srv.get("/api/inbox")["groups"][0]["events"].clone();
+        let id = |i: usize| v[2 - i]["id"].as_i64().unwrap();
+        let done = std::thread::scope(|s| {
+            let a = s.spawn(|| post("archive", json!({"group": g, "upto": id(1)})));
+            let b = s.spawn(|| post("read", json!({"group": g, "upto": id(2)})));
+            b.join().unwrap();
+            a.join().unwrap()
+        });
+        let row = &srv.get("/api/inbox")["groups"][0];
+        assert_eq!(
+            (&row["new"], &row["events"][0]["id"]),
+            (&json!(0), &json!(id(2)))
+        );
+        assert_eq!(row["events"].as_array().unwrap().len(), 1, "{row}");
+        let mark = || {
+            let c = srv.get(&format!("/api/chats/{chat}"));
+            let of = c["members"].as_array().unwrap().iter();
+            let me = of.clone().find(|m| m["principal"] == "owner").unwrap();
+            me["read_seq"].as_i64().unwrap()
+        };
+        assert_eq!(mark(), sent[2]);
+        assert_eq!(done["archived"], json!([id(0), id(1)]));
+        post("unarchive", done);
+        assert_eq!(mark(), sent[2]);
+        assert_eq!(srv.get("/api/inbox")["count"], 0);
+        post("archive", json!({"group": g, "upto": id(2)}));
+    }
+}
+
+/// Another device and the chat follow an archive, its undo and a mark unread;
+/// a read of an event that is unread again does not end the stream.
+#[test]
+fn archive_and_unread_reach_every_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, chat) = served(&dir);
+    let g = format!("chat:{chat}");
+    let sent = [posts(&srv, chat, "One"), posts(&srv, chat, "Two")];
+    let post = |verb: &str, body: Value| {
+        let (s, v) = send(&srv, TOKEN, "POST", &format!("/api/inbox/{verb}"), body);
+        assert_eq!(s, 200, "{verb}: {v}");
+        v
+    };
+    let mut ws = socket(&srv, "topics=1");
+    next(&mut ws, |v| (v["type"] == "ready").then_some(()));
+    // Both frames, in any order: the Inbox changed, and the chat's own.
+    let hears = |ws: &mut Ws, kind: &str| {
+        let (mut topic, mut frame) = (false, None);
+        while !topic || frame.is_none() {
+            next(ws, |v| {
+                match v["type"].as_str()? {
+                    "topics_changed" => topic |= v["topics"].as_array()?.contains(&json!("inbox")),
+                    t if t == kind => frame = Some(v.clone()),
+                    _ => return None,
+                }
+                Some(())
+            });
+        }
+        frame.unwrap()
+    };
+    let done = post("archive", json!({"group": g, "upto": 2}));
+    assert_eq!(
+        done,
+        json!({"group": g, "archived": [1, 2], "read": [1, 2], "mark": {"from": 0, "to": sent[1]}})
+    );
+    assert_eq!(hears(&mut ws, "read_cursor_updated")["seq"], sent[1]);
+    assert_eq!(srv.get("/api/inbox")["groups"], json!([]));
+    assert_eq!(srv.get("/api/inbox?archived=1")["groups"][0]["group"], g);
+    // The whole chat comes again: a client takes a read mark only forward.
+    assert_eq!(post("unarchive", done), json!({"unarchived": [1, 2]}));
+    assert_eq!(hears(&mut ws, "chat_changed")["chat"]["unread"], 2);
+    post("read", json!({"group": g, "upto": 2}));
+    hears(&mut ws, "read_cursor_updated");
+    assert_eq!(post("unread", json!({"group": g})), json!({"unread": [2]}));
+    assert_eq!(hears(&mut ws, "chat_changed")["chat"]["unread"], 1);
+    let c = srv.get(&format!("/api/chats/{chat}"));
+    assert_eq!(c["unread"], 1);
+    assert_eq!(post("unread", json!({"group": g})), json!({"unread": []}));
+    // A new message and the next read still come, on this stream and a new one.
+    posts(&srv, chat, "Three");
+    let n = hears(&mut ws, "notification");
+    assert_eq!(n["id"], 3);
+    let mut late = socket(&srv, "after_notif=0");
+    let hello = next(&mut late, |v| (v["type"] == "hello").then(|| v.clone()));
+    assert_eq!(hello["notifications"]["unread"], 2);
+    post("read", json!({"group": g, "upto": 3}));
+    for ws in [&mut ws, &mut late] {
+        let ids = next(ws, |v| {
+            let read = v["type"] == "notification_read";
+            (read && v["ids"].as_array()?.contains(&json!(3))).then(|| v["ids"].clone())
+        });
+        assert_eq!(ids, json!([2, 3]));
+    }
+    post("archive", json!({"group": g, "upto": 3}));
+    posts(&srv, chat, "Four");
+    let row = &srv.get("/api/inbox")["groups"][0];
+    assert_eq!((&row["new"], &row["more"]), (&json!(1), &json!(false)));
+    assert_eq!(row["events"].as_array().unwrap().len(), 1, "{row}");
+}
+
+/// Server notices that go to Telegram only, also with no Telegram at all: in
+/// the Inbox once, and never on Desktop.
+#[test]
+fn telegram_notices_reach_the_inbox_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, _) = served(&dir);
+    let alert = |state: &str, class: &str| {
+        let body = json!({"id":"one","runtime":"claude-1","harness":"claude-code",
+            "state":state,"class":class});
+        let (s, v) = send(&srv, TOKEN, "POST", "/api/dispatcher/runtime-alert", body);
+        assert_eq!((s, &v["sent"]), (200, &json!(false)), "{v}");
+    };
+    let mut ws = socket(&srv, "topics=1");
+    next(&mut ws, |v| (v["type"] == "ready").then_some(()));
+    alert("needs_login", "auth_invalid");
+    hears_inbox(&mut ws);
+    // Told again until Telegram takes it.
+    alert("needs_login", "auth_invalid");
+    let g = "runtime:one:claude-1";
+    let row = srv.get("/api/inbox")["groups"][0].clone();
+    assert_eq!(
+        (&row["group"], &row["new"]),
+        (&json!(g), &json!(1)),
+        "{row}"
+    );
+    srv.ok(&["bot", "add", "bo"]);
+    let grant = ["iam", "grant", "bot:ada", "--perm", "bot.control"];
+    srv.ok(&[&grant[..], &["--on", "bot:bo"]].concat());
+    let all = srv.get("/api/inbox");
+    assert_eq!(all["groups"][0]["group"], "server", "{all}");
+    let log = srv.get("/api/notifications");
+    assert_eq!(log["notifications"], json!([]));
+    assert_eq!(log["cursor"]["unread"], 0);
+    // Each word on it counts, also one that was said before.
+    for _ in 0..2 {
+        alert("ok", "login_ok");
+        alert("ok", "login_ok");
+        let row = srv.get("/api/inbox")["groups"][0].clone();
+        assert_eq!(row["events"][0]["kind"], "server.runtime_result", "{row}");
+        alert("needs_login", "auth_invalid");
+        let row = srv.get("/api/inbox")["groups"][0].clone();
+        assert_eq!(row["events"][0]["kind"], "server.runtime", "{row}");
+    }
+    srv.ok(&["inbox", "read", g]);
+    alert("ok", "login_ok");
+    let row = srv.get("/api/inbox")["groups"][0].clone();
+    assert_eq!(
+        (&row["group"], &row["new"]),
+        (&json!(g), &json!(1)),
+        "{row}"
+    );
+    assert_eq!(row["events"][0]["kind"], "server.runtime_result");
 }
 
 fn hears_inbox(ws: &mut Ws) {
@@ -765,8 +1145,37 @@ fn the_cli_shows_and_reads_it() {
     );
     posts(&srv, chat, "One more");
     assert_eq!(srv.ok(&["inbox", "read", "--all"]), "1 read\n");
+    assert_eq!(
+        srv.ok(&["inbox", "unread", &group]),
+        format!("{group}: unread\n")
+    );
+    assert_eq!(
+        srv.ok(&["inbox", "unread", &group]),
+        format!("{group}: new already\n")
+    );
+    assert!(srv.ok(&["inbox", "list"]).starts_with("1 new\n"));
+    assert_eq!(
+        srv.ok(&["inbox", "archive", &group, "task:1", "--upto", "8"]),
+        format!("{group}: 7 archived\ntask:1: 1 archived\n")
+    );
+    let shown = srv.ok(&["inbox", "list"]);
+    assert!(shown.starts_with("1 new\n") && shown.lines().count() == 2);
+    let kept = srv.ok(&["inbox", "list", "--archived"]);
+    assert!(
+        kept.starts_with("  task:1\t") && kept.lines().count() == 2,
+        "{kept}"
+    );
+    let shown = srv.ok(&["inbox", "show", &group, "--archived"]);
+    assert_eq!(shown.lines().count(), 7, "{shown}");
+    assert_eq!(
+        srv.ok(&["inbox", "unarchive", &group]),
+        format!("{group}: 7 back\n")
+    );
+    assert!(!srv.run(&["inbox", "archive", "task:1"]).status.success());
     for bad in [
         &["inbox", "read"] as &[&str],
+        &["inbox", "archive"],
+        &["inbox", "unread", "task:77"],
         &["inbox", "read", "--all", "server"],
         &["inbox", "read", "task:77"],
         &["inbox", "show", "task:77"],

@@ -5729,11 +5729,15 @@ fn server_notice(st: &State, bot: &str, about: About, text: &str) -> serde_json:
         Ok(d) => d,
         Err(e) => return json!({"sent": false, "reason": format!("{e:#}")}),
     };
-    if dest == Delivery::Telegram {
+    let banner = dest != Delivery::Telegram;
+    let result = writing(|| notices::owner(&mut st.conn(), about, text, banner));
+    st.changes.nudge_notifications();
+    if !banner {
+        if let Err(e) = result {
+            axe_core::warn!("axe server: notice not logged: {e:#}");
+        }
         return telegram_alert(st, bot, text);
     }
-    let result = writing(|| notices::owner(&mut st.conn(), about, text));
-    st.changes.nudge_notifications();
     let desktop = match result {
         Ok(()) => json!({"sent":true}),
         Err(e) => json!({"sent":false, "reason":format!("{e:#}")}),
@@ -5823,7 +5827,8 @@ fn archive_notes(st: &State, b: &bot::Bot, actor: &str, text: &str) -> Result<se
 }
 
 /// A login started in Telegram answers that chat, irrespective of the
-/// notice destination. Recovery still retires any earlier Desktop warning.
+/// notice destination; the Inbox has the answer too. Recovery still retires
+/// any earlier Desktop warning.
 fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_json::Value> {
     use crate::core::Axe;
     use axe_core::runtime_views::{alert_text, Clock};
@@ -5831,14 +5836,14 @@ fn runtime_alert(st: &State, node: &str, b: &serde_json::Value) -> Result<serde_
     let dest = notices::destination(&st.conn())?;
     let origin = st.telegram.as_ref().and_then(|gw| gw.take_login_origin(b));
     let desktop = origin.is_none() && dest != Delivery::Telegram;
-    let text = if desktop && b["class"] != crate::runtime::CREDIT_OK {
+    let text = if b["class"] != crate::runtime::CREDIT_OK {
         let routing = st.routing(b["node"].as_str())?;
         let clock = Clock::new("", remote::epoch());
         Some(alert_text(b, &routing, None, &clock))
     } else {
         None
     };
-    let sent = notices::runtime(&mut st.conn(), node, b, text.as_deref())?;
+    let sent = notices::runtime(&mut st.conn(), node, b, text.as_deref(), desktop)?;
     st.changes.nudge_notifications();
     if desktop && dest == Delivery::Desktop {
         return Ok(json!({"sent":sent}));
@@ -6325,6 +6330,31 @@ fn prune_node_metrics(st: &State) {
     }
 }
 
+/// Drops notifications past their time, giving the writer up between batches.
+fn prune_notifications(st: &State) {
+    use axe_core::notification::inbox;
+    let (runtimes, now) = (axe_service::Host::runtime_states(st), remote::epoch());
+    let mut dropped = 0;
+    while !st.stop.load(Ordering::SeqCst) {
+        match inbox::prune(&mut st.conn(), &runtimes, now, inbox::PRUNE_BATCH) {
+            Ok(n) => {
+                dropped += n;
+                if n < inbox::PRUNE_BATCH {
+                    break;
+                }
+            }
+            Err(e) => {
+                axe_core::warn!("notifications prune: {e:#}");
+                break;
+            }
+        }
+    }
+    if dropped > 0 {
+        st.changes.nudge_notifications();
+        axe_core::info!("axe server: dropped {dropped} old notifications");
+    }
+}
+
 fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
     let mut left_threads = true;
     let mut last_metrics = Instant::now();
@@ -6410,6 +6440,7 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
             let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
             if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {
                 prune_node_metrics(st);
+                prune_notifications(st);
                 last_prune = Some(Instant::now());
             }
         });

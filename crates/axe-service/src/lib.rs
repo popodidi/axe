@@ -306,6 +306,9 @@ pub static OPS: &[&Op] = &[
     &inbox_ops::LIST,
     &inbox_ops::SHOW,
     &inbox_ops::READ,
+    &inbox_ops::UNREAD,
+    &inbox_ops::ARCHIVE,
+    &inbox_ops::UNARCHIVE,
     &label_ops::RENAME,
     &run_ops::RUN_LIST,
     &run_ops::RUN_LOG,
@@ -453,7 +456,7 @@ pub mod ops {
         pub use crate::owner_ops::{IDENTITIES, IDENTITY_RM};
     }
     pub mod inbox {
-        pub use crate::inbox_ops::{LIST, READ, SHOW};
+        pub use crate::inbox_ops::{ARCHIVE, LIST, READ, SHOW, UNARCHIVE, UNREAD};
     }
     pub mod pin {
         pub use crate::pin_ops::{Add, Set, ADD, LIST, RM, SET};

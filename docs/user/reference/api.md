@@ -926,6 +926,9 @@ CLI and the registry against each other.
 | `inbox.list` | Read | `GET /api/inbox` | | `axe inbox list` | `bot.read` | |
 | `inbox.show` | Read | `GET /api/inbox/events` | | `axe inbox show` | `bot.read` | |
 | `inbox.read` | Write | `POST /api/inbox/read` | | `axe inbox read` | `bot.self` | Work |
+| `inbox.unread` | Write | `POST /api/inbox/unread` | | `axe inbox unread` | `bot.self` | Work |
+| `inbox.archive` | Write | `POST /api/inbox/archive` | | `axe inbox archive` | `bot.self` | Work |
+| `inbox.unarchive` | Write | `POST /api/inbox/unarchive` | | `axe inbox unarchive` | `bot.self` | Work |
 | `setup.show` | Read | `GET /api/setup` | | | `stats.read` | |
 | `setup.dismiss` | Write | `POST /api/setup/dismissals` | | | `setup.rw` | Security |
 | `setup.undismiss` | Destructive | `DELETE /api/setup/dismissals/{id}` | | | `setup.rw` | Security |
