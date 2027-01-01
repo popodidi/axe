@@ -147,7 +147,11 @@ fn services(conn: &Connection, since: i64) -> Result<(usize, Option<usize>)> {
     let (mut total, mut active) = (0, 0);
     for row in rows {
         let (status, scheduled) = row?;
-        let status: Status = serde_json::from_str(&status)?;
+        // What no node has reported yet.
+        let status = match status.as_str() {
+            "{}" => Status::default(),
+            s => serde_json::from_str(s)?,
+        };
         total += 1;
         active += usize::from(was_up(conn, &status, scheduled, since)?);
     }
