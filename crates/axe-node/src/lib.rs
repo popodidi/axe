@@ -22,6 +22,7 @@ pub mod run_log;
 pub mod run_move;
 pub mod run_workspace;
 pub mod self_upgrade;
+pub mod shell_env;
 pub mod stt;
 pub mod task_inbox;
 pub mod tunnel;

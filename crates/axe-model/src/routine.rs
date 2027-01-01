@@ -100,7 +100,7 @@ impl Routine {
 }
 
 /// The first time after `now`.
-fn after(every: Secs, now: Secs) -> Secs {
+pub(crate) fn after(every: Secs, now: Secs) -> Secs {
     let wall = now + INTO_THE_HOUR;
     (wall / every + 1) * every - INTO_THE_HOUR
 }

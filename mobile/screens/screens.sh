@@ -91,6 +91,8 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     # 15 times a second, which starves everything else. Nothing here needs it.
     xcrun simctl spawn "$device" launchctl bootout system/com.apple.apsd || echo "the push service stays" >&2
     xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+    # iOS asks before a link opens the app, and on a busy Mac passes the link on a minute after the answer: allow it beforehand.
+    xcrun simctl spawn "$device" defaults write com.apple.launchservices.schemeapproval 'com.apple.CoreSimulator.CoreSimulatorBridge-->axe-desktop-edge' -string io.axeos.mobile.edge
     xcrun simctl install "$device" "$app"
     xcrun simctl addmedia "$device" "$photos/morning.png" "$photos/evening.png"
     # Files on the iPhone itself are in a folder that Files makes when it starts.

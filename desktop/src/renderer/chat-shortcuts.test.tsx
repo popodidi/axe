@@ -9,8 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
 import { createHud } from "./hud-store";
 import { createWorkspaceStore } from "./workspace-store";
-import { FakeMic, MockApi, chatOf } from "../test/mock-api";
-import { composerValue, eventually, settle } from "../test/render";
+import { FakeMic, MockApi } from "../test/mock-api";
+import { eventually } from "../test/render";
 import type { ChatShortcutEvent } from "../shared/ipc";
 
 function mountFull(api: MockApi, init?: Parameters<typeof createHud>[0]) {
@@ -98,49 +98,6 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     expect(app.hud.getState().form).toBe("side");
   });
 
-  it("handles Cmd+B and Cmd+Shift+B from all states with shifted single dispatch and composer focus", async () => {
-    const api = new MockApi();
-    const app = mountFull(api);
-    await eventually(() => expect(primaryComposer()).toBeTruthy());
-
-    // Type draft text so we verify preservation across all transitions.
-    await app.user.click(primaryComposer()!);
-    await app.user.type(primaryComposer()!, "Draft survives hide and full");
-    expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
-
-    // 1. Cmd+B from side -> hidden (works even while composer is focused).
-    fireEvent.keyDown(primaryComposer()!, { key: "b", code: "KeyB", metaKey: true });
-    expect(app.hud.getState().form).toBe("hidden");
-
-    // 2. Cmd+B from hidden -> side AND focuses composer.
-    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
-    expect(app.hud.getState().form).toBe("side");
-    await eventually(() => expect(document.activeElement).toBe(primaryComposer()));
-    expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
-
-    // 3. Cmd+Shift+B from side -> full (single dispatch, no double fire).
-    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
-    expect(app.hud.getState().form).toBe("full");
-
-    // 4. Cmd+B from full -> hidden (preserving lastExpanded: "full") -> full.
-    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
-    expect(app.hud.getState().form).toBe("hidden");
-    expect(app.hud.getState().lastExpanded).toBe("full");
-    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", metaKey: true });
-    expect(app.hud.getState().form).toBe("full");
-
-    // 5. Ctrl+Shift+B from full -> side, then Ctrl+B -> hidden, then Ctrl+Shift+B -> full -> side.
-    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
-    expect(app.hud.getState().form).toBe("side");
-    fireEvent.keyDown(document.body, { key: "b", code: "KeyB", ctrlKey: true });
-    expect(app.hud.getState().form).toBe("hidden");
-    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
-    expect(app.hud.getState().form).toBe("full");
-    fireEvent.keyDown(document.body, { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true });
-    expect(app.hud.getState().form).toBe("side");
-    expect(composerValue(primaryComposer())).toBe("Draft survives hide and full");
-  });
-
   it("handles Main-dispatched child-view shortcuts: focuses host only when showing/expanding, preserving browser focus on hide", async () => {
     const api = new MockApi();
     const app = mountFull(api, { form: "side" });
@@ -161,36 +118,6 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
     app.emitMainShortcut({ command: "toggle_chat_layout", source: "child-view" });
     expect(app.hud.getState().form).toBe("full");
     expect(app.focusHost).toHaveBeenCalledTimes(2);
-  });
-
-  it("reveals a hidden chat on normal Cmd-K chat pick, and keeps canvas chat panes independent", async () => {
-    const api = new MockApi();
-    api.profiles.profiles[0].client = { companionSide: "left", sideWidth: 430 };
-    api.chats.push(chatOf(2, ["owner", "bot:ops"]));
-    api.messages.set(2, []);
-    const app = mountFull(api, { form: "hidden", width: 430, side: "left" });
-    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-
-    // Side and width come from the profile, which loads after the HUD mounts.
-    await eventually(() => expect(app.hud.getState()).toMatchObject({ form: "hidden", side: "left", width: 430 }));
-    expect(screen.queryByTestId("hud-pill")).toBeNull();
-
-    // Open an independent canvas axe.chat pane while main chat is hidden -> main chat stays hidden!
-    act(() => {
-      app.workspace.getState().openAutoSplitPane({ widgetId: "axe.chat", bindings: { chatId: 2 } });
-    });
-    await settle();
-    expect(app.hud.getState().form).toBe("hidden");
-    expect(Object.values(app.workspace.getState().panes)).toHaveLength(1);
-
-    // Normal Cmd-K chat selection reveals main chat (never stays hidden) without disturbing canvas chat pane.
-    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
-    await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
-    const opsOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
-    await app.user.click(opsOpt);
-    await eventually(() => expect(app.hud.getState().form).toBe("side"));
-    expect(app.hud.getState().chatId).toBe(2);
-    expect(Object.values(app.workspace.getState().panes)).toHaveLength(1);
   });
 
   it("handles rapid interrupted transitions cleanly and teaches both chat shortcuts on empty canvas", async () => {

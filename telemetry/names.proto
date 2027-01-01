@@ -625,6 +625,8 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVICE_INBOX_OPS_RS = 198 [(name) = "axe-service/inbox_ops.rs"];
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TASK_MBT_RS = 199 [(name) = "axe-server/server/node_link/task_mbt.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_AGENT_RUN_RS = 200 [(name) = "axe-core/telemetry/agent_run.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_SERVICE_MBT_RS = 201 [(name) = "axe-server/server/node_link/service_mbt.rs"];
+  SOURCE_FILE_AXE_NODE_SHELL_ENV_RS = 202 [(name) = "axe-node/shell_env.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

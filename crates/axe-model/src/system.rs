@@ -9,16 +9,19 @@
 //! Joins happen only through what a model announces ([`System::announced`],
 //! [`System::spoke`], [`System::heed`]).
 //!
-//! With tasks only ([`System::of_tasks`]) more is done with them: that part
-//! is in [`crate::tasks`].
+//! With tasks only ([`System::of_tasks`]) more is done with them, and so with
+//! services only ([`System::of_services`]): those parts are in
+//! [`crate::tasks`] and [`crate::services`].
 //!
 //! It leaves out: which node is best for a piece of work; the tasks and bots
 //! that a removed node still runs (it is told nothing of them any more).
 use crate::coverage::{Coverage, Declared};
 use crate::holder::{Event, Holder, State as Hold};
 use crate::link::{Got, Link, State as Conn};
-use crate::parts::{Bot, End, Kind, Open, Run, Seen, Service, Work};
+use crate::parts::{Bot, End, Kind, Open, Run, Work};
 use crate::routine::Routine;
+use crate::service::{Alert, Care, Doing, Event as Word, How, Seen, Service, Spec};
+use crate::services::Met;
 use crate::task::{State as TaskState, Task};
 use crate::tasks::{By, Ending};
 use crate::{Node, Secs};
@@ -67,6 +70,8 @@ pub struct Told {
     pub on: bool,
     /// The number of its hold; none when no other node may ever hold it.
     pub number: Option<i64>,
+    /// How it reads and when its owner last said so, with services only.
+    pub reads: Option<(Spec, Secs)>,
 }
 
 /// What a node says of its services.
@@ -77,6 +82,8 @@ pub struct Report {
     pub runs: BTreeMap<usize, Process>,
     /// Those it still lists but does not run, each under the number it had.
     pub stopped: BTreeMap<usize, Option<i64>>,
+    /// All it says of each, with services only.
+    pub doing: BTreeMap<usize, Doing>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +118,8 @@ pub enum Msg {
     Services {
         seq: u64,
         list: Vec<Told>,
+        /// What the server had heard of each, with services only.
+        was: BTreeMap<usize, Doing>,
     },
     // From the node.
     /// It read an urgent message.
@@ -222,6 +231,8 @@ pub struct Call {
     pub answered: Option<Reply>,
     /// It says that a task's run ended: how, and what it met since.
     pub(crate) ending: Option<Ending>,
+    /// What a notice is about, with services only.
+    pub alert: Option<Alert>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,10 +282,10 @@ pub struct Peer {
     /// Which connection this is.
     pub conn: u64,
     side: Side,
-    dialled: Secs,
+    pub(crate) dialled: Secs,
     pub draining: bool,
     /// When the owner last said so, or ended it.
-    drained: Secs,
+    pub(crate) drained: Secs,
     pub removed: bool,
     /// Its machine sleeps, since then: it does nothing. Its clock goes on.
     pub asleep: Option<Secs>,
@@ -292,12 +303,25 @@ pub struct Peer {
     past: BTreeSet<usize>,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
+    /// With services only: what it does for each, `services` and `stopped`
+    /// being what comes of that, and the number each has.
+    pub care: BTreeMap<usize, (Care, Option<i64>)>,
+    /// The last list it followed, whether it drains as far as it knows (and
+    /// stopped its services for that), and the alerts it still has to send.
+    pub listed: Vec<Told>,
+    pub holds: Option<bool>,
+    pub halted: bool,
+    /// What its last list said that the server had heard of each service.
+    pub was: BTreeMap<usize, crate::service::Doing>,
+    /// Its drain is to stop its services.
+    pub halts: bool,
+    pub alerts: Vec<(usize, Alert)>,
     /// Services it was told of and does not run, by the number they had.
     pub stopped: BTreeMap<usize, Option<i64>>,
     /// Services the last list said are off.
     off: BTreeSet<usize>,
     /// The last list applied, and the last report made, on this connection.
-    applied: u64,
+    pub(crate) applied: u64,
     told: Option<Report>,
     /// When it last heard the server.
     heard: Secs,
@@ -307,6 +331,23 @@ pub struct Peer {
     /// The last thing it said on the connection before this one, still to
     /// be heard.
     pub old: Option<Msg>,
+}
+
+impl Peer {
+    /// With services only: it may start `s` without another word from the
+    /// server, as it waits to, or holds it back while it drains.
+    fn starts(&self, s: usize) -> bool {
+        let over = |c: &Care| c.doing.state == crate::service::State::Exited;
+        self.listed.iter().any(|t| t.service == s && t.on)
+            && !self.care.get(&s).is_some_and(|c| over(&c.0))
+    }
+
+    /// What it last said of its services is still to be heard, or to be
+    /// looked at.
+    pub(crate) fn unheard(&self) -> bool {
+        let report = |m: &Msg| matches!(m, Msg::Report(_));
+        self.side.news || self.link.up.iter().any(|s| report(&s.message))
+    }
 }
 
 /// What happens in a second in which nothing else does.
@@ -366,6 +407,19 @@ pub enum Step {
     Stopped(Node, usize),
     ServiceKey(Node, usize),
     Notice(Node, usize),
+    // With services only.
+    /// The process of a service ends by itself; `true`: well.
+    Ends(Node, usize, bool),
+    /// The node sends its oldest alert.
+    Tell(Node),
+    /// The owner declares a service, as one of [`crate::services::KINDS`],
+    /// on this node.
+    Declare(usize, usize, Node),
+    /// They say again what they said of it.
+    Same(usize),
+    Delete(usize),
+    /// A drain that stops its services too.
+    Halt(Node),
     /// The agent (`true`) or the owner puts the task somewhere.
     Put(usize, TaskState, bool),
     Protect(usize, bool),
@@ -447,6 +501,17 @@ impl fmt::Display for Step {
             Step::Stopped(n, s) => write!(f, "service {s} has stopped on node {n}"),
             Step::ServiceKey(n, s) => write!(f, "node {n} asks for a key for service {s}"),
             Step::Notice(n, s) => write!(f, "node {n} tells of service {s}"),
+            Step::Ends(n, s, true) => write!(f, "service {s} ends well on node {n}"),
+            Step::Ends(n, s, false) => write!(f, "service {s} fails on node {n}"),
+            Step::Tell(n) => write!(f, "node {n} sends an alert"),
+            Step::Declare(s, k, n) => write!(
+                f,
+                "the owner declares service {s} on node {n}: {}",
+                crate::services::KINDS[k].0
+            ),
+            Step::Same(s) => write!(f, "the owner declares service {s} as it is"),
+            Step::Delete(s) => write!(f, "the owner deletes service {s}"),
+            Step::Halt(n) => write!(f, "the owner drains node {n}, and stops its services"),
             Step::Put(t, to, a) => write!(f, "{} puts task {t} to {}", who(a), to.name()),
             Step::Protect(t, true) => write!(f, "task {t} starts a step that must not be cut"),
             Step::Protect(t, false) => write!(f, "task {t} is past that step"),
@@ -513,6 +578,9 @@ pub struct Passed {
     pub services: [Option<(Node, i64, Secs, bool)>; SERVICES],
     /// What it now takes each service to do.
     pub known: [Option<Seen>; SERVICES],
+    /// What those who follow the services heard so far, if that was looked
+    /// at, as [`System::words`].
+    pub words: Option<BTreeMap<(usize, Word), u64>>,
     /// `services` was read when the messages had gone out, which makes the
     /// holds of their nodes last longer.
     pub after: bool,
@@ -528,6 +596,20 @@ pub struct System {
     pub most: Option<u32>,
     /// Tasks and no bots or services: see [`crate::tasks`].
     pub only_tasks: bool,
+    /// Services and no tasks or bots: see [`crate::services`].
+    pub only_services: bool,
+    /// With services only, what this sequence goes for.
+    pub(crate) aim: Option<usize>,
+    /// How often those who follow each service heard of each event, and the
+    /// alerts its bot was woken with.
+    pub words: BTreeMap<(usize, Word), u64>,
+    /// What they may have heard once more.
+    pub(crate) perhaps: Vec<(usize, Word)>,
+    pub alerts: BTreeSet<(usize, Alert)>,
+    /// What the server had heard of each when it last looked at a node's.
+    before: Vec<Option<Doing>>,
+    /// What happened to each service, and what it did then.
+    pub(crate) met: Met,
     pub routines: Vec<Routine>,
     /// How many tunnels each task has open.
     pub tunnels: Vec<u32>,
@@ -554,10 +636,10 @@ pub struct System {
     ids: u64,
     /// Something changed that the next pass must look at, and what it may
     /// have seen when it last looked.
-    look: bool,
+    pub(crate) look: bool,
     looked: Vec<Placement>,
     /// How often the owner changed a service of each node.
-    changes: [u64; NODES],
+    pub(crate) changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
     said: Vec<(Node, u64, Work, i64, bool, bool)>,
     /// What was known of connections that ended, for the next pass.
@@ -574,10 +656,11 @@ pub struct System {
 
 type Res<T = ()> = Result<T, String>;
 const MOVES: &str = "a service moves: its node is not away with it";
-const SURE: &str = "its node is away with it, and the owner is sure that it stopped: it moves";
+pub(crate) const SURE: &str =
+    "its node is away with it, and the owner is sure that it stopped: it moves";
 
 /// Where each service should run, and the number of its hold.
-type Placement = Vec<(bool, Option<Node>, Option<i64>)>;
+type Placement = Vec<(bool, Option<Node>, Option<i64>, Option<(bool, Spec, Secs)>)>;
 
 macro_rules! need {
     ($cond:expr, $($why:tt)+) => {
@@ -611,6 +694,13 @@ impl System {
             past: BTreeSet::new(),
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
+            care: BTreeMap::new(),
+            listed: vec![],
+            holds: None,
+            halted: false,
+            was: BTreeMap::new(),
+            halts: false,
+            alerts: vec![],
             stopped: BTreeMap::new(),
             off: BTreeSet::new(),
             applied: 0,
@@ -627,6 +717,13 @@ impl System {
             real: false,
             most: None,
             only_tasks: false,
+            only_services: false,
+            aim: None,
+            words: BTreeMap::new(),
+            perhaps: vec![],
+            alerts: BTreeSet::new(),
+            before: vec![],
+            met: Met::default(),
             routines: vec![],
             tunnels: vec![0; TASKS],
             was: vec!["pending"; TASKS],
@@ -648,7 +745,11 @@ impl System {
             ],
             services: (0..SERVICES)
                 .map(|i| Service {
+                    there: true,
                     on: true,
+                    spec: Spec::PLAIN,
+                    asked: 0,
+                    begun: 0,
                     on_node: Some(i % NODES),
                     seen: None,
                     key: None,
@@ -712,8 +813,15 @@ impl System {
             .iter_mut()
             .for_each(|p| (p.known, p.spared) = ((0, 0), 0));
         format!(
-            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
-            self.hold, self.tasks, self.bots, self.services, nodes, self.routines, self.tunnels
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+            self.hold,
+            self.tasks,
+            self.bots,
+            self.services,
+            nodes,
+            self.routines,
+            self.tunnels,
+            self.alerts
         )
     }
 
@@ -723,12 +831,12 @@ impl System {
     }
 
     /// Neither node was removed.
-    fn two(&self) -> bool {
+    pub(crate) fn two(&self) -> bool {
         self.nodes.iter().all(|n| !n.removed)
     }
 
     /// Whether the owner of `w` may use node `n`.
-    fn allowed(&self, w: Work, n: Node) -> bool {
+    pub(crate) fn allowed(&self, w: Work, n: Node) -> bool {
         let owner = match w.0 {
             Kind::Task => self.tasks[w.1].queue,
             Kind::Bot => w.1,
@@ -832,7 +940,7 @@ impl System {
         self.look = true;
     }
 
-    fn cut(&mut self, n: Node, action: &str) {
+    pub(crate) fn cut(&mut self, n: Node, action: &str) {
         let l = &mut self.nodes[n].link;
         let from = l.name();
         let lost = l.cut();
@@ -887,6 +995,10 @@ impl System {
             if self.nodes[node].asleep.is_none() && self.nodes[node].heard + SELF_FENCE <= now {
                 self.self_fence(node);
             }
+            if self.only_services && self.nodes[node].asleep.is_none() {
+                self.tend(node);
+                self.report(node);
+            }
         }
         out
     }
@@ -921,12 +1033,24 @@ impl System {
             self.cov.join("link lost, the node stops it: bot");
         }
         let p = &mut self.nodes[n];
+        let care = p.care.len();
+        // One it runs without a number goes on if its last list says so too.
+        let own = |s| {
+            p.listed
+                .iter()
+                .any(|t| t.service == s && t.on && t.number.is_none())
+        };
+        p.care.retain(|s, c| c.1.is_none() && own(*s));
+        p.listed.retain(|t| t.number.is_none());
         let before = p.services.len();
         p.services.retain(|_, s| s.number.is_none());
-        if p.services.len() < before {
+        // With services only, it forgets its last list, whatever that named.
+        let forgets = self.only_services && (p.applied != 0 || p.care.len() < care);
+        if p.services.len() < before || forgets {
             self.cov.join("link lost, the node stops it: service");
             p.applied = 0;
             p.told = None;
+            self.tend(n);
             self.report(n);
         }
     }
@@ -1016,6 +1140,7 @@ impl System {
             }
         }
         self.heed();
+        self.came_right();
         Ok(())
     }
 
@@ -1052,12 +1177,22 @@ impl System {
         let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
         let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
         let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
-        for some in 0..(1u32 << (gone + NODES)) {
+        // Connections of real nodes may end in the same second, and nobody
+        // knows which one the server saw first.
+        let turns = self.real && self.ended.iter().any(|e| e.0 != self.ended[0].0);
+        let tries = 1u32 << (gone + NODES);
+        for some in 0..tries << u32::from(turns) {
             let mut s = self.clone();
+            if some >= tries {
+                s.ended.sort_by_key(|e| std::cmp::Reverse(e.0));
+            }
             let mut told: [Vec<Msg>; NODES] = Default::default();
             for (i, (n, side)) in std::mem::take(&mut s.ended).into_iter().enumerate() {
                 if side.news || some & (1 << i) != 0 {
+                    // What the connection after it said is still to be read.
+                    let news = s.nodes[n].side.news;
                     s.sync_node(n, &side, seen);
+                    s.nodes[n].side.news = news;
                 }
             }
             let found = s.placement();
@@ -1115,15 +1250,21 @@ impl System {
     fn placement(&self) -> Placement {
         let of = |(i, v): (usize, &Service)| {
             let h = &self.hold[&Work(Kind::Service, i)];
-            (v.on, v.on_node, h.number())
+            // What one that is not there was says nothing.
+            if !v.there {
+                return (false, None, h.number(), None);
+            }
+            let reads = (v.there, v.spec, v.asked);
+            let reads = self.only_services.then_some(reads);
+            (v.on, v.on_node, h.number(), reads)
         };
-        let nodes = (self.alone.is_some(), self.alone, None);
+        let nodes = (self.alone.is_some(), self.alone, None, None);
         let all = self.services.iter().enumerate().map(of);
         all.chain([nodes]).collect()
     }
 
     /// Whether what `seen` shows of the services is what this system has.
-    fn synced(&self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
+    fn synced(&mut self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
         for i in 0..self.services.len() {
             let got = &seen.services[i];
             let mut h = self.hold[&Work(Kind::Service, i)].clone();
@@ -1155,6 +1296,20 @@ impl System {
                 "the server takes service {i} to do {got:?}, not {want:?}"
             );
         }
+        for w in std::mem::take(&mut self.perhaps) {
+            let count = self.words.get(&w).copied().unwrap_or(0);
+            let words = seen.words.as_ref();
+            if words.is_some_and(|all| all.get(&w).is_some_and(|got| *got > count)) {
+                self.words.insert(w, count + 1);
+            }
+        }
+        if let Some(words) = &seen.words {
+            need!(
+                *words == self.words,
+                "what those who follow the services heard is {words:?}, not {:?}",
+                self.words
+            );
+        }
         for (n, told) in told.iter().enumerate() {
             let list = |m: &&Msg| matches!(m, Msg::Services { .. });
             let got: Vec<&Msg> = seen.sent[n].iter().filter(list).collect();
@@ -1171,6 +1326,8 @@ impl System {
     fn sync_node(&mut self, n: Node, side: &Side, seen: &Passed) -> Option<Vec<Told>> {
         let now = self.now;
         let report = side.report.clone()?;
+        let doing = |s: &Service| s.seen.and_then(|s| s.doing);
+        self.before = self.services.iter().map(doing).collect();
         // Nothing said under a sign-on that is void counts.
         if self.nodes[n].removed || self.nodes[n].stale {
             return None;
@@ -1187,12 +1344,18 @@ impl System {
                 Some(_) => h.node() == Some(n) && number.is_none_or(|f| h.number() == Some(f)),
                 None => self.services[i].on_node == Some(n),
             };
+            let counts = counts
+                && self.services[i].there
+                && (self.services[i].on_node == Some(n) || self.services[i].seen.is_some());
             self.cov.guard("a report counts: service", counts);
             if counts {
+                let doing = report.doing.get(&i).copied();
+                self.heard_of(i, doing);
                 self.services[i].seen = Some(Seen {
                     node: n,
                     process,
                     stopping,
+                    doing,
                 });
             }
         }
@@ -1200,7 +1363,7 @@ impl System {
         for i in 0..self.services.len() {
             let w = Work(Kind::Service, i);
             let s = &self.services[i];
-            let here = s.on_node == Some(n);
+            let here = s.there && s.on_node == Some(n);
             let runs = s.on && here;
             if self.hold[&w].node() == Some(n) && !runs {
                 let stopped = !report.runs.contains_key(&i);
@@ -1234,7 +1397,7 @@ impl System {
         for i in 0..self.services.len() {
             let w = Work(Kind::Service, i);
             let s = &self.services[i];
-            if s.on_node != Some(n) {
+            if !s.there || s.on_node != Some(n) {
                 continue;
             }
             if !s.on {
@@ -1242,6 +1405,7 @@ impl System {
                     service: i,
                     on: false,
                     number: None,
+                    reads: self.only_services.then_some((s.spec, s.asked)),
                 });
                 continue;
             }
@@ -1270,6 +1434,9 @@ impl System {
                 service: i,
                 on: true,
                 number: self.hold[&w].number().filter(|_| self.several()),
+                reads: self
+                    .only_services
+                    .then_some((self.services[i].spec, self.services[i].asked)),
             });
         }
         Some(list)
@@ -1281,7 +1448,14 @@ impl System {
         let seq = side.seq + 1;
         let same = side.sent.as_ref() == Some(&list);
         let again = side.changes != self.changes[n];
-        let m = Msg::Services { seq, list };
+        let was = match self.only_services {
+            true => list
+                .iter()
+                .filter_map(|t| Some((t.service, self.before[t.service]?)))
+                .collect(),
+            false => BTreeMap::new(),
+        };
+        let m = Msg::Services { seq, list, was };
         // The owner may have said the same again: it goes out again.
         if same && !(again && seen.sent[n].contains(&m)) {
             return None;
@@ -1437,6 +1611,7 @@ impl System {
             at: self.now,
             answered: None,
             ending: None,
+            alert: None,
         });
     }
 
@@ -1454,7 +1629,7 @@ impl System {
     }
 
     /// The node says what its services do, when that changed.
-    fn report(&mut self, n: Node) {
+    pub(crate) fn report(&mut self, n: Node) {
         let now = self.now;
         let p = &mut self.nodes[n];
         if !p.link.open() {
@@ -1464,6 +1639,7 @@ impl System {
             seq: p.applied,
             runs: p.services.clone(),
             stopped: p.stopped.clone(),
+            doing: p.care.iter().map(|(s, c)| (*s, c.0.doing)).collect(),
         };
         if p.told.as_ref() != Some(&r) {
             p.link.say(Msg::Report(r.clone()), now, false);
@@ -1545,7 +1721,10 @@ impl System {
                     }
                 }
             }
-            Msg::Services { seq, list } => self.apply(n, seq, &list),
+            Msg::Services { seq, list, was } => match self.only_services {
+                true => self.obeys(n, seq, list, Some(&was)),
+                false => self.apply(n, seq, &list),
+            },
             _ => unreachable!("not a message to a node"),
         }
         self.nodes[n].link.say(Msg::Read, now, true);
@@ -2002,6 +2181,9 @@ impl System {
     fn service_call(&mut self, n: Node, call: &Call) -> Reply {
         let h = &self.hold[&call.work];
         let s = &self.services[call.work.1];
+        if !s.there {
+            return Reply::Refused;
+        }
         let here = s.on_node == Some(n);
         let holds = match (call.number, h.node()) {
             (Some(f), _) if call.ask == Ask::Key => h.counts(n, f),
@@ -2013,6 +2195,7 @@ impl System {
             Ask::Key => here && s.on,
             _ => h.node().is_some(),
         };
+        let old = call.number.is_some() && here && s.on && h.node() == Some(n);
         // A removed node's word of it does not count any more.
         let holds = holds && !h.left_by(n);
         let ok = match call.ask {
@@ -2023,8 +2206,21 @@ impl System {
         if ok && call.ask == Ask::Key {
             self.services[call.work.1].key = Some(n);
         }
+        if call.ask == Ask::Key && !ok && old {
+            self.cov.join(crate::services::OLD);
+        }
+        if call.alert.is_some() && !ok && h.node() == Some(n) {
+            self.cov.join(crate::services::LATE);
+        }
+        if let Some(a) = call.alert.filter(|_| ok) {
+            self.alerted(call.work.1, a);
+        }
         // Said again, it wakes nobody again.
-        if ok && call.ask == Ask::Notice && call.answered != Some(Reply::Done) {
+        if ok
+            && !self.only_services
+            && call.ask == Ask::Notice
+            && call.answered != Some(Reply::Done)
+        {
             self.bots[0].woken = true;
             self.cov.join("a service's trouble, its bot is woken");
         }
@@ -2263,6 +2459,13 @@ impl System {
     pub fn take(&mut self, step: &Step) -> Vec<(Node, Msg)> {
         let now = self.now;
         let refused = self.refuses(step).is_some();
+        if self.only_services {
+            if self.misses(step) {
+                self.cov.join("asked for one that is not there: refused");
+                return vec![];
+            }
+            self.meets(step);
+        }
         self.dialled |= matches!(step, Step::Dial(_));
         match *step {
             Step::Pass | Step::Later(_) | Step::Arrive(..) => unreachable!("has its own method"),
@@ -2390,6 +2593,11 @@ impl System {
                 let p = &mut self.nodes[n];
                 p.services.clear();
                 p.stopped.clear();
+                p.care.clear();
+                p.listed.clear();
+                p.was.clear();
+                p.alerts.clear();
+                (p.holds, p.halted) = (None, false);
                 for r in p.runs.values_mut().filter(|r| r.stage == Stage::Running) {
                     r.stage = Stage::Dead;
                 }
@@ -2404,6 +2612,7 @@ impl System {
                 self.forget(n, w);
             }
             Step::Relist(n) => self.list_runs(n, false),
+            Step::Stopped(n, s) if self.only_services => self.ended(n, s, How::Told),
             Step::Stopped(n, s) => {
                 let was = self.nodes[n].services.remove(&s);
                 // It goes on listing one it was told is off, not one that
@@ -2422,6 +2631,7 @@ impl System {
                 let number = self.nodes[n].services[&s].number;
                 self.call(n, Work(Kind::Service, s), number, None, ask);
             }
+            Step::Tell(n) => self.tells(n),
             Step::Put(t, to, _) => {
                 if self.allows(step) {
                     self.tasks[t].put_by_hand(to, now);
@@ -2464,6 +2674,7 @@ impl System {
                 }
                 let from = self.services[s].on_node.replace(n);
                 self.services[s].key = None;
+                self.services[s].asked = now;
                 from.into_iter()
                     .chain([n])
                     .for_each(|n| self.changes[n] += 1);
@@ -2471,6 +2682,10 @@ impl System {
             }
             Step::Turn(s, on) => {
                 self.services[s].on = on;
+                self.services[s].asked = now;
+                if on {
+                    self.services[s].begun = now;
+                }
                 self.services[s].key = self.services[s].key.filter(|_| on);
                 if let Some(n) = self.services[s].on_node {
                     self.changes[n] += 1;
@@ -2479,6 +2694,7 @@ impl System {
             }
             Step::Drain(n, on) => {
                 self.nodes[n].draining = on;
+                self.nodes[n].halts = false;
                 self.nodes[n].drained = now;
                 // The bots that may use it are told.
                 for b in 0..self.bots.len() {
@@ -2495,6 +2711,7 @@ impl System {
                 self.alone = None;
                 self.look = true;
             }
+            _ if self.only_services => self.take_service(step),
             _ => self.take_task(step),
         }
         if !refused {
@@ -2578,7 +2795,7 @@ impl System {
             if s.on_node == Some(n) {
                 (s.on_node, s.key) = (None, None);
                 // The bot is told its service has no node.
-                self.bots[0].woken = true;
+                self.bots.iter_mut().take(1).for_each(|b| b.woken = true);
             }
         }
         for t in 0..self.tasks.len() {
@@ -2611,6 +2828,7 @@ impl System {
         let last = Msg::Services {
             seq: p.side.seq,
             list: vec![],
+            was: BTreeMap::new(),
         };
         p.link.tell(last.clone(), now, true);
         Some(last)
@@ -2631,6 +2849,14 @@ impl System {
         };
         let quiet = |n: Node, w: Work| !peer(n).calls.iter().any(|c| c.work == w);
         let running = |n: Node, w: Work| stage(n, &w) == Some(Stage::Running) && quiet(n, w);
+        if self.misses(step) {
+            return true;
+        }
+        if let Step::Turn(s, _) | Step::Move(s, _) | Step::MoveSure(s, _) = *step {
+            if !self.services[s].there {
+                return false;
+            }
+        }
         // The step that made the task may be cut away.
         if let Step::Put(t, ..) | Step::Protect(t, _) | Step::Abort(t) = *step {
             if t >= self.tasks.len() {
@@ -2720,7 +2946,8 @@ impl System {
             Step::MoveSure(s, n) => {
                 let held = self.may_still_run(s, n);
                 self.can(&Step::Move(s, n))
-                    && held.is_some_and(|m| !peer(m).services.contains_key(&s))
+                    && held
+                        .is_some_and(|m| !peer(m).services.contains_key(&s) && !peer(m).starts(s))
             }
             // There must be another one to allow, and it takes new work.
             Step::Allow => self.alone.is_some_and(|a| {
@@ -2739,6 +2966,7 @@ impl System {
                 let claimed = stage(n, &w) == Some(Stage::Claimed) && quiet(n, w);
                 claimed && w.0 == Kind::Task && self.tasks[w.1].made.is_some()
             }
+            _ if self.only_services => self.can_service(step),
             _ => self.can_task(step),
         }
     }
@@ -2747,6 +2975,9 @@ impl System {
     pub fn steps(&self) -> Vec<(u64, Step)> {
         if self.only_tasks {
             return self.task_steps();
+        }
+        if self.only_services {
+            return self.service_steps();
         }
         // With something unread, a long time ends the link.
         let unread = |p: &Peer| !p.link.idle() && !p.link.silent;
@@ -2897,6 +3128,10 @@ impl System {
             list.extend([Step::HearOld(n), Step::Hear(n), Step::Read(n, true)]);
             list.extend(p.calls.iter().map(|c| Step::Arrive(n, c.id, false)));
             list.extend((0..self.services.len()).map(|s| Step::Stopped(n, s)));
+            list.push(Step::Tell(n));
+            if self.only_services {
+                list.push(Step::Drain(n, false));
+            }
             let dead = p.runs.iter().filter(|(_, r)| r.stage == Stage::Dead);
             list.extend(dead.map(|(w, _)| Step::Exit(n, *w, End::NodeStopped)));
             list.extend(self.works().map(|w| Step::Start(n, w)));
@@ -2913,6 +3148,10 @@ impl System {
                 "node {n} is not back"
             );
             for i in 0..self.services.len() {
+                if self.only_services {
+                    self.right(i)?;
+                    continue;
+                }
                 let s = &self.services[i];
                 let want = s.on && s.on_node == Some(n);
                 let runs = self.nodes[n].services.contains_key(&i);
@@ -2928,6 +3167,7 @@ impl System {
     /// The rules, after every step.
     pub fn check(&self) -> Res {
         self.check_tasks()?;
+        self.check_services()?;
         for w in self.works().filter(|w| w.0 != Kind::Service) {
             let on: Vec<Node> = (0..NODES)
                 .filter(|n| {

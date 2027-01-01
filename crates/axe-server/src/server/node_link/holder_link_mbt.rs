@@ -32,7 +32,9 @@ use axe_model::{Node, Secs};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::server_beside::{call, keep_leases, request, text, Beside, BEGIN, BOT, NODE, SERVICE};
+use super::server_beside::{
+    alert_key, call, keep_leases, request, status, text, Beside, BEGIN, BOT, NODE, SERVICE,
+};
 use super::test_clock as clock;
 use super::{handshake, renew, unasked, Job, Link, Slot, MUX_QUEUE};
 use crate::topic::{Topic, Topics};
@@ -156,8 +158,13 @@ impl Rig {
                         fences.insert(SERVICE[*s].into(), json!(f));
                     }
                 }
+                for (s, d) in &r.doing {
+                    let status = serde_json::to_value(status(d)).unwrap();
+                    statuses.insert(SERVICE[*s].into(), status);
+                }
                 for (s, f) in &r.stopped {
-                    statuses.insert(SERVICE[*s].into(), json!({"state": "stopped"}));
+                    let stopped = || json!({"state": "stopped"});
+                    statuses.entry(SERVICE[*s]).or_insert_with(stopped);
                     if let Some(f) = f {
                         fences.insert(SERVICE[*s].into(), json!(f));
                     }
@@ -354,13 +361,18 @@ impl Rig {
             ),
             _ => {
                 let fences: BTreeMap<&str, i64> = c.number.iter().map(|f| (name, *f)).collect();
+                let goes_on = c.alert.is_some_and(|a| a.owner);
+                let kind = if goes_on { "escalate" } else { "crash_loop" };
+                let key = match &c.alert {
+                    Some(a) => alert_key(c.work.1, a),
+                    None => format!("k{}", c.id),
+                };
                 call(
                     self.st(),
                     "POST",
                     "/api/dispatcher/service-notice",
-                    &json!({"bot": BOT[0], "kind": "crash_loop", "services": [name],
-                        "text": "it fails", "key": format!("k{}", c.id), "id": NODE[n],
-                        "fences": fences}),
+                    &json!({"bot": BOT[0], "kind": kind, "services": [name],
+                        "text": "it fails", "key": key, "id": NODE[n], "fences": fences}),
                 )
             }
         };
@@ -378,16 +390,19 @@ impl Rig {
                 seen.services[w.1] = Some((node, number, until, state == "running"));
             }
         }
-        let declared = if self.model.only_tasks {
-            0
-        } else {
-            SERVICE.len()
-        };
-        for (s, known) in seen.known.iter_mut().enumerate().take(declared) {
-            *known = self.service(&self.st().conn(), s).1;
+        for (s, known) in seen.known.iter_mut().enumerate() {
+            let conn = self.st().conn();
+            // What the model knows of one that is not there says nothing.
+            *known = match self.there(&conn, s) {
+                true => self.service(&conn, s).1,
+                false => self.model.services.get(s).and_then(|v| v.seen),
+            };
         }
         for (n, sent) in seen.sent.iter_mut().enumerate() {
             *sent = self.take_frames(n);
+        }
+        if self.model.only_services {
+            seen.words = Some(self.heard(&self.st().conn())?);
         }
         self.model.passed(&seen)
     }
@@ -577,8 +592,10 @@ impl Subject for Rig {
         let said = |e: String| format!("then, with every node back and all said: {e}");
         // What a removed node left goes on for as long as a hold lasts.
         let left = |rig: &Rig| rig.model.hold.values().any(|h| h.name() == "left");
+        // One that will not stop is made to before it goes elsewhere.
+        let rounds = if self.model.only_services { 7 } else { 4 };
         let (mut calm, mut waited) = (0, 0);
-        while calm < 4 {
+        while calm < rounds {
             match left(self) && waited < 16 {
                 true => waited += 1,
                 false => calm += 1,
@@ -713,7 +730,7 @@ pub(super) fn number(var: &str) -> Option<u64> {
 
 /// The sequences of one seed on `model`; what they reached, or the one that
 /// failed.
-pub(super) fn run(seed: u64, cases: u64, model: fn() -> System) -> Coverage {
+pub(super) fn run(seed: u64, cases: u64, mut model: impl FnMut() -> System) -> Coverage {
     let mut all = Coverage::default();
     let config = Config {
         seed,
