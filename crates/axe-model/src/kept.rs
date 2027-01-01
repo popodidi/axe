@@ -48,7 +48,6 @@ pub(crate) const TIMED_WELL: &str = "its process ends: well, it runs by the cloc
 pub(crate) const UNTIL_WELL: &str = "ended well, it stays so: it is to be up until it ends well";
 pub(crate) const UNTIL_BADLY: &str =
     "its process starts: waiting to restart, it is to be up until it ends well";
-pub(crate) const ONCE_WELL: &str = "ended well, it stays so: it is to run once";
 pub(crate) const ONCE_BADLY: &str = "ended badly, it stays so: it is to run once";
 
 /// What becomes of it when it ends, in the words of its owner.
@@ -131,6 +130,10 @@ impl Keeps {
         self.skipped.contains(&s)
     }
 
+    pub(crate) fn just_ended(&self, s: usize, now: Secs) -> bool {
+        self.ended.get(&s).is_some_and(|at| at + 1 >= now)
+    }
+
     pub(crate) fn is_unclear(&self, s: usize) -> bool {
         self.unclear.contains_key(&s)
     }
@@ -207,8 +210,9 @@ impl Whole {
     /// process just ended by itself, nobody knows which it saw first.
     pub(crate) fn hears(&mut self, n: Node) {
         let now = self.sys.now;
-        let just = self.at[n].keeps.ended.iter().filter(|e| *e.1 + 1 >= now);
-        let just: Vec<usize> = just.map(|e| *e.0).collect();
+        let keeps = &self.at[n].keeps;
+        let all = keeps.ended.keys().copied();
+        let just: Vec<usize> = all.filter(|s| keeps.just_ended(*s, now)).collect();
         just.into_iter().for_each(|s| self.unclear(n, s));
     }
 
@@ -1063,7 +1067,6 @@ pub fn declared() -> Declared {
         "its process starts: waiting to restart, it is to be always up",
         UNTIL_WELL,
         UNTIL_BADLY,
-        ONCE_WELL,
         ONCE_BADLY,
         TIMED_WELL,
         TIMED_BADLY,

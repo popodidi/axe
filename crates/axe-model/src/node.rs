@@ -2088,7 +2088,11 @@ impl Whole {
             out.retain(|(_, d)| Whole::helps(d));
         } else if self.sys.only_services && self.sys.cov.steps >= GOAL_FROM {
             // Of what can be done now, no more: a node dials by itself.
-            let next = self.tells();
+            let next = self.tells(&out);
+            if std::env::var("AXE_STORY").is_ok() {
+                let on: Vec<_> = out.iter().filter(|o| next.contains(&o.1)).map(|o| &o.1).collect();
+                eprintln!("STORY {} {} want {next:?} offered {on:?}", self.sys.cov.steps, self.at_story());
+            }
             let sum: u64 = out.iter().map(|o| o.0).sum();
             let mut next: Vec<_> = out.iter_mut().filter(|o| next.contains(&o.1)).collect();
             let each = 8 * sum / (next.len() as u64).max(1);

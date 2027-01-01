@@ -43,6 +43,9 @@ const STORIES: [Story; 15] = [
     story(kept::ENDED_DRAIN, WILLING, 2, |w, n, s, c| {
         let p = &w.sys.nodes[n];
         match (c.doing.state, p.draining || p.halted) {
+            (State::Exited, false) if w.at[n].keeps.just_ended(s, w.sys.now) => {
+                vec![Do::All(Step::Later(4))]
+            }
             (State::Exited, false) => vec![Do::All(Step::Halt(n))],
             // Until it heard of it.
             (State::Exited, true) => vec![Do::All(Step::Later(15))],
@@ -132,8 +135,19 @@ impl Whole {
         }
     }
 
+    pub(crate) fn at_story(&self) -> String {
+        let all = (0..STORIES.len()).map(|i| &STORIES[(self.story + i) % STORIES.len()]);
+        let t = all.filter(|t| !self.sys.cov.joins.contains_key(t.end)).next();
+        t.map_or(String::new(), |t| {
+            let v = &self.sys.services[t.service];
+            let c = v.on_node.and_then(|n| self.sys.nodes[n].care.get(&t.service));
+            format!("[{}] s{} unread {:?} unclear {:?} {:?}", t.end, t.service, v.on_node.map(|n| self.at[n].unread), v.on_node.map(|n| self.at[n].keeps.is_unclear(t.service)), c.map(|c| (c.0.on, c.0.doing.state, c.0.spec.restart, c.0.spec.plan.is_some())))
+        })
+    }
+
     /// The steps towards the end of the story this sequence is at.
-    pub(crate) fn tells(&self) -> Vec<Do> {
+    /// (`on_offer`: all that can be done now).
+    pub(crate) fn tells(&self, on_offer: &[(u64, Do)]) -> Vec<Do> {
         let from = self.story;
         let all = (0..STORIES.len()).map(|i| &STORIES[(from + i) % STORIES.len()]);
         let mut left = all.filter(|t| !self.sys.cov.joins.contains_key(t.end));
@@ -148,12 +162,23 @@ impl Whole {
             return vec![];
         };
         let all = |s: Step| Do::All(s);
-        // Nothing of what is between it and the server is left undone.
-        let calls = self.sys.nodes[n].calls.iter();
-        let mut on: Vec<Do> = calls.map(|c| Do::Arrive(n, c.id, false)).collect();
-        on.extend([Do::Boot(n), Do::Reconcile(n), Do::Thaw(n), Do::Dial(n)]);
-        on.extend([Do::Connect(n), Do::Carry(n), Do::Hear(n)]);
-        on.extend([all(Step::Back(n)), all(Step::Pass), all(Step::Later(1))]);
+        // Nothing of what is between it and the server is left undone, nor
+        // between the server and another node, which may still have it.
+        let links = |n: Node| {
+            let calls = self.sys.nodes[n].calls.iter();
+            let mut on: Vec<Do> = calls.map(|c| Do::Arrive(n, c.id, false)).collect();
+            on.extend([Do::Boot(n), Do::Reconcile(n), Do::Thaw(n), Do::Dial(n)]);
+            on.extend([Do::Connect(n), Do::Carry(n), Do::Hear(n), all(Step::Back(n))]);
+            on.retain(|d| on_offer.iter().any(|o| o.1 == *d));
+            on
+        };
+        let mut on = links(n);
+        if on.is_empty() {
+            on = (0..NODES).flat_map(links).collect();
+        }
+        if on.is_empty() {
+            on = vec![all(Step::Pass), all(Step::Later(4)), all(Step::Later(1))];
+        }
         // A run that is to be missed.
         let off = matches!(self.at[n].life, Life::Off);
         if let (kept::MISSED, true, Some(p)) = (t.end, off, v.spec.plan) {
@@ -182,7 +207,8 @@ impl Whole {
             return vec![all(Step::Turn(s, true))];
         }
         let p = &self.sys.nodes[n];
-        let waits = t.end == kept::HELD || (t.end == kept::ENDED_DRAIN && !p.halted);
+        let over = care.is_some_and(|c| c.doing.state == State::Exited);
+        let waits = t.end == kept::HELD || (t.end == kept::ENDED_DRAIN && over && !p.halted);
         if p.draining && !waits {
             return vec![all(Step::Drain(n, false))];
         }
