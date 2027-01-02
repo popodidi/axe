@@ -294,4 +294,65 @@ describe("SqliteHubStore", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("hot-path writes are batched asynchronously off the JS thread and deduplicate unchanged rows", async () => {
+    const dir = mkStoreDir();
+    try {
+      const s = SqliteHubStore.open("https://async.example", { dirPath: dir });
+      const chats = Array.from({ length: 100 }, (_, i) => makeChat(i + 1, `bot-${i + 1}`));
+
+      // Seed initial chats and flush them to SQLite.
+      s.putChats(chats, 1000);
+      s.flush();
+
+      // Spy on underlying sync write methods: subsequent hot-path writes must NOT call runSync / withTransactionSync.
+      const db = (s as unknown as { db: { runSync: (...a: unknown[]) => unknown; withTransactionSync: (...a: unknown[]) => unknown } }).db;
+      const runSyncSpy = jest.spyOn(db, "runSync");
+      const txSyncSpy = jest.spyOn(db, "withTransactionSync");
+
+      // Simulate a context_state_changed fetchChatsList where only 1 of 100 chats changed.
+      const updated = chats.map((c) => (c.id === 1 ? { ...c, status: "working" as const } : c));
+      s.putChats(updated, 2000);
+      s.putMessages(1, [makeMsg(1, 50, "hello")], 50);
+      s.touchChatOpened(1, 2000);
+      s.touchViewUsed("chats.summary", 2000);
+
+      // Zero synchronous SQLite calls on the JS thread!
+      expect(runSyncSpy).not.toHaveBeenCalled();
+      expect(txSyncSpy).not.toHaveBeenCalled();
+
+      // After async flush settles, data is durable on disk.
+      await s.whenFlushed();
+      expect(s.getChat(1)?.status).toBe("working");
+      expect(s.listMessages(1).map((m) => m.id)).toEqual([50]);
+      expect(s.getMeta()?.messageAt).toBe(50);
+
+      // Calling putChats again with identical data schedules no new writes.
+      const flushedBefore = s.writeCount;
+      s.putChats(updated, 3000);
+      await s.whenFlushed();
+      expect(s.writeCount).toBe(flushedBefore);
+
+      // Benchmark: 10 status updates over 200 chats must not block the JS thread
+      // and must only write the single changed chat each time (10 SQL ops, not 2000).
+      const big = Array.from({ length: 200 }, (_, i) => makeChat(i + 1, `bot-${i + 1}`));
+      s.putChats(big, 4000);
+      await s.whenFlushed();
+      const writesBefore = s.writeCount;
+      const t0 = performance.now();
+      for (let i = 0; i < 10; i++) {
+        const next = big.map((c) => (c.id === 1 ? { ...c, status: i % 2 === 0 ? ("working" as const) : ("queued" as const) } : c));
+        s.putChats(next, 5000 + i);
+      }
+      const syncBlockMs = performance.now() - t0;
+      expect(syncBlockMs).toBeLessThan(50);
+      await s.whenFlushed();
+      // Coalesced in-memory to just 1 SQL write for chat 1!
+      expect(s.writeCount - writesBefore).toBe(1);
+
+      s.close();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

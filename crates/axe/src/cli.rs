@@ -5577,13 +5577,13 @@ enum PinCmd {
 }
 
 fn pin_size() -> PossibleValuesParser {
-    PossibleValuesParser::new(crate::pin::Size::ALL.map(crate::pin::Size::as_str))
+    PossibleValuesParser::new(crate::pin::Size::CLI_VALUES)
 }
 
 fn run_pin(c: &Client, command: PinCmd) -> Result<()> {
     use crate::pin::{Pin, PinList};
     use axe_service::ops::pin as op;
-    let size = |s: &str| crate::pin::Size::ALL.into_iter().find(|z| z.as_str() == s);
+    let size = crate::pin::Size::parse_cli;
     let list: PinList = match command {
         PinCmd::List { json } => {
             let list: PinList = c.get(&op::LIST.url(&[]), &[])?;

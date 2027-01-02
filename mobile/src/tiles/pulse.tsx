@@ -53,9 +53,9 @@ export function PulseTile({ size, width, inSight, moving, label }: { size: PinSi
   const words = p.state === "loading" ? "Loading…" : p.state === "error" ? "Couldn’t load" : [p.runs === null ? "" : live, escalated, queued, age].filter(Boolean).join(", ");
   useEffect(() => label(words), [label, words]);
   const parts = useMemo(() => {
-    if (size !== "large") return [];
+    if (size !== "large" && size !== "2x2") return [];
     const list = pulseLists(d, p, now).find((b) => b.type === "section" && b.key === "now");
-    return list?.type === "section" ? tileParts(list.blocks, "large", TILE_ROOM.large - TILE_ROOM.wide - 8) : [];
+    return list?.type === "section" ? tileParts(list.blocks, size, TILE_ROOM[size] - TILE_ROOM.wide - 8) : [];
   }, [d, p, now, size]);
 
   const under =

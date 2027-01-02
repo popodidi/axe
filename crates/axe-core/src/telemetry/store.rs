@@ -94,6 +94,11 @@ impl Store {
         self.slot.ends_with("-1")
     }
 
+    /// `<process>-<slot>`, for [`read_slot`].
+    pub fn slot(&self) -> &str {
+        &self.slot
+    }
+
     fn open_path(&self) -> PathBuf {
         self.dir.join(format!("{}.open", self.slot))
     }

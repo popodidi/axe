@@ -5,6 +5,7 @@ import { kindIcons } from "@axe-os/tokens";
 import type { Block, Card, Row, Tone } from "./blocks";
 import { GROUP_NOTE, nodeLoad, nodeRuns, nodeStatus, nodeTitle, pctText, runtimeGroups, runtimeNodes, runtimeStatus } from "./nodes";
 import { described, NO_VALUES, waiting } from "./widget";
+import { TILE_SIZES } from "./widget-contract";
 
 export type FleetData = {
   nodes?: NodesListSnapshot;
@@ -118,6 +119,7 @@ export const fleet = described<FleetData>()({
   icon: kindIcons.fleet,
   search: { hint: "Nodes and runtimes", words: "fleet nodes node machines runtimes logins load metrics" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Nodes and runtimes",
   inputs: NO_VALUES,
   settings: NO_VALUES,

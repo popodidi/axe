@@ -159,4 +159,27 @@ fn glance() {
         r#"{"updated_at": "2026-12-28T09:00:00Z", "blocks": [{"type": "text", "text": "Friday"}]}"#,
     );
     assert_eq!(none, serde_json::json!([]));
+
+    // manifest.tileSizes validation and per-size glance diagnostics.
+    let path = comp.join("manifest.json");
+    let mut m = json(&std::fs::read_to_string(&path).unwrap());
+    m["tileSizes"] = serde_json::json!(["2x1", "2x2"]);
+    std::fs::write(&path, m.to_string()).unwrap();
+    srv.ok(&["widget", "publish", c]);
+
+    let missing_size = write(
+        r#"{"updated_at": "2026-12-28T09:00:00Z", "sizes": {"2x1": [{"type": "text", "text": "ok"}], "4x1": [{"type": "text", "text": "future"}]}}"#,
+    );
+    assert_eq!(
+        missing_size,
+        serde_json::json!([
+            "sizes.4x1 is left out: not a tile size this version knows (1x1, 2x1, 2x2, 3x1, 3x2)",
+            "tileSizes declares \"2x2\", which has no content in the glance doc"
+        ])
+    );
+
+    let both_ok = write(
+        r#"{"updated_at": "2026-12-28T09:00:00Z", "sizes": {"2x1": [{"type": "text", "text": "compact"}], "2x2": [{"type": "text", "text": "detailed"}]}}"#,
+    );
+    assert_eq!(both_ok, serde_json::json!([]));
 }

@@ -6,6 +6,10 @@
  *   and from Android backups via `allowBackup: false` in `app.config.ts`.
  * - Each server URL gets its own database file (`store-<hash>.db`) so two
  *   servers never mix.
+ * - Hot-path writes (`putChats`, `putMessages`, `putView`, `touch*`, deletes)
+ *   are deduplicated in memory, coalesced over a short window, and flushed off
+ *   the JS thread in one atomic `withExclusiveTransactionAsync` so scrolling,
+ *   typing, and WebSocket bursts never stall the UI thread.
  * - Limits (200 MB text, 1 GB files, never over 10% of free space) apply
  *   across all servers together, oldest use first.
  * - Format mismatch deletes the database file and recreates it fresh; drafts
@@ -31,6 +35,15 @@ import { deleteDatabaseSync, openDatabaseSync, type SQLiteDatabase } from "expo-
 import { excludeFromBackup } from "../modules/no-backup";
 
 const STORE_DIR_NAME = "axe-store";
+const WRITE_COALESCE_MS = 50;
+const MAX_MSG_DEDUP_ENTRIES = 2000;
+
+const PUT_CHAT_SQL = `INSERT INTO chats (id, parent_id, last_at, opened_at, json)
+  VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT(id) DO UPDATE SET
+    parent_id = excluded.parent_id,
+    last_at = excluded.last_at,
+    json = excluded.json`;
 
 /** Deterministic 64-bit FNV-1a hex digest for server-scoped DB filenames (no hostname in filename). */
 export function serverDbName(server: string): string {
@@ -88,12 +101,139 @@ type MetaRow = { server: string; boot_id: string | null; format: number; message
 type ViewRow = { key: string; kind: string; seen: number | null; read_at: number; used_at: number; bytes: number; json: string };
 type FileRow = { sha256: string; bytes: number; used_at: number };
 
+type PendingChat = { id: number; parentId: number | null; lastAt: string | null; now: number; json: string };
+type PendingMessage = { chatId: number; id: number; json: string };
+
+type PendingBatch = {
+  bootId?: string | null;
+  metaMessageAt?: number;
+  chats: Map<number, PendingChat>;
+  deletedChats: Set<number>;
+  chatOpened: Map<number, number>;
+  messages: Map<string, PendingMessage>;
+  deletedMessages: Set<string>;
+  maxMessageAt: number;
+  views: Map<string, StoredView>;
+  deletedViews: Set<string>;
+  viewUsed: Map<string, number>;
+  files: Map<string, StoredFile>;
+  deletedFiles: Set<string>;
+  fileUsed: Map<string, number>;
+};
+
+function emptyBatch(): PendingBatch {
+  return {
+    chats: new Map(),
+    deletedChats: new Set(),
+    chatOpened: new Map(),
+    messages: new Map(),
+    deletedMessages: new Set(),
+    maxMessageAt: 0,
+    views: new Map(),
+    deletedViews: new Set(),
+    viewUsed: new Map(),
+    files: new Map(),
+    deletedFiles: new Set(),
+    fileUsed: new Map(),
+  };
+}
+
+function batchEmpty(b: PendingBatch): boolean {
+  return (
+    b.bootId === undefined &&
+    b.metaMessageAt === undefined &&
+    b.chats.size === 0 &&
+    b.deletedChats.size === 0 &&
+    b.chatOpened.size === 0 &&
+    b.messages.size === 0 &&
+    b.deletedMessages.size === 0 &&
+    b.maxMessageAt === 0 &&
+    b.views.size === 0 &&
+    b.deletedViews.size === 0 &&
+    b.viewUsed.size === 0 &&
+    b.files.size === 0 &&
+    b.deletedFiles.size === 0 &&
+    b.fileUsed.size === 0
+  );
+}
+
+type SqlOp = { sql: string; params: (string | number | null)[] };
+
+function batchToOps(b: PendingBatch): SqlOp[] {
+  const ops: SqlOp[] = [];
+  if (b.bootId !== undefined) {
+    ops.push({
+      sql: "UPDATE views SET seen = NULL WHERE EXISTS (SELECT 1 FROM meta WHERE boot_id IS NOT ?)",
+      params: [b.bootId],
+    });
+    ops.push({ sql: "UPDATE meta SET boot_id = ?", params: [b.bootId] });
+  }
+  if (b.metaMessageAt !== undefined) {
+    ops.push({ sql: "UPDATE meta SET message_at = ?", params: [b.metaMessageAt] });
+  }
+  for (const id of b.deletedChats) {
+    ops.push({ sql: "DELETE FROM messages WHERE chat_id = ?", params: [id] });
+    ops.push({ sql: "DELETE FROM chats WHERE id = ?", params: [id] });
+  }
+  for (const c of b.chats.values()) {
+    ops.push({ sql: PUT_CHAT_SQL, params: [c.id, c.parentId, c.lastAt, c.now, c.json] });
+  }
+  for (const [chatId, now] of b.chatOpened) {
+    ops.push({ sql: "UPDATE chats SET opened_at = ? WHERE id = ?", params: [now, chatId] });
+  }
+  for (const key of b.deletedMessages) {
+    const sep = key.indexOf(":");
+    const chatId = Number(key.slice(0, sep));
+    const id = Number(key.slice(sep + 1));
+    ops.push({ sql: "DELETE FROM messages WHERE chat_id = ? AND id = ?", params: [chatId, id] });
+  }
+  for (const m of b.messages.values()) {
+    ops.push({ sql: "INSERT OR REPLACE INTO messages (chat_id, id, json) VALUES (?, ?, ?)", params: [m.chatId, m.id, m.json] });
+  }
+  if (b.maxMessageAt > 0) {
+    ops.push({ sql: "UPDATE meta SET message_at = MAX(message_at, ?)", params: [b.maxMessageAt] });
+  }
+  for (const key of b.deletedViews) {
+    ops.push({ sql: "DELETE FROM views WHERE key = ?", params: [key] });
+  }
+  for (const view of b.views.values()) {
+    ops.push({
+      sql: "INSERT OR REPLACE INTO views (key, kind, seen, read_at, used_at, bytes, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      params: [view.key, view.kind, view.seen, view.readAt, view.usedAt, view.bytes, view.json],
+    });
+  }
+  for (const [key, usedAt] of b.viewUsed) {
+    ops.push({ sql: "UPDATE views SET used_at = ? WHERE key = ?", params: [usedAt, key] });
+  }
+  for (const sha of b.deletedFiles) {
+    ops.push({ sql: "DELETE FROM files WHERE sha256 = ?", params: [sha] });
+  }
+  for (const file of b.files.values()) {
+    ops.push({
+      sql: "INSERT OR REPLACE INTO files (sha256, bytes, used_at) VALUES (?, ?, ?)",
+      params: [file.sha256, file.bytes, file.usedAt],
+    });
+  }
+  for (const [sha, usedAt] of b.fileUsed) {
+    ops.push({ sql: "UPDATE files SET used_at = ? WHERE sha256 = ?", params: [usedAt, sha] });
+  }
+  return ops;
+}
+
 export class SqliteHubStore implements HubStore {
   readonly server: string;
   readonly dbName: string;
   readonly dirPath: string;
   private db: SQLiteDatabase | null;
   private readonly defaultLimits: StoreLimits;
+  private pending: PendingBatch = emptyBatch();
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
+  private chatJsonById = new Map<number, string>();
+  private msgJsonByKey = new Map<string, string>();
+  private viewSigByKey = new Map<string, string>();
+  private lastMessageAt = 0;
+  private _writeCount = 0;
 
   private constructor(server: string, dbName: string, dirPath: string, db: SQLiteDatabase, limits: StoreLimits) {
     this.server = server;
@@ -103,12 +243,17 @@ export class SqliteHubStore implements HubStore {
     this.defaultLimits = limits;
   }
 
+  /** Total SQL write statements executed (for tests and benchmarks). */
+  get writeCount(): number {
+    return this._writeCount;
+  }
+
   static open(server: string, opts?: { dirPath?: string; limits?: StoreLimits; format?: number }): SqliteHubStore {
     const dirPath = opts?.dirPath ?? storeDirectoryPath();
     const dbName = serverDbName(server);
     const targetFormat = opts?.format ?? STORE_FORMAT;
     let db = openDatabaseSync(dbName, { useNewConnection: true }, dirPath);
-    db.execSync("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    db.execSync("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
 
     let needsRecreate = false;
     let hasMeta = false;
@@ -142,7 +287,7 @@ export class SqliteHubStore implements HubStore {
         // Ignore if already deleted.
       }
       db = openDatabaseSync(dbName, { useNewConnection: true }, dirPath);
-      db.execSync("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+      db.execSync("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;");
       hasMeta = false;
     }
 
@@ -159,125 +304,231 @@ export class SqliteHubStore implements HubStore {
     return this.db;
   }
 
+  private rememberMsg(key: string, json: string): void {
+    if (this.msgJsonByKey.size >= MAX_MSG_DEDUP_ENTRIES && !this.msgJsonByKey.has(key)) {
+      const oldest = this.msgJsonByKey.keys().next().value;
+      if (oldest !== undefined) this.msgJsonByKey.delete(oldest);
+    }
+    this.msgJsonByKey.set(key, json);
+  }
+
+  private scheduleFlush(): void {
+    if (this.flushTimer !== null || !this.db || batchEmpty(this.pending)) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      this.drainAsync();
+    }, WRITE_COALESCE_MS);
+  }
+
+  private cancelTimer(): void {
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+  }
+
+  private takeOps(): SqlOp[] {
+    if (batchEmpty(this.pending)) return [];
+    const batch = this.pending;
+    this.pending = emptyBatch();
+    return batchToOps(batch);
+  }
+
+  private drainAsync(): void {
+    const db = this.db;
+    if (!db) return;
+    const ops = this.takeOps();
+    if (ops.length === 0) return;
+    this.writeChain = this.writeChain
+      .then(async () => {
+        if (this.db !== db) return;
+        await db.withExclusiveTransactionAsync(async (txn) => {
+          for (const op of ops) {
+            await txn.runAsync(op.sql, op.params);
+          }
+        });
+        this._writeCount += ops.length;
+      })
+      .catch(() => {
+        // Non-fatal: cache write failure leaves in-memory state intact.
+      });
+  }
+
+  /** Synchronously drains any buffered writes in one atomic transaction. */
+  flush(): void {
+    this.cancelTimer();
+    const db = this.db;
+    if (!db) return;
+    const ops = this.takeOps();
+    if (ops.length === 0) return;
+    db.withTransactionSync(() => {
+      for (const op of ops) {
+        db.runSync(op.sql, op.params);
+      }
+    });
+    this._writeCount += ops.length;
+  }
+
+  /** Triggers an async drain if any writes are buffered and resolves once committed. */
+  async whenFlushed(): Promise<void> {
+    this.cancelTimer();
+    this.drainAsync();
+    await this.writeChain;
+  }
+
   getMeta(): StoreMeta | null {
     if (!this.db) return null;
+    this.flush();
     const row = this.db.getFirstSync<MetaRow>("SELECT server, boot_id, format, message_at FROM meta LIMIT 1");
     if (!row) return null;
+    this.lastMessageAt = Math.max(this.lastMessageAt, row.message_at);
     return { server: row.server, bootId: row.boot_id, format: row.format, messageAt: row.message_at };
   }
 
   setMeta(patch: Partial<Pick<StoreMeta, "bootId" | "messageAt">>): void {
-    const db = this.conn();
-    db.withTransactionSync(() => {
-      if (patch.bootId !== undefined) {
-        const cur = db.getFirstSync<{ boot_id: string | null }>("SELECT boot_id FROM meta LIMIT 1");
-        const bootChanged = cur !== null && cur.boot_id !== patch.bootId;
-        db.runSync("UPDATE meta SET boot_id = ?", [patch.bootId]);
-        if (bootChanged) {
-          db.runSync("UPDATE views SET seen = NULL");
-        }
+    this.conn();
+    if (patch.bootId !== undefined) {
+      if (this.pending.bootId !== patch.bootId) {
+        for (const v of this.pending.views.values()) v.seen = null;
       }
-      if (patch.messageAt !== undefined) {
-        db.runSync("UPDATE meta SET message_at = ?", [patch.messageAt]);
-      }
-    });
+      this.pending.bootId = patch.bootId;
+    }
+    if (patch.messageAt !== undefined) {
+      this.pending.metaMessageAt = patch.messageAt;
+      this.pending.maxMessageAt = 0;
+      this.lastMessageAt = patch.messageAt;
+    }
+    this.scheduleFlush();
   }
 
   listChats(): Chat[] {
     if (!this.db) return [];
-    const rows = this.db.getAllSync<{ json: string }>("SELECT json FROM chats ORDER BY last_at DESC, id DESC");
-    return rows.map((r) => JSON.parse(r.json) as Chat);
+    this.flush();
+    const rows = this.db.getAllSync<{ id: number; json: string }>("SELECT id, json FROM chats ORDER BY last_at DESC, id DESC");
+    const out: Chat[] = [];
+    for (const r of rows) {
+      this.chatJsonById.set(r.id, r.json);
+      out.push(JSON.parse(r.json) as Chat);
+    }
+    return out;
   }
 
   getChat(id: number): Chat | null {
     if (!this.db) return null;
+    this.flush();
     const row = this.db.getFirstSync<{ json: string }>("SELECT json FROM chats WHERE id = ?", [id]);
-    return row ? (JSON.parse(row.json) as Chat) : null;
+    if (!row) return null;
+    this.chatJsonById.set(id, row.json);
+    return JSON.parse(row.json) as Chat;
   }
 
   putChats(chats: readonly Chat[], now: number): void {
     if (chats.length === 0 || !this.db) return;
-    const db = this.db;
-    db.withTransactionSync(() => {
-      for (const c of chats) {
-        const json = JSON.stringify(c);
-        const lastAt = c.updated_at ?? c.created_at ?? null;
-        db.runSync(
-          `INSERT INTO chats (id, parent_id, last_at, opened_at, json)
-           VALUES (?, ?, ?, COALESCE((SELECT opened_at FROM chats WHERE id = ?), ?), ?)
-           ON CONFLICT(id) DO UPDATE SET
-             parent_id = excluded.parent_id,
-             last_at = excluded.last_at,
-             json = excluded.json`,
-          [c.id, c.parent_chat_id ?? null, lastAt, c.id, now, json],
-        );
-      }
-    });
+    let queued = false;
+    for (const c of chats) {
+      const json = JSON.stringify(c);
+      if (this.chatJsonById.get(c.id) === json && !this.pending.deletedChats.has(c.id)) continue;
+      this.chatJsonById.set(c.id, json);
+      this.pending.deletedChats.delete(c.id);
+      this.pending.chats.set(c.id, {
+        id: c.id,
+        parentId: c.parent_chat_id ?? null,
+        lastAt: c.updated_at ?? c.created_at ?? null,
+        now,
+        json,
+      });
+      queued = true;
+    }
+    if (queued) this.scheduleFlush();
   }
 
   deleteChat(id: number): void {
     if (!this.db) return;
-    const db = this.db;
-    db.withTransactionSync(() => {
-      db.runSync("DELETE FROM messages WHERE chat_id = ?", [id]);
-      db.runSync("DELETE FROM chats WHERE id = ?", [id]);
-    });
+    this.chatJsonById.delete(id);
+    this.pending.chats.delete(id);
+    this.pending.chatOpened.delete(id);
+    this.pending.deletedChats.add(id);
+    const prefix = `${id}:`;
+    for (const k of this.pending.messages.keys()) if (k.startsWith(prefix)) this.pending.messages.delete(k);
+    for (const k of this.msgJsonByKey.keys()) if (k.startsWith(prefix)) this.msgJsonByKey.delete(k);
+    this.scheduleFlush();
   }
 
   touchChatOpened(chatId: number, now: number): void {
     if (!this.db) return;
-    this.db.runSync("UPDATE chats SET opened_at = ? WHERE id = ?", [now, chatId]);
+    this.pending.chatOpened.set(chatId, now);
+    this.scheduleFlush();
   }
 
   listMessages(chatId: number, opts?: { before?: number; limit?: number }): ChatMessage[] {
     if (!this.db) return [];
+    this.flush();
     const limit = opts?.limit ?? 100;
     const rows =
       opts?.before !== undefined
-        ? this.db.getAllSync<{ json: string }>(
-            "SELECT json FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+        ? this.db.getAllSync<{ id: number; json: string }>(
+            "SELECT id, json FROM messages WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
             [chatId, opts.before, limit],
           )
-        : this.db.getAllSync<{ json: string }>(
-            "SELECT json FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
+        : this.db.getAllSync<{ id: number; json: string }>(
+            "SELECT id, json FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
             [chatId, limit],
           );
     rows.reverse();
-    return rows.map((r) => JSON.parse(r.json) as ChatMessage);
+    const out: ChatMessage[] = [];
+    for (const r of rows) {
+      this.rememberMsg(`${chatId}:${r.id}`, r.json);
+      out.push(JSON.parse(r.json) as ChatMessage);
+    }
+    return out;
   }
 
   putMessages(chatId: number, messages: readonly ChatMessage[], messageAt?: number): void {
     if ((messages.length === 0 && messageAt === undefined) || !this.db) return;
-    const db = this.db;
-    // Rule 1: messages and meta.message_at are saved in ONE atomic transaction.
-    // Only advance meta.message_at when the caller explicitly passes the global
-    // stream cursor `messageAt` (never from a single-chat REST history fetch).
-    db.withTransactionSync(() => {
-      for (const m of messages) {
-        db.runSync("INSERT OR REPLACE INTO messages (chat_id, id, json) VALUES (?, ?, ?)", [chatId, m.id, JSON.stringify(m)]);
-      }
-      if (messageAt !== undefined && messageAt > 0) {
-        db.runSync("UPDATE meta SET message_at = MAX(message_at, ?)", [messageAt]);
-      }
-    });
+    let queued = false;
+    for (const m of messages) {
+      const key = `${chatId}:${m.id}`;
+      const json = JSON.stringify(m);
+      if (this.msgJsonByKey.get(key) === json && !this.pending.deletedMessages.has(key)) continue;
+      this.rememberMsg(key, json);
+      this.pending.deletedMessages.delete(key);
+      this.pending.messages.set(key, { chatId, id: m.id, json });
+      queued = true;
+    }
+    // Rule 1: only advance meta.message_at when the caller explicitly passes
+    // the global stream cursor `messageAt` (never from single-chat REST reads).
+    if (messageAt !== undefined && messageAt > 0 && messageAt > this.lastMessageAt && messageAt > this.pending.maxMessageAt) {
+      this.pending.maxMessageAt = messageAt;
+      this.lastMessageAt = messageAt;
+      queued = true;
+    }
+    if (queued) this.scheduleFlush();
   }
 
   deleteMessage(chatId: number, id: number): void {
     if (!this.db) return;
-    this.db.runSync("DELETE FROM messages WHERE chat_id = ? AND id = ?", [chatId, id]);
+    const key = `${chatId}:${id}`;
+    this.msgJsonByKey.delete(key);
+    this.pending.messages.delete(key);
+    this.pending.deletedMessages.add(key);
+    this.scheduleFlush();
   }
 
   getView(key: string): StoredView | null {
     if (!this.db) return null;
+    this.flush();
     const row = this.db.getFirstSync<ViewRow>(
       "SELECT key, kind, seen, read_at, used_at, bytes, json FROM views WHERE key = ?",
       [key],
     );
-    return row ? toStoredView(row) : null;
+    if (!row) return null;
+    this.viewSigByKey.set(key, `${row.read_at}:${row.seen ?? ""}:${row.json}`);
+    return toStoredView(row);
   }
 
   findLatestView(kind: string, match: (key: string) => boolean): StoredView | null {
     if (!this.db) return null;
+    this.flush();
     const rows = this.db.getAllSync<ViewRow>(
       "SELECT key, kind, seen, read_at, used_at, bytes, json FROM views WHERE kind = ? ORDER BY read_at DESC",
       [kind],
@@ -290,49 +541,60 @@ export class SqliteHubStore implements HubStore {
 
   putView(view: StoredView): void {
     if (!this.db) return;
-    this.db.runSync(
-      "INSERT OR REPLACE INTO views (key, kind, seen, read_at, used_at, bytes, json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [view.key, view.kind, view.seen, view.readAt, view.usedAt, view.bytes, view.json],
-    );
+    const sig = `${view.readAt}:${view.seen ?? ""}:${view.json}`;
+    if (this.viewSigByKey.get(view.key) === sig && !this.pending.deletedViews.has(view.key)) return;
+    this.viewSigByKey.set(view.key, sig);
+    this.pending.deletedViews.delete(view.key);
+    this.pending.views.set(view.key, view);
+    this.scheduleFlush();
   }
 
   touchViewUsed(key: string, usedAt: number): void {
     if (!this.db) return;
-    this.db.runSync("UPDATE views SET used_at = ? WHERE key = ?", [usedAt, key]);
+    this.pending.viewUsed.set(key, usedAt);
+    this.scheduleFlush();
   }
 
   deleteView(key: string): void {
     if (!this.db) return;
-    this.db.runSync("DELETE FROM views WHERE key = ?", [key]);
+    this.viewSigByKey.delete(key);
+    this.pending.views.delete(key);
+    this.pending.viewUsed.delete(key);
+    this.pending.deletedViews.add(key);
+    this.scheduleFlush();
   }
 
   getFile(sha256: string): StoredFile | null {
     if (!this.db) return null;
+    this.flush();
     const row = this.db.getFirstSync<FileRow>("SELECT sha256, bytes, used_at FROM files WHERE sha256 = ?", [sha256]);
     return row ? { sha256: row.sha256, bytes: row.bytes, usedAt: row.used_at } : null;
   }
 
   putFile(file: StoredFile): void {
     if (!this.db) return;
-    this.db.runSync("INSERT OR REPLACE INTO files (sha256, bytes, used_at) VALUES (?, ?, ?)", [
-      file.sha256,
-      file.bytes,
-      file.usedAt,
-    ]);
+    this.pending.deletedFiles.delete(file.sha256);
+    this.pending.files.set(file.sha256, file);
+    this.scheduleFlush();
   }
 
   touchFileUsed(sha256: string, usedAt: number): void {
     if (!this.db) return;
-    this.db.runSync("UPDATE files SET used_at = ? WHERE sha256 = ?", [usedAt, sha256]);
+    this.pending.fileUsed.set(sha256, usedAt);
+    this.scheduleFlush();
   }
 
   deleteFile(sha256: string): void {
     if (!this.db) return;
-    this.db.runSync("DELETE FROM files WHERE sha256 = ?", [sha256]);
+    this.pending.files.delete(sha256);
+    this.pending.fileUsed.delete(sha256);
+    this.pending.deletedFiles.add(sha256);
+    this.scheduleFlush();
   }
 
   usage(): StoreUsage {
     if (!this.db) return { textBytes: 0, fileBytes: 0, totalBytes: 0 };
+    this.flush();
     const own = dbUsage(this.db);
     let textBytes = own.textBytes;
     let fileBytes = own.fileBytes;
@@ -358,6 +620,7 @@ export class SqliteHubStore implements HubStore {
 
   prune(limits?: StoreLimits): string[] {
     if (!this.db) return [];
+    this.flush();
     const merged = { ...this.defaultLimits, ...limits };
     const maxText = merged.maxTextBytes ?? STORE_MAX_TEXT_BYTES;
     const freeSpace = merged.freeSpaceBytes ?? availableFreeSpace();
@@ -411,9 +674,14 @@ export class SqliteHubStore implements HubStore {
           if (textTotal <= maxText) break;
           if (c.kind === "view") {
             c.db.runSync("DELETE FROM views WHERE key = ?", [c.key]);
+            if (c.db === this.db) this.viewSigByKey.delete(c.key);
             textTotal -= c.bytes;
           } else {
             c.db.runSync("DELETE FROM messages WHERE chat_id = ?", [c.chatId]);
+            if (c.db === this.db) {
+              const prefix = `${c.chatId}:`;
+              for (const k of this.msgJsonByKey.keys()) if (k.startsWith(prefix)) this.msgJsonByKey.delete(k);
+            }
             textTotal -= c.bytes;
           }
         }
@@ -452,9 +720,17 @@ export class SqliteHubStore implements HubStore {
   }
 
   clear(): string[] {
-    if (!this.db) return [];
+    this.cancelTimer();
+    const pendingFiles = [...this.pending.files.keys()];
+    this.pending = emptyBatch();
+    this.chatJsonById.clear();
+    this.msgJsonByKey.clear();
+    this.viewSigByKey.clear();
+    this.lastMessageAt = 0;
+    if (!this.db) return pendingFiles;
     const db = this.db;
-    const evicted = db.getAllSync<{ sha256: string }>("SELECT sha256 FROM files").map((r) => r.sha256);
+    const evicted = new Set(db.getAllSync<{ sha256: string }>("SELECT sha256 FROM files").map((r) => r.sha256));
+    for (const sha of pendingFiles) evicted.add(sha);
     db.withTransactionSync(() => {
       db.runSync("DELETE FROM messages");
       db.runSync("DELETE FROM chats");
@@ -467,15 +743,24 @@ export class SqliteHubStore implements HubStore {
     } catch {
       // Non-fatal.
     }
-    return evicted;
+    return [...evicted];
   }
 
   destroy(): string[] {
+    this.cancelTimer();
+    const pendingFiles = [...this.pending.files.keys()];
+    this.pending = emptyBatch();
+    this.chatJsonById.clear();
+    this.msgJsonByKey.clear();
+    this.viewSigByKey.clear();
+    this.lastMessageAt = 0;
     const db = this.db;
-    let evicted: string[] = [];
+    const evicted = new Set<string>(pendingFiles);
     if (db) {
       try {
-        evicted = db.getAllSync<{ sha256: string }>("SELECT sha256 FROM files").map((r) => r.sha256);
+        for (const r of db.getAllSync<{ sha256: string }>("SELECT sha256 FROM files")) {
+          evicted.add(r.sha256);
+        }
       } catch {
         // ignore
       }
@@ -491,11 +776,16 @@ export class SqliteHubStore implements HubStore {
     } catch {
       // ignore if already removed
     }
-    return evicted;
+    return [...evicted];
   }
 
   close(): void {
     if (!this.db) return;
+    try {
+      this.flush();
+    } catch {
+      // ignore
+    }
     try {
       this.db.closeSync();
     } catch {

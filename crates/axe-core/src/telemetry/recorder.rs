@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::events::{Event, Row, Value, BOUNDS_MS, BUCKETS};
 use super::names::{Code, Name, StreamKind, NONE};
-use super::store::Store;
+use super::store::{Store, DAY};
 use super::timing::Timing;
 
 pub const HOUR: u64 = 3600;
@@ -333,6 +333,24 @@ impl Recorder {
         }
     }
 
+    /// The day (UTC, since 1970) what is counted now goes to.
+    pub fn day(&self) -> u64 {
+        lock(&self.state).hour / DAY
+    }
+
+    /// Counts each of `keys` once, if that is still of `day`.
+    pub fn see_on(&self, day: u64, keys: &[Key]) -> bool {
+        let mut st = lock(&self.state);
+        if st.hour / DAY != day {
+            return false;
+        }
+        for key in keys {
+            let t = st.totals.entry(*key).or_default();
+            t.all.add(Duration::ZERO, 0.0);
+        }
+        true
+    }
+
     pub fn uptime(&self) -> Duration {
         self.started.elapsed()
     }
@@ -622,7 +640,8 @@ fn memory_bytes() -> u64 {
 mod tests {
     use super::super::events::tests::check;
     use super::super::names::{
-        CallerKind, DbConn, Job, LogLevel, Method, Outcome, Program, SessionKind, Trigger, OPS,
+        Amount, CallerKind, DbConn, Item, Job, LogLevel, Method, Outcome, Program, SessionKind,
+        Trigger, OPS,
     };
     use super::super::store::{read_all, MAX_BYTES};
     use super::*;
@@ -745,6 +764,8 @@ mod tests {
         );
         r.see_ranges(run, &["ran_under_10s", "no_reply"]);
         r.see_ranges(run, &["ran_under_10s", "last_reply_under_45s"]);
+        let bots = Key::new(Event::Scale, &[Item::Bot.name(), Amount::of(4).name()]);
+        assert!(r.see_on(NOW / DAY, &[bots]));
         r.stream_opened(StreamKind::Chat);
         r.stream_closed(StreamKind::Chat, Duration::from_secs(9));
         r.machine([Some(10.0), None, Some(f64::NAN), Some(1.0), None, Some(3.0)]);
@@ -775,6 +796,26 @@ mod tests {
         r.take(NOW + HOUR, false, false);
         let next = r.take(NOW + HOUR, true, false);
         assert!(next.open.unwrap().iter().all(|r| r.event != "agent_run"));
+    }
+
+    /// The writer begins the new day's hour a little late: what is counted
+    /// before that would be in the log as yesterday's.
+    #[test]
+    fn a_days_count_waits_for_the_day() {
+        let (day, r) = (NOW / DAY, Recorder::new(NOW, false));
+        let bots = Key::new(Event::Scale, &[Item::Bot.name(), Amount::of(0).name()]);
+        assert!(!r.see_on(day + 1, &[bots]));
+        assert!(of(&rows(&r.take(NOW, true, false)), "scale").is_empty());
+        let next = (day + 1) * DAY;
+        r.take(next, false, false);
+        assert_eq!(r.day(), day + 1);
+        assert!(r.see_on(day + 1, &[bots]));
+        let rows = rows(&r.take(next, true, false));
+        let line = of(&rows, "scale")[0];
+        assert_eq!(
+            (&line["at"], &line["total"], &line["active"]),
+            (&next.into(), &"0".into(), &"none".into())
+        );
     }
 
     #[test]

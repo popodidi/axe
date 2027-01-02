@@ -25,8 +25,14 @@ const HOLD_MS = 180;
 /** The wide way to pin, while there is little pinned. */
 const FLAT = 52;
 
-const SIZE_WORDS: Record<PinSize, string> = { small: "Small", wide: "Wide", large: "Large" };
-const SHAPES: Record<PinSize, { width: number; height: number }> = { small: { width: 14, height: 14 }, wide: { width: 38, height: 14 }, large: { width: 38, height: 24 } };
+const SIZE_WORDS: Record<PinSize, string> = { small: "Small", "2x1": "2×1", "2x2": "2×2", wide: "Wide", large: "Large" };
+const SHAPES: Record<PinSize, { width: number; height: number }> = {
+  small: { width: 14, height: 14 },
+  "2x1": { width: 26, height: 14 },
+  "2x2": { width: 26, height: 24 },
+  wide: { width: 38, height: 14 },
+  large: { width: 38, height: 24 },
+};
 
 /** The sizes a pin can have, the one it has always among them. */
 const sizesOf = (pin: Pin, glance: Glance | null): readonly PinSize[] => {

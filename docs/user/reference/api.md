@@ -1058,7 +1058,7 @@ axe pin rm doc:notes/plan.md
 | Field | Value |
 |---|---|
 | `item` | `widget:axe.<name>` (built in), `widget:<id>` (from the store) or `doc:<path>` |
-| `size` | `small` (a third of a row), `wide` (a row) or `large` (a row, twice as tall) |
+| `size` | `small` (`1x1`, a third of a row), `2x1`, `2x2`, `wide` (`3x1`, a row) or `large` (`3x2`, a row, twice as tall); `axe pin add/set --size` accepts both names and grid labels |
 | `before` | in a change: the pin to go before; `null` puts it last |
 
 - `POST /api/pins` takes `{"item", "size", "before"}` and answers 201. Without

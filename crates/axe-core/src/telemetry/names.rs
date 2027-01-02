@@ -207,6 +207,41 @@ names! {
 }
 
 names! {
+    /// What a server has, for the daily count of it.
+    Item { Bot = "bot", Routine = "routine", Service = "service", Node = "node", Task = "task", }
+}
+
+names! {
+    /// How many there are, as a range. 0 is a number that was read.
+    Amount {
+        Zero = "0", One = "1", Two = "2", UpTo5 = "3_to_5", UpTo10 = "6_to_10",
+        UpTo20 = "11_to_20", UpTo50 = "21_to_50", UpTo100 = "51_to_100",
+        UpTo200 = "101_to_200", UpTo500 = "201_to_500", UpTo1000 = "501_to_1000",
+        UpTo5000 = "1001_to_5000", Over5000 = "over_5000",
+    }
+}
+
+impl Amount {
+    pub fn of(n: usize) -> Amount {
+        match n {
+            0 => Amount::Zero,
+            1 => Amount::One,
+            2 => Amount::Two,
+            3..=5 => Amount::UpTo5,
+            6..=10 => Amount::UpTo10,
+            11..=20 => Amount::UpTo20,
+            21..=50 => Amount::UpTo50,
+            51..=100 => Amount::UpTo100,
+            101..=200 => Amount::UpTo200,
+            201..=500 => Amount::UpTo500,
+            501..=1000 => Amount::UpTo1000,
+            1001..=5000 => Amount::UpTo5000,
+            _ => Amount::Over5000,
+        }
+    }
+}
+
+names! {
     LogLevel { Warn = "warn", Error = "error", }
 }
 

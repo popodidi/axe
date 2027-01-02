@@ -77,6 +77,12 @@ fn a_change_answers_the_whole_list() {
     assert_eq!(items(&v), ["doc:notes/plan.md", PULSE, "widget:sales"]);
     assert_eq!(pins(&v)[0].1, "large");
 
+    let (s, v) = patch("widget:sales", json!({"size": "2x1"}));
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(pins(&v)[2].1, "2x1");
+    let (s, v) = patch("widget:sales", json!({"size": "2x2"}));
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(pins(&v)[2].1, "2x2");
     let (s, v) = patch("widget:sales", json!({"size": "wide"}));
     assert_eq!(s, 200, "{v}");
     assert_eq!(items(&v), ["doc:notes/plan.md", PULSE, "widget:sales"]);
@@ -300,6 +306,27 @@ fn the_cli_changes_the_same_list() {
     ]);
     assert_eq!(
         srv.ok(&["pin", "set", PULSE, "--size", "large", "--last"]),
+        "widget:sales\twide\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\tlarge\n"
+    );
+    // Grid labels (1x1, 2x1, 2x2, 3x1, 3x2) map to canonical DB values.
+    assert_eq!(
+        srv.ok(&["pin", "set", PULSE, "--size", "2x2"]),
+        "widget:sales\twide\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\t2x2\n"
+    );
+    assert_eq!(
+        srv.ok(&["pin", "set", "widget:sales", "--size", "2x1"]),
+        "widget:sales\t2x1\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\t2x2\n"
+    );
+    assert_eq!(
+        srv.ok(&["pin", "set", "widget:sales", "--size", "3x1"]),
+        "widget:sales\twide\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\t2x2\n"
+    );
+    assert_eq!(
+        srv.ok(&["pin", "set", PULSE, "--size", "3x2"]),
+        "widget:sales\twide\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\tlarge\n"
+    );
+    assert_eq!(
+        srv.ok(&["pin", "set", "doc:notes/plan.md", "--size", "1x1"]),
         "widget:sales\twide\ndoc:notes/plan.md\tsmall\nwidget:axe.pulse\tlarge\n"
     );
     srv.ok(&["pin", "set", PULSE, "--before", "doc:notes/plan.md"]);

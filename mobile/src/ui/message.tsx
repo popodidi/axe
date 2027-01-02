@@ -1,19 +1,19 @@
 /** One chat message: the words of Desktop's message-view.tsx, as native views. */
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
-import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, splitAttachments, who, type Decision, type RefView } from "@axe-os/client-core";
+import { byteSize, decisionOn, hasRefDot, hasReplies, inlineRefs, pluralReplies, quoteOf, refGlyphName, refView, snippetOf, splitAttachments, who, type Decision, type RefTone, type RefView } from "@axe-os/client-core";
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { uriOf } from "../attachments";
 import { usePress } from "../hooks";
 import { blobTarget, Follow, Hold, leads } from "../links";
 import { session } from "../session";
-import { useTheme } from "../theme";
+import { useTheme, type Theme } from "../theme";
 import type { Unsent } from "../writing";
-import { Dot, Glyph, Mark } from "./glyphs";
+import { Dot, Glyph, Mark, useScale } from "./glyphs";
 import { Markdown } from "./markdown";
 import { Pictures } from "./pictures";
-import { T } from "./text";
+import { MONO, T } from "./text";
 
 export function clock(at: string, now = new Date()): string {
   const d = new Date(at);
@@ -60,10 +60,148 @@ function Row({ icon, id, name, note, to, file = false }: { icon: Icon; id?: stri
 
 const fileNote = (a: Attachment) => byteSize(a.size ?? null);
 
+const TONE_COLOR: Record<RefTone, keyof Theme> = {
+  info: "statusInfo",
+  success: "statusSuccess",
+  warning: "statusWarning",
+  danger: "statusDanger",
+  muted: "idle",
+};
+
+const statusOf = (v: RefView) => (v.kind === "task" ? v.note || v.description : v.note);
+
+const pillLabel = (v: RefView) => {
+  if (v.status === "loading") return v.ref;
+  if (v.status === "missing") return [v.ref, v.note].filter(Boolean).join(", ");
+  return [v.idText, v.title, statusOf(v)].filter(Boolean).join(", ");
+};
+
+const PILL_HIT = { top: 8, bottom: 8 } as const;
+const MAX_PILLS = 4;
+
+/** A compact single-line ref pill under a message, matching Desktop's RefChip. */
+function RefPill({ v }: { v: RefView }) {
+  const theme = useTheme();
+  const scale = useScale();
+  const follow = useContext(Follow);
+  const hold = useContext(Hold);
+  const missing = v.status === "missing";
+  const loading = v.status === "loading";
+  const to = !missing && leads(v.ref) ? v.ref : null;
+  const noteColor: keyof Theme = v.tone && v.tone !== "muted" ? TONE_COLOR[v.tone] : "textTertiary";
+  const glyph = (refIcons as Record<string, Icon>)[refGlyphName(v)] ?? refIcons.blob;
+  const minHeight = Math.round(28 * scale);
+  return (
+    <Pressable
+      testID={`ref-pill-${v.ref}`}
+      accessibilityRole={to ? "button" : "text"}
+      accessibilityLabel={pillLabel(v)}
+      accessibilityState={to ? undefined : { disabled: true }}
+      hitSlop={PILL_HIT}
+      onPress={to ? () => follow(to) : undefined}
+      delayLongPress={350}
+      onLongPress={hold}
+      style={({ pressed }) => [
+        s.pill,
+        { minHeight, backgroundColor: pressed && to ? theme.surface3 : theme.surface2, borderColor: theme.borderColor },
+        missing && s.pillDashed,
+        pressed && to && s.pressed,
+      ]}
+    >
+      {hasRefDot(v) ? (
+        <Dot testID={`ref-dot-${v.ref}`} color={TONE_COLOR[v.tone!]} size={8} />
+      ) : loading ? (
+        <Dot testID={`ref-dot-${v.ref}`} color="idle" size={8} />
+      ) : (
+        <Glyph icon={glyph} size={14} color="textSecondary" />
+      )}
+      {loading || missing ? (
+        <>
+          <T size="small" color="textSecondary" numberOfLines={1} ellipsizeMode="middle" style={[s.shrink, loading && s.mono]}>
+            {v.ref}
+          </T>
+          {missing && !!v.note && (
+            <T size="small" color="textTertiary" numberOfLines={1} style={s.noShrink}>
+              {v.note}
+            </T>
+          )}
+        </>
+      ) : (
+        <>
+          {!!v.idText && (
+            <T size="small" color="textTertiary" numberOfLines={1} style={[s.mono, s.noShrink]}>
+              {v.idText}
+            </T>
+          )}
+          <T size="sub" color="textPrimary" numberOfLines={1} ellipsizeMode="tail" style={s.shrink}>
+            {v.title}
+          </T>
+          {!!v.note && (
+            <T size="small" color={noteColor} numberOfLines={1} style={s.noShrink}>
+              {v.note}
+            </T>
+          )}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+/** A wrapping dock of compact ref pills, collapsing past 5 with "+N more" / "Show less". */
+function RefDock({ views, own }: { views: RefView[]; own: boolean }) {
+  const theme = useTheme();
+  const scale = useScale();
+  const [all, setAll] = useState(false);
+  if (!views.length) return null;
+  // "+1 more" would take a pill's place: show it instead.
+  const overflow = views.length > MAX_PILLS + 1;
+  const shown = overflow && !all ? views.slice(0, MAX_PILLS) : views;
+  const minHeight = Math.round(28 * scale);
+  return (
+    <View style={[s.pills, own && s.pillsOwn]}>
+      {shown.map((v) => (
+        <RefPill key={v.ref} v={v} />
+      ))}
+      {overflow && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: all }}
+          hitSlop={PILL_HIT}
+          onPress={() => setAll((x) => !x)}
+          style={({ pressed }) => [
+            s.pill,
+            s.pillDashed,
+            { minHeight, borderColor: theme.borderColor, backgroundColor: pressed ? theme.surface2 : "transparent" },
+            pressed && s.pressed,
+          ]}
+        >
+          <T size="small" color="textSecondary" numberOfLines={1}>
+            {all ? "Show less" : `+${views.length - MAX_PILLS} more`}
+          </T>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 const inText = (v: RefView) => (v.status === "found" ? [v.kind === "task" || v.kind === "run" ? v.idText : "", v.title].filter(Boolean).join(" ") : v.ref);
 
 function Body({ m, views, own }: { m: ChatMessage; views: Map<string, RefView>; own: boolean }) {
-  const known = useMemo(() => ({ refs: new Set(views.keys()), title: (ref: string) => inText(views.get(ref)!) }), [views]);
+  const known = useMemo(
+    () => ({
+      refs: new Set(views.keys()),
+      title: (ref: string) => inText(views.get(ref)!),
+      dot: (ref: string) => {
+        const v = views.get(ref);
+        return v && hasRefDot(v) ? TONE_COLOR[v.tone!] : null;
+      },
+      status: (ref: string) => {
+        const v = views.get(ref);
+        return v && hasRefDot(v) ? statusOf(v) : "";
+      },
+    }),
+    [views],
+  );
   const f = flagsOf(m);
   if (f.deleted)
     return (
@@ -241,19 +379,7 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
             edited
           </T>
         )}
-        {!f.deleted &&
-          [...views.values()]
-            .filter((v) => !inline.has(v.ref))
-            .map((v) => (
-              <Row
-                key={v.ref}
-                icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob}
-                id={v.kind === "task" && v.status === "found" ? v.idText : undefined}
-                name={v.title}
-                note={[v.kind === "task" ? "" : v.idText, v.note].filter(Boolean).join(" · ")}
-                to={v.status !== "missing" && leads(v.ref) ? v.ref : null}
-              />
-            ))}
+        {!f.deleted && <RefDock views={[...views.values()].filter((v) => !inline.has(v.ref))} own={own} />}
         {!f.deleted && <Buttons m={m} locked={locked} last={last} />}
         {counts.size > 0 && !f.deleted && (
           <View style={s.reactions}>
@@ -375,6 +501,12 @@ const s = StyleSheet.create({
   beside: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1, minWidth: 0 },
   under: { flexShrink: 1, minWidth: 0 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch, maxWidth: "100%" },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: 6, maxWidth: "100%", justifyContent: "flex-start" },
+  pillsOwn: { justifyContent: "flex-end" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", alignSelf: "flex-start", borderRadius: radius.pill, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4 },
+  pillDashed: { borderStyle: "dashed" },
+  mono: { fontFamily: MONO },
+  noShrink: { flexShrink: 0 },
   thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
   shrink: { flexShrink: 1, minWidth: 0 },
   italic: { fontStyle: "italic" },

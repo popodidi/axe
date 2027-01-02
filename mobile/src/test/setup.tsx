@@ -25,25 +25,41 @@ jest.mock("expo-sqlite", () => {
     fs.mkdirSync(fullDir, { recursive: true });
     return path.join(fullDir, name);
   };
-  const wrap = (db: InstanceType<typeof DatabaseSync>) => ({
-    execSync: (sql: string) => void db.exec(sql),
-    runSync: (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as never[])),
-    getFirstSync: (sql: string, params: unknown[] = []) => db.prepare(sql).get(...(params as never[])) ?? null,
-    getAllSync: (sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as never[])),
-    withTransactionSync: (fn: () => void) => {
-      db.exec("BEGIN");
-      try {
-        fn();
-        db.exec("COMMIT");
-      } catch (e) {
+  const wrap = (db: InstanceType<typeof DatabaseSync>) => {
+    const api = {
+      execSync: (sql: string) => void db.exec(sql),
+      runSync: (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as never[])),
+      runAsync: async (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as never[])),
+      getFirstSync: (sql: string, params: unknown[] = []) => db.prepare(sql).get(...(params as never[])) ?? null,
+      getAllSync: (sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as never[])),
+      withTransactionSync: (fn: () => void) => {
+        db.exec("BEGIN");
         try {
-          db.exec("ROLLBACK");
-        } catch {}
-        throw e;
-      }
-    },
-    closeSync: () => void db.close(),
-  });
+          fn();
+          db.exec("COMMIT");
+        } catch (e) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {}
+          throw e;
+        }
+      },
+      withExclusiveTransactionAsync: async (fn: (txn: { runAsync: (sql: string, params?: unknown[]) => Promise<unknown> }) => Promise<void>) => {
+        db.exec("BEGIN");
+        try {
+          await fn(api);
+          db.exec("COMMIT");
+        } catch (e) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {}
+          throw e;
+        }
+      },
+      closeSync: () => void db.close(),
+    };
+    return api;
+  };
   return {
     __root: root,
     __reset: () => {

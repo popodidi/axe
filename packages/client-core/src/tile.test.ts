@@ -1,5 +1,7 @@
+import type { PinSize } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
 import type { Block } from "./blocks";
+import { PIN_SIZES } from "./pins";
 import { TILE_GAP, TILE_LINE, TILE_ROOM, tileParts, type TilePart } from "./tile";
 import { widgetSamples } from "./widget-sample";
 
@@ -25,13 +27,21 @@ const said = (p: TilePart): string => {
       return p.lines.join(" / ");
   }
 };
-const show = (name: string, size: "small" | "wide" | "large") => tileParts(widgetSamples.find((w) => w.name === name)!.blocks, size).map(said);
+const show = (name: string, size: PinSize) => tileParts(widgetSamples.find((w) => w.name === name)!.blocks, size).map(said);
 const list = (n: number): Block => ({ type: "list", label: "Rows", rows: Array.from({ length: n }, (_, i) => ({ key: `${i}`, mark: { tone: "ok" }, state: "Up", title: `row ${i}` })) });
 const row = (i: number) => `row ${i}: Up`;
 
 describe("what a tile shows", () => {
   it("the first number when small, all of them when wide, and rows under them when large", () => {
     expect(show("tasks", "small")).toEqual(["2 In progress"]);
+    expect(show("tasks", "2x1")).toEqual(["2 In progress, 1 Escalated"]);
+    expect(show("tasks", "2x2")).toEqual([
+      "2 In progress, 1 Escalated",
+      "Release 4.2: 3m ago",
+      "Speed up the booking calendar: 6m ago",
+      "Offline map for instructors: 21m ago",
+      "Calendar sync drops the last day: 1h ago",
+    ]);
     expect(show("tasks", "wide")).toEqual(["2 In progress, 1 Escalated, 1 Waiting, 1 Pending"]);
     expect(show("tasks", "large")).toEqual([
       "2 In progress, 1 Escalated, 1 Waiting, 1 Pending",
@@ -69,7 +79,7 @@ describe("what a tile shows", () => {
 
   it("never more than its room, for every widget", () => {
     for (const { blocks } of widgetSamples)
-      for (const size of ["small", "wide", "large"] as const) {
+      for (const size of PIN_SIZES) {
         const parts = tileParts(blocks, size);
         expect(parts.length).toBeGreaterThan(0);
         const used = parts.reduce((n, p, i) => n + (p.type === "loading" ? TILE_LINE.text : p.type === "text" ? TILE_LINE.text * p.lines : p.type === "log" ? TILE_LINE.log * p.lines.length : "height" in p ? p.height : TILE_LINE[p.type]) + (parts[i - 1]?.type === "stats" ? TILE_GAP : 0), 0);

@@ -5,6 +5,7 @@
  */
 import { kindIcons, refIcons } from "@axe-os/tokens";
 import { custom, NO_VALUES, type Values, type Widget } from "./widget";
+import { TILE_SIZES } from "./widget-contract";
 import { fleet } from "./widget-fleet";
 import { runs } from "./widget-runs";
 import { services } from "./widget-services";
@@ -139,6 +140,7 @@ const cost = custom({
   icon: kindIcons.cost,
   search: { hint: "Spend and usage", words: "cost & usage spend tokens stats" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Usage",
   views: ["stats.cost"],
   inputs: NO_VALUES,
@@ -184,6 +186,7 @@ const attention = custom({
   icon: kindIcons.attention,
   search: { hint: "Escalations and asks", words: "attention escalations escalated asks inbox waiting queue" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Waiting on you",
   views: ["tasks.list", "asks.list"],
   inputs: NO_VALUES,
@@ -198,6 +201,7 @@ const goals = custom({
   icon: kindIcons.goals,
   search: { hint: "Goals and routines", words: "goals goal routines routine okr" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Goals",
   views: ["goals.list", "routines.list"],
   inputs: NO_VALUES,
@@ -216,6 +220,7 @@ const pulse = custom({
   icon: kindIcons.pulse,
   search: { hint: "Live work across bots and nodes", words: "pulse live overview graph health status dashboard" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "All bots",
   views: [
     "tasks.list",

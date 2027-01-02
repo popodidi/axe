@@ -627,6 +627,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_TELEMETRY_AGENT_RUN_RS = 200 [(name) = "axe-core/telemetry/agent_run.rs"];
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_SERVICE_MBT_RS = 201 [(name) = "axe-server/server/node_link/service_mbt.rs"];
   SOURCE_FILE_AXE_NODE_SHELL_ENV_RS = 202 [(name) = "axe-node/shell_env.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SCALE_RS = 203 [(name) = "axe-core/telemetry/scale.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -1897,4 +1898,34 @@ enum SessionKind {
   SESSION_KIND_OTHER = 1;
   SESSION_KIND_FRESH = 2;
   SESSION_KIND_RESUMED = 3;
+}
+
+// What a server has. `routine` has the schedules of bots too.
+enum Item {
+  ITEM_NOT_SET = 0;
+  ITEM_OTHER = 1;
+  ITEM_BOT = 2;
+  ITEM_ROUTINE = 3;
+  ITEM_SERVICE = 4;
+  ITEM_NODE = 5;
+  ITEM_TASK = 6;
+}
+
+// How many there are, as a range. Not set is a number Axe does not know, never 0.
+enum Amount {
+  AMOUNT_NOT_SET = 0;
+  AMOUNT_OTHER = 1;
+  AMOUNT_0 = 2;
+  AMOUNT_1 = 3;
+  AMOUNT_2 = 4;
+  AMOUNT_3_TO_5 = 5;
+  AMOUNT_6_TO_10 = 6;
+  AMOUNT_11_TO_20 = 7;
+  AMOUNT_21_TO_50 = 8;
+  AMOUNT_51_TO_100 = 9;
+  AMOUNT_101_TO_200 = 10;
+  AMOUNT_201_TO_500 = 11;
+  AMOUNT_501_TO_1000 = 12;
+  AMOUNT_1001_TO_5000 = 13;
+  AMOUNT_OVER_5000 = 14;
 }

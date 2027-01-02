@@ -6486,6 +6486,7 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                 prune_notifications(st);
                 last_prune = Some(Instant::now());
             }
+            axe_core::telemetry::scale::daily(&st.db);
             if last_release.elapsed() >= Duration::from_secs(60) {
                 crate::metrics::release_freed_memory();
                 last_release = Instant::now();

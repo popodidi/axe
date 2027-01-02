@@ -141,6 +141,8 @@ export type HubStore = {
   clear(): string[];
   /** Deletes the store completely (on Disconnect or revoked key). */
   destroy(): string[];
+  /** Flushes any buffered asynchronous writes immediately (e.g. on background or dispose). */
+  flush?(): void;
   close?(): void;
 };
 

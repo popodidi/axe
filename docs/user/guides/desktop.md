@@ -1992,11 +1992,14 @@ again a moment after each change. An older app or Desktop ignores the field.
 axe widget init sales
 ```
 
-Add one line to `sales/manifest.json`, the path of the doc:
+Add the path of the doc — and optionally the tile sizes the widget supports — to `sales/manifest.json`:
 
 ```json
-"glance": "widgets/sales/glance.json"
+"glance": "widgets/sales/glance.json",
+"tileSizes": ["1x1", "2x1", "2x2", "3x1", "3x2"]
 ```
+
+`tileSizes` is optional. When present, it must be a non-empty list of unique grid sizes from `"1x1"`, `"2x1"`, `"2x2"`, `"3x1"`, and `"3x2"`. When omitted, the phone infers supported sizes from the glance doc.
 
 Write the doc itself, `glance.json`:
 
@@ -2040,7 +2043,8 @@ now, such as `blocks[1] is left out: rows[0]: title must be words`.
 |---|---|
 | `updated_at` | When the numbers were true, as RFC 3339 with a time zone |
 | `stale_after` | Optional: `"90m"`, `"2h"`, `"7d"`. After that long the tile shows its age in amber, such as **2h old** |
-| `blocks` | What to show, the most important first |
+| `blocks` | Default blocks to show, the most important first (optional when `sizes` is provided) |
+| `sizes` | Optional per-size block lists keyed by any subset of `"1x1"`, `"2x1"`, `"2x2"`, `"3x1"`, `"3x2"`. A size entry overrides `blocks` for that size; `blocks` is the fallback |
 
 | Block `type` | Fields |
 |---|---|
@@ -2053,15 +2057,26 @@ now, such as `blocks[1] is left out: rows[0]: title must be words`.
 | `picture` | `light` and `dark`, each with an `image` (`blob:<sha256>`) and an `alt` that says in words what it shows |
 
 - `tone` is `ok`, `warn`, `failed` or `idle`.
-- **Sizes.** The person chooses **Small**, **Wide** or **Large** by holding the
-  tile. Large is offered only when it shows more than Wide. A tile draws as many whole blocks as
-  fit, from the first on, and larger text on the phone leaves room for fewer.
-  Small has room for about one: its first number, one bar, or a few words.
-- **Pictures** are for Wide and Large; Small shows the next block. Draw one for
+- **Sizes.** Five tile sizes are supported on the 3-column grid: `1x1` (`small`),
+  `2x1`, `2x2`, `3x1` (`wide`), and `3x2` (`large`). The person chooses a size by
+  holding the tile. A widget may declare the sizes it supports with `tileSizes` in
+  `manifest.json`, and may tailor each size's layout with `sizes` in `glance.json`
+  (providing `blocks` alone, `sizes` alone, or both). Without `tileSizes` or
+  `sizes`, 2-row sizes (`2x2`, `3x2`) are offered only when they show more than
+  their 1-row counterparts (`2x1`, `3x1`). `axe widget publish` and `axe widget
+  list` validate `sizes` entries and report any declared `tileSizes` entry that
+  has no content in the glance doc. A tile draws as many whole blocks as fit,
+  from the first on, and larger text on the phone leaves room for fewer:
+  - `1x1` (`small`): 1 column, 1 row — room for one hero stat, one bar, or a few words.
+  - `2x1`: 2 columns, 1 row — up to 2 stats side by side, 1 hero stat with a side sparkline, or compact bars/rows.
+  - `2x2`: 2 columns, 2 rows — up to 2 stats side by side with a trend, picture, or rows/bars below.
+  - `3x1` (`wide`): 3 columns, 1 row — up to 4 stats side by side, or a hero stat with a side sparkline/picture.
+  - `3x2` (`large`): 3 columns, 2 rows — up to 4 stats side by side with a trend, picture, or rows/bars below.
+- **Pictures** are for `2x1`, `2x2`, `3x1` (`wide`) and `3x2` (`large`); `1x1` (`small`) shows the next block. Draw one for
   the light and one for the dark look, about 1100 by 480 pixels for Large,
   store each with `axe blob add heat-dark.png`, and use the `sha256` it prints. PNG or
   JPEG, at most 1 MiB and 2000 pixels on a side, and not animated.
-- **Limits.** A doc has at most 16 KiB and 8 blocks. Long words are cut. It holds
+- **Limits.** A doc has at most 16 KiB total and at most 8 blocks per list (`blocks` or each `sizes` entry). Long words are cut. It holds
   plain text only: HTML and Markdown show as they are written, and a web address
   is never loaded.
 - A block with a mistake in it, or of a type the app does not know, is left out

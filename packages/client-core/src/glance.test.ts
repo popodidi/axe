@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { glanceAge, glanceSizes, MAX_GLANCE_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE, readGlance, tilePicture, utf8Bytes, type Glance } from "./glance";
 import rules from "./glance-rules.json";
-import { TILE_ROOM, tileOf, trendPoints, type TileBlock, type TileLook, type TilePart } from "./tile";
+import { TILE_ROOM, tileBlocksFor, tileOf, trendPoints, type TileBlock, type TileLook, type TilePart } from "./tile";
+import { PIN_SIZES } from "./pins";
+import { pinSizeToTileSize } from "./widget-contract";
 
 const T = "2026-12-28T09:00:00Z";
 const read = (blocks: unknown[], more = {}): Glance => readGlance(JSON.stringify({ updated_at: T, blocks, ...more }))!;
@@ -42,8 +44,15 @@ describe("a glance doc", () => {
     expect([rules.maxBytes, rules.maxPictureBytes, rules.maxPictureSide]).toEqual([MAX_GLANCE_BYTES, MAX_PICTURE_BYTES, MAX_PICTURE_SIDE]);
   });
 
-  it.each(rules.cases)("$name", ({ doc, blocks }) => {
-    expect(readGlance(JSON.stringify(doc))?.blocks.map((b) => b.type) ?? null).toEqual(blocks);
+  it.each(rules.cases)("$name", (c) => {
+    const g = readGlance(JSON.stringify(c.doc));
+    expect(g?.blocks.map((b) => b.type) ?? null).toEqual(c.blocks);
+    if ("sizes" in c && c.sizes !== undefined) {
+      const gotSizes = g?.sizes
+        ? Object.fromEntries(Object.entries(g.sizes).map(([k, v]) => [pinSizeToTileSize(k as (typeof PIN_SIZES)[number]), v!.map((b) => b.type)]))
+        : null;
+      expect(gotSizes).toEqual(c.sizes);
+    }
   });
 
   it("is not there, no JSON, or too large", () => {
@@ -106,15 +115,66 @@ describe("a bot-made widget's tile, small, wide and large", () => {
   it("never takes more than its room", () => {
     const used = (p: TilePart) => (p.type === "log" ? 18 * p.lines.length : "height" in p ? p.height : p.type === "text" ? 22.5 * p.lines : p.type === "stats" ? 45 : 22.5);
     for (const [, blocks] of cases)
-      for (const size of ["small", "wide", "large"] as const) expect(tileOf(read([...blocks, ...blocks]).blocks, size).parts.reduce((n, p) => n + used(p), 0)).toBeLessThanOrEqual(TILE_ROOM[size]);
+      for (const size of PIN_SIZES) expect(tileOf(read([...blocks, ...blocks]).blocks, size).parts.reduce((n, p) => n + used(p), 0)).toBeLessThanOrEqual(TILE_ROOM[size]);
   });
 
-  it("offers a larger size only where it shows more", () => {
+  it("renders 2x1 and 2x2 tiles with 2-col stat caps and trends", () => {
+    const threeStats = {
+      type: "stats",
+      items: [
+        { label: "a", value: 1 },
+        { label: "b", value: 2 },
+        { label: "c", value: 3 },
+      ],
+    };
+    expect(show(tileOf(read([threeStats]).blocks, "2x1"))).toEqual(["1 a, 2 b"]);
+    expect(show(tileOf(read([threeStats]).blocks, "2x2"))).toEqual(["1 a, 2 b"]);
+    expect(show(tileOf(read([threeStats]).blocks, "wide"))).toEqual(["1 a, 2 b, 3 c"]);
+    expect(show(tileOf(read([sales]).blocks, "2x1"))).toEqual(["beside: trend", "$4,820 +12% this week"]);
+    expect(show(tileOf(read([sales]).blocks, "2x2"))).toEqual(["$4,820 +12% this week, 31 schools paid", "trend 92"]);
+  });
+
+  it("picks per-size blocks with fallback to blocks", () => {
+    const g = readGlance(
+      JSON.stringify({
+        updated_at: T,
+        blocks: [{ type: "text", text: "default" }],
+        sizes: {
+          "2x1": [{ type: "text", text: "medium" }],
+          "2x2": [sales],
+        },
+      }),
+    )!;
+    expect(tileBlocksFor(g, "small")).toEqual(g.blocks);
+    expect(tileBlocksFor(g, "2x1")).toEqual(g.sizes!["2x1"]);
+    expect(tileBlocksFor(g, "2x2")).toEqual(g.sizes!["2x2"]);
+    expect(tileBlocksFor(g, "wide")).toEqual(g.blocks);
+  });
+
+  it("offers a larger size only where it shows more, or what manifest/sizes declare", () => {
     expect(glanceSizes(null)).toEqual(["small"]);
     expect(glanceSizes(read([]))).toEqual(["small"]);
     expect(glanceSizes(read([{ type: "map" }]))).toEqual(["small"]);
-    expect(glanceSizes(read([{ type: "text", text: "Friday" }]))).toEqual(["small", "wide"]);
-    for (const more of [sales, picture]) expect(glanceSizes(read([more]))).toEqual(["small", "wide", "large"]);
+    expect(glanceSizes(read([{ type: "text", text: "Friday" }]))).toEqual(["small", "2x1", "wide"]);
+    for (const more of [sales, picture]) expect(glanceSizes(read([more]))).toEqual(PIN_SIZES);
+
+    // manifest.tileSizes filters to declared sizes in canonical order that have content.
+    expect(glanceSizes(read([sales]), ["3x1", "2x1"])).toEqual(["2x1", "wide"]);
+    expect(glanceSizes(read([picture]), ["1x1", "2x2"])).toEqual(["2x2"]);
+    expect(glanceSizes(read([]), ["2x1", "2x2"])).toEqual(["small"]);
+
+    // sizes-only glance doc exposes only its declared sizes.
+    const sizedOnly = readGlance(
+      JSON.stringify({
+        updated_at: T,
+        sizes: {
+          "2x1": [{ type: "text", text: "short" }],
+          "2x2": [sales],
+        },
+      }),
+    )!;
+    expect(glanceSizes(sizedOnly)).toEqual(["2x1", "2x2"]);
+    expect(glanceSizes(sizedOnly, ["1x1", "2x1", "2x2"])).toEqual(["2x1", "2x2"]);
   });
 
   it("draws a line in its place, also a flat one and one of very large numbers", () => {

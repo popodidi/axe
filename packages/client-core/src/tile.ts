@@ -30,15 +30,15 @@ export type TilePart =
 /** Heights at normal text size, which a client scales with its text. */
 export const TILE_LINE = { stats: 45, heading: 24, row: 22.5, bar: 22.5, text: 22.5, log: 18 } as const;
 /** The room under a tile's title. */
-export const TILE_ROOM: Record<PinSize, number> = { small: 45, wide: 45, large: 145 };
+export const TILE_ROOM: Record<PinSize, number> = { small: 45, "2x1": 45, "2x2": 145, wide: 45, large: 145 };
 /** After numbers, and around a line and a picture. */
 export const TILE_GAP = 8;
 /** Under this a line or a picture says little. */
 const LEAST = { trend: 32, picture: 80 } as const;
 /** Lines a text may take. */
-const MOST_LINES: Record<PinSize, number> = { small: 2, wide: 2, large: 4 };
+const MOST_LINES: Record<PinSize, number> = { small: 2, "2x1": 2, "2x2": 4, wide: 2, large: 4 };
 /** Letters in one line of text, by width. */
-const LETTERS: Record<PinSize, number> = { small: 12, wide: 44, large: 44 };
+const LETTERS: Record<PinSize, number> = { small: 12, "2x1": 28, "2x2": 28, wide: 44, large: 44 };
 
 const cardRow = (c: Card): TilePart => {
   const bars = c.blocks.find((b) => b.type === "bars");
@@ -50,8 +50,9 @@ function parts(blocks: readonly TileBlock[], size: PinSize): TilePart[] {
   return blocks.flatMap((b): TilePart[] => {
     switch (b.type) {
       case "stats": {
-        const items = b.items.slice(0, size === "small" ? 1 : 4);
-        const trend = size === "large" ? items.find((i) => i.trend)?.trend : undefined;
+        const maxStats = size === "small" ? 1 : size === "2x1" || size === "2x2" ? 2 : 4;
+        const items = b.items.slice(0, maxStats);
+        const trend = size === "2x2" || size === "large" ? items.find((i) => i.trend)?.trend : undefined;
         const stats = { type: "stats", items: items.map(({ trend: _, ...i }) => i) } as const;
         return trend ? [{ ...stats, lead: true }, { type: "trend", values: trend, height: LEAST.trend }] : [stats];
       }
@@ -146,11 +147,20 @@ export function tileParts(blocks: readonly TileBlock[], size: PinSize, room: num
  */
 export type TileLook = { side: { type: "trend"; values: readonly number[] } | TilePicture | null; parts: TilePart[]; of: PinSize };
 
+/** The blocks a glance doc provides for `size`: its size-specific override if present, else its default `blocks`. */
+export function tileBlocksFor(
+  glance: { blocks: readonly TileBlock[]; sizes?: Partial<Record<PinSize, readonly TileBlock[]>> },
+  size: PinSize,
+): readonly TileBlock[] {
+  return glance.sizes?.[size] ?? glance.blocks;
+}
+
 export function tileOf(blocks: readonly TileBlock[], size: PinSize, room: number = TILE_ROOM[size]): TileLook {
   const first = blocks[0];
-  if (size === "wide" && first?.type === "picture") return { side: first, parts: tileParts(blocks.slice(1), "small"), of: "small" };
-  const trend = size === "wide" && first?.type === "stats" ? first.items[0]?.trend : undefined;
-  if (trend && first?.type === "stats") return { side: { type: "trend", values: trend }, parts: tileParts([{ ...first, items: first.items.slice(0, 1) }], "wide", room), of: "wide" };
+  const singleRowWide = size === "wide" || size === "2x1";
+  if (singleRowWide && first?.type === "picture") return { side: first, parts: tileParts(blocks.slice(1), "small"), of: "small" };
+  const trend = singleRowWide && first?.type === "stats" ? first.items[0]?.trend : undefined;
+  if (trend && first?.type === "stats") return { side: { type: "trend", values: trend }, parts: tileParts([{ ...first, items: first.items.slice(0, 1) }], size, room), of: size };
   return { side: null, parts: tileParts(blocks, size, room), of: size };
 }
 

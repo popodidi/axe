@@ -45,6 +45,7 @@ hour so far, up to a minute late.
 | `call` | The node's calls to its server, by method and route template |
 | `child_start`, `child_exit` | Programs axe started, by kind (`task_run`, `bot_run`, `service`, `git`), and how they ended |
 | `agent_run` | Agent runs that ended, by agent tool, model, what started them (`chat`, `schedule`, `wake`, `task`), new or resumed session, and outcome. How long they took, how long a bot took to its first and last reply, and the length of replies, system prompt and tokens are [ranges](#how-fast-bots-answer) |
+| `scale` | Once a day, how many bots, routines, services, nodes and tasks the server has, and how many were active: [ranges](#how-much-there-is) |
 | `machine` | The node's CPU, memory, disk, load and network: hourly average and peak |
 | `log`, `panic` | Warnings, errors and crashes, by the line of axe's source code that raised them |
 | `critical` | What stopped axe from working: the database did not open, the disk was full, the server did not answer for an hour, no agent could be started, axe did not start, an upgrade failed |
@@ -88,6 +89,26 @@ range, never the time or length itself:
   got no answer.
 - What axe does not know is left out: an agent tool that reports no tokens has no
   `input_` and `output_` fields and no model, and only bots have a system prompt.
+
+### How much there is
+
+Once a day (UTC), soon after midnight or when it next starts, the server writes
+one `scale` entry for each kind of thing it has:
+
+```text
+2026-12-31T00:00:00Z server scale active=2 count=1 item=bot total=3_to_5
+2026-12-31T00:00:00Z server scale active=0 count=1 item=routine total=1
+2026-12-31T00:00:00Z server scale active=none count=1 item=node total=1
+```
+
+- `total` is how many there are and `active` how many of them did something in the
+  24 hours before. Both are ranges: `0`, `1`, `2`, `3_to_5`, `6_to_10` and so on up
+  to `over_5000`.
+- **Active** is a bot that ran; a routine, or a schedule of a bot, that fired; a
+  service that was up or ran; a task an agent ran on. Nodes have no `active`.
+- `routine` counts the schedules of bots too. Archived bots and routines and removed
+  nodes do not count. Paused ones and finished tasks do.
+- A kind that axe could not count has no entry that day.
 
 ### The last hour in Axe (macOS)
 
@@ -138,8 +159,8 @@ and how often, what is never collected and how long it is kept, and links the
 whole list. Axe (macOS) opens it from **Settings → Privacy → See what is
 sent**, and `axe telemetry status` prints its address: always the list of the
 version you run. In short: **Basic** (the version, once a day, and crashes) goes only
-after axe showed you a notice, **Usage** (hourly counts and timings, and ranges for
-agent runs) only after you said yes. The
+after axe showed you a notice, **Usage** (hourly counts and timings, ranges for
+agent runs, and once a day [how much there is](#how-much-there-is)) only after you said yes. The
 [update checks](../../../telemetry/README.md#update-checks) of Axe (macOS) are
 separate: they go on when all of this is off, and are counted as totals for a
 day, with no id.

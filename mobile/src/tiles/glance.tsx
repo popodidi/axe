@@ -1,5 +1,5 @@
 /** What a bot-made widget's tile shows: its glance doc (client-core's glance.ts). */
-import { glanceAge, tileOf, TILE_LINE, TILE_ROOM, trendPoints, type Glance, type TilePicture } from "@axe-os/client-core";
+import { glanceAge, tileBlocksFor, tileOf, TILE_LINE, TILE_ROOM, trendPoints, type Glance, type TilePicture } from "@axe-os/client-core";
 import type { PinSize } from "@axe-os/api-types";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { Image, StyleSheet, useColorScheme, View } from "react-native";
@@ -62,8 +62,8 @@ export function GlanceTile({ glance, title, size, width, inSight, label, none }:
   const large = scale > 1.3;
   const theme = themeOf(scheme);
   const { side, parts, of } = useMemo(() => {
-    const blocks = glance.blocks.filter((b) => b.type !== "picture" || !bad.includes(b[theme].sha256));
-    return tileOf(blocks, size, TILE_ROOM[size] + (large && size === "wide" ? TILE_LINE.text : 0));
+    const blocks = tileBlocksFor(glance, size).filter((b) => b.type !== "picture" || !bad.includes(b[theme].sha256));
+    return tileOf(blocks, size, TILE_ROOM[size] + (large && (size === "wide" || size === "2x1") ? TILE_LINE.text : 0));
   }, [glance, bad, theme, size, large]);
   const empty = !side && !parts.length;
   const words = [side?.type === "picture" ? side[theme].alt : "", sayParts(parts, theme), age].filter(Boolean).join(". ");

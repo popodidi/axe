@@ -23,11 +23,11 @@ const AGAIN: u64 = 7 * DAY;
 pub const WORDINGS: [(&str, &str); 2] = [
     (
         "Help make Axe better?",
-        "Share which features and models you use, how fast they run and how much text goes in and out, never the text itself.",
+        "Share which features and models you use, how much you have set up (such as bots and routines), how fast it runs and how much text goes in and out, never the text itself.",
     ),
     (
         "Share how you use Axe?",
-        "It shows us which features and models matter, which are slow and how much text goes in and out, never the text itself.",
+        "It shows us which features and models matter, how much people set up (such as bots and routines), what is slow and how much text goes in and out, never the text itself.",
     ),
 ];
 

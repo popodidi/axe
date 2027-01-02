@@ -96,6 +96,7 @@ export class Session {
   private snapshot: SessionState;
   private away = false;
   private hubStore: HubStore | null = null;
+  private wsEvents = 0;
 
   constructor() {
     this.link = new ServerLink(
@@ -153,6 +154,7 @@ export class Session {
       if (back) this.catchUp();
     });
     this.link.onEvent((e) => {
+      if (e.type !== "resync") this.wsEvents++;
       if (e.type === "message" && flagsOf(e.message).idempotency_key) this.writing.arrived(e.chat_id, [e.message]);
     });
   }
@@ -172,19 +174,34 @@ export class Session {
   /**
    * Whether the socket still delivers. The server answering is not enough:
    * after a change of network it does, over a new connection, while the socket
-   * is dead and says nothing. So it is asked for its newest messages, and one
-   * that still has not come over the socket a moment later never will.
+   * is dead and says nothing. So it is asked for its newest chats, and if a
+   * message or a chat's status (e.g. `queued` -> `working` after `bot_claim`)
+   * still has not caught up a moment later, the socket is behind.
    */
   private async alive(): Promise<Sign> {
+    const eventsBefore = this.wsEvents;
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), 5_000);
     const r = await this.link.pageChats({ limit: 5 }, ac.signal);
     clearTimeout(t);
     if (!r.ok) return "silent";
     const newest = Math.max(0, ...r.value.chats.map((c) => c.last_message ?? 0));
-    if (newest <= this.link.lastMessageId) return "alive";
+    const statusBehind = () =>
+      r.value.chats.some((c) => {
+        const local = this.hub.getChat(c.id);
+        return local !== undefined && local.status !== c.status;
+      });
+    if (newest <= this.link.lastMessageId && !statusBehind()) return "alive";
     await new Promise((done) => setTimeout(done, SETTLE_MS));
-    return newest <= this.link.lastMessageId ? "alive" : "behind";
+    if (newest > this.link.lastMessageId) return "behind";
+    // Messages are up to date, so the socket may still be alive (e.g. a prior
+    // `GET /api/chats` timed out). Refresh chats and runs instead of tearing
+    // down a working socket.
+    if (this.wsEvents === eventsBefore && statusBehind()) {
+      this.hub.touch("chats", { force: true, immediate: true });
+      this.hub.touch("runs", { force: true, immediate: true });
+    }
+    return "alive";
   }
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */

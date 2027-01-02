@@ -45,7 +45,14 @@ function past(s) {
   s.at(20);
   s.says("owner", 2, "Why was checkout slow?", { id: 200 });
   s.run("harbor", 2);
-  s.says("bot:harbor", 2, "Checkout is back to **0.3 s**. One question was missing an index.");
+  s.says("bot:harbor", 2, "Checkout is back to **0.3 s**. One question was missing an index.", {
+    refs: [
+      { kind: "doc", id: "ops/slow-checkout.md" },
+      { kind: "task", id: "420" },
+      { kind: "task", id: "418" },
+      { kind: "task", id: "419" },
+    ],
+  });
   s.at(17);
   s.says("bot:harbor", 2, "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] });
   s.reads(2);
@@ -65,6 +72,17 @@ function past(s) {
     1,
     "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
   );
+  s.at(3);
+  s.says("bot:ledger", 1, "Follow-up tracked in task:421 and linked below:", {
+    refs: [
+      { kind: "doc", id: "ops/slow-checkout.md" },
+      { kind: "task", id: "420" },
+      { kind: "task", id: "418" },
+      { kind: "task", id: "422" },
+      { kind: "task", id: "419" },
+      { kind: "task", id: "421" },
+    ],
+  });
 }
 
 // The sample data has one fixed moment as its present: move every time to now.
@@ -73,6 +91,10 @@ const fake = new Server(past, () => NOW + Date.now() - started);
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 fake.origin = `http://localhost:${PORT}`;
 fake.bots.push("quill", "mason");
+fake.refs["task:419"] = { title: "Group bookings rate check", state: "escalated" };
+fake.refs["task:420"] = { title: "Add bookings date index", state: "done" };
+fake.refs["task:421"] = { title: "Send Monday invoice reminders", state: "pending" };
+fake.refs["task:422"] = { title: "Wait for school invoice reply", state: "blocked" };
 
 // Where the break-out widget tries to get to, as this phone reaches it, and
 // what each copy says of its attempts (breakout.yaml): held.mjs asks for both.

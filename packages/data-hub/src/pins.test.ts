@@ -44,8 +44,8 @@ describe("the pins", () => {
     const addPin = vi.fn(async () => ok("pulse", "tasks"));
     const t = open({ listPins: async () => ok("pulse"), addPin, removePin: async () => ({ ok: false, status: 404, error: "not pinned" }) });
     await flush();
-    await t.hub.action({ type: "addPin", item: "widget:axe.tasks", size: "large", before: null });
-    expect(addPin).toHaveBeenCalledWith({ item: "widget:axe.tasks", size: "large", before: null });
+    await t.hub.action({ type: "addPin", item: "widget:axe.tasks", size: "2x2", before: null });
+    expect(addPin).toHaveBeenCalledWith({ item: "widget:axe.tasks", size: "2x2", before: null });
     expect(names(t.now())).toEqual(["pulse", "tasks"]);
     expect(await t.hub.action({ type: "removePin", item: "widget:axe.runs" })).toEqual({ ok: false, status: 404, error: "not pinned" });
     expect(names(t.now())).toEqual(["pulse", "tasks"]);

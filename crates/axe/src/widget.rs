@@ -361,6 +361,23 @@ pub fn check_manifest(m: &Value) -> Result<()> {
             bail!("manifest.json: glance must be the path of a store doc, such as \"{PREFIX}<id>/glance.json\" (no doc:, no web address)");
         }
     }
+    if let Some(tile_sizes) = o.get("tileSizes") {
+        let arr = tile_sizes.as_array().filter(|a| !a.is_empty()).context(
+            "manifest.json: tileSizes must be a non-empty array of unique tile sizes (1x1, 2x1, 2x2, 3x1, 3x2)",
+        )?;
+        let mut seen = std::collections::BTreeSet::new();
+        for item in arr {
+            let Some(sz) = item
+                .as_str()
+                .filter(|s| crate::glance::TILE_SIZES.contains(s))
+            else {
+                bail!("manifest.json: tileSizes entries must be one of 1x1, 2x1, 2x2, 3x1, 3x2");
+            };
+            if !seen.insert(sz) {
+                bail!("manifest.json: tileSizes must not contain duplicate size {sz:?}");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -626,10 +643,23 @@ fn glance_state(c: &Client, manifest: &Value) -> Value {
         Ok(doc) => match doc["content"].as_str().map(crate::glance::check) {
             None => vec!["not a text doc".into()],
             Some(Err(e)) => vec![e],
-            Some(Ok(blocks)) => blocks
-                .iter()
-                .map(|(i, e)| format!("blocks[{i}] is left out: {e}"))
-                .collect(),
+            Some(Ok(checked)) => {
+                let mut out: Vec<String> = checked
+                    .problems
+                    .iter()
+                    .map(|(loc, e)| format!("{loc} is left out: {e}"))
+                    .collect();
+                if let Some(declared) = manifest.get("tileSizes").and_then(Value::as_array) {
+                    for sz in declared.iter().filter_map(Value::as_str) {
+                        if !checked.has_content(sz) {
+                            out.push(format!(
+                                "tileSizes declares {sz:?}, which has no content in the glance doc"
+                            ));
+                        }
+                    }
+                }
+                out
+            }
         },
     };
     json!({"path": path, "problems": problems})

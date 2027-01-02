@@ -103,15 +103,15 @@ const reads = (all: string[]) => all.filter((r) => r.includes(DOC));
 
 describe("each block in each size", () => {
   const cases: [string, unknown, Record<PinSize, string>][] = [
-    ["numbers", stats, { small: "$4,820 +12% this week", wide: "$4,820 +12% this week", large: "$4,820 +12% this week, 31 schools paid" }],
-    ["bars", { type: "bars", items: [{ label: "Disk", percent: 72 }, { label: "CPU", percent: 5 }, { label: "RAM", percent: 9 }] }, { small: "Disk 72%", wide: "Disk 72%. CPU 5%", large: "Disk 72%. CPU 5%. RAM 9%" }],
-    ["text", { type: "text", text: "Friday\n2 fixes left" }, { small: "Friday\n2 fixes left", wide: "Friday\n2 fixes left", large: "Friday\n2 fixes left" }],
-    ["rows", { type: "list", rows: [{ title: "payments", state: "failed 09:12", tone: "failed" }, { title: "web" }, { title: "worker" }] }, { small: "payments, failed 09:12", wide: "payments, failed 09:12. web", large: "payments, failed 09:12. web. worker" }],
-    ["a notice", { type: "notice", text: "No backup today", tone: "failed" }, { small: "No backup today", wide: "No backup today", large: "No backup today" }],
-    ["log lines", { type: "log", text: "one\ntwo\nthree" }, { small: "two, three", wide: "two, three", large: "one, two, three" }],
-    ["a picture", picture, { small: "", wide: "Busy hours, on white", large: "Busy hours, on white" }],
+    ["numbers", stats, { small: "$4,820 +12% this week", "2x1": "$4,820 +12% this week", "2x2": "$4,820 +12% this week, 31 schools paid", wide: "$4,820 +12% this week", large: "$4,820 +12% this week, 31 schools paid" }],
+    ["bars", { type: "bars", items: [{ label: "Disk", percent: 72 }, { label: "CPU", percent: 5 }, { label: "RAM", percent: 9 }] }, { small: "Disk 72%", "2x1": "Disk 72%. CPU 5%", "2x2": "Disk 72%. CPU 5%. RAM 9%", wide: "Disk 72%. CPU 5%", large: "Disk 72%. CPU 5%. RAM 9%" }],
+    ["text", { type: "text", text: "Friday\n2 fixes left" }, { small: "Friday\n2 fixes left", "2x1": "Friday\n2 fixes left", "2x2": "Friday\n2 fixes left", wide: "Friday\n2 fixes left", large: "Friday\n2 fixes left" }],
+    ["rows", { type: "list", rows: [{ title: "payments", state: "failed 09:12", tone: "failed" }, { title: "web" }, { title: "worker" }] }, { small: "payments, failed 09:12", "2x1": "payments, failed 09:12. web", "2x2": "payments, failed 09:12. web. worker", wide: "payments, failed 09:12. web", large: "payments, failed 09:12. web. worker" }],
+    ["a notice", { type: "notice", text: "No backup today", tone: "failed" }, { small: "No backup today", "2x1": "No backup today", "2x2": "No backup today", wide: "No backup today", large: "No backup today" }],
+    ["log lines", { type: "log", text: "one\ntwo\nthree" }, { small: "two, three", "2x1": "two, three", "2x2": "one, two, three", wide: "two, three", large: "one, two, three" }],
+    ["a picture", picture, { small: "", "2x1": "Busy hours, on white", "2x2": "Busy hours, on white", wide: "Busy hours, on white", large: "Busy hours, on white" }],
   ];
-  const each = cases.flatMap(([name, block, words]) => (["small", "wide", "large"] as const).map((size) => [name, size, block, words[size]] as const));
+  const each = cases.flatMap(([name, block, words]) => (["small", "2x1", "2x2", "wide", "large"] as const).map((size) => [name, size, block, words[size]] as const));
   test.each(each)("%s, %s", async (_, size, block, words) => {
     await home(size, [block]);
     await waitFor(() => expect(tile()).toHaveAccessibleName(["Sales", words].filter(Boolean).join(", ")));
@@ -270,11 +270,11 @@ test("the menu of a held tile offers the sizes its doc has content for", async (
     await fireEvent(tile(), "longPress");
     return (await screen.findAllByRole("menuitem", { name: /size$/ })).map((m) => m.props.accessibilityLabel);
   };
-  expect(await sizes()).toEqual(["Small size", "Wide size"]);
+  expect(await sizes()).toEqual(["Small size", "2×1 size", "Wide size"]);
   await fireEvent.press(screen.getByRole("menuitem", { name: "Wide size" }));
   await waitFor(() => expect(server.pins).toEqual(pins("wide")));
   say(doc([stats]));
   await act(async () => server.touch("docs"));
   await rest(3000);
-  expect(await sizes()).toEqual(["Small size", "Wide size", "Large size"]);
+  expect(await sizes()).toEqual(["Small size", "2×1 size", "2×2 size", "Wide size", "Large size"]);
 });

@@ -63,7 +63,7 @@ export function PrivacySettings() {
       ? byAdmin
         ? "The admin of a server you use turned this off"
         : "The axe config file turned this off"
-      : "Features and models used, speed, amount of text and run results. The id changes every week";
+      : "Features and models used, number of bots, routines and the like, speed, amount of text and run results. The id changes every week";
   return (
     <>
       <Panel className={rows.evenRows} aria-label="What Axe sends">

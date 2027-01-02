@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
 import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, type CalloutType } from "@axe-os/client-core";
 import { createContext, memo, useContext, useMemo, useState, type ContextType, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { Follow, Hold, leads } from "../links";
 import { useTheme, type Theme } from "../theme";
@@ -15,7 +15,14 @@ const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">
 const plain = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]);
 
 /** The refs that show as their titles where the text names them. */
-export type Known = { refs: ReadonlySet<string>; title: (ref: string) => string };
+export type Known = {
+  refs: ReadonlySet<string>;
+  title: (ref: string) => string;
+  /** Status dot color key for stateful inline refs. */
+  dot?: (ref: string) => keyof Theme | null;
+  /** Status word for screen readers (e.g. "in progress", "escalated"). */
+  status?: (ref: string) => string;
+};
 const KnownRefs = createContext<Known | null>(null);
 
 /** Its text can be selected; not in a chat, where holding a message opens its actions. */
@@ -24,16 +31,16 @@ const Selectable = createContext(true);
 /** What a doc shows for a picture that stands by itself; without it a picture is a link, as in a message. */
 export const Pictures = createContext<((src: string, alt: string) => ReactNode) | null>(null);
 
-type Env = { code: string; selectable: boolean; follow: (href: string) => void; hold: ContextType<typeof Hold>; known: Known | null };
+type Env = { theme: Theme; selectable: boolean; follow: (href: string) => void; hold: ContextType<typeof Hold>; known: Known | null };
 
 function useEnv(): Env {
-  const { surface2 } = useTheme();
-  return { code: surface2, selectable: useContext(Selectable), follow: useContext(Follow), hold: useContext(Hold), known: useContext(KnownRefs) };
+  const theme = useTheme();
+  return { theme, selectable: useContext(Selectable), follow: useContext(Follow), hold: useContext(Hold), known: useContext(KnownRefs) };
 }
 
 /** Inside a block, bare `Text` keeps the size, weight and colour of the block. */
-const Link = ({ to, env, children }: { to: string; env: Env; children: ReactNode }) => (
-  <Text style={s.link} accessibilityRole="link" onPress={() => env.follow(to)} onLongPress={env.hold}>
+const Link = ({ to, env, label, children }: { to: string; env: Env; label?: string; children: ReactNode }) => (
+  <Text style={s.link} accessibilityRole="link" accessibilityLabel={label} onPress={() => env.follow(to)} onLongPress={env.hold}>
     {children}
   </Text>
 );
@@ -45,9 +52,19 @@ function words(text: string, env: Env): ReactNode {
   let at = 0;
   for (const h of hits) {
     if (h.start > at) out.push(text.slice(at, h.start));
+    const label = env.known!.title(h.ref);
+    const dot = env.known!.dot?.(h.ref) ?? null;
+    const status = env.known!.status?.(h.ref) ?? "";
+    if (dot) {
+      out.push(
+        <Text key={`${h.start}-dot`} testID={`inline-dot-${h.ref}`} style={[s.inlineDot, { color: env.theme[dot] }]} accessibilityElementsHidden importantForAccessibility="no">
+          {"●\u00A0"}
+        </Text>,
+      );
+    }
     out.push(
-      <Link key={h.start} to={h.ref} env={env}>
-        {env.known!.title(h.ref)}
+      <Link key={h.start} to={h.ref} env={env} label={status ? `${label}, ${status}` : undefined}>
+        {label}
       </Link>,
     );
     at = h.end;
@@ -66,7 +83,7 @@ function inline(tokens: Token[] | undefined, env: Env): ReactNode {
       case "del":
         return <Text key={i} style={s.del}>{inline(t.tokens, env)}</Text>;
       case "codespan":
-        return <Text key={i} style={[s.code, { backgroundColor: env.code }]}>{plain((t as Tokens.Codespan).text)}</Text>;
+        return <Text key={i} style={[s.code, { backgroundColor: env.theme.surface2 }]}>{plain((t as Tokens.Codespan).text)}</Text>;
       case "br":
         return "\n";
       case "checkbox":
@@ -300,6 +317,7 @@ const s = StyleSheet.create({
   em: { fontStyle: "italic" },
   del: { textDecorationLine: "line-through" },
   link: { textDecorationLine: "underline" },
+  inlineDot: Platform.select({ ios: { fontSize: 11 }, default: {} }),
   code: { fontFamily: MONO, fontSize: 15 },
   pre: { borderRadius: radius.md, flexDirection: "row", alignItems: "flex-start" },
   // From the code's own width, never `flex: 1`: that starts from none, and the
