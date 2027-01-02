@@ -1066,5 +1066,32 @@ export type InboxReadBody = { group: string; upto: number } | { all: true; upto:
 
 /** Answer from `POST /api/inbox/read`. */
 export type InboxReadResult = {
-  read: number;
+  read: number | number[];
+};
+
+/** Body for `POST /api/inbox/archive`. */
+export type InboxArchiveBody = { group: string; upto: number };
+
+/** How far archiving a chat moved the owner's read mark (`inbox::Mark`). */
+export type InboxMarkMove = { from: number; to: number };
+
+/** Answer from `POST /api/inbox/archive`, and body for `POST /api/inbox/unarchive`. */
+export type InboxArchived = {
+  group: string;
+  archived?: number[] | null;
+  read?: number[];
+  mark?: InboxMarkMove | null;
+};
+
+/** Answer from `POST /api/inbox/unarchive`. */
+export type InboxUnarchiveResult = {
+  unarchived: number[];
+};
+
+/** Body for `POST /api/inbox/unread`. */
+export type InboxUnreadBody = { group: string };
+
+/** Answer from `POST /api/inbox/unread`. */
+export type InboxUnreadResult = {
+  unread: number[];
 };

@@ -576,7 +576,7 @@ export type MenuLink = {
   at?: [x: number, y: number];
 };
 /** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "edit", "delete", "close"] as const;
+export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "markRead", "markUnread", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "unarchive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
@@ -1348,7 +1348,7 @@ export const validate = {
       case "pins.list":
         return [{ kind: "pins.list" }] as const;
       case "inbox.list":
-        return [{ kind: "inbox.list" }] as const;
+        return [{ kind: "inbox.list", ...(r.archived === true ? { archived: true } : {}) }] as const;
       case "tunnels.detail": {
         const tunnelId = text(r.tunnelId, "tunnelId", 128);
         if (!tunnelId) throw new InvalidPayload("tunnelId: required");
@@ -1924,6 +1924,49 @@ const hubActionValidators: HubActionValidators = {
     const group = text(r.group, "group", 256);
     if (!group) throw new InvalidPayload("group: required unless all is true");
     return { type: "readInbox", group, upto };
+  },
+  archiveInbox(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    const upto = id(r.upto, "upto");
+    return { type: "archiveInbox", group, upto };
+  },
+  unarchiveInbox(r) {
+    const raw = record(r.body, "body");
+    const group = text(raw.group, "body.group", 256);
+    if (!group) throw new InvalidPayload("body.group: required");
+    let archived: number[] | undefined;
+    if (raw.archived !== undefined && raw.archived !== null) {
+      if (!Array.isArray(raw.archived) || raw.archived.length > 5000) throw new InvalidPayload("body.archived: array of ids");
+      archived = raw.archived.map((n, i) => id(n, `body.archived[${i}]`));
+    }
+    let read: number[] | undefined;
+    if (raw.read !== undefined) {
+      if (!Array.isArray(raw.read) || raw.read.length > 5000) throw new InvalidPayload("body.read: array of ids");
+      read = raw.read.map((n, i) => id(n, `body.read[${i}]`));
+    }
+    let mark: { from: number; to: number } | undefined;
+    if (raw.mark !== undefined && raw.mark !== null) {
+      const m = record(raw.mark, "body.mark");
+      const from = typeof m.from === "number" && Number.isSafeInteger(m.from) && m.from >= 0 ? m.from : -1;
+      if (from < 0) throw new InvalidPayload("body.mark.from: non-negative integer");
+      const to = id(m.to, "body.mark.to");
+      mark = { from, to };
+    }
+    return {
+      type: "unarchiveInbox",
+      body: {
+        group,
+        ...(archived !== undefined ? { archived } : {}),
+        ...(read !== undefined ? { read } : {}),
+        ...(mark !== undefined ? { mark } : {}),
+      },
+    };
+  },
+  unreadInbox(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    return { type: "unreadInbox", group };
   },
   editBot(r) {
     return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };

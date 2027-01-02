@@ -127,4 +127,108 @@ describe("inbox.list", () => {
     t.sub.unsubscribe();
     t.hub.dispose();
   });
+
+  it("optimistically archives a group and rolls back if the server refuses", async () => {
+    let resolveArchive!: (r: { ok: false; status: number; error: string }) => void;
+    const archiveInbox = vi.fn(() => new Promise<{ ok: false; status: number; error: string }>((r) => (resolveArchive = r)));
+    const t = open({
+      listInbox: async () => okList(group("task:12", { events: [notif(10)] }), group("task:13", { events: [notif(11)] })),
+      archiveInbox,
+    });
+    await settle();
+    expect(t.now().count).toBe(2);
+
+    const pending = t.hub.action({ type: "archiveInbox", group: "task:12", upto: 10 });
+    expect(t.now().count).toBe(1);
+    expect(t.now().groups?.map((g) => g.group)).toEqual(["task:13"]);
+
+    resolveArchive({ ok: false, status: 500, error: "server refused" });
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(t.now().count).toBe(2);
+    expect(t.now().groups?.map((g) => g.group)).toEqual(["task:12", "task:13"]);
+    t.sub.unsubscribe();
+    t.hub.dispose();
+  });
+
+  it("keeps events newer than upto when archiving optimistically", async () => {
+    const archiveInbox = vi.fn(async () => ({ ok: true as const, value: { group: "task:12", archived: [10], read: [10] } }));
+    const t = open({
+      listInbox: async () => okList(group("task:12", { new: 2, events: [notif(15), notif(10)] })),
+      archiveInbox,
+    });
+    await settle();
+
+    const res = await t.hub.action({ type: "archiveInbox", group: "task:12", upto: 10 });
+    expect(res.ok).toBe(true);
+    expect(t.now().groups).toHaveLength(1);
+    expect(t.now().groups?.[0]?.events.map((e) => e.id)).toEqual([15]);
+    expect(t.now().groups?.[0]?.new).toBe(1);
+    t.sub.unsubscribe();
+    t.hub.dispose();
+  });
+
+  it("optimistically unarchives (undo) and loads archived view", async () => {
+    let archivedGroups: InboxGroup[] = [];
+    let inboxGroups: InboxGroup[] = [group("task:12", { events: [notif(10)] })];
+    const listInbox = vi.fn(async (opts?: { archived?: boolean }) =>
+      opts?.archived
+        ? { ok: true as const, value: { count: inboxGroups.filter((g) => g.new > 0).length, groups: structuredClone(archivedGroups), next: null } }
+        : { ok: true as const, value: { count: inboxGroups.filter((g) => g.new > 0).length, groups: structuredClone(inboxGroups), next: null } },
+    );
+    const archiveInbox = vi.fn(async () => {
+      archivedGroups = [group("task:12", { new: 0, events: [notif(10, { read_at: "2027-01-01T10:00:00Z", archived_at: "2027-01-01T10:00:00Z" })] })];
+      inboxGroups = [];
+      return { ok: true as const, value: { group: "task:12", archived: [10], read: [10] } };
+    });
+    const unarchiveInbox = vi.fn(async () => {
+      inboxGroups = [group("task:12", { events: [notif(10)] })];
+      archivedGroups = [];
+      return { ok: true as const, value: { unarchived: [10] } };
+    });
+
+    const t = open({ listInbox, archiveInbox, unarchiveInbox });
+    const archSub = t.hub.subscribe({ kind: "inbox.list", archived: true }, () => {});
+    await settle();
+
+    await t.hub.action({ type: "archiveInbox", group: "task:12", upto: 10 });
+    await settle();
+    expect(t.now().groups).toHaveLength(0);
+    expect(t.hub.snapshot({ kind: "inbox.list", archived: true }).groups).toHaveLength(1);
+
+    await t.hub.action({ type: "unarchiveInbox", body: { group: "task:12", archived: [10], read: [10] } });
+    await settle();
+    expect(t.now().groups).toHaveLength(1);
+    expect(t.now().count).toBe(1);
+    expect(t.hub.snapshot({ kind: "inbox.list", archived: true }).groups).toHaveLength(0);
+
+    archSub.unsubscribe();
+    t.sub.unsubscribe();
+    t.hub.dispose();
+  });
+
+  it("optimistically marks a group unread and rolls back if refused", async () => {
+    let resolveUnread!: (r: { ok: false; status: number; error: string }) => void;
+    const unreadInbox = vi.fn(() => new Promise<{ ok: false; status: number; error: string }>((r) => (resolveUnread = r)));
+    const t = open({
+      listInbox: async () =>
+        okList(group("task:12", { new: 0, waiting: false, events: [notif(10, { read_at: "2027-01-01T09:05:00Z" })] })),
+      unreadInbox,
+    });
+    await settle();
+    expect(t.now().count).toBe(0);
+
+    const pending = t.hub.action({ type: "unreadInbox", group: "task:12" });
+    expect(t.now().count).toBe(1);
+    expect(t.now().groups?.[0]?.new).toBe(1);
+    expect(t.now().groups?.[0]?.events[0]?.read_at).toBeNull();
+
+    resolveUnread({ ok: false, status: 500, error: "refused" });
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    expect(t.now().count).toBe(0);
+    expect(t.now().groups?.[0]?.new).toBe(0);
+    t.sub.unsubscribe();
+    t.hub.dispose();
+  });
 });

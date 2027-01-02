@@ -33,9 +33,14 @@ import {
   type Ask,
   type Goal,
   type GoalEvent,
+  type InboxArchiveBody,
+  type InboxArchived,
   type InboxList,
   type InboxReadBody,
   type InboxReadResult,
+  type InboxUnarchiveResult,
+  type InboxUnreadBody,
+  type InboxUnreadResult,
   type StatsData,
   type StatsQuery,
   type Tunnel,
@@ -1303,6 +1308,21 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
   readInbox(body: InboxReadBody) {
     return this.request<InboxReadResult>("POST", "/api/inbox/read", body);
+  }
+
+  /** Archives one Inbox group up to an event (`POST /api/inbox/archive`). */
+  archiveInbox(body: InboxArchiveBody) {
+    return this.request<InboxArchived>("POST", "/api/inbox/archive", body);
+  }
+
+  /** Brings an archived Inbox group back, or undoes an archive (`POST /api/inbox/unarchive`). */
+  unarchiveInbox(body: InboxArchived) {
+    return this.request<InboxUnarchiveResult>("POST", "/api/inbox/unarchive", body);
+  }
+
+  /** Marks one Inbox group unread (`POST /api/inbox/unread`). */
+  unreadInbox(body: InboxUnreadBody) {
+    return this.request<InboxUnreadResult>("POST", "/api/inbox/unread", body);
   }
 
   /** The Desktops connected now that let others drive them. */

@@ -1,11 +1,20 @@
 /**
  * Inbox list inside `ChatRail`: New & waiting first, Earlier below in grey,
- * 3 lines for waiting task questions and 2 for everything else, keyboard
- * navigation (arrows, J/K, Enter, Esc), and a quiet bottom working-bots strip.
+ * 3 lines for waiting task questions and 2 for everything else, hover/focus
+ * action buttons, native right-click menu, Archived view, keyboard navigation
+ * (arrows, J/K, Enter, E archive-and-next, U unread-and-close, Cmd+Z undo,
+ * Esc), and a quiet bottom working-bots strip.
  */
-import { describeInboxGroup, splitInboxGroups, type InboxKind, type InboxRowModel } from "@axe-os/client-core";
+import {
+  describeInboxGroup,
+  nextInboxGroupAfterRemoval,
+  splitInboxGroups,
+  type InboxKind,
+  type InboxRowModel,
+} from "@axe-os/client-core";
 import type { InboxGroup } from "@axe-os/api-types";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { itemMenu, type ItemActions } from "../link-menu";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./inbox-rail.module.css";
 
@@ -76,64 +85,178 @@ function KindGlyph({ kind, tone }: { kind: InboxKind; tone: InboxRowModel["tone"
   );
 }
 
+function ArchiveGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2.2" y="2.8" width="11.6" height="2.8" rx="0.8" />
+      <path d="M3.4 5.6v6.8a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.6" />
+      <path d="M6.4 8.8h3.2" />
+    </svg>
+  );
+}
+
+function UnarchiveGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M4.2 6.4h5.6a3.4 3.4 0 1 1 0 6.8H6.5" />
+      <path d="M6.6 4 4.2 6.4l2.4 2.4" />
+    </svg>
+  );
+}
+
+function MarkReadGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3.2 8.4 6.4 11.6 12.8 4.8" />
+    </svg>
+  );
+}
+
+function MarkUnreadGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="5" />
+      <circle cx="8" cy="8" r="2" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 function InboxRow({
   row,
   selected,
+  archivedView,
   onOpen,
+  onArchive,
+  onUnarchive,
+  onRead,
+  onUnread,
 }: {
   row: InboxRowModel;
   selected: boolean;
+  archivedView: boolean;
   onOpen: (row: InboxRowModel, ev: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onArchive: (row: InboxRowModel) => void;
+  onUnarchive: (row: InboxRowModel) => void;
+  onRead: (row: InboxRowModel) => void;
+  onUnread: (row: InboxRowModel) => void;
 }) {
+  const menuActions: ItemActions = archivedView
+    ? {
+        open: () => onOpen(row, { metaKey: false, ctrlKey: false, shiftKey: false }),
+        unarchive: () => onUnarchive(row),
+      }
+    : {
+        open: () => onOpen(row, { metaKey: false, ctrlKey: false, shiftKey: false }),
+        ...(row.isUnread ? { markRead: () => onRead(row) } : { markUnread: () => onUnread(row) }),
+        archive: () => onArchive(row),
+      };
+
   return (
     <li className={styles.row} data-inbox-group={row.group}>
-      <button
-        data-command="chat.open"
-        type="button"
-        className={styles.item}
-        data-testid={`inbox-row-${row.group}`}
-        data-inbox-row={row.group}
+      <div
+        ref={itemMenu(menuActions)}
+        className={styles.rowWrap}
         data-selected={selected || undefined}
         data-earlier={!row.inNewSection || undefined}
-        data-unread={row.isUnread || undefined}
-        aria-current={selected ? "true" : undefined}
-        aria-label={row.accessibleLabel}
-        onClick={(e) => onOpen(row, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
       >
-        {row.monogram ? (
-          <span className={styles.monogramWrap} aria-hidden="true">
-            <BotMonogram name={row.kind === "thread" ? (row.prefix ?? row.title) : row.title} size="rail" selected={selected} />
-          </span>
-        ) : (
-          <span className={styles.iconSlot} data-tone={row.tone} aria-hidden="true">
-            <KindGlyph kind={row.kind} tone={row.tone} />
-          </span>
-        )}
-        <span className={styles.body}>
-          <span className={styles.titleRow}>
-            <span className={styles.title}>{row.title}</span>
-          </span>
-          {(row.prefix || row.summary) && (
-            <span className={styles.snippet} data-lines={row.maxLines}>
-              {row.prefix && (
-                <span className={styles.prefix} data-tone={row.prefixTone}>
-                  {row.prefix}
-                </span>
-              )}
-              {row.prefix && row.summary ? " · " : ""}
-              {row.summary}
+        <button
+          data-command="chat.open"
+          type="button"
+          className={styles.item}
+          data-testid={`inbox-row-${row.group}`}
+          data-inbox-row={row.group}
+          data-selected={selected || undefined}
+          data-earlier={!row.inNewSection || undefined}
+          data-unread={row.isUnread || undefined}
+          aria-current={selected ? "true" : undefined}
+          aria-label={row.accessibleLabel}
+          onClick={(e) => onOpen(row, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
+        >
+          {row.monogram ? (
+            <span className={styles.monogramWrap} aria-hidden="true">
+              <BotMonogram name={row.kind === "thread" ? (row.prefix ?? row.title) : row.title} size="rail" selected={selected} />
+            </span>
+          ) : (
+            <span className={styles.iconSlot} data-tone={row.tone} aria-hidden="true">
+              <KindGlyph kind={row.kind} tone={row.tone} />
             </span>
           )}
-        </span>
-        <span className={styles.trail}>
-          {row.time && (
-            <time className={styles.time} dateTime={row.createdAt ?? undefined}>
-              {row.time}
-            </time>
+          <span className={styles.body}>
+            <span className={styles.titleRow}>
+              <span className={styles.title}>{row.title}</span>
+            </span>
+            {(row.prefix || row.summary) && (
+              <span className={styles.snippet} data-lines={row.maxLines}>
+                {row.prefix && (
+                  <span className={styles.prefix} data-tone={row.prefixTone}>
+                    {row.prefix}
+                  </span>
+                )}
+                {row.prefix && row.summary ? " · " : ""}
+                {row.summary}
+              </span>
+            )}
+          </span>
+          <span className={styles.trail}>
+            {row.time && (
+              <time className={styles.time} dateTime={row.createdAt ?? undefined}>
+                {row.time}
+              </time>
+            )}
+            {row.isUnread && <span className={styles.dot} aria-hidden="true" />}
+          </span>
+        </button>
+        <div className={styles.rowActions} role="group" aria-label={`Actions for ${row.title}`}>
+          {archivedView ? (
+            <button
+              data-command="chat.expand"
+              type="button"
+              className={styles.rowActionBtn}
+              data-testid={`inbox-unarchive-${row.group}`}
+              aria-label={`Move ${row.title} to Inbox`}
+              title="Move to Inbox"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUnarchive(row);
+              }}
+            >
+              <UnarchiveGlyph />
+            </button>
+          ) : (
+            <>
+              <button
+                data-command="chat.expand"
+                type="button"
+                className={styles.rowActionBtn}
+                data-testid={`inbox-toggle-read-${row.group}`}
+                aria-label={row.isUnread ? `Mark ${row.title} read` : `Mark ${row.title} unread`}
+                title={row.isUnread ? "Mark read" : "Mark unread (U)"}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (row.isUnread) onRead(row);
+                  else onUnread(row);
+                }}
+              >
+                {row.isUnread ? <MarkReadGlyph /> : <MarkUnreadGlyph />}
+              </button>
+              <button
+                data-command="chat.expand"
+                type="button"
+                className={styles.rowActionBtn}
+                data-testid={`inbox-archive-${row.group}`}
+                aria-label={`Archive ${row.title}`}
+                title="Archive (E)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onArchive(row);
+                }}
+              >
+                <ArchiveGlyph />
+              </button>
+            </>
           )}
-          {row.isUnread && <span className={styles.dot} aria-hidden="true" />}
-        </span>
-      </button>
+        </div>
+      </div>
     </li>
   );
 }
@@ -152,12 +275,21 @@ export function InboxRail({
   error,
   offline,
   selectedGroup,
+  openedGroup,
+  archivedView,
   scrollTop,
   workingBots,
   keysActive,
+  previewKeysActive,
   onSelectGroup,
   onScrollTop,
   onOpenRow,
+  onArchiveRow,
+  onUnarchiveRow,
+  onReadRow,
+  onUnreadRow,
+  onUndoArchive,
+  onExitArchived,
   onRetry,
   onEscape,
   onOpenWorkingBot,
@@ -168,13 +300,23 @@ export function InboxRail({
   error: string | null;
   offline: boolean;
   selectedGroup: string | null;
+  openedGroup: string | null;
+  archivedView: boolean;
   scrollTop: number;
   workingBots: readonly WorkingBotStripItem[];
-  /** True when Inbox keys should act (rail visible, no modal open). */
+  /** True when full Inbox keys (arrows, J/K, Enter, E, U, Cmd+Z, Esc) should act. */
   keysActive: boolean;
+  /** True when a preview modal opened from the Inbox has focus (E, U, Cmd+Z act). */
+  previewKeysActive: boolean;
   onSelectGroup: (group: string | null) => void;
   onScrollTop: (top: number) => void;
   onOpenRow: (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onArchiveRow: (row: InboxRowModel, nextRow: InboxRowModel | null) => void;
+  onUnarchiveRow: (row: InboxRowModel) => void;
+  onReadRow: (row: InboxRowModel) => void;
+  onUnreadRow: (row: InboxRowModel) => void;
+  onUndoArchive: () => void;
+  onExitArchived: () => void;
   onRetry: () => void;
   onEscape: () => void;
   onOpenWorkingBot: (chatId: number) => void;
@@ -199,16 +341,29 @@ export function InboxRail({
 
   const { newRows, earlierRows, flatRows } = useMemo(() => {
     if (!groups) return { newRows: [], earlierRows: [], flatRows: [] as InboxRowModel[] };
+    if (archivedView) {
+      const aRows = groups.map((g) => describeInboxGroup(g, { nowMs, archived: true }));
+      return { newRows: [] as InboxRowModel[], earlierRows: aRows, flatRows: aRows };
+    }
     const { newGroups, earlierGroups } = splitInboxGroups(groups, pinnedRead);
     const nRows = newGroups.map((g) => describeInboxGroup(g, { nowMs, pinnedRead: pinnedRead.has(g.group) }));
     const eRows = earlierGroups.map((g) => describeInboxGroup(g, { nowMs }));
     return { newRows: nRows, earlierRows: eRows, flatRows: [...nRows, ...eRows] };
-  }, [groups, pinnedRead, nowMs]);
+  }, [groups, pinnedRead, nowMs, archivedView]);
+
+  const unpin = useCallback((groupKey: string) => {
+    setPinnedRead((prev) => {
+      if (!prev.has(groupKey)) return prev;
+      const next = new Set(prev);
+      next.delete(groupKey);
+      return next;
+    });
+  }, []);
 
   const handleOpen = useCallback(
     (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
       onSelectGroup(row.group);
-      if (row.isUnread && !row.isWaiting) {
+      if (!archivedView && row.isUnread && !row.isWaiting) {
         setPinnedRead((prev) => {
           if (prev.has(row.group)) return prev;
           const next = new Set(prev);
@@ -218,7 +373,7 @@ export function InboxRail({
       }
       onOpenRow(row, mod);
     },
-    [onOpenRow, onSelectGroup],
+    [archivedView, onOpenRow, onSelectGroup],
   );
 
   // Scroll highlighted row into view when moved via keyboard.
@@ -227,20 +382,92 @@ export function InboxRail({
     el?.scrollIntoView({ block: "nearest" });
   }, []);
 
+  const handleArchive = useCallback(
+    (row: InboxRowModel) => {
+      const nextKey = nextInboxGroupAfterRemoval(flatRows, row.group);
+      const nextRow = nextKey ? (flatRows.find((r) => r.group === nextKey) ?? null) : null;
+      unpin(row.group);
+      onArchiveRow(row, nextRow);
+      if (nextRow) {
+        requestAnimationFrame(() => scrollRowIntoView(nextRow.group));
+      }
+    },
+    [flatRows, onArchiveRow, scrollRowIntoView, unpin],
+  );
+
+  const handleRead = useCallback(
+    (row: InboxRowModel) => {
+      if (row.isUnread && !row.isWaiting) {
+        setPinnedRead((prev) => {
+          if (prev.has(row.group)) return prev;
+          const next = new Set(prev);
+          next.add(row.group);
+          return next;
+        });
+      }
+      onReadRow(row);
+    },
+    [onReadRow],
+  );
+
+  const handleUnread = useCallback(
+    (row: InboxRowModel) => {
+      unpin(row.group);
+      onUnreadRow(row);
+    },
+    [onUnreadRow, unpin],
+  );
+
   useEffect(() => {
-    if (!keysActive) return;
+    if (!keysActive && !previewKeysActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (document.querySelector("[data-axe-layer]:not([data-hud-layer])")) return;
       if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return;
       if (e.altKey) return;
       const key = e.key;
+      const mod = e.metaKey || e.ctrlKey;
+
+      // Cmd+Z / Ctrl+Z: undo Inbox archive step by step (works from Inbox or an Inbox-opened preview).
+      if (mod && !e.shiftKey && key.toLowerCase() === "z") {
+        e.preventDefault();
+        onUndoArchive();
+        return;
+      }
+
+      // E: archive and advance to next (opens next if an Inbox item is open; only moves highlight otherwise).
+      if (!mod && !archivedView && (key === "e" || key === "E")) {
+        const targetKey = previewKeysActive ? (openedGroup ?? selectedGroup) : (selectedGroup ?? openedGroup);
+        if (!targetKey) return;
+        const row = flatRows.find((r) => r.group === targetKey);
+        if (!row) return;
+        e.preventDefault();
+        handleArchive(row);
+        return;
+      }
+
+      // U: mark unread and close the item so a chat does not immediately read itself again.
+      if (!mod && !archivedView && (key === "u" || key === "U")) {
+        const targetKey = previewKeysActive ? (openedGroup ?? selectedGroup) : (selectedGroup ?? openedGroup);
+        if (!targetKey) return;
+        const row = flatRows.find((r) => r.group === targetKey);
+        if (!row) return;
+        e.preventDefault();
+        handleUnread(row);
+        return;
+      }
+
+      // Navigation and Escape only act when no preview modal is open.
+      if (!keysActive) return;
+
       if (key === "Escape") {
         e.preventDefault();
-        onEscape();
+        if (archivedView) onExitArchived();
+        else onEscape();
         return;
       }
       if (flatRows.length === 0) return;
-      if (key === "ArrowDown" || (!e.metaKey && !e.ctrlKey && (key === "j" || key === "J"))) {
+      if (key === "ArrowDown" || (!mod && (key === "j" || key === "J"))) {
         e.preventDefault();
         const idx = selectedGroup ? flatRows.findIndex((r) => r.group === selectedGroup) : -1;
         const next = flatRows[idx < 0 ? 0 : Math.min(flatRows.length - 1, idx + 1)]!;
@@ -248,7 +475,7 @@ export function InboxRail({
         scrollRowIntoView(next.group);
         return;
       }
-      if (key === "ArrowUp" || (!e.metaKey && !e.ctrlKey && (key === "k" || key === "K"))) {
+      if (key === "ArrowUp" || (!mod && (key === "k" || key === "K"))) {
         e.preventDefault();
         const idx = selectedGroup ? flatRows.findIndex((r) => r.group === selectedGroup) : flatRows.length;
         const prev = flatRows[idx <= 0 ? 0 : idx - 1]!;
@@ -258,7 +485,7 @@ export function InboxRail({
       }
       if (key === "Enter" && selectedGroup) {
         const active = document.activeElement;
-        // Let native button activation handle Enter if focus is on a different control (e.g. tab switch).
+        // Let native button activation handle Enter if focus is on a different control (e.g. tab switch or action button).
         if (active instanceof HTMLButtonElement && active.dataset.inboxRow !== selectedGroup) return;
         const row = flatRows.find((r) => r.group === selectedGroup);
         if (!row) return;
@@ -268,14 +495,29 @@ export function InboxRail({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [keysActive, flatRows, selectedGroup, onSelectGroup, handleOpen, onEscape, scrollRowIntoView]);
+  }, [
+    keysActive,
+    previewKeysActive,
+    archivedView,
+    flatRows,
+    selectedGroup,
+    openedGroup,
+    onSelectGroup,
+    handleOpen,
+    handleArchive,
+    handleUnread,
+    onUndoArchive,
+    onExitArchived,
+    onEscape,
+    scrollRowIntoView,
+  ]);
 
   const unreadSectionCount = newRows.filter((r) => r.isUnread || r.isWaiting).length;
 
   let content: React.ReactNode;
   if (isPending && !groups) {
     content = (
-      <div className={styles.skeletonList} role="status" aria-label="Loading Inbox" data-testid="inbox-loading">
+      <div className={styles.skeletonList} role="status" aria-label={archivedView ? "Loading archived items" : "Loading Inbox"} data-testid="inbox-loading">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className={styles.skeletonRow}>
             <div className={styles.skeletonIcon} />
@@ -305,7 +547,7 @@ export function InboxRail({
   } else if (isError && (!groups || groups.length === 0)) {
     content = (
       <div className={styles.stateWrap} role="alert" data-testid="inbox-error">
-        <span className={styles.stateTitle}>Could not load Inbox</span>
+        <span className={styles.stateTitle}>Could not load {archivedView ? "Archived" : "Inbox"}</span>
         <span className={styles.stateBody}>{error ?? "Server error"}</span>
         <button data-command="chat.expand" type="button" className={styles.retryBtn} onClick={onRetry}>
           Retry
@@ -314,16 +556,38 @@ export function InboxRail({
     );
   } else if (flatRows.length === 0) {
     content = (
-      <div className={styles.stateWrap} data-testid="inbox-empty">
+      <div className={styles.stateWrap} data-testid={archivedView ? "inbox-archived-empty" : "inbox-empty"}>
         <span className={styles.stateIcon} aria-hidden="true">
           <svg viewBox="0 0 24 24">
             <path d="M4 13V7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6" />
             <path d="M3 13h5l2 3h4l2-3h5v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z" />
           </svg>
         </span>
-        <span className={styles.stateTitle}>All caught up</span>
-        <span className={styles.stateBody}>Nothing waiting for you right now.</span>
+        <span className={styles.stateTitle}>{archivedView ? "No archived items" : "All caught up"}</span>
+        <span className={styles.stateBody}>
+          {archivedView ? "Items you archive stay here for 90 days." : "Nothing waiting for you right now."}
+        </span>
       </div>
+    );
+  } else if (archivedView) {
+    content = (
+      <section aria-label="Archived">
+        <ul className={styles.list} data-testid="inbox-archived-list">
+          {earlierRows.map((row) => (
+            <InboxRow
+              key={row.group}
+              row={row}
+              selected={selectedGroup === row.group}
+              archivedView
+              onOpen={handleOpen}
+              onArchive={handleArchive}
+              onUnarchive={onUnarchiveRow}
+              onRead={handleRead}
+              onUnread={handleUnread}
+            />
+          ))}
+        </ul>
+      </section>
     );
   } else {
     content = (
@@ -344,7 +608,17 @@ export function InboxRail({
             </div>
             <ul className={styles.list} data-testid="inbox-new-list">
               {newRows.map((row) => (
-                <InboxRow key={row.group} row={row} selected={selectedGroup === row.group} onOpen={handleOpen} />
+                <InboxRow
+                  key={row.group}
+                  row={row}
+                  selected={selectedGroup === row.group}
+                  archivedView={false}
+                  onOpen={handleOpen}
+                  onArchive={handleArchive}
+                  onUnarchive={onUnarchiveRow}
+                  onRead={handleRead}
+                  onUnread={handleUnread}
+                />
               ))}
             </ul>
           </section>
@@ -356,7 +630,17 @@ export function InboxRail({
             </div>
             <ul className={styles.list} data-testid="inbox-earlier-list">
               {earlierRows.map((row) => (
-                <InboxRow key={row.group} row={row} selected={selectedGroup === row.group} onOpen={handleOpen} />
+                <InboxRow
+                  key={row.group}
+                  row={row}
+                  selected={selectedGroup === row.group}
+                  archivedView={false}
+                  onOpen={handleOpen}
+                  onArchive={handleArchive}
+                  onUnarchive={onUnarchiveRow}
+                  onRead={handleRead}
+                  onUnread={handleUnread}
+                />
               ))}
             </ul>
           </section>
@@ -366,12 +650,30 @@ export function InboxRail({
   }
 
   return (
-    <div className={styles.root} data-testid="inbox-rail">
+    <div className={styles.root} data-testid="inbox-rail" data-archived-view={archivedView || undefined}>
+      {archivedView && (
+        <div className={styles.archiveBar} data-testid="inbox-archived-bar">
+          <button
+            data-command="chat.expand"
+            type="button"
+            className={styles.archiveBackBtn}
+            data-testid="inbox-archived-back"
+            onClick={onExitArchived}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M9.8 3.6 5.4 8l4.4 4.4" />
+            </svg>
+            <span>Archived</span>
+          </button>
+        </div>
+      )}
       <div
         ref={scrollRef}
         className={styles.scroll}
         data-testid="inbox-rail-scroll"
-        onScroll={(e) => onScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          if (!archivedView) onScrollTop(e.currentTarget.scrollTop);
+        }}
       >
         {content}
       </div>

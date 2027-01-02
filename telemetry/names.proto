@@ -867,6 +867,9 @@ enum Action {
   ACTION_REMOVERULE = 59 [(name) = "removeRule"];
   ACTION_FINDMESSAGES = 60 [(name) = "findMessages"];
   ACTION_READINBOX = 61 [(name) = "readInbox"];
+  ACTION_ARCHIVEINBOX = 62 [(name) = "archiveInbox"];
+  ACTION_UNARCHIVEINBOX = 63 [(name) = "unarchiveInbox"];
+  ACTION_UNREADINBOX = 64 [(name) = "unreadInbox"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
@@ -1431,21 +1434,29 @@ enum Control {
   CONTROL_RAIL_TAB_INBOX = 557 [(name) = "rail-tab-inbox"];
   CONTROL_RAIL_TAB_SWITCH = 558 [(name) = "rail-tab-switch"];
   CONTROL_TASK_ESCALATION = 559 [(name) = "task-escalation"];
-  CONTROL_NOTICE_BOT_CHAT = 560 [(name) = "notice-bot-chat"];
-  CONTROL_NOTICE_ITEM = 561 [(name) = "notice-item"];
-  CONTROL_NOTICE_PREVIEW = 562 [(name) = "notice-preview"];
-  CONTROL_ROUTINE_ABOUT_TASK = 563 [(name) = "routine-about-task"];
-  CONTROL_ROUTINE_BOT_CHAT = 564 [(name) = "routine-bot-chat"];
-  CONTROL_ROUTINE_MISSING = 565 [(name) = "routine-missing"];
-  CONTROL_ROUTINE_PRESET = 566 [(name) = "routine-preset"];
-  CONTROL_ROUTINE_RUNS = 567 [(name) = "routine-runs"];
-  CONTROL_ROUTINE_RUNS_EMPTY = 568 [(name) = "routine-runs-empty"];
-  CONTROL_ROUTINE_RUNS_ERROR = 569 [(name) = "routine-runs-error"];
-  CONTROL_SERVICE_BOT_CHAT = 570 [(name) = "service-bot-chat"];
-  CONTROL_SERVICE_EVENTS = 571 [(name) = "service-events"];
-  CONTROL_SERVICE_LOG = 572 [(name) = "service-log"];
-  CONTROL_SERVICE_PRESET = 573 [(name) = "service-preset"];
-  CONTROL_SERVICE_WHAT_HAPPENED = 574 [(name) = "service-what-happened"];
+  CONTROL_INBOX_ARCHIVE = 560 [(name) = "inbox-archive"];
+  CONTROL_INBOX_ARCHIVED_BACK = 561 [(name) = "inbox-archived-back"];
+  CONTROL_INBOX_ARCHIVED_BAR = 562 [(name) = "inbox-archived-bar"];
+  CONTROL_INBOX_ARCHIVED_EMPTY = 563 [(name) = "inbox-archived-empty"];
+  CONTROL_INBOX_ARCHIVED_LIST = 564 [(name) = "inbox-archived-list"];
+  CONTROL_INBOX_ARCHIVED_TOGGLE = 565 [(name) = "inbox-archived-toggle"];
+  CONTROL_INBOX_TOGGLE_READ = 566 [(name) = "inbox-toggle-read"];
+  CONTROL_INBOX_UNARCHIVE = 567 [(name) = "inbox-unarchive"];
+  CONTROL_NOTICE_BOT_CHAT = 568 [(name) = "notice-bot-chat"];
+  CONTROL_NOTICE_ITEM = 569 [(name) = "notice-item"];
+  CONTROL_NOTICE_PREVIEW = 570 [(name) = "notice-preview"];
+  CONTROL_ROUTINE_ABOUT_TASK = 571 [(name) = "routine-about-task"];
+  CONTROL_ROUTINE_BOT_CHAT = 572 [(name) = "routine-bot-chat"];
+  CONTROL_ROUTINE_MISSING = 573 [(name) = "routine-missing"];
+  CONTROL_ROUTINE_PRESET = 574 [(name) = "routine-preset"];
+  CONTROL_ROUTINE_RUNS = 575 [(name) = "routine-runs"];
+  CONTROL_ROUTINE_RUNS_EMPTY = 576 [(name) = "routine-runs-empty"];
+  CONTROL_ROUTINE_RUNS_ERROR = 577 [(name) = "routine-runs-error"];
+  CONTROL_SERVICE_BOT_CHAT = 578 [(name) = "service-bot-chat"];
+  CONTROL_SERVICE_EVENTS = 579 [(name) = "service-events"];
+  CONTROL_SERVICE_LOG = 580 [(name) = "service-log"];
+  CONTROL_SERVICE_PRESET = 581 [(name) = "service-preset"];
+  CONTROL_SERVICE_WHAT_HAPPENED = 582 [(name) = "service-what-happened"];
 }
 
 // A key chord the app acts on. No other key is looked at.

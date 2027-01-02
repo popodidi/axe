@@ -917,9 +917,12 @@ export function useHubDocsList(prefix: string | null) {
 }
 
 /** Subscribes to `inbox.list` via the Main-hosted data hub (only when the server supports `inbox`). */
-export function useHubInbox(enabled = true) {
+export function useHubInbox(enabled = true, archived = false) {
   const api = useAxe();
-  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "inbox.list" } : null), [enabled]);
+  const spec = useMemo<ViewSpec | null>(
+    () => (enabled ? { kind: "inbox.list", ...(archived ? { archived: true } : {}) } : null),
+    [enabled, archived],
+  );
   const snap = useHubView(spec) as InboxListSnapshot | null;
   const refetch = useCallback(() => {
     if (enabled) api.hubTouch("inbox", { force: true });

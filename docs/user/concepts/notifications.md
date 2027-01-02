@@ -125,8 +125,14 @@ axe inbox unarchive chat:4        # bring it back
   routines with schedule, last runs and the task they are about; server notices
   with their full text and clickable links — each linking to its bot's chat);
   Cmd+click opens a canvas pane. Arrows, `J`/`K`, `Enter` and `Esc` navigate
-  the list whenever focus is not in a message box, and a quiet strip at the bottom
-  shows which bots are working.
+  the list whenever focus is not in a message box. Press `E` to archive and move
+  to the next item (opening it if an Inbox item is open, including while a
+  preview opened from Inbox has focus), `U` to mark unread and close the open
+  item, and `Cmd+Z` (`Ctrl+Z` on Linux/Windows) or the 5-second **Undo** toast
+  to undo step by step. Hover or focus a row for its read/unread and archive
+  buttons, right-click for the row menu, and use the **Archived** button in the
+  Inbox header to inspect archived items and move them back. A quiet strip at
+  the bottom shows which bots are working.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The
