@@ -78,8 +78,8 @@ export function Mark({ working = false, size = 16, color = "textSecondary" }: { 
   );
 }
 
-export function Dot({ color, size = 8 }: { color: keyof Theme; size?: number }) {
+export function Dot({ color, size = 8, testID }: { color: keyof Theme; size?: number; testID?: string }) {
   const theme = useTheme();
   const px = size * useScale();
-  return <View style={{ width: px, height: px, borderRadius: px, backgroundColor: theme[color] }} />;
+  return <View testID={testID} style={{ width: px, height: px, borderRadius: px, backgroundColor: theme[color] }} />;
 }
