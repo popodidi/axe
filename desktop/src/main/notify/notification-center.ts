@@ -63,13 +63,29 @@ export function chatTarget(n: AxeNotification): ChatTarget | null {
   return parent === null ? { chatId: chat, threadId: null } : { chatId: parent, threadId: chat };
 }
 
-/** What a click on `n` opens: its chat, or its source by ref; null when it names nothing the app knows. */
+/** What a click on `n` opens: its chat, a server notice, or its source by ref; null when it names nothing the app knows. */
 export function openTarget(n: AxeNotification): OpenTarget | null {
   if (n.kind === "server.node") return { kind: "ref", ref: "page:nodes" };
   if (n.kind === "server.runtime" || n.kind === "server.runtime_result" || n.kind === "server.nearly_out") return { kind: "ref", ref: "page:runtimes" };
   const chat = chatTarget(n);
   if (chat) return { kind: "chat", ...chat };
-  return parseRef(n.source_ref ?? "") ? { kind: "ref", ref: n.source_ref } : null;
+  if (parseRef(n.source_ref ?? "")) return { kind: "ref", ref: n.source_ref };
+  if (n.kind.startsWith("server.") || n.source_ref === "server") {
+    return {
+      kind: "notice",
+      notice: {
+        id: n.id,
+        kind: n.kind,
+        source_ref: n.source_ref,
+        title: n.title,
+        body: n.body,
+        severity: n.severity,
+        data: n.data,
+        created_at: n.created_at,
+      },
+    };
+  }
+  return null;
 }
 
 /**

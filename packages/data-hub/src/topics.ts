@@ -71,6 +71,7 @@ export const VIEW_TOPICS = {
   "goals.list": ["goals"],
   // A routine edit and a firing (it creates a task) both name `tasks`.
   "routines.list": ["tasks"],
+  "routine.tasks": ["tasks"],
   "tunnels.list": ["tunnels"],
   "tunnels.detail": ["tunnels"],
   "pins.list": ["pins"],

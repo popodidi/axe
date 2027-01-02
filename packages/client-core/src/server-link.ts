@@ -957,6 +957,12 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? r.value : [] } : r;
   }
 
+  /** `GET /api/routines/:id/tasks`: a routine's recent firings (newest first). */
+  async listRoutineTasks(routineId: number, signal?: AbortSignal): Promise<Result<unknown[]>> {
+    const r = await this.request<unknown>("GET", `/api/routines/${routineId}/tasks`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? r.value : [] } : r;
+  }
+
   async listTunnels(signal?: AbortSignal): Promise<Result<Tunnel[]>> {
     const r = await this.request<unknown>("GET", "/api/tunnels", undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as Tunnel[]) : [] } : r;

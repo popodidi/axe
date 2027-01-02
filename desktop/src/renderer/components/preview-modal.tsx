@@ -39,8 +39,11 @@ import { PaneFrame } from "../canvas/pane-frame";
 import { DocPreset } from "../canvas/presets/doc-preset";
 import { GeneratedWidgetPane } from "../canvas/presets/generated-widget-pane";
 import { loadStoreWidget } from "../canvas/store-widgets";
+import { RoutinePreset } from "../canvas/presets/routine-preset";
 import { RunPreset } from "../canvas/presets/run-preset";
+import { ServicePreset } from "../canvas/presets/service-preset";
 import { TaskPreset } from "../canvas/presets/task-preset";
+import { NoticePreview } from "./notice-preview";
 import { hubClientFor } from "../hub-client";
 import { focusActiveChatComposer, useHudStore, type PaneView, type PreviewModalItem } from "../hud-store";
 import { holdKeySurface, lastKeySurface } from "../key-scope";
@@ -74,6 +77,10 @@ function widgetIdFor(item: PreviewModalItem): string {
       return "axe.doc";
     case "task":
       return "axe.task";
+    case "service":
+      return "axe.service";
+    case "routine":
+      return "axe.routine";
     case "run":
       return "axe.run";
     case "blob":
@@ -83,6 +90,7 @@ function widgetIdFor(item: PreviewModalItem): string {
     case "widget":
       return item.widgetId;
     case "local_image":
+    case "notice":
       return "axe.blob";
   }
 }
@@ -93,6 +101,10 @@ function initialBindingsFor(item: PreviewModalItem): Record<string, unknown> {
       return { path: item.path, ...(item.version ? { version: item.version } : {}) };
     case "task":
       return { taskId: item.taskId };
+    case "service":
+      return { name: item.name };
+    case "routine":
+      return { routineId: item.routineId };
     case "run":
       return { source: item.source, runId: item.runId };
     case "blob":
@@ -101,6 +113,7 @@ function initialBindingsFor(item: PreviewModalItem): Record<string, unknown> {
       return { ...(item.url ? { url: item.url } : {}), ...(item.tunnelId ? { tunnelId: item.tunnelId } : {}) };
     case "widget":
     case "local_image":
+    case "notice":
       return {};
   }
 }
@@ -111,6 +124,12 @@ function initialTitleFor(item: PreviewModalItem): string {
       return item.path || "Document";
     case "task":
       return `#${item.taskId}`;
+    case "service":
+      return item.name || "Service";
+    case "routine":
+      return `Routine #${item.routineId}`;
+    case "notice":
+      return item.title || item.notices[0]?.title || "Server notice";
     case "run":
       return `Run #${item.runId}`;
     case "blob":
@@ -130,6 +149,12 @@ function previewKeyOf(item: PreviewModalItem): string {
       return `doc:${item.path}@${item.version ?? ""}`;
     case "task":
       return `task:${item.taskId}${item.view ? JSON.stringify(item.view) : ""}`;
+    case "service":
+      return `service:${item.name}`;
+    case "routine":
+      return `routine:${item.routineId}`;
+    case "notice":
+      return `notice:${item.notices.map((n) => n.id).join(",")}:${item.title ?? ""}`;
     case "run":
       return `run:${item.source}/${item.runId}`;
     case "blob":
@@ -153,6 +178,15 @@ function PreviewKindIcon({ kind }: { kind: PreviewModalItem["kind"] }) {
         </>
       ) : kind === "task" ? (
         <IconShapes icon={refIcons.task} />
+      ) : kind === "service" ? (
+        <IconShapes icon={refIcons.service} />
+      ) : kind === "routine" ? (
+        <IconShapes icon={refIcons.routine} />
+      ) : kind === "notice" ? (
+        <>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 5.4v3M8 10.6h.01" />
+        </>
       ) : kind === "run" ? (
         <IconShapes icon={kindIcons.runs} />
       ) : kind === "widget" ? (
@@ -224,7 +258,7 @@ function PreviewPresetBody({
   onTitleChange,
   viewRef,
 }: {
-  item: Exclude<PreviewModalItem, { kind: "local_image" }>;
+  item: Exclude<PreviewModalItem, { kind: "local_image" | "notice" }>;
   paneId: string;
   theme: "dark" | "light";
   visible: boolean;
@@ -470,6 +504,12 @@ function PreviewPresetBody({
     case "task":
       content = <TaskPreset pane={pane} host={host} />;
       break;
+    case "service":
+      content = <ServicePreset pane={pane} host={host} />;
+      break;
+    case "routine":
+      content = <RoutinePreset pane={pane} host={host} />;
+      break;
     case "run":
       content = <RunPreset pane={pane} host={host} overlay />;
       break;
@@ -644,7 +684,7 @@ export function PreviewModal({
   const badge = headerMeta.key === itemKey ? headerMeta.badge : undefined;
 
   const promoteTarget =
-    item.kind === "local_image"
+    item.kind === "local_image" || item.kind === "notice"
       ? null
       : item.kind === "browser"
         ? (liveBrowserUrl?.paneId === paneId ? liveBrowserUrl.url : item.target)
@@ -776,6 +816,17 @@ export function PreviewModal({
 
           {item.kind === "local_image" ? (
             <LocalImagePreview key={itemKey} src={item.src} name={item.name} fitMode={localFitMode} />
+          ) : item.kind === "notice" ? (
+            <PaneFrame beside ownsKey={previewOwnsKey}>
+              <div className={styles.body} data-pane-body="" data-kind="notice">
+                <NoticePreview
+                  key={itemKey}
+                  notices={item.notices}
+                  fallbackTitle={item.title}
+                  onTitleChange={handleTitleChange}
+                />
+              </div>
+            </PaneFrame>
           ) : (
             <PreviewPresetBody
               key={itemKey}

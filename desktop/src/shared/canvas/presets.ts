@@ -20,6 +20,8 @@ const SIZING: Record<WidgetId, WidgetSizing> = {
   "axe.doc": { minWidth: 280, minHeight: 200, preferredRatio: 0.62 },
   "axe.blob": { minWidth: 280, minHeight: 200, preferredRatio: 0.5 },
   "axe.task": { minWidth: 280, minHeight: 200, preferredRatio: 0.45 },
+  "axe.service": { minWidth: 280, minHeight: 200, preferredRatio: 0.48 },
+  "axe.routine": { minWidth: 280, minHeight: 200, preferredRatio: 0.45 },
   "axe.chat": { minWidth: 280, minHeight: 200, preferredRatio: 0.48 },
   "axe.browser": { minWidth: 320, minHeight: 200, preferredRatio: 0.55 },
   "axe.run": { minWidth: 280, minHeight: 200, preferredRatio: 0.5 },

@@ -61,6 +61,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     getNodeMetrics: (q, signal) => bridge.getNodeMetrics(q, signal),
     listGoals: (q, signal) => bridge.listGoals(q, signal),
     listRoutines: (q, signal) => bridge.listRoutines(q, signal),
+    listRoutineTasks: (routineId, signal) => bridge.listRoutineTasks(routineId, signal),
     listTunnels: (signal) => bridge.listTunnels(signal),
     getTunnel: (tunnelId, signal) => bridge.getTunnel(tunnelId, signal),
     listPins: (signal) => bridge.listPins(signal),

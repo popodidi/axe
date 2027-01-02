@@ -10,7 +10,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
-  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.run" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
+  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.service" | "axe.routine" | "axe.run" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
   | { kind: "bot"; bot: string }
   | { kind: "widget"; id: string }
   | { kind: "portal_ref"; ref: string }
@@ -109,6 +109,17 @@ export function parseAppLink(rawTarget: string, { parseUrl, serverHost, isBlobHo
         const taskId = Number(ref.id);
         if (!Number.isSafeInteger(taskId) || taskId <= 0) return { kind: "denied", reason: "invalid_target" };
         return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
+      }
+      case "service": {
+        const name = ref.id.trim();
+        if (!name || name.length > 128) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", widgetId: "axe.service", bindings: { name } };
+      }
+      case "routine": {
+        if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
+        const routineId = Number(ref.id);
+        if (!Number.isSafeInteger(routineId) || routineId <= 0) return { kind: "denied", reason: "invalid_target" };
+        return { kind: "preset", widgetId: "axe.routine", bindings: { routineId } };
       }
       case "run": {
         const run = parseRunId(ref.id);
@@ -220,6 +231,29 @@ function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
     const taskId = Number(taskMatch[1]);
     if (Number.isSafeInteger(taskId) && taskId > 0) {
       return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
+    }
+  }
+
+  // `/services/<name>`
+  const serviceMatch = /^\/services\/([^/]+)(?:\/|$)/.exec(pathname);
+  if (serviceMatch) {
+    let name: string;
+    try {
+      name = decodeURIComponent(serviceMatch[1]!);
+    } catch {
+      name = serviceMatch[1]!;
+    }
+    if (name && name.length <= 128) {
+      return { kind: "preset", widgetId: "axe.service", bindings: { name } };
+    }
+  }
+
+  // `/routines/<id>`
+  const routineMatch = /^\/routines\/(\d+)(?:\/|$)/.exec(pathname);
+  if (routineMatch) {
+    const routineId = Number(routineMatch[1]);
+    if (Number.isSafeInteger(routineId) && routineId > 0) {
+      return { kind: "preset", widgetId: "axe.routine", bindings: { routineId } };
     }
   }
 

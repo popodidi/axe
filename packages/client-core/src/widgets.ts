@@ -3,7 +3,7 @@
  * search entries and content from this list: described widgets come as blocks
  * (blocks.ts), and for the `custom` ones the client brings a component.
  */
-import { kindIcons } from "@axe-os/tokens";
+import { kindIcons, refIcons } from "@axe-os/tokens";
 import { custom, NO_VALUES, type Values, type Widget } from "./widget";
 import { fleet } from "./widget-fleet";
 import { runs } from "./widget-runs";
@@ -70,6 +70,30 @@ const task = custom({
   inputs: { type: "object", additionalProperties: false, required: ["taskId"], properties: { taskId: { type: "integer", minimum: 1 } } },
   settings: { type: "object", additionalProperties: false, properties: { tab: { type: "string", enum: ["spec", "artifacts", "events", "runs"] } } },
   defaults: { tab: "spec" },
+});
+
+/** One service: state, what happened, its bot's chat and the last 100 log lines. */
+const service = custom({
+  id: "axe.service",
+  title: "Service",
+  icon: refIcons.service,
+  heading: (i) => String(i.name ?? "Service"),
+  views: ["services.list", "service.logs", "nodes.list", "inbox.list"],
+  inputs: { type: "object", additionalProperties: false, required: ["name"], properties: { name: { type: "string", minLength: 1, maxLength: 128 } } },
+  settings: NO_VALUES,
+  defaults: {},
+});
+
+/** One routine: schedule, last runs, the task it is about and its bot's chat. */
+const routine = custom({
+  id: "axe.routine",
+  title: "Routine",
+  icon: refIcons.routine,
+  heading: (i) => `Routine #${String(i.routineId ?? "")}`,
+  views: ["routines.list", "routine.tasks", "inbox.list"],
+  inputs: { type: "object", additionalProperties: false, required: ["routineId"], properties: { routineId: { type: "integer", minimum: 1 } } },
+  settings: NO_VALUES,
+  defaults: {},
 });
 
 const chat = custom({
@@ -225,7 +249,7 @@ const terminal = custom({
 });
 
 /** In the order search lists them. */
-export const WIDGETS = [doc, blob, task, chat, browser, tasks, cost, runs, run, attention, services, fleet, goals, pulse, terminal] as const;
+export const WIDGETS = [doc, blob, task, service, routine, chat, browser, tasks, cost, runs, run, attention, services, fleet, goals, pulse, terminal] as const;
 
 type Entry = (typeof WIDGETS)[number];
 export type WidgetId = Entry["id"];

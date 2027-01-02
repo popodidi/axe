@@ -176,6 +176,104 @@ describe("Desktop Inbox in ChatRail", () => {
     input.remove();
   });
 
+  it("opens service, routine, and server notice rows as native previews, never a web portal page", async () => {
+    const groups: InboxGroup[] = [
+      {
+        group: "service:payments",
+        kind: "service",
+        name: "payments",
+        new: 1,
+        waiting: false,
+        state: "failed",
+        failures: 3,
+        more: false,
+        events: [
+          {
+            id: 21,
+            principal: "owner",
+            kind: "service.failed",
+            origin_channel: "",
+            source_ref: "service:payments",
+            title: "payments failed",
+            body: "Exited with code 1",
+            severity: "high",
+            data: {},
+            created_at: new Date().toISOString(),
+            read_at: null,
+          },
+        ],
+      },
+      {
+        group: "routine:7",
+        kind: "routine",
+        name: "morning-digest",
+        new: 1,
+        waiting: false,
+        state: null,
+        failures: null,
+        more: false,
+        events: [
+          {
+            id: 22,
+            principal: "owner",
+            kind: "routine.fired",
+            origin_channel: "",
+            source_ref: "routine:7",
+            title: "morning-digest",
+            body: "Created task #402",
+            severity: "normal",
+            data: { task_id: 402 },
+            created_at: new Date().toISOString(),
+            read_at: null,
+          },
+        ],
+      },
+      {
+        group: "server",
+        kind: "server",
+        name: "Server",
+        new: 1,
+        waiting: false,
+        state: null,
+        failures: null,
+        more: false,
+        events: [
+          {
+            id: 23,
+            principal: "owner",
+            kind: "server.notice",
+            origin_channel: "",
+            source_ref: "server",
+            title: "Disk space low",
+            body: "Check task:402 and https://example.org/docs",
+            severity: "high",
+            data: { bot: "cos" },
+            created_at: new Date().toISOString(),
+            read_at: null,
+          },
+        ],
+      },
+    ];
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 3, groups, next: null },
+    });
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row-service:payments")).toBeTruthy());
+
+    fireEvent.click(screen.getByTestId("inbox-row-service:payments"));
+    await waitFor(() => expect(hud.getState().preview).toEqual({ kind: "service", name: "payments", target: "service:payments" }));
+
+    fireEvent.click(screen.getByTestId("inbox-row-routine:7"));
+    await waitFor(() => expect(hud.getState().preview).toEqual({ kind: "routine", routineId: 7, target: "routine:7" }));
+
+    fireEvent.click(screen.getByTestId("inbox-row-server"));
+    await waitFor(() => expect(hud.getState().preview?.kind).toBe("notice"));
+    const noticePreview = hud.getState().preview;
+    expect(noticePreview?.kind === "notice" ? noticePreview.notices[0]?.title : null).toBe("Disk space low");
+  });
+
   it("shows empty state when Inbox has no groups", async () => {
     setup({
       capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],

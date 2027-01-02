@@ -127,7 +127,10 @@ describe("client-core inbox", () => {
 
     expect(inboxOpenTarget(grp({ group: "runtime:n1:codex-1", kind: "runtime", name: "Codex 1" }))).toEqual({ kind: "ref", ref: "page:runtimes" });
     expect(inboxOpenTarget(grp({ group: "node:office-mini", kind: "node", name: "office-mini" }))).toEqual({ kind: "ref", ref: "page:nodes" });
-    expect(inboxOpenTarget(grp({ group: "server", kind: "server", name: "Server" }))).toEqual({ kind: "server" });
+    expect(inboxOpenTarget(grp({ group: "server", kind: "server", name: "Server" }))).toEqual({
+      kind: "server",
+      notices: [expect.objectContaining({ id: 10 })],
+    });
   });
 
   it("keeps just-read rows pinned in New until leaving", () => {

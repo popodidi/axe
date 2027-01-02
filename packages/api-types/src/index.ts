@@ -816,6 +816,18 @@ export type RoutineSummary = {
   created_at: string;
   updated_at: string;
 };
+/** One firing of a routine (`GET /api/routines/:id/tasks`), without the task snapshot. */
+export type RoutineRun = {
+  id: number;
+  task_id: number;
+  /** Scheduled epoch seconds, if any. */
+  scheduled_at: number | null;
+  created_at: string;
+  /** State of the task created by this firing (`done`, `escalated`, `in_progress`, ...). */
+  state: string;
+  /** Title of the task created by this firing. */
+  title: string;
+};
 /** A node's telemetry series (`GET /api/node/metrics`). */
 export type NodeSeries = WireNodeSeries;
 /** One node sample: CPU, memory, disk, load and the runs on it. */

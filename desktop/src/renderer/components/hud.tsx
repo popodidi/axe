@@ -768,7 +768,7 @@ export function Hud({
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
-      void links?.openControlPlane({ path: "/", preview: !pane, pane, newTab });
+      s.setPreview({ kind: "notice", title: row.title, notices: target.notices });
       if (railOverlay) s.setNarrowRailOpen(false);
     },
     [api, links, list, railOverlay, store],

@@ -35,6 +35,12 @@
   max-height: var(--preview-modal-height);
 }
 
+.sheet[data-kind="notice"] {
+  width: var(--preview-modal-notice-width);
+  height: auto;
+  max-height: var(--preview-modal-height);
+}
+
 /* Continuous surface header — no bottom border separator; hierarchy comes from spacing and typography. */
 .header {
   display: flex;

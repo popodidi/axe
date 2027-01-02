@@ -17,7 +17,7 @@ import type {
   ViewSnapshot,
   ViewSpec,
 } from "./types";
-import { goalsListKey, nodeMetricsKey, routinesListKey, serviceLogsKey, servicesListKey } from "./ops-lists";
+import { goalsListKey, nodeMetricsKey, routinesListKey, routineTasksKey, serviceLogsKey, servicesListKey } from "./ops-lists";
 import { asksListKey, runsListKey } from "./runs-list";
 import { tasksListFetchKey } from "./tasks-list";
 
@@ -102,6 +102,8 @@ export function viewKey(spec: ViewSpec): string {
       return goalsListKey(spec);
     case "routines.list":
       return routinesListKey(spec);
+    case "routine.tasks":
+      return routineTasksKey(spec);
     case "tunnels.list":
       return "tunnels.list";
     case "tunnels.detail":
@@ -400,6 +402,7 @@ export function computePatch(
     case "node.metrics":
     case "goals.list":
     case "routines.list":
+    case "routine.tasks":
     case "tunnels.list":
     case "tunnels.detail":
     case "pins.list":

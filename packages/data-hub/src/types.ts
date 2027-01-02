@@ -13,6 +13,7 @@ import type {
   InboxReadBody,
   InboxReadResult,
   NodeSeries,
+  RoutineRun,
   RoutineSummary,
   Service,
   ServiceLog,
@@ -212,6 +213,8 @@ export type AxeTransport = {
   listGoals?(q?: GoalsQuery, signal?: AbortSignal): Promise<Result<Goal[]>>;
   /** `GET /api/routines`: every routine with its schedule and next firing. */
   listRoutines?(q?: RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>>;
+  /** `GET /api/routines/:id/tasks`: a routine's recent firings (newest first). */
+  listRoutineTasks?(routineId: number, signal?: AbortSignal): Promise<Result<unknown[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
   /** The pinned widgets and docs; a server without a pin list answers 404. */
@@ -336,6 +339,7 @@ export type ViewSpec =
     }
   | { kind: "goals.list"; state?: string; bot?: string; label?: string }
   | { kind: "routines.list"; owner?: string; label?: string }
+  | { kind: "routine.tasks"; routineId: number }
   | { kind: "tunnels.list" }
   | { kind: "pins.list" }
   | { kind: "inbox.list" }
@@ -695,6 +699,15 @@ export type RoutinesListSnapshot = ViewFreshness & {
   error: string | null;
 };
 
+/** A routine's recent firings (`GET /api/routines/:id/tasks`), newest first. */
+export type RoutineTasksSnapshot = ViewFreshness & {
+  kind: "routine.tasks";
+  routineId: number;
+  status: ViewStatus;
+  runs: RoutineRun[];
+  error: string | null;
+};
+
 /** Server-side `tasks.list` filters (`GET /api/tasks`). */
 export type TasksListQuery = { state?: string; owner?: string; label?: string; node?: string; repo?: string };
 
@@ -832,6 +845,7 @@ export type ViewSnapshot =
   | NodeMetricsSnapshot
   | GoalsListSnapshot
   | RoutinesListSnapshot
+  | RoutineTasksSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
   | PinsListSnapshot
@@ -900,6 +914,8 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                 ? GoalsListSnapshot
                                                 : S extends { kind: "routines.list" }
                                                   ? RoutinesListSnapshot
+                                                  : S extends { kind: "routine.tasks" }
+                                                    ? RoutineTasksSnapshot
                                     : S extends { kind: "tunnels.list" }
                                       ? TunnelsListSnapshot
                                       : S extends { kind: "tunnels.detail" }

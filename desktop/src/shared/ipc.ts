@@ -12,7 +12,7 @@ export type { SyncState };
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { DocCommentWrite, DocCommentResult } from "@axe-os/client-core/doc-comments";
 import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
-import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, tooLarge, type WidgetManifest } from "@axe-os/client-core";
+import { type BridgeEvent, type ConnState, type ConnStatus, type NoticeInput, PIN_SIZES, pinSizes, tooLarge, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -46,8 +46,11 @@ export type PlacementOf = { bot: string; /** Its runs on one channel only. */ ch
 
 /** A chat to open in the window: a thread opens over its parent. */
 export type ChatTarget = { chatId: number; threadId: number | null };
-/** What a clicked notification opens: a chat in the main chat, or any other ref by the click rule. */
-export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
+/** What a clicked notification opens: a chat in the main chat, a server notice, or any other ref by the click rule. */
+export type OpenTarget =
+  | ({ kind: "chat" } & ChatTarget)
+  | { kind: "ref"; ref: string }
+  | { kind: "notice"; notice: NoticeInput };
 
 /** What to find in a native view: `step` 0 starts anew, 1 and -1 go to the next and the previous match. */
 export type FindInView = { text: string; step: 0 | 1 | -1 };
@@ -690,6 +693,8 @@ const opsViewSpec = (r: Record<string, unknown>): ViewSpec | null => {
       return { kind: "goals.list", ...optText(r, ["state", "bot", "label"], 128) };
     case "routines.list":
       return { kind: "routines.list", ...optText(r, ["owner", "label"], 128) };
+    case "routine.tasks":
+      return { kind: "routine.tasks", routineId: id(r.routineId, "routineId") };
     default:
       return null;
   }
@@ -1336,6 +1341,7 @@ export const validate = {
       case "node.metrics":
       case "goals.list":
       case "routines.list":
+      case "routine.tasks":
         return [opsViewSpec(r)!] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;

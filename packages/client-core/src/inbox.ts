@@ -12,7 +12,7 @@ export type InboxOpenTarget =
   | { kind: "chat"; chatId: number; threadId: null; readOnly: boolean; messageId: number | null }
   | { kind: "thread"; chatId: number; parentChatId: number | null; messageId: number | null }
   | { kind: "ref"; ref: string }
-  | { kind: "server" };
+  | { kind: "server"; notices: InboxNotification[] };
 
 export type InboxRowModel = {
   group: string;
@@ -185,7 +185,7 @@ export function inboxOpenTarget(group: InboxGroup): InboxOpenTarget {
     if (parseRef(group.group)) return { kind: "ref", ref: group.group };
     if (latest?.source_ref && parseRef(latest.source_ref)) return { kind: "ref", ref: latest.source_ref };
   }
-  return { kind: "server" };
+  return { kind: "server", notices: [...group.events] };
 }
 
 /** Builds the display model for one Inbox row. */

@@ -57,7 +57,7 @@
 import { createContext, useContext } from "react";
 import type { RunSource } from "@axe-os/data-hub";
 import type { ChatMessage } from "../shared/api-types";
-import type { SEARCH_FILTERS } from "@axe-os/client-core";
+import type { NoticeInput, SEARCH_FILTERS } from "@axe-os/client-core";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { INBOX_RAIL_WIDTH, RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
@@ -72,6 +72,9 @@ export type PaneView = { config?: Record<string, unknown>; uiState?: Record<stri
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; view?: PaneView; target: string }
+  | { kind: "service"; name: string; target: string }
+  | { kind: "routine"; routineId: number; target: string }
+  | { kind: "notice"; title?: string; notices: readonly NoticeInput[] }
   | { kind: "run"; source: RunSource; runId: number; view?: PaneView; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }

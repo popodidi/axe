@@ -284,6 +284,8 @@ export class MockApi implements AxeApi {
   goals: import("@axe-os/api-types").Goal[] = [];
   /** `GET /api/routines` rows (the full routine, as the server sends it). */
   routines: Record<string, unknown>[] = [];
+  /** `GET /api/routines/:id/tasks` rows by routine id. */
+  routineTasks = new Map<number, Record<string, unknown>[]>();
   /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
   stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
@@ -473,6 +475,13 @@ export class MockApi implements AxeApi {
         listRoutines: async (q) => {
           this.resourceReads.set("routines.list", (this.resourceReads.get("routines.list") ?? 0) + 1);
           return { ok: true, value: structuredClone(this.routines.filter((r) => !q?.owner || r.owner === q.owner)) };
+        },
+        listRoutineTasks: async (routineId) => {
+          const key = `routine.tasks:${routineId}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const f = this.failing.get(key) ?? this.failing.get("routine.tasks");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          return { ok: true, value: structuredClone(this.routineTasks.get(routineId) ?? []) };
         },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;

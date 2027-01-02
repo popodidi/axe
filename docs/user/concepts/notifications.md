@@ -120,8 +120,11 @@ axe inbox unarchive chat:4        # bring it back
   without the `inbox` capability). The panel widens while Inbox is open (380 px by
   default, draggable and remembered per profile) and yields first when the window
   narrows; **Bots** keeps its own width. Clicking a row opens the chat, thread
-  beside its bot's chat, or preview modal (with an escalated task's question on
-  top); Cmd+click opens a canvas pane. Arrows, `J`/`K`, `Enter` and `Esc` navigate
+  beside its bot's chat, or native preview modal (tasks with the escalation's
+  question on top; services with state, what happened and the last 100 log lines;
+  routines with schedule, last runs and the task they are about; server notices
+  with their full text and clickable links — each linking to its bot's chat);
+  Cmd+click opens a canvas pane. Arrows, `J`/`K`, `Enter` and `Esc` navigate
   the list whenever focus is not in a message box, and a quiet strip at the bottom
   shows which bots are working.
 - **A muted chat** has no group while it is muted.

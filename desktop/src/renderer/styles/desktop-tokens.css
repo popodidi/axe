@@ -330,6 +330,7 @@
      generous breathing room, continuous surface header + body, and rounded rim. */
   --preview-modal-inset: 36px;
   --preview-modal-width: min(92vw, 980px);
+  --preview-modal-notice-width: min(92vw, 640px);
   --preview-modal-min-width: 420px;
   --preview-modal-height: min(86vh, 760px);
   --preview-modal-radius: 16px;

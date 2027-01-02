@@ -140,7 +140,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "preview"; kind: "doc" | "task" | "run" | "blob" | "browser" | "widget" }
+  | { ok: true; action: "preview"; kind: "doc" | "task" | "service" | "routine" | "run" | "blob" | "browser" | "widget" }
   | { ok: true; action: "chat"; chatId: number; threadId?: number }
   | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
@@ -522,7 +522,11 @@ export async function dispatchAppLink(
           ? `doc:${String(parsed.bindings.path)}`
           : parsed.widgetId === "axe.task"
             ? `task:${String(parsed.bindings.taskId)}`
-            : parsed.widgetId === "axe.run"
+            : parsed.widgetId === "axe.service"
+              ? `service:${String(parsed.bindings.name)}`
+              : parsed.widgetId === "axe.routine"
+                ? `routine:${String(parsed.bindings.routineId)}`
+                : parsed.widgetId === "axe.run"
               ? `run:${String(parsed.bindings.source)}/${String(parsed.bindings.runId)}`
             : parsed.widgetId === "axe.blob"
               ? `blob:${String(parsed.bindings.sha256)}`
@@ -620,6 +624,22 @@ export async function dispatchAppLink(
           target: rawTarget.trim(),
         });
         return { ok: true, action: "preview", kind: "task" };
+      }
+      if (parsed.widgetId === "axe.service") {
+        ctx.hud.getState().setPreview({
+          kind: "service",
+          name: String(bindings.name),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "service" };
+      }
+      if (parsed.widgetId === "axe.routine") {
+        ctx.hud.getState().setPreview({
+          kind: "routine",
+          routineId: Number(bindings.routineId),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "routine" };
       }
       if (parsed.widgetId === "axe.run") {
         ctx.hud.getState().setPreview({

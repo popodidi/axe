@@ -9,6 +9,7 @@ import type {
   HubClock,
   NodeMetricsSnapshot,
   RoutinesListSnapshot,
+  RoutineTasksSnapshot,
   RuntimesListSnapshot,
   ServiceLogsSnapshot,
   ServicesListSnapshot,
@@ -328,6 +329,31 @@ describe("AxeDataHub operations views", () => {
     hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });
     await flush();
     expect(listRoutines).toHaveBeenCalledTimes(3);
+  });
+
+  it("lists routine firings without their snapshot and handles missing fields from older servers", async () => {
+    const listRoutineTasks = vi.fn(async () => ({
+      ok: true as const,
+      value: [
+        { id: 10, task_id: 402, scheduled_at: 1767260000, created_at: "2027-01-01T09:00:00Z", state: "done", title: "Morning digest", snapshot: { detail: "secret spec" } },
+        { task_id: 401 },
+        { id: 8, title: "malformed without task_id" },
+      ] as unknown[],
+    }));
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listRoutineTasks }), clock, coalesceMs: 0 });
+    let snap: RoutineTasksSnapshot | null = null;
+    hub.subscribe({ kind: "routine.tasks", routineId: 7 }, (s) => (snap = s));
+    await flush();
+    expect(listRoutineTasks).toHaveBeenCalledWith(7, expect.anything());
+    expect(snap!.runs).toEqual([
+      { id: 10, task_id: 402, scheduled_at: 1767260000, created_at: "2027-01-01T09:00:00Z", state: "done", title: "Morning digest" },
+      { id: 401, task_id: 401, scheduled_at: null, created_at: "", state: "", title: "" },
+    ]);
+    expect(JSON.stringify(snap)).not.toContain("secret spec");
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    await flush();
+    expect(listRoutineTasks).toHaveBeenCalledTimes(2);
   });
 
   it("errors a view the transport does not support", async () => {

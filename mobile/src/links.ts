@@ -50,6 +50,8 @@ export function leads(target: string): boolean {
 /** The widgets not made of blocks, each by what the sheet shows for it; a chat has a screen of its own. One without a line here does not compile. */
 const CUSTOM: CustomWidgets<((b: Values) => Item) | "screen"> = {
   "axe.task": (b) => ({ kind: "task", id: Number(b.taskId) }),
+  "axe.service": "desktop-only",
+  "axe.routine": "desktop-only",
   "axe.run": (b) => ({ kind: "run", source: b.source === "bot" ? "bot" : "task", runId: Number(b.runId) }),
   "axe.doc": (b) => ({ kind: "doc", path: String(b.path), version: b.version as string | undefined }),
   "axe.blob": (b) => ({ kind: "blob", sha256: String(b.sha256), name: b.name as string | undefined }),
@@ -79,6 +81,8 @@ export function itemOf(target: string): Item | null {
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
   if (l.kind === "widget") return STORE_WIDGETS ? { kind: "store", id: l.id } : { kind: "other", ref: `widget:${l.id}` };
   if (l.kind !== "preset") return null;
+  if (l.widgetId === "axe.service") return { kind: "other", ref: `service:${String(l.bindings.name)}` };
+  if (l.widgetId === "axe.routine") return { kind: "other", ref: `routine:${String(l.bindings.routineId)}` };
   if (l.widgetId === "axe.browser") return { kind: "other", ref: `tunnel:${String(l.bindings.tunnelId)}` };
   const show = CUSTOM[l.widgetId];
   return typeof show === "function" ? show(l.bindings) : null;

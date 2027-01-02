@@ -15,6 +15,7 @@ export * from "./glance";
 export * from "./html-csp";
 export * from "./image-src";
 export * from "./inbox";
+export * from "./item-views";
 export * from "./node-title";
 export * from "./messages";
 export * from "./nodes";
@@ -57,7 +58,7 @@ export {
 } from "./widget";
 export { fleet, type FleetData } from "./widget-fleet";
 export { runCounts, runs, RUNS_LIMIT, type RunsData } from "./widget-runs";
-export { SERVICE_LOG_LINES, serviceCounts, serviceDetail, serviceNodeLabel, services, serviceTime, serviceTone, stateWord, type ServicesData } from "./widget-services";
+export { SERVICE_LOG_LINES, serviceCounts, serviceDetail, serviceLogBlocks, serviceNodeLabel, services, serviceTime, serviceTone, stateWord, type ServicesData } from "./widget-services";
 export { stateCounts, tasks, TASKS_ROW_LIMIT, type TasksData } from "./widget-tasks";
 export * from "./pulse";
 export * from "./tile";
