@@ -647,3 +647,205 @@ test.describe("Desktop Inbox stacks (I-5)", () => {
     }
   });
 });
+
+
+test.describe("Desktop Inbox (I-7)", () => {
+  test("side chat switch with scroll & draft, unified switch/menu bar/Dock numbers, Cmd+K, RC, and banners", async () => {
+    const axe = new LocalAxe();
+    await axe.start();
+    try {
+      axe.cli("bot", "add", "atlas");
+      axe.cli("bot", "add", "harbor");
+      axe.cli("subscription", "set", "--all");
+      axe.cli("subscription", "set", "--all-chats");
+
+      // Create an escalated task (1 thing)
+      axe.cli("task", "add", "--title", "January price list", "--owner", "bot:atlas");
+      axe.cliAs(
+        { AXE_ACTOR: "bot:atlas" },
+        "task",
+        "escalate",
+        "1",
+        "--blocked",
+        "Should schools keep the old rate?",
+        "--resolver",
+        "owner: decide",
+        "--resume",
+        "decided",
+        "--class",
+        "decision",
+      );
+
+      // Pair harbor first (3 unread bot messages = 1 thing!), then atlas (25 owner messages so atlas opens by default and is scrollable)
+      const harborChat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:harbor" });
+      axe.cliAs({ AXE_ACTOR: "bot:harbor" }, "chat", "send", String(harborChat.id), "First message from harbor");
+      axe.cliAs({ AXE_ACTOR: "bot:harbor" }, "chat", "send", String(harborChat.id), "Second message from harbor");
+      axe.cliAs({ AXE_ACTOR: "bot:harbor" }, "chat", "send", String(harborChat.id), "Third message from harbor");
+
+      const atlasChat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:atlas" });
+      for (let i = 1; i <= 25; i++) {
+        await axe.api("POST", `/api/chats/${atlasChat.id}/messages`, {
+          text: `History line ${i} — keeping the chat scrollable for side-chat spot check.`,
+          client: "headless_cli",
+        });
+      }
+
+      const app = await electron.launch({
+        args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: join(axe.dir, "desktop-home"),
+          DISPLAY: process.env.DISPLAY ?? "",
+          XAUTHORITY: process.env.XAUTHORITY ?? "",
+          AXE_SERVER: axe.url,
+          AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+          AXE_DESKTOP_USER_DATA: join(axe.dir, "user-data"),
+          AXE_DESKTOP_TRAY: "1",
+          AXE_DESKTOP_TEST_HOOKS: "1",
+          DO_NOT_TRACK: "1",
+        },
+      });
+      try {
+        const page = await app.firstWindow();
+        await expect(page.getByTestId("hud")).toBeVisible({ timeout: 30_000 });
+        const offer = page.getByTestId("notify-offer").getByRole("button", { name: /Not now|Dismiss/i });
+        if (await offer.isVisible().catch(() => false)) await offer.click();
+
+        // Ensure Side chat mode
+        if ((await page.getByTestId("hud").getAttribute("data-form")) !== "side") {
+          await page.getByTestId("chrome-chat-layout").click();
+        }
+        await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+
+        // 1. Compare all three numbers in one test: switch, menu bar, Dock
+        // 3 messages from harbor (1 thing) + 1 escalated task (1 thing) = 2 things (NOT 4 messages!)
+        await expect(page.getByTestId("rail-inbox-count")).toHaveText("2", { timeout: 20_000 });
+        await expect
+          .poll(
+            () =>
+              app.evaluate(() => {
+                const h = (globalThis as { __axeDesktop?: { tray?: { currentTitle: string; items(): { id: string; label: string }[] }; badgeCount?: number } }).__axeDesktop;
+                const unreadItem = h?.tray?.items().find((i) => i.id === "unread")?.label ?? "";
+                return { trayTitle: h?.tray?.currentTitle ?? "", unreadItem, dockBadge: h?.badgeCount ?? -1 };
+              }),
+            { timeout: 15_000 },
+          )
+          .toEqual({ trayTitle: "2", unreadItem: "Inbox · 2 new", dockBadge: 2 });
+
+        // 2. Side chat: scroll to a specific spot & type a draft -> switch to Inbox -> back to Bots preserves both
+        const composer = page.locator('[data-pane="primary"] [data-composer-input]').first();
+        await expect(composer).toBeVisible({ timeout: 15_000 });
+        await composer.click();
+        await page.keyboard.type("side draft stays intact");
+
+        // Wait for history messages to render so the message lane is scrollable
+        await expect(page.locator('[data-pane="primary"] [role="log"]')).toContainText("History line 25", { timeout: 10_000 });
+        const scrollBefore = await page.evaluate(() => {
+          const lane = document.querySelector<HTMLElement>('[data-pane="primary"] [role="log"]');
+          if (!lane) return -1;
+          lane.scrollTop = 120;
+          return lane.scrollTop;
+        });
+        expect(scrollBefore).toBeGreaterThan(0);
+
+        // Switch to Inbox via Side chat header switch
+        await page.getByTestId("rail-tab-inbox").click();
+        await expect(page.getByTestId("inbox-rail")).toBeVisible({ timeout: 10_000 });
+        await expect(page.getByTestId("inbox-row-task:1")).toBeVisible();
+
+        // Switch back to Bots -> exact same chat, scroll spot, and draft
+        await page.getByTestId("rail-tab-bots").click();
+        await expect(page.getByTestId("inbox-rail")).toBeHidden();
+        await expect(composer).toContainText("side draft stays intact");
+        const scrollAfter = await page.evaluate(() => {
+          const lane = document.querySelector<HTMLElement>('[data-pane="primary"] [role="log"]');
+          return lane ? lane.scrollTop : -1;
+        });
+        expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(4);
+
+        // 3. Cmd+K "Inbox" works from Side chat AND with chat hidden
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${mod}+k`);
+        const cmdkInput = page.getByPlaceholder(/Search/i);
+        await expect(cmdkInput).toBeVisible();
+        await cmdkInput.fill("inbox");
+        await page.getByRole("option", { name: /Inbox/i }).click();
+        await expect(page.getByTestId("inbox-rail")).toBeVisible({ timeout: 10_000 });
+
+        // Return to Bots, then hide chat (Cmd+B / Ctrl+B), then open Inbox via Cmd+K
+        await page.getByTestId("rail-tab-bots").click();
+        await page.keyboard.press(`${mod}+b`);
+        await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
+        await page.keyboard.press(`${mod}+k`);
+        await expect(cmdkInput).toBeVisible();
+        await cmdkInput.fill("inbox");
+        await page.getByRole("option", { name: /Inbox/i }).click();
+        await expect(page.getByTestId("hud")).not.toHaveAttribute("data-form", "hidden");
+        await expect(page.getByTestId("inbox-rail")).toBeVisible({ timeout: 10_000 });
+
+        // 4. Remote control: inbox.state, inbox.open (unread until owner uses window), inbox.close
+        await expect.poll(() => axe.cli("rc", "list"), { timeout: 15_000 }).toContain("connected");
+        const stateOut = axe.cli("rc", "show", "inbox.state", "--json");
+        const stateJson = JSON.parse(stateOut) as { state: { "inbox.state": { open: boolean; count: number } } };
+        expect(stateJson.state["inbox.state"].open).toBe(true);
+        expect(stateJson.state["inbox.state"].count).toBe(2);
+
+        // Close via RC
+        axe.cli("rc", "do", "inbox.close");
+        await expect(page.getByTestId("inbox-rail")).toBeHidden({ timeout: 10_000 });
+
+        // Open task:1 via RC -> preview opens, but task:1 stays UNREAD until the owner interacts with the window!
+        axe.cli("rc", "do", "inbox.open", "group=task:1");
+        const escCallout = page.locator('[data-testid^="task-escalation-"]').first();
+        await expect(escCallout).toBeVisible({ timeout: 15_000 });
+        await page.waitForTimeout(400);
+        // Count is STILL 2 across switch, menu bar, and Dock
+        await expect(page.getByTestId("rail-inbox-count")).toHaveText("2");
+
+        // Owner uses the window (clicks the preview) -> task:1 turns read, all 3 numbers drop to 1!
+        await escCallout.click();
+        await expect(page.getByTestId("rail-inbox-count")).toHaveText("1", { timeout: 15_000 });
+        await expect
+          .poll(
+            () =>
+              app.evaluate(() => {
+                const h = (globalThis as { __axeDesktop?: { tray?: { currentTitle: string }; badgeCount?: number } }).__axeDesktop;
+                return { trayTitle: h?.tray?.currentTitle ?? "", dockBadge: h?.badgeCount ?? -1 };
+              }),
+            { timeout: 15_000 },
+          )
+          .toEqual({ trayTitle: "1", dockBadge: 1 });
+        await page.keyboard.press("Escape");
+
+        // 5. Banner click: opens target as today without hijacking panel AND marks the Inbox row read
+        await page.getByTestId("rail-tab-bots").click();
+        await expect(page.getByTestId("inbox-rail")).toBeHidden();
+        const unreadNotifs = await axe.api<{ notifications: { id: number; source_ref: string }[] }>("GET", "/api/notifications?unread=1");
+        const harborNotif = unreadNotifs.notifications.find((n) => n.source_ref.startsWith(`chat:${harborChat.id}:`));
+        expect(harborNotif).toBeTruthy();
+        await app.evaluate((_, id) => {
+          const h = (globalThis as { __axeDesktop?: { notifications?: { open(n: number): void } } }).__axeDesktop;
+          h?.notifications?.open(id);
+        }, harborNotif!.id);
+
+        // Panel stays on Bots (banner does not switch to Inbox), harbor chat opens, and Inbox count drops to 0!
+        await expect(page.getByTestId("inbox-rail")).toBeHidden();
+        await expect(page.getByTestId("rail-inbox-count")).toBeHidden({ timeout: 15_000 });
+        await expect
+          .poll(
+            () =>
+              app.evaluate(() => {
+                const h = (globalThis as { __axeDesktop?: { tray?: { currentTitle: string }; badgeCount?: number } }).__axeDesktop;
+                return { trayTitle: h?.tray?.currentTitle ?? "", dockBadge: h?.badgeCount ?? -1 };
+              }),
+            { timeout: 15_000 },
+          )
+          .toEqual({ trayTitle: "", dockBadge: 0 });
+      } finally {
+        await app.close();
+      }
+    } finally {
+      axe.stop();
+    }
+  });
+});

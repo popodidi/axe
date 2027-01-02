@@ -4,12 +4,13 @@
  * the owner has there, and nothing here can send it: the API these get
  * (`RcApi`) has no such method.
  */
-import type { Chat } from "../shared/api-types";
+import type { Chat, InboxEvents } from "../shared/api-types";
+import type { InboxListSnapshot } from "@axe-os/data-hub";
 import { draftKey, encodeDraftWire } from "@axe-os/client-core";
 import type { AxeApi, Result } from "../shared/ipc";
 import { rcError, type RcUiReply } from "../shared/rc";
 import { type DraftStoreApi } from "./draft-store";
-import { hubLoadUntil } from "./hub-client";
+import { hubLoadUntil, hubReadInbox } from "./hub-client";
 import type { HudStore } from "./hud-store";
 import { showInMainChat } from "./link-router";
 
@@ -26,11 +27,24 @@ export type RcApi = Pick<AxeApi, (typeof METHODS)[number]> & {
   loadMessage(chat: number, message: number): Promise<boolean>;
   /** Which speech model voice input uses; null: automatic. The app's other settings stay out of reach. */
   setVoiceModel(model: string | null): Promise<Result<unknown>>;
+  /** Current Inbox list snapshot from Main's data hub (read-only). */
+  getInbox(): Promise<InboxListSnapshot | null>;
+  /** Older events for one Inbox group (read-only). */
+  listInboxEvents(group: string, before?: number, archived?: boolean): Promise<Result<InboxEvents>>;
 };
 
 export function rcApi(api: AxeApi): RcApi {
   const own = Object.fromEntries(METHODS.filter((m) => api[m]).map((m) => [m, (...a: unknown[]) => (api[m] as (...a: unknown[]) => unknown).apply(api, a)]));
-  return { ...own, loadMessage: (chat: number, message: number) => hubLoadUntil(api, chat, message), setVoiceModel: (sttModel: string | null) => api.setAppSettings({ sttModel }) } as unknown as RcApi;
+  return {
+    ...own,
+    loadMessage: (chat: number, message: number) => hubLoadUntil(api, chat, message),
+    setVoiceModel: (sttModel: string | null) => api.setAppSettings({ sttModel }),
+    getInbox: () => hubReadInbox(api),
+    listInboxEvents: (group: string, before?: number, archived?: boolean) =>
+      api.hubAction
+        ? api.hubAction({ type: "listInboxEvents", group, before, archived })
+        : Promise.resolve({ ok: false, status: 501, error: "inbox is not supported" }),
+  } as unknown as RcApi;
 }
 
 /** Whose text a message box holds, in the draft store's `lastTextSourceId`. */

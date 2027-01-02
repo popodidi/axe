@@ -529,7 +529,9 @@ const MessageList = memo(function MessageList({
   }, []);
   const attended = useWindowAttended();
   const hud = useHudStore();
-  const suppressAutoRead = useHud((s) => s.suppressAutoReadChatId === chat.id);
+  const suppressAutoRead = useHud(
+    (s) => s.suppressAutoReadChatId === chat.id || s.form === "hidden" || (s.form === "side" && s.railTab === "inbox"),
+  );
   useEffect(() => {
     if (!attended || !last || readOnly || last.sender === me || suppressAutoRead) return;
     void api.hubAction({ type: "markRead", chatId: chat.id, seq: last.id });

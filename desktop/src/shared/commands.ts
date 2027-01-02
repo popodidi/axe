@@ -54,6 +54,7 @@ export const COMMANDS = {
   "chat.expand": { area: "Chat", title: "Show more or less of a message or a list", rc: [CLICK] },
   "chat.switcher": { area: "Chat", title: "Open the chat's title menu", rc: ["chat.open", CLICK] },
   "sidebar.toggle": { area: "Chat", title: "Show or hide the chat list", rc: ["sidebar.open"], words: "show hide chat list sidebar" },
+  "inbox.open": { area: "Chat", title: "Inbox", rc: ["inbox.open", "inbox.close"], words: "inbox notifications news unread" },
   "sidebar.width": { area: "Chat", title: "Resize the chat list", rc: ["sidebar.width"] },
   "sidebar.threads": { area: "Chat", title: "List, filter and page a chat's threads", rc: [CLICK, "search.open"] },
   "thread.close": { area: "Chat", title: "Close the thread", rc: ["ui.back", CLICK] },

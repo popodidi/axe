@@ -147,7 +147,18 @@ axe inbox unarchive chat:4        # bring it back
   event (a chat jumps to and marks the message, loading older history if needed,
   a task opens its **Events** tab, and a service highlights the matching log
   line). Read and archive always act on the whole group. A quiet strip at
-  the bottom shows which bots are working.
+  the bottom shows which bots are working. Side chat carries the same
+  **Bots | Inbox** switch in its header: switching back to **Bots** restores the
+  chat you had, at the same scroll spot, with your draft. **Cmd+K** (`Ctrl+K`
+  on Linux/Windows) lists **Inbox** and opens it from side chat or while the chat
+  is hidden. The menu bar and Dock show the same Inbox count (things, not
+  messages; against an older server they count as before), and the menu bar
+  lists the newest Inbox items plus **Open Inbox**. Clicking a Desktop banner
+  opens the chat or preview as before without switching the panel, and marks the
+  whole Inbox group read. Over remote control (`axe rc`), `inbox.open` (with
+  optional `group` and `event`) and `inbox.close` open or close the Inbox, and
+  `inbox.state` (owner only) reads its state; an item opened over remote control
+  stays unread until you use the window.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The

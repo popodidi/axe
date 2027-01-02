@@ -480,4 +480,61 @@ describe("Desktop Inbox in ChatRail", () => {
     fireEvent.click(screen.getByTestId("inbox-event-601"));
     await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 42, view: { config: { tab: "events" } } }));
   });
+
+  it("shows Bots | Inbox switch in Side chat and preserves chat and draft when returning to Bots", async () => {
+    const groups = sampleGroups();
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups, next: null },
+    });
+    hud.getState().setForm("side");
+
+    await waitFor(() => expect(screen.getByTestId("rail-tab-inbox")).toBeTruthy());
+    expect(screen.getByTestId("rail-inbox-count").textContent).toBe("2");
+
+    // Type a draft in Side chat composer
+    const composer = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    composer.textContent = "side chat draft";
+    fireEvent.input(composer);
+
+    // Switch to Inbox in Side chat
+    fireEvent.click(screen.getByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-rail")).toBeTruthy());
+    expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy();
+
+    // Switch back to Bots -> same chat and draft are still there
+    fireEvent.click(screen.getByTestId("rail-tab-bots"));
+    await waitFor(() => expect(screen.queryByTestId("inbox-rail")).toBeNull());
+    const composerAfter = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer-input]');
+    expect(composerAfter?.textContent).toContain("side chat draft");
+  });
+
+  it("offers Inbox in Cmd+K from side chat and hidden chat, and hides it on older servers", async () => {
+    const groups = sampleGroups();
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups, next: null },
+    });
+
+    // From hidden chat: Cmd+K -> "inbox" -> reveals chat on Inbox
+    hud.getState().hide();
+    hud.getState().setCmdk(true);
+    const input = await screen.findByPlaceholderText(/Search/i);
+    fireEvent.change(input, { target: { value: "inbox" } });
+    const inboxOption = await screen.findByRole("option", { name: /Inbox/i });
+    fireEvent.click(inboxOption);
+    await waitFor(() => expect(hud.getState().form).not.toBe("hidden"));
+    expect(hud.getState().railTab).toBe("inbox");
+
+    // Older server: Cmd+K does NOT offer Inbox
+    const old = setup({ capabilities: [CAP.chatWs, CAP.topics, CAP.threads] });
+    old.hud.getState().setCmdk(true);
+    const oldInputs = await screen.findAllByPlaceholderText(/Search/i);
+    fireEvent.change(oldInputs[oldInputs.length - 1]!, { target: { value: "inbox" } });
+    expect(screen.queryByRole("option", { name: /^Inbox/i })).toBeNull();
+  });
 });

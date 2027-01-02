@@ -4,8 +4,10 @@ import {
   describeInboxEvent,
   describeInboxGroup,
   dropInboxUndo,
+  formatInboxMenuRowLabel,
   formatInboxRelativeTime,
   inboxEventOpenTarget,
+  inboxGroupOfNotification,
   inboxOpenTarget,
   mergeInboxEvents,
   moreInboxEventsLabel,
@@ -289,5 +291,18 @@ describe("client-core inbox", () => {
     );
     expect(merged.map((e) => e.id)).toEqual([41, 40, 39, 35, 30]);
     expect(merged.find((e) => e.id === 40)?.read_at).toBe("2027-01-01T10:00:00Z");
+  });
+
+  it("derives server group_ref for notification banners and formats menu bar labels", () => {
+    expect(inboxGroupOfNotification({ kind: "chat.message", source_ref: "chat:4:99", data: { chat_id: 4 } })).toBe("chat:4");
+    expect(inboxGroupOfNotification({ kind: "chat.mention", source_ref: "chat:7:12", data: { chat_id: 7, parent_chat_id: 4 } })).toBe("chat:7");
+    expect(inboxGroupOfNotification({ kind: "server.runtime", source_ref: "runtime:mac:claude-1:opus", data: { node: "mac", runtime: "claude-1" } })).toBe("runtime:mac:claude-1");
+    expect(inboxGroupOfNotification({ kind: "service.failed", source_ref: "service:payments", data: {} })).toBe("service:payments");
+    expect(inboxGroupOfNotification({ kind: "task.escalated", source_ref: "task:42", data: { task_id: 42 } })).toBe("task:42");
+
+    expect(formatInboxMenuRowLabel({ kind: "task", title: "January price list", prefix: "Escalated", newCount: 1 })).toBe("January price list · Escalated");
+    expect(formatInboxMenuRowLabel({ kind: "service", title: "payments", prefix: "Failed 3 times", newCount: 3 })).toBe("payments · Failed 3 times");
+    expect(formatInboxMenuRowLabel({ kind: "thread", title: "Calendar sync bug", prefix: "harbor", newCount: 2 })).toBe("Calendar sync bug · harbor (2)");
+    expect(formatInboxMenuRowLabel({ kind: "chat", title: "ledger", prefix: null, newCount: 1 })).toBe("ledger");
   });
 });

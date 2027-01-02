@@ -26,6 +26,9 @@ import type { Activation, ProfileView } from "../../shared/profiles";
 import type { UpdateState } from "../../shared/updates";
 import type { NotifyView } from "../notify/notification-center";
 
+export type InboxTrayRow = { group: string; label: string };
+export type InboxTrayView = { count: number; rows: InboxTrayRow[] };
+
 export type TrayModel = {
   profiles: ProfileView[];
   activation: Activation;
@@ -35,6 +38,8 @@ export type TrayModel = {
   home: string;
   /** The active profile's unread notifications (none when not connected). */
   notifications?: NotifyView;
+  /** The active profile's Inbox summary (present only when the server supports `inbox`). */
+  inbox?: InboxTrayView;
   /** Unread chat count read directly from Main's AxeDataHub (live while window is hidden). */
   chatUnread?: number;
   /** Whether to display unread counts in the tray title when `notifications` is absent. */
@@ -42,10 +47,11 @@ export type TrayModel = {
 };
 
 /** Computes the unread count shown in the menu bar / Dock badge from Main state. */
-export function trayUnreadCount(m: Pick<TrayModel, "notifications" | "chatUnread" | "unreadBadge">): number {
+export function trayUnreadCount(m: Pick<TrayModel, "notifications" | "inbox" | "chatUnread" | "unreadBadge">): number {
   const n = m.notifications;
   const showBadge = n ? n.badge : (m.unreadBadge ?? true);
   if (!showBadge) return 0;
+  if (m.inbox !== undefined) return m.inbox.count;
   return Math.max(n?.unread ?? 0, m.chatUnread ?? 0);
 }
 
@@ -65,6 +71,8 @@ export type TrayActions = {
   quit(): void;
   quitAndStop(): void;
   openNotification(id: number): void;
+  openInbox?(): void;
+  openInboxGroup?(group: string): void;
   mute(how: MuteFor): void;
 };
 
@@ -176,7 +184,25 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
     },
   );
   const n = m.notifications;
-  if (n) {
+  const inbox = m.inbox;
+  if (inbox) {
+    items.push({ type: "separator" }, info("unread", inbox.count ? `Inbox · ${inbox.count} new` : "Inbox · No new items"));
+    for (const r of inbox.rows) {
+      items.push({ id: `inbox:${r.group}`, label: r.label, click: () => act.openInboxGroup?.(r.group) });
+    }
+    items.push({ type: "separator" }, { id: "open-inbox", label: "Open Inbox", click: () => act.openInbox?.() });
+    if (n) {
+      items.push({
+        id: "mute",
+        label: n.mutedUntil ? `Muted Until ${clock(n.mutedUntil)}` : "Mute This Mac",
+        submenu: [
+          { id: "mute:hour", label: "For 1 Hour", click: () => act.mute("hour") },
+          { id: "mute:tomorrow", label: "Until Tomorrow", click: () => act.mute("tomorrow") },
+          ...(n.mutedUntil ? [{ id: "mute:off", label: "Unmute", click: () => act.mute("off") }] : []),
+        ],
+      });
+    }
+  } else if (n) {
     items.push({ type: "separator" }, info("unread", n.unread ? plural(n.unread, "unread notification") : "No unread notifications"));
     for (const r of n.rows) items.push({ id: `notif:${r.id}`, label: r.label, click: () => act.openNotification(r.id) });
     items.push({

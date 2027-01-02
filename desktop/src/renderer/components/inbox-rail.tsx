@@ -27,6 +27,102 @@ export type WorkingBotStripItem = {
   name: string;
 };
 
+/** Shared `Bots | Inbox N` segmented switch used in both the Full rail header and the Side chat header. */
+export function InboxTabSwitch({
+  activeTab,
+  count,
+  onTabChange,
+}: {
+  activeTab: "bots" | "inbox";
+  count: number;
+  onTabChange: (tab: "bots" | "inbox") => void;
+}) {
+  return (
+    <div className={styles.tabSwitch} role="tablist" aria-label="Sidebar view" data-testid="rail-tab-switch">
+      <button
+        data-command="chat.expand"
+        type="button"
+        role="tab"
+        className={styles.tabBtn}
+        aria-selected={activeTab === "bots"}
+        aria-label="Bots"
+        data-testid="rail-tab-bots"
+        onClick={() => onTabChange("bots")}
+      >
+        Bots
+      </button>
+      <button
+        data-command="inbox.open"
+        type="button"
+        role="tab"
+        className={styles.tabBtn}
+        aria-selected={activeTab === "inbox"}
+        aria-label={count > 0 ? `Inbox, ${count} new` : "Inbox"}
+        data-testid="rail-tab-inbox"
+        onClick={() => onTabChange("inbox")}
+      >
+        <span>Inbox</span>
+        {count > 0 && (
+          <span className={styles.tabBadge} data-testid="rail-inbox-count" aria-hidden="true">
+            {count}
+          </span>
+        )}
+      </button>
+    </div>
+  );
+}
+
+/** Shared Inbox header actions: Mark all read and Archived toggle. */
+export function InboxHeaderActions({
+  count,
+  archivedView,
+  onMarkAllRead,
+  onToggleArchivedView,
+}: {
+  count: number;
+  archivedView: boolean;
+  onMarkAllRead: () => void;
+  onToggleArchivedView: () => void;
+}) {
+  return (
+    <>
+      {!archivedView && count > 0 && (
+        <button
+          data-command="chat.expand"
+          type="button"
+          className={styles.headerActionBtn}
+          aria-label="Mark all read"
+          title="Mark all read"
+          data-testid="inbox-mark-all-read"
+          onClick={onMarkAllRead}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M1.5 8.5 4.6 11.6 10.6 4.8" />
+            <path d="M7.6 11.6 14.2 4.8" />
+          </svg>
+        </button>
+      )}
+      <button
+        data-command="chat.expand"
+        type="button"
+        className={styles.headerActionBtn}
+        data-active={archivedView || undefined}
+        aria-label={archivedView ? "Back to Inbox" : "Archived"}
+        aria-pressed={archivedView}
+        title={archivedView ? "Back to Inbox" : "Archived"}
+        data-testid="inbox-archived-toggle"
+        onClick={onToggleArchivedView}
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2.2" y="2.8" width="11.6" height="2.8" rx="0.8" />
+          <path d="M3.4 5.6v6.8a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.6" />
+          <path d="M6.4 8.8h3.2" />
+        </svg>
+      </button>
+    </>
+  );
+}
+
 function KindGlyph({ kind, tone }: { kind: InboxKind; tone: InboxRowModel["tone"] }) {
   if (kind === "task") {
     if (tone === "danger") {

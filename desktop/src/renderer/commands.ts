@@ -27,6 +27,7 @@ const RUN = {
       else hud.getState().setRailCollapsed(false);
     } else hud.getState().toggleRail(narrowFull());
   },
+  "inbox.open": ({ hud }) => hud.getState().openInbox(),
   "theme.toggle": ({ api }) => void api.setAppSettings({ theme: document.documentElement.dataset.theme === "light" ? "dark" : "light" }),
   "tab.new": ({ hud }) => hud.getState().openCmdkForNewTab(),
   "canvas.undo": ({ workspace }) => void workspace.getState().undo(),
@@ -43,7 +44,11 @@ export const isRunnable = (id: string): id is RunnableCommand => Object.hasOwn(R
 export const runCommand = (id: RunnableCommand, w: CommandWindow): void => RUN[id](w);
 
 /** Whether the command would do nothing now. */
-export function commandOff(id: RunnableCommand, w: Pick<CommandWindow, "workspace">): boolean {
+export function commandOff(id: RunnableCommand, w: Pick<CommandWindow, "workspace"> & { inboxEnabled?: boolean }): boolean {
   const { history } = w.workspace.getState();
-  return (id === "canvas.undo" && !history.undo.length) || (id === "canvas.redo" && !history.redo.length);
+  return (
+    (id === "canvas.undo" && !history.undo.length) ||
+    (id === "canvas.redo" && !history.redo.length) ||
+    (id === "inbox.open" && w.inboxEnabled === false)
+  );
 }

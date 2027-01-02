@@ -396,6 +396,8 @@ export function Cmdk({
   onTakeOver,
   onSettings,
   ownNode = null,
+  inboxEnabled = false,
+  inboxCount = 0,
   onCommand,
   onPick,
   onClose,
@@ -411,6 +413,10 @@ export function Cmdk({
   onTakeOver?: () => void;
   /** The node the app enrolled for this server. */
   ownNode?: string | null;
+  /** Whether the server supports Inbox. */
+  inboxEnabled?: boolean;
+  /** Unread/waiting Inbox group count. */
+  inboxCount?: number;
   /** Opens Settings on a section, or on the one shown last. */
   onSettings?: (section?: SettingsSection, page?: SettingsPage["page"]) => void;
   /** Runs a command; `layout` is the saved layout to open. */
@@ -519,12 +525,18 @@ export function Cmdk({
         items.push(...cmdkRoutingItems(q, bots ?? []));
         items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
       }
-      if (onCommand && workspace && !splitIntent && !newTabIntent) {
-        const found = cmdkCommandItems(q, layouts ?? [], (id) => isRunnable(id) && commandOff(id, { workspace }));
-        items.unshift(...found.first);
-        items.push(...found.last);
-      }
       items.unshift(...cmdkOverviewItems(q).map(inCanvas));
+      if (onCommand && workspace && !splitIntent && !newTabIntent) {
+        const found = cmdkCommandItems(
+          q,
+          layouts ?? [],
+          (id) => isRunnable(id) && commandOff(id, { workspace, inboxEnabled }),
+        );
+        const annotate = (it: CmdkItem) =>
+          it.command === "inbox.open" && inboxCount > 0 ? { ...it, meta: `${inboxCount} new`, hint: `Open Inbox (${inboxCount} new)` } : it;
+        items.unshift(...found.first.map(annotate));
+        items.push(...found.last.map(annotate));
+      }
     }
     if (activeFilter === null && browserTarget) {
       items.unshift(cmdkWebItem(browserTarget));
@@ -597,6 +609,8 @@ export function Cmdk({
     newTabIntent,
     layouts,
     workspace,
+    inboxEnabled,
+    inboxCount,
   ]);
 
   const { more: moreChats } = pages;
