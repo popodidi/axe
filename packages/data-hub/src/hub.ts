@@ -731,17 +731,24 @@ export class AxeDataHub {
       this.clock.clearTimeout(this.storeFlushTimer);
       this.storeFlushTimer = null;
     }
-    if (!this.store || this.pendingViewWrites.size === 0) return;
-    const now = this.clock.now();
-    for (const view of this.pendingViewWrites.values()) {
-      try {
-        this.store.putView(view);
-        this.lastViewWriteAt.set(view.key, now);
-      } catch {
-        // Store write failure is non-fatal; data stays live in memory.
+    if (!this.store) return;
+    if (this.pendingViewWrites.size > 0) {
+      const now = this.clock.now();
+      for (const view of this.pendingViewWrites.values()) {
+        try {
+          this.store.putView(view);
+          this.lastViewWriteAt.set(view.key, now);
+        } catch {
+          // Store write failure is non-fatal; data stays live in memory.
+        }
       }
+      this.pendingViewWrites.clear();
     }
-    this.pendingViewWrites.clear();
+    try {
+      this.store.flush?.();
+    } catch {
+      // Non-fatal.
+    }
   }
 
   private clearStoreTimers(): void {
@@ -810,6 +817,42 @@ export class AxeDataHub {
     this.lastViewWriteAt.delete(key);
     try {
       this.store?.deleteView(key);
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private storePutChats(chats: readonly Chat[], now: number): void {
+    if (!this.store || chats.length === 0) return;
+    try {
+      this.store.putChats(chats, now);
+    } catch {
+      // Store write failure is non-fatal; data stays live in memory.
+    }
+  }
+
+  private storePutMessages(chatId: number, messages: readonly ChatMessage[], messageAt?: number): void {
+    if (!this.store || (messages.length === 0 && messageAt === undefined)) return;
+    try {
+      this.store.putMessages(chatId, messages, messageAt);
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private storeDeleteChat(chatId: number): void {
+    if (!this.store) return;
+    try {
+      this.store.deleteChat(chatId);
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private storeTouchChatOpened(chatId: number, now: number): void {
+    if (!this.store) return;
+    try {
+      this.store.touchChatOpened(chatId, now);
     } catch {
       // Non-fatal.
     }
@@ -1716,8 +1759,16 @@ export class AxeDataHub {
       default:
         for (const slice of this.canvasViews.values()) {
           if (slice.spec.kind !== kind) continue;
-          // One chat's runs change with its `context_state_changed`; topics only bring a live one's activity.
-          if (slice.spec.kind === "runs.list" && slice.spec.context !== undefined && !(slice.data as RunsListItem[] | undefined)?.some((r) => r.live)) continue;
+          // One chat's runs change with its `context_state_changed`; topics also cover
+          // a live run's activity or a queued/working chat waiting for its live run to appear.
+          if (slice.spec.kind === "runs.list" && slice.spec.context !== undefined) {
+            const hasLive = (slice.data as RunsListItem[] | undefined)?.some((r) => r.live);
+            if (!hasLive) {
+              const ctxChatId = chatIdFromContext(slice.spec.context);
+              const ctxStatus = ctxChatId !== null ? this.chats.get(ctxChatId)?.data.status : undefined;
+              if (ctxStatus !== "queued" && ctxStatus !== "working") continue;
+            }
+          }
           // Every node samples: a chart reads again once stale (`freshMs.nodes`).
           if (kind !== "node.metrics") each(slice, () => this.fetchCanvasView(slice.spec, true));
           else if (load && slice.refCount > 0) void this.fetchCanvasView(slice.spec, false);
@@ -1766,7 +1817,7 @@ export class AxeDataHub {
       case "message_deleted": {
         const seq = ++this.liveSeq;
         this.upsertMessage(e.message, seq);
-        this.store?.putMessages(e.chat_id, [e.message], e.message.id);
+        this.storePutMessages(e.chat_id, [e.message], e.message.id);
         this.sync.onDataUpdated(this.clock.now());
         this.notifyMessages(e.chat_id);
         // A bot that waited to answer it no longer does, and nothing else tells.
@@ -1790,7 +1841,7 @@ export class AxeDataHub {
         const seq = ++this.liveSeq;
         const prev = this.chats.get(e.chat.id)?.data;
         this.upsertChat(e.chat, seq);
-        this.store?.putChats([e.chat], this.clock.now());
+        this.storePutChats([e.chat], this.clock.now());
         this.addChatToList(e.chat.id);
         this.recountThreads(e.chat, prev);
         this.syncThreadSlicesForChat(e.chat);
@@ -1815,7 +1866,7 @@ export class AxeDataHub {
         this.goneChats.add(e.chat_id);
         const gone = this.chats.get(e.chat_id)?.data;
         this.chats.delete(e.chat_id);
-        this.store?.deleteChat(e.chat_id);
+        this.storeDeleteChat(e.chat_id);
         if (gone) this.countInParent(gone, undefined, seq);
         // Its mark is only for those who are in it.
         for (const rec of this.messages.values()) {
@@ -1853,7 +1904,7 @@ export class AxeDataHub {
       case "thread_created": {
         const seq = ++this.liveSeq;
         this.upsertChat(e.thread, seq);
-        this.store?.putChats([e.thread], this.clock.now());
+        this.storePutChats([e.thread], this.clock.now());
         this.addChatToList(e.thread.id);
         this.syncThreadSlicesForChat(e.thread);
         if (!e.thread.archived_at) this.bumpThreadSummary(e.chat_id, e.root_message_id, e.thread.id, null, seq);
@@ -1886,8 +1937,11 @@ export class AxeDataHub {
     const slice = this.messagesByChat.get(m.chat_id);
     const hadInSlice = slice ? slice.ids.includes(m.id) : false;
 
+    const prevMsg = this.messages.get(m.id)?.data;
     this.upsertMessage(m, seq, asked);
-    this.store?.putMessages(m.chat_id, [m], m.id);
+    if (!prevMsg || !sameJson(prevMsg, m)) {
+      this.storePutMessages(m.chat_id, [m], m.id);
+    }
     // Told live, and so is all that follows it.
     if (asked === undefined && this.connected) slice?.apart.delete(m.id);
     // The answer to one sent again may be from further back than what is loaded.
@@ -1936,7 +1990,7 @@ export class AxeDataHub {
         unread: chat.unread + addUnread,
       };
       this.upsertChat(updatedChat, seq);
-      this.store?.putChats([updatedChat], this.clock.now());
+      this.storePutChats([updatedChat], this.clock.now());
       if (unlisted) this.touch("chats", { force: true });
       if (updatedChat.kind === "thread" && updatedChat.parent_chat_id != null) {
         this.syncThreadSlicesForChat(updatedChat);
@@ -2435,11 +2489,20 @@ export class AxeDataHub {
       if (slice.status === "error") this.rereadFailed();
       const nextIds: number[] = [];
       const seen = new Set<number>();
+      const changedChats: Chat[] = [];
+      const startedWorking: number[] = [];
       for (const c of res.value) {
         const removedAt = this.removedChats.get(c.id);
         if (removedAt !== undefined && removedAt > startSeq) continue;
+        const prev = this.chats.get(c.id)?.data;
         // A message told meanwhile moves a chat on, and says nothing of its status.
-        if (!this.mergeRestChat(c, startSeq, true)) again = true;
+        if (!this.mergeRestChat(c, startSeq, true)) {
+          again = true;
+        } else {
+          const merged = this.chats.get(c.id)?.data;
+          if (merged && (!prev || !sameJson(prev, merged))) changedChats.push(merged);
+          if (prev?.status !== "working" && merged?.status === "working") startedWorking.push(c.id);
+        }
         if (!seen.has(c.id)) {
           seen.add(c.id);
           nextIds.push(c.id);
@@ -2465,14 +2528,19 @@ export class AxeDataHub {
       slice.updatedAt = loadedAt;
       this.recordLoaded(slice, loadedAt);
       if (this.store) {
-        this.store.putChats(
-          nextIds.map((id) => this.chats.get(id)?.data).filter((c): c is Chat => c !== undefined),
-          loadedAt,
-        );
+        this.storePutChats(changedChats, loadedAt);
         this.writeStoreView("chats.summary", "chats.summary", { archived }, loadedAt, null);
       }
       slice.rev++;
       this.notifyChatsAndSearches();
+      if (startedWorking.length > 0) {
+        const contexts = new Set(startedWorking.map((id) => `axe_chat:${id}`));
+        this.refreshCanvasViews((s) => {
+          if (s.kind !== "runs.list" || !s.context || !contexts.has(s.context)) return false;
+          const runSlice = this.canvasViews.get(canvasKey(s));
+          return !(runSlice?.data as RunsListItem[] | undefined)?.some((r) => r.live);
+        }, true);
+      }
       if (again) this.touch("chats", { force: true });
     })();
 
@@ -2535,7 +2603,7 @@ export class AxeDataHub {
 
       if (!res.ok) {
         if (res.status === 403 || res.status === 404) {
-          this.store?.deleteChat(chatId);
+          this.storeDeleteChat(chatId);
           slice.ids = [];
           slice.lastLoadedAt = undefined;
           slice.updatedAt = 0;
@@ -2583,8 +2651,8 @@ export class AxeDataHub {
       this.recordLoaded(slice, loadedAt);
       if (this.store) {
         const lastId = res.value.at(-1)?.id;
-        this.store.putMessages(chatId, res.value, lastId);
-        this.store.touchChatOpened(chatId, loadedAt);
+        this.storePutMessages(chatId, res.value, lastId);
+        this.storeTouchChatOpened(chatId, loadedAt);
       }
       slice.rev++;
       this.notifyMessages(chatId);
@@ -2685,7 +2753,7 @@ export class AxeDataHub {
     }
     slice.ids = [...existing].sort((a, b) => a - b);
     slice.hasMore = res.value.length >= limit;
-    this.store?.putMessages(chatId, res.value);
+    this.storePutMessages(chatId, res.value);
     slice.rev++;
     this.notifyMessages(chatId);
     return { ok: true, value: { loaded: added, hasMore: slice.hasMore } };
@@ -2728,6 +2796,7 @@ export class AxeDataHub {
       return;
     }
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -2945,6 +3014,7 @@ export class AxeDataHub {
     const slice = this.botsList;
     if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.bots) return;
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -3041,6 +3111,7 @@ export class AxeDataHub {
     const slice = this.nodesList;
     if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.nodes) return;
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -3120,6 +3191,7 @@ export class AxeDataHub {
     const slice = this.runtimesSlice;
     if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.runtimes) return;
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -3241,6 +3313,7 @@ export class AxeDataHub {
     const now = this.clock.now();
     if (!force && slice.status === "ready" && now - slice.updatedAt < this.freshMs.nodeStt) return;
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -3599,6 +3672,7 @@ export class AxeDataHub {
       return;
     }
     if (slice.inFlight && slice.inFlight.epoch === this.epoch) {
+      if (force) slice.inFlight.missed = true;
       return slice.inFlight.promise;
     }
 
@@ -3648,10 +3722,15 @@ export class AxeDataHub {
 
       const nextIds: number[] = [];
       const seen = new Set<number>();
+      const changedChats: Chat[] = [];
       for (const c of res.value.chats) {
         const removedAt = this.removedChats.get(c.id);
         if (removedAt !== undefined && removedAt > startSeq) continue;
-        this.mergeRestChat(c, startSeq);
+        const prev = this.chats.get(c.id)?.data;
+        if (this.mergeRestChat(c, startSeq)) {
+          const merged = this.chats.get(c.id)?.data;
+          if (merged && (!prev || !sameJson(prev, merged))) changedChats.push(merged);
+        }
         if (!seen.has(c.id)) {
           seen.add(c.id);
           nextIds.push(c.id);
@@ -3666,10 +3745,7 @@ export class AxeDataHub {
       slice.updatedAt = again ? STALE : loadedAt;
       this.recordLoaded(slice, loadedAt);
       if (this.store && !q.trim()) {
-        this.store.putChats(
-          nextIds.map((id) => this.chats.get(id)?.data).filter((c): c is Chat => c !== undefined),
-          loadedAt,
-        );
+        this.storePutChats(changedChats, loadedAt);
         this.writeStoreView(key, "chat.threads", { ids: nextIds, next: res.value.next }, loadedAt, null);
       }
       slice.rev++;
@@ -6705,4 +6781,16 @@ function applyOptimisticInboxUnread(inbox: InboxList, group: string): InboxList 
 async function mapOk<T, U>(call: Promise<Result<T>>, f: (v: T) => U): Promise<Result<U>> {
   const r = await call;
   return r.ok ? { ok: true, value: f(r.value) } : r;
+}
+
+function chatIdFromContext(context: string): number | null {
+  if (!context.startsWith("axe_chat:")) return null;
+  const n = Number(context.slice("axe_chat:".length));
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
 }

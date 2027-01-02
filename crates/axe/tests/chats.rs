@@ -5816,3 +5816,156 @@ fn telegram_send_accepts_both_text_file_spellings() {
         );
     }
 }
+
+#[test]
+fn bot_claim_emits_context_state_changed_for_direct_and_new_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    let chat = owner_chat(&srv, "a");
+    Connection::open(&srv.db)
+        .unwrap()
+        .execute("DELETE FROM bot_wakes", [])
+        .unwrap();
+
+    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({"protocol": axe::version::PROTOCOL, "id": "test-node", "generation": ""}))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let gen = reg["generation"].as_str().unwrap().to_string();
+
+    let mut ws = chat_socket(&srv, "topics=1&node_samples=1").unwrap();
+    catch_up(&mut ws);
+    ws.get_mut()
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+
+    let drain_until_context = |ws: &mut Ws, target_chat: i64| -> Value {
+        loop {
+            match frame(ws) {
+                Frame::Json(v)
+                    if v["type"] == "context_state_changed"
+                        && v["chat_id"].as_i64() == Some(target_chat) =>
+                {
+                    return v;
+                }
+                Frame::Json(_) => {}
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        }
+    };
+
+    // 1. Direct chat message -> queued -> bot_claim -> context_state_changed + working + live run.
+    let _msg = say(&srv, chat, "owner", "hello direct", None);
+    let post_ev = drain_until_context(&mut ws, chat);
+    assert_eq!(post_ev["bot"], "a");
+    assert_eq!(post_ev["context"], format!("axe_chat:{chat}"));
+    // Make the wake due immediately (chat wakes have a short debounce window).
+    Connection::open(&srv.db)
+        .unwrap()
+        .execute("UPDATE bot_wakes SET due_at='2020-01-01T00:00:00Z'", [])
+        .unwrap();
+
+    let claim_body = common::dispatched_at(
+        &srv.db,
+        "test-node",
+        "bot_claim",
+        json!({"bot": "a", "context": format!("axe_chat:{chat}"), "claim": "c-direct"}),
+    );
+    let claimed: Value = ureq::post(&format!("{}/api/dispatcher/operation", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({
+            "op": "bot_claim",
+            "operation_id": "op-claim-direct",
+            "dispatcher": "test-node",
+            "generation": gen,
+            "body": claim_body,
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let run_id = claimed["run"]
+        .as_i64()
+        .expect("bot_claim should claim direct chat");
+
+    let claim_ev = drain_until_context(&mut ws, chat);
+    assert_eq!(claim_ev["bot"], "a");
+    assert_eq!(claim_ev["context"], format!("axe_chat:{chat}"));
+
+    let chats_res = srv.get("/api/chats");
+    let direct = chats_res["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"].as_i64() == Some(chat))
+        .unwrap();
+    assert_eq!(direct["status"], "working");
+
+    let runs_res = srv.get(&format!(
+        "/api/bot-runs?bot=a&context=axe_chat:{chat}&limit=1"
+    ));
+    assert_eq!(runs_res[0]["id"].as_i64(), Some(run_id));
+    assert_eq!(runs_res[0]["live"], true);
+
+    // 2. New thread -> queued -> bot_claim -> context_state_changed + working + live run.
+    let (status, started) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{chat}/threads"),
+        json!({"text": "hello thread", "client": "axe_mobile_app"}),
+    );
+    assert_eq!(status, 201, "{started}");
+    let thread_id = started["thread"]["id"].as_i64().unwrap();
+    assert_eq!(started["thread"]["status"], "queued");
+
+    let thread_post_ev = drain_until_context(&mut ws, thread_id);
+    assert_eq!(thread_post_ev["bot"], "a");
+    assert_eq!(thread_post_ev["context"], format!("axe_chat:{thread_id}"));
+    Connection::open(&srv.db)
+        .unwrap()
+        .execute("UPDATE bot_wakes SET due_at='2020-01-01T00:00:00Z'", [])
+        .unwrap();
+
+    let claim_body = common::dispatched_at(
+        &srv.db,
+        "test-node",
+        "bot_claim",
+        json!({"bot": "a", "context": format!("axe_chat:{thread_id}"), "claim": "c-thread"}),
+    );
+    let claimed: Value = ureq::post(&format!("{}/api/dispatcher/operation", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(json!({
+            "op": "bot_claim",
+            "operation_id": "op-claim-thread",
+            "dispatcher": "test-node",
+            "generation": gen,
+            "body": claim_body,
+        }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let thread_run_id = claimed["run"]
+        .as_i64()
+        .expect("bot_claim should claim thread");
+
+    let thread_claim_ev = drain_until_context(&mut ws, thread_id);
+    assert_eq!(thread_claim_ev["bot"], "a");
+    assert_eq!(thread_claim_ev["context"], format!("axe_chat:{thread_id}"));
+
+    let chats_res = srv.get("/api/chats");
+    let thread = chats_res["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"].as_i64() == Some(thread_id))
+        .unwrap();
+    assert_eq!(thread["status"], "working");
+
+    let runs_res = srv.get(&format!(
+        "/api/bot-runs?bot=a&context=axe_chat:{thread_id}&limit=1"
+    ));
+    assert_eq!(runs_res[0]["id"].as_i64(), Some(thread_run_id));
+    assert_eq!(runs_res[0]["live"], true);
+}

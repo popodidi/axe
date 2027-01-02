@@ -258,3 +258,38 @@ test.each([1, 3.1])("the status line at text size %s: its name only where there 
   expect(line.queryAllByText("ledger")).toHaveLength(fontScale === 1 ? 1 : 0);
   await act(async () => ReactNative.Dimensions.set({ window, screen: whole }));
 });
+
+test("chat status transitions from Waiting to start to Working even when the socket missed context_state_changed without a follow-up message", async () => {
+  await open();
+  await type("Hello direct");
+  await press("Send");
+  await waitFor(() => expect(screen.getByText("Waiting to start")).toBeTruthy());
+
+  // Simulate a half-open socket after the sent message was delivered (lastMessageId == newest),
+  // then the bot claims and starts working on the server.
+  const stale = server.open[0]!;
+  stale.ws.onmessage = undefined;
+  server.run("bot:ledger", 1, true);
+
+  // Heartbeat runs at 15s, waits 2s settle, detects status drift, reconnects and resyncs.
+  await pass(15_500);
+  await pass(2_500);
+  await pass(2_000);
+  await waitFor(() => expect(screen.getByText("Working…")).toBeTruthy());
+});
+
+test("new thread transitions from Waiting to start to Working on bot claim without a follow-up message", async () => {
+  await open();
+  await fireEvent.press(toggle());
+  await type("Plan February");
+  await press("Send");
+  await opened("Plan February");
+  await waitFor(() => expect(screen.getByText("Waiting to start")).toBeTruthy());
+
+  const threadId = threads()[0]!.id;
+  await act(async () => {
+    server.run("bot:ledger", threadId, true);
+  });
+  await pass(500);
+  await waitFor(() => expect(screen.getByText("Working…")).toBeTruthy());
+});

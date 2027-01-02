@@ -1476,3 +1476,152 @@ it("refreshes both panes and older placements after a comment write", async () =
   expect(seen).toEqual(["after", "after", "after"]);
   hub.dispose();
 });
+
+describe("bot_claim status sync & store write efficiency regressions", () => {
+  it("re-fetches chat.threads when context_state_changed arrives while fetchThreads is in flight", async () => {
+    const pages = [
+      deferred<Result<{ chats: Chat[]; next: string | null }>>(),
+      deferred<Result<{ chats: Chat[]; next: string | null }>>(),
+    ];
+    let n = 0;
+    const pageChats = vi.fn(() => pages[n++]?.promise ?? Promise.resolve({ ok: true as const, value: { chats: [], next: null } }));
+    const hub = new AxeDataHub({ transport: makeTransport({ pageChats }), clock: new FakeClock(), coalesceMs: 0 });
+    let lastStatus: string | undefined;
+    hub.subscribe({ kind: "chat.threads", parentChatId: 1, limit: 20 }, (s) => {
+      lastStatus = s.chats.find((c) => c.id === 2)?.status;
+    });
+    // First pageChats is in flight; bot_claim emits context_state_changed before it resolves.
+    hub.applyEvent({ type: "context_state_changed", chat_id: 2, bot: "ada", context: "axe_chat:2" });
+    pages[0]!.resolve({
+      ok: true,
+      value: { chats: [makeChat(2, { kind: "thread", parent_chat_id: 1, status: "queued" })], next: null },
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(lastStatus).toBe("queued");
+    // Must have re-fetched because of the missed force touch while in-flight.
+    expect(pageChats).toHaveBeenCalledTimes(2);
+    pages[1]!.resolve({
+      ok: true,
+      value: { chats: [makeChat(2, { kind: "thread", parent_chat_id: 1, status: "working" })], next: null },
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(lastStatus).toBe("working");
+    hub.dispose();
+  });
+
+  it("refreshes a queued chat's runs.list on bots topic change and when chats.summary transitions to working", async () => {
+    let chatStatus: Chat["status"] = "queued";
+    let runLive = false;
+    const listChats = vi.fn(async () => ({ ok: true as const, value: [makeChat(10, { status: chatStatus })] }));
+    const listBotRuns = vi.fn(async () => ({
+      ok: true as const,
+      value: [
+        {
+          id: runLive ? 2 : 1,
+          bot: "ada",
+          context: "axe_chat:10",
+          agent: "claude",
+          mode: "resume",
+          session_id: null,
+          claim: "c-1",
+          log_path: "",
+          current_activity: null,
+          last_activity_at: null,
+          dispatcher: "n1",
+          note: null,
+          node: null,
+          started_at: runLive ? "2027-01-02T15:10:19Z" : "2027-01-02T15:00:00Z",
+          ended_at: runLive ? null : "2027-01-02T15:01:00Z",
+          exit_code: runLive ? null : 0,
+          stop_reason: null,
+          live: runLive,
+        },
+      ],
+    }));
+    const clock = new FakeClock();
+    const hub = new AxeDataHub({
+      transport: makeTransport({ listChats, listBotRuns }),
+      clock,
+      coalesceMs: 0,
+      topicPaceMs: 0,
+    });
+    let liveSeen = false;
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    hub.subscribe({ kind: "runs.list", source: "bot", bot: "ada", context: "axe_chat:10", limit: 1 }, (s) => {
+      liveSeen = s.runs[0]?.live ?? false;
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(hub.getChat(10)?.status).toBe("queued");
+    expect(liveSeen).toBe(false);
+
+    // bot_claim happens; bots topic fires while chat is still queued in hub.
+    runLive = true;
+    chatStatus = "working";
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["bots", "bot:1"] });
+    await new Promise((r) => setImmediate(r));
+    expect(liveSeen).toBe(true);
+    hub.dispose();
+  });
+
+  it("still updates chats.summary if local store.putChats throws, and only writes changed chats", async () => {
+    const chats = Array.from({ length: 50 }, (_, i) => makeChat(i + 1, { status: i === 0 ? "queued" : "idle" }));
+    let list = chats;
+    const listChats = vi.fn(async () => ({ ok: true as const, value: list }));
+    const putChatsCalls: Chat[][] = [];
+    let shouldThrow = false;
+    const store = {
+      server: "http://example.test",
+      getMeta: () => null,
+      setMeta: () => {},
+      listChats: () => [],
+      getChat: () => null,
+      putChats: (batch: readonly Chat[]) => {
+        if (shouldThrow) throw new Error("SQLITE_BUSY");
+        putChatsCalls.push([...batch]);
+      },
+      deleteChat: () => {},
+      touchChatOpened: () => {},
+      listMessages: () => [],
+      putMessages: () => {},
+      deleteMessage: () => {},
+      getView: () => null,
+      findLatestView: () => null,
+      putView: () => {},
+      touchViewUsed: () => {},
+      deleteView: () => {},
+      getFile: () => null,
+      putFile: () => {},
+      touchFileUsed: () => {},
+      deleteFile: () => {},
+      usage: () => ({ textBytes: 0, fileBytes: 0, totalBytes: 0 }),
+      prune: () => [],
+      clear: () => [],
+      destroy: () => [],
+    };
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }), store, clock: new FakeClock(), coalesceMs: 0 });
+    let status: string | undefined;
+    hub.subscribe({ kind: "chats.summary" }, (s) => {
+      status = s.chats.find((c) => c.id === 1)?.status;
+    });
+    await new Promise((r) => setImmediate(r));
+    expect(status).toBe("queued");
+    expect(putChatsCalls).toHaveLength(1);
+    expect(putChatsCalls[0]!).toHaveLength(50);
+
+    // Only chat 1 changes from queued -> working: store.putChats must only write the 1 changed chat!
+    list = chats.map((c) => (c.id === 1 ? { ...c, status: "working" as const } : c));
+    hub.applyEvent({ type: "context_state_changed", chat_id: 1, bot: "ada", context: "axe_chat:1" });
+    await new Promise((r) => setImmediate(r));
+    expect(status).toBe("working");
+    expect(putChatsCalls).toHaveLength(2);
+    expect(putChatsCalls[1]!.map((c) => c.id)).toEqual([1]);
+
+    // If store.putChats throws, live UI state must still update.
+    shouldThrow = true;
+    list = chats.map((c) => (c.id === 1 ? { ...c, status: "idle" as const } : c));
+    hub.applyEvent({ type: "context_state_changed", chat_id: 1, bot: "ada", context: "axe_chat:1" });
+    await new Promise((r) => setImmediate(r));
+    expect(status).toBe("idle");
+    hub.dispose();
+  });
+});
