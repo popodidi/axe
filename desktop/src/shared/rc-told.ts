@@ -75,6 +75,8 @@ export function toldPatch(patch: Record<string, unknown>): Told {
 
 const ACTIONS: Record<string, string> = {
   "search.open": "opened search",
+  "inbox.open": "opened Inbox",
+  "inbox.close": "closed Inbox",
   "ui.toast": "showed a message",
   "workspace.batch": "rearranged the canvas",
   "workspace.pane.split": "split a pane",

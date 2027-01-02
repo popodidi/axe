@@ -38,7 +38,9 @@ afterEach(async () => {
 
 test("Settings shows saved size and Clear removes cached data while keeping drafts", async () => {
   await launch();
+  await fireEvent.press(await screen.findByRole("tab", { name: "Bots" }));
   expect(await screen.findByTestId("chat-c1", undefined, { timeout: 4000 })).toBeTruthy();
+  await fireEvent.press(screen.getByRole("tab", { name: "Home" }));
 
   // Write a draft in chat 1.
   session.writing.setDraft(1, "Keep this draft after clear");
@@ -75,6 +77,7 @@ test("Settings shows saved size and Clear removes cached data while keeping draf
 
 test("unopened chat offline says 'Not saved on this device'", async () => {
   await launch();
+  await fireEvent.press(await screen.findByRole("tab", { name: "Bots" }));
   expect(await screen.findByTestId("chat-c1", undefined, { timeout: 4000 })).toBeTruthy();
 
   // Drop the server so the app goes offline.

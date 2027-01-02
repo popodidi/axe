@@ -916,6 +916,24 @@ export function useHubDocsList(prefix: string | null) {
   return useHubView(spec) as DocsListSnapshot | null;
 }
 
+/** Reads the current cached Inbox count synchronously (0 if not yet subscribed). */
+export function hubCachedInboxCount(api: AxeApi): number {
+  const cached = hubClientFor(api).getSnapshot({ kind: "inbox.list" }) as InboxListSnapshot;
+  return cached.status === "ready" ? cached.count : 0;
+}
+
+/** Reads the current `inbox.list` snapshot from the renderer cache, or subscribes once if not yet loaded. */
+export async function hubReadInbox(api: AxeApi): Promise<InboxListSnapshot | null> {
+  const cached = hubClientFor(api).getSnapshot({ kind: "inbox.list" }) as InboxListSnapshot;
+  if (cached.status === "ready" && cached.groups !== null) return cached;
+  if (!api.hubSubscribe) return null;
+  const res = await api.hubSubscribe({ kind: "inbox.list" });
+  if (!res.ok) return null;
+  const snap = res.value.snapshot;
+  api.hubUnsubscribe?.(res.value.subId);
+  return snap.kind === "inbox.list" ? snap : null;
+}
+
 /** Subscribes to `inbox.list` via the Main-hosted data hub (only when the server supports `inbox`). */
 export function useHubInbox(enabled = true, archived = false) {
   const api = useAxe();

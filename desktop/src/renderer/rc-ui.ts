@@ -25,6 +25,7 @@ import type { SettingsSection } from "../shared/settings-sections";
 import { supportsWindow } from "../shared/widget-window";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
+import { hubCachedInboxCount } from "./hub-client";
 import { changeRules, loadRules, onRulesChanged, type RulePatch } from "./notification-rules";
 import { HIGHLIGHT_S } from "../shared/chat-rc";
 import type { DraftStoreApi } from "./draft-store";
@@ -1043,7 +1044,7 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       if (s.form !== prev.form) patch["companion.form"] = s.form;
       if (s.side !== prev.side) patch["companion.side"] = s.side;
       if (s.width !== prev.width) patch["companion.width"] = s.width;
-      Object.assign(patch, appChanges(s, prev));
+      Object.assign(patch, appChanges(s, prev, hubCachedInboxCount(api)));
       if (Object.keys(patch).length) api.rcState(patch);
     });
     const offWorkspace = workspace?.subscribe((cur, prev) => {

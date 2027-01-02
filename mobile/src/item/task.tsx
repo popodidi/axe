@@ -1,13 +1,13 @@
 /** A task, read only: Desktop's task widget (task-preset.tsx, task-runs.tsx). Its runs open in the same sheet. */
 import type { TaskEvent, TaskRun } from "@axe-os/api-types";
-import { ago, classifyRunState, duration, epochMs, formatTaskStateLabel, fullDate, nodeTitleOf, runHintsFromEvents, taskNodeOf, taskTone, type RefTone } from "@axe-os/client-core";
-import { controlHeight, refIcons, stateIcons } from "@axe-os/tokens";
+import { ago, classifyRunState, duration, epochMs, escalationQuestionFromTaskEvents, formatTaskStateLabel, fullDate, nodeTitleOf, runHintsFromEvents, taskNodeOf, taskTone, type RefTone } from "@axe-os/client-core";
+import { controlHeight, kindIcons, radius, refIcons, stateIcons } from "@axe-os/tokens";
 import { useContext, useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useNow, useView } from "../hooks";
 import { Follow, leads } from "../links";
-import type { Theme } from "../theme";
-import { Glyph, Mark } from "../ui/glyphs";
+import { useTheme, type Theme } from "../theme";
+import { chevronIcon, Glyph, Mark } from "../ui/glyphs";
 import { Block, readMarkdown } from "../ui/markdown";
 import { Tabs } from "../ui/parts";
 import { T } from "../ui/text";
@@ -56,12 +56,13 @@ function RunRow({ run, model }: { run: TaskRun; model?: string }) {
   );
 }
 
-function EventRow({ e, artifact }: { e: TaskEvent; artifact: boolean }) {
+function EventRow({ e, artifact, highlighted }: { e: TaskEvent; artifact: boolean; highlighted?: boolean }) {
+  const theme = useTheme();
   const follow = useContext(Follow);
   const body = e.body || e.kind;
   const opens = artifact && leads(body);
   return (
-    <View style={s.event}>
+    <View testID={highlighted ? `task-event-hit-${e.id}` : `task-event-${e.id}`} style={[s.event, highlighted && { backgroundColor: theme.accentBlueBg, borderRadius: radius.sm, paddingHorizontal: 10 }]}>
       <T size="small" color="textTertiary">
         {artifact ? fullDate(e.at) : `${e.actor}  ${fullDate(e.at)}`}
       </T>
@@ -72,18 +73,57 @@ function EventRow({ e, artifact }: { e: TaskEvent; artifact: boolean }) {
   );
 }
 
-export function TaskView({ id }: { id: number }) {
+export type TaskViewConfig = {
+  tab?: string;
+  highlightEventAt?: string;
+  highlightEventText?: string;
+};
+
+export function TaskView({ id, config }: { id: number; config?: TaskViewConfig }) {
+  const theme = useTheme();
   const { shown } = useSheet();
-  const [tab, setTab] = useState<Tab>("spec");
+  const follow = useContext(Follow);
+  const initialTab: Tab = config?.tab === "events" || config?.tab === "artifacts" || config?.tab === "runs" ? config.tab : "spec";
+  const [tab, setTab] = useState<Tab>(initialTab);
   const spec = { kind: "task.detail", taskId: id } as const;
   const view = useView(spec, shown);
   const nodes = useView({ kind: "nodes.list" }, shown)?.nodes;
-  const events = useView(tab === "spec" ? null : { kind: "task.events", taskId: id }, shown);
+  const task = view?.task ?? null;
+  const needEvents = tab !== "spec" || task?.state === "escalated";
+  const events = useView(needEvents ? { kind: "task.events", taskId: id } : null, shown);
   const runs = useView(tab === "runs" ? { kind: "task.runs", taskId: id } : null, shown);
   const now = useNow();
-  const task = view?.task ?? null;
   const missing = missingOf(view, !!task, `Loading task #${id}…`, `Unable to open task #${id}`, spec);
   const detail = task?.detail ?? "";
+  const escalationQuestion = useMemo(
+    () => (task?.state === "escalated" ? escalationQuestionFromTaskEvents(events?.events ?? []) : null),
+    [task?.state, events?.events],
+  );
+  const ownerBot = task?.owner?.startsWith("bot:") ? task.owner.slice(4) : null;
+
+  const highlightedEventId = useMemo(() => {
+    const list = events?.events ?? [];
+    if (list.length === 0) return null;
+    const textNeedle = typeof config?.highlightEventText === "string" ? config.highlightEventText.trim().toLowerCase() : "";
+    const targetAt = typeof config?.highlightEventAt === "string" ? Date.parse(config.highlightEventAt) : NaN;
+    if (textNeedle) {
+      const byText = list.find((e) => (e.body ?? "").toLowerCase().includes(textNeedle));
+      if (byText) return byText.id;
+    }
+    if (Number.isFinite(targetAt)) {
+      let best: TaskEvent | null = null;
+      let bestDiff = Infinity;
+      for (const e of list) {
+        const diff = Math.abs(Date.parse(e.at) - targetAt);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = e;
+        }
+      }
+      if (best && bestDiff <= 120_000) return best.id;
+    }
+    return null;
+  }, [events?.events, config?.highlightEventAt, config?.highlightEventText]);
 
   const rows = useMemo<Row[]>(() => {
     if (tab === "spec") {
@@ -100,8 +140,8 @@ export function TaskView({ id }: { id: number }) {
     if (events.status === "error") return [{ key: "error", el: () => <Problem text={`Unable to load ${tab}: ${events.error ?? "Request failed"}`} /> }];
     const artifact = tab === "artifacts";
     const list = artifact ? events.events.filter((e) => e.kind === "artifact" && e.body) : events.events;
-    return list.length ? list.map((e) => ({ key: `event-${e.id}`, el: () => <EventRow e={e} artifact={artifact} /> })) : [words("none", artifact ? "No artifacts recorded." : "No events recorded yet.")];
-  }, [detail, events, runs, tab]);
+    return list.length ? list.map((e) => ({ key: `event-${e.id}`, el: () => <EventRow e={e} artifact={artifact} highlighted={!artifact && highlightedEventId === e.id} /> })) : [words("none", artifact ? "No artifacts recorded." : "No events recorded yet.")];
+  }, [detail, events, runs, tab, highlightedEventId]);
 
   const own = task && taskNodeOf(task);
   return (
@@ -118,11 +158,25 @@ export function TaskView({ id }: { id: number }) {
                 {task!.title}
               </T>
               {task!.state === "escalated" && (
-                <View style={s.line} accessible>
-                  <Glyph icon={stateIcons.escalated} color="statusDanger" />
-                  <T color="textSecondary" style={s.shrink}>
-                    Awaiting owner action. Resolve it in chat.
+                <View style={[s.questionCard, { backgroundColor: theme.surface2, borderColor: theme.statusDanger + "55" }]} accessible>
+                  <View style={s.line}>
+                    <Glyph icon={stateIcons.escalated} color="statusDanger" />
+                    <T weight="600" color="statusDanger">
+                      Escalated
+                    </T>
+                  </View>
+                  <T color="textPrimary" selectable>
+                    {escalationQuestion ?? "Awaiting owner action. Resolve it in chat."}
                   </T>
+                  {ownerBot && (
+                    <Pressable testID="task-open-bot" accessibilityRole="button" accessibilityLabel={`Open chat with ${ownerBot}`} onPress={() => follow(`bot:${ownerBot}`)} style={({ pressed }) => [s.botLink, pressed && s.pressed]}>
+                      <Glyph icon={kindIcons.chat} size={16} color="textSecondary" />
+                      <T size="sub" weight="500" color="textPrimary" style={s.shrink}>
+                        Open {ownerBot} chat
+                      </T>
+                      <Glyph icon={chevronIcon} size={13} color="textTertiary" />
+                    </Pressable>
+                  )}
                 </View>
               )}
               <View style={s.facts}>
@@ -153,4 +207,6 @@ const s = StyleSheet.create({
   link: { textDecorationLine: "underline" },
   shrink: { flexShrink: 1 },
   pressed: { opacity: 0.6 },
+  questionCard: { borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
+  botLink: { flexDirection: "row", alignItems: "center", gap: 8, paddingTop: 4, minHeight: controlHeight.touch },
 });

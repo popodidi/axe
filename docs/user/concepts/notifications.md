@@ -96,6 +96,14 @@ axe inbox unarchive chat:4        # bring it back
 | `node:<id>`, `runtime:<node>:<name>` | a node, a runtime on it | [server notices](#server-notices) |
 | `server` | the server itself | every other server notice |
 
+- **Reading, once for every surface.** Desktop and the phone app share the
+  same Inbox list, order, count and unfolding stacks: opening an item marks it
+  read on the server, and opening a chat or thread jumps to the first new
+  message (or the chosen event in a stack). On the phone, the Inbox tab keeps
+  its copy in the local store so it shows at once on opening and without a
+  connection; on an older server without the `inbox` capability, the tab says
+  the server needs an update.
+
 - **Order.** What is new and what waits for you, newest first (at most 200),
   then 50 earlier groups at a time. `count` is the number of things with news,
   not of events.
@@ -139,7 +147,18 @@ axe inbox unarchive chat:4        # bring it back
   event (a chat jumps to and marks the message, loading older history if needed,
   a task opens its **Events** tab, and a service highlights the matching log
   line). Read and archive always act on the whole group. A quiet strip at
-  the bottom shows which bots are working.
+  the bottom shows which bots are working. Side chat carries the same
+  **Bots | Inbox** switch in its header: switching back to **Bots** restores the
+  chat you had, at the same scroll spot, with your draft. **Cmd+K** (`Ctrl+K`
+  on Linux/Windows) lists **Inbox** and opens it from side chat or while the chat
+  is hidden. The menu bar and Dock show the same Inbox count (things, not
+  messages; against an older server they count as before), and the menu bar
+  lists the newest Inbox items plus **Open Inbox**. Clicking a Desktop banner
+  opens the chat or preview as before without switching the panel, and marks the
+  whole Inbox group read. Over remote control (`axe rc`), `inbox.open` (with
+  optional `group` and `event`) and `inbox.close` open or close the Inbox, and
+  `inbox.state` (owner only) reads its state; an item opened over remote control
+  stays unread until you use the window.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The

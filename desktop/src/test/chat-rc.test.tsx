@@ -231,6 +231,6 @@ describe("the chats", () => {
 it("gives remote control in the window none of the owner's own methods", () => {
   const api = new MockApi();
   const own = Object.keys(rcApi(api)).sort();
-  expect(own).toEqual(["blobUrl", "browserAction", "browserNavigate", "cancelLocalStt", "checkUpdates", "getDraft", "getLayouts", "getLocalStt", "getState", "getUpdates", "installLocalStt", "listChats", "loadMessage", "setDraft", "setLayouts", "setVoiceModel", "syncWidgetWindow", "updateProfile", "widgetInspect", "widgetLoadManifest"].filter((k) => k === "loadMessage" || k === "setVoiceModel" || k in api));
+  expect(own).toEqual(["blobUrl", "browserAction", "browserNavigate", "cancelLocalStt", "checkUpdates", "getDraft", "getInbox", "getLayouts", "getLocalStt", "getState", "getUpdates", "installLocalStt", "listChats", "listInboxEvents", "loadMessage", "setDraft", "setLayouts", "setVoiceModel", "syncWidgetWindow", "updateProfile", "widgetInspect", "widgetLoadManifest"].filter((k) => k === "getInbox" || k === "listInboxEvents" || k === "loadMessage" || k === "setVoiceModel" || k in api));
   for (const name of ["sendMessage", "pressButton", "hubAction", "submitForm", "rcRespondConsent", "rcAnswer", "privacy", "deleteProfile", "switchProfile", "installUpdate", "downloadUpdate", "removeLocalStt", "deleteLayout", "setAppSettings", "removeNotificationRule"]) expect(own).not.toContain(name);
 });

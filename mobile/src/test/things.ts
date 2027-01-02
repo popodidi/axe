@@ -5,7 +5,7 @@
  * these are samples, and what a change does to them is written here by hand.
  * Chats, messages, threads and presses come from the models (server.ts).
  */
-import type { DocComment, BotDetail, BotRun, NewBot, NodeSample, NodeSummary, Pin, PinSize, RoutineSummary, RuntimeReport, SearchItem, Service } from "@axe-os/api-types";
+import type { DocComment, BotDetail, BotRun, InboxGroup, NewBot, NodeSample, NodeSummary, Pin, PinSize, RoutineRun, RoutineSummary, RuntimeReport, SearchItem, Service } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -109,6 +109,12 @@ export abstract class Things {
   };
   /** The home screen's pins; null: an older server, which has no such list. */
   pins: Pin[] | null = null;
+  /** The owner's Inbox groups; null: an older server, which has no Inbox. */
+  inbox: InboxGroup[] | null = null;
+  /** Each service's recent log text, by name. */
+  serviceLogs: Record<string, string> = {};
+  /** Each routine's recent task firings, by routine id. */
+  routineTasks: Record<number, RoutineRun[]> = {};
   /** Why the next changes of the pins are refused, in their order. */
   pinRefusals: { status: number; error: string }[] = [];
   docs: Record<string, { content?: string; content_type?: string; kind?: string; /** Who wrote it first. */ author?: string; files?: { path: string; content: string }[] }> = {
@@ -133,6 +139,12 @@ export abstract class Things {
   setPins(pins: Pin[]) {
     this.pins = pins;
     this.touch("pins");
+  }
+
+  /** The Inbox changed, by this phone or another. */
+  setInbox(groups: InboxGroup[]) {
+    this.inbox = groups;
+    this.touch("inbox");
   }
 
   /** A bot as the list has it; its page has the rest too. */
@@ -246,7 +258,47 @@ export abstract class Things {
     if (path === "/api/goals/faster-checkout/events") return reply(200, [{ id: 9, at: at(60), actor: "bot:harbor", kind: "observation", body: "Checkout now takes 0.3 seconds." }]);
     if (path === "/api/asks") return reply(200, this.asks.filter((a) => q.get("since") !== "24h" || a.at >= at(1440)));
     if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
+    if (path === "/api/inbox" && init.method === "GET") {
+      if (!this.inbox) return none();
+      const groups = this.inbox.map((g) => ({
+        ...g,
+        events: g.events.slice(0, 5),
+        more: g.more || g.events.length > 5,
+      }));
+      const count = groups.filter((g) => g.new > 0 || g.waiting).length;
+      return reply(200, { count, groups, next: null });
+    }
+    if (path === "/api/inbox/events" && init.method === "GET") {
+      if (!this.inbox) return none();
+      const key = q.get("group") ?? "";
+      const before = q.get("before") ? Number(q.get("before")) : null;
+      const g = this.inbox.find((x) => x.group === key);
+      if (!g) return reply(200, { group: key, events: [], next: null });
+      const filtered = before !== null ? g.events.filter((e) => e.id < before) : g.events;
+      const page = filtered.slice(0, 20);
+      return reply(200, { group: key, events: page, next: filtered.length > 20 ? page[page.length - 1]!.id : null });
+    }
+    if (path === "/api/inbox/read" && init.method === "POST") {
+      if (!this.inbox) return none();
+      const body = JSON.parse(init.body || "{}") as { group?: string; all?: boolean; upto?: number };
+      const upto = typeof body.upto === "number" ? body.upto : Number.MAX_SAFE_INTEGER;
+      let read = 0;
+      for (const g of this.inbox) {
+        if (!body.all && g.group !== body.group) continue;
+        for (const e of g.events) {
+          if (e.id <= upto && !e.read_at) {
+            e.read_at = at(0);
+            read++;
+          }
+        }
+        g.new = g.events.filter((e) => !e.read_at).length;
+      }
+      this.touch("inbox");
+      return reply(200, { read });
+    }
     if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
+    const routineTasks = /^\/api\/routines\/(\d+)\/tasks$/.exec(path);
+    if (routineTasks) return reply(200, this.routineTasks[Number(routineTasks[1])] ?? []);
     if (path === "/api/tunnels") return reply(200, []);
     if (path === "/api/stats/history") return reply(200, { events: [], runs: this.taskRuns });
     if (path === "/api/stats/attention") {
@@ -282,6 +334,11 @@ export abstract class Things {
     if (path === "/api/node/metrics") return reply(200, { current: this.loads[q.get("node")!] ?? null, points: [] });
     if (path === "/api/runtimes") return reply(200, { runtimes: this.nodes.length && q.get("node") !== this.nodes[0].name ? [] : this.runtimes, harnesses: [] });
     if (path === "/api/services") return reply(200, this.services.filter((s) => !q.get("owner") || `bot:${s.bot}` === q.get("owner")));
+    const svcLog = /^\/api\/services\/([^/]+)\/logs$/.exec(path);
+    if (svcLog) {
+      const name = decodeURIComponent(svcLog[1]!);
+      return reply(200, { text: this.serviceLogs[name] ?? "" });
+    }
     if (path === "/api/tasks") {
       const state = q.get("state");
       const tasks = this.tasks.filter((t) => (state ? t.state === state : q.get("all") || t.state !== "done") && (!q.get("owner") || t.owner === q.get("owner")));

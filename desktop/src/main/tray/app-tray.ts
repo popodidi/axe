@@ -62,6 +62,11 @@ export class AppTray {
     return this.badge;
   }
 
+  /** The current tray title (count and/or update dot; end-to-end checks read it). */
+  get currentTitle() {
+    return this.title;
+  }
+
   /** The menu as shown (the macOS end-to-end check reads and clicks it). */
   items() {
     const walk = (items: Electron.MenuItem[]): { id: string; label: string; enabled: boolean; checked: boolean }[] =>

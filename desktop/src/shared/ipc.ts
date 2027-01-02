@@ -50,7 +50,8 @@ export type ChatTarget = { chatId: number; threadId: number | null };
 export type OpenTarget =
   | ({ kind: "chat" } & ChatTarget)
   | { kind: "ref"; ref: string }
-  | { kind: "notice"; notice: NoticeInput };
+  | { kind: "notice"; notice: NoticeInput }
+  | { kind: "inbox" };
 
 /** What to find in a native view: `step` 0 starts anew, 1 and -1 go to the next and the previous match. */
 export type FindInView = { text: string; step: 0 | 1 | -1 };

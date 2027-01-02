@@ -8,17 +8,28 @@ import { OverviewView } from "../tiles/overviews";
 import { PulseView } from "../tiles/pulse";
 import { BlobView } from "./blob";
 import { DocView } from "./doc";
+import { NoticeView } from "./notice";
 import { OtherView } from "./other";
+import { RoutineView } from "./routine";
 import { RunView } from "./run";
+import { ServiceView, type ServiceViewConfig } from "./service";
 import { StoreWidgetView } from "./store-widget";
 import { SheetContext, type Sheet } from "./sheet";
-import { TaskView } from "./task";
+import { TaskView, type TaskViewConfig } from "./task";
 import { WidgetView } from "./widget";
 
-function ItemView({ item }: { item: Item }) {
+export type LayerViewConfig = { config?: Record<string, unknown>; uiState?: Record<string, unknown> };
+
+function ItemView({ item, view }: { item: Item; view?: LayerViewConfig }) {
   switch (item.kind) {
     case "task":
-      return <TaskView id={item.id} />;
+      return <TaskView id={item.id} config={view?.config as TaskViewConfig | undefined} />;
+    case "service":
+      return <ServiceView name={item.name} config={view?.config as ServiceViewConfig | undefined} />;
+    case "routine":
+      return <RoutineView id={item.id} />;
+    case "notice":
+      return <NoticeView eventId={item.eventId} />;
     case "run":
       return <RunView item={item} source={item.source} runId={item.runId} />;
     case "doc":
@@ -40,11 +51,11 @@ function ItemView({ item }: { item: Item }) {
 
 type LayerProps = { top: boolean; /** Something else is over it, though nothing in this page is. */ covered?: boolean; back?: () => void; close: () => void; full?: boolean };
 
-export function Layer({ target, ...rest }: { target: string } & LayerProps) {
+export function Layer({ target, view, ...rest }: { target: string; view?: LayerViewConfig } & LayerProps) {
   const item = useMemo<Item>(() => itemOf(target) ?? { kind: "other", ref: target.slice(0, 200) }, [target]);
   return (
     <Over {...rest}>
-      <ItemView item={item} />
+      <ItemView item={item} view={view} />
     </Over>
   );
 }

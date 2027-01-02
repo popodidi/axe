@@ -11,6 +11,11 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "tab-bots" }
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }
 - takeScreenshot: 29-chats-large
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 10000 }
+- takeScreenshot: 78-inbox-large
+- tapOn: { id: "tab-bots" }
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }
 - runFlow:
     file: archived.yaml
     env: { LOOK: "large" }

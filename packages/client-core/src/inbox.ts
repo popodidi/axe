@@ -2,7 +2,7 @@
  * Shared Inbox presentation, ordering, wording, icons, and target resolution.
  * Used by Desktop now (I-3/I-4) and mobile later (I-9/I-10), with zero platform deps.
  */
-import type { InboxArchived, InboxGroup, InboxNotification } from "@axe-os/api-types";
+import type { AxeNotification, InboxArchived, InboxGroup, InboxNotification } from "@axe-os/api-types";
 import { parseRef } from "./refs";
 
 export type InboxKind = "task" | "service" | "routine" | "chat" | "thread" | "node" | "runtime" | "server";
@@ -620,4 +620,44 @@ export function popInboxUndo(stack: readonly InboxUndoEntry[]): { entry: InboxUn
 /** Removes a specific undo entry (e.g. when its archive call was refused by the server). */
 export function dropInboxUndo(stack: readonly InboxUndoEntry[], id: number): InboxUndoEntry[] {
   return stack.filter((e) => e.id !== id);
+}
+
+/**
+ * Derives the server's `group_ref` for a notification banner or log entry
+ * (matches `crates/axe-core/src/notification/inbox.rs`).
+ */
+export function inboxGroupOfNotification(
+  n: Pick<AxeNotification, "kind" | "source_ref" | "data">,
+): string | null {
+  if (n.kind.startsWith("chat.")) {
+    const chatId = posInt(n.data?.chat_id);
+    if (chatId !== null) return `chat:${chatId}`;
+  }
+  if (
+    n.kind === "server.runtime" ||
+    n.kind === "server.runtime_result" ||
+    n.kind === "server.nearly_out"
+  ) {
+    const node = nonEmptyStr(n.data?.node);
+    const runtime = nonEmptyStr(n.data?.runtime);
+    if (node && runtime) return `runtime:${node}:${runtime}`;
+  }
+  return nonEmptyStr(n.source_ref);
+}
+
+/**
+ * Formats a concise menu bar row label for an Inbox group, e.g.:
+ * - "January price list · Escalated"
+ * - "payments · Failed 3 times"
+ * - "Calendar sync bug · harbor (2)"
+ * - "ledger"
+ */
+export function formatInboxMenuRowLabel(
+  row: Pick<InboxRowModel, "kind" | "title" | "prefix" | "newCount">,
+): string {
+  const base = row.prefix ? `${row.title} · ${row.prefix}` : row.title;
+  if ((row.kind === "chat" || row.kind === "thread") && row.newCount > 1) {
+    return `${base} (${row.newCount})`;
+  }
+  return base;
 }

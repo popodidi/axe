@@ -3,7 +3,8 @@
  * the open thread, search with a query, previews, going back, voice and
  * updates. Each goes through the same store actions as the owner's click.
  */
-import { SIDEBAR_OPEN, SIDEBAR_WIDTH, THREAD_FOCUS, THREAD_PANE_WIDTH, UPDATES, VOICE, VOICE_LANGUAGE, VOICE_MICROPHONE, VOICE_MODEL, VOICE_MODELS } from "../shared/app-rc";
+import { CAP, describeInboxEvent, describeInboxGroup, type InboxOpenTarget } from "@axe-os/client-core";
+import { INBOX_CLOSE, INBOX_OPEN, INBOX_STATE, SIDEBAR_OPEN, SIDEBAR_WIDTH, THREAD_FOCUS, THREAD_PANE_WIDTH, UPDATES, VOICE, VOICE_LANGUAGE, VOICE_MICROPHONE, VOICE_MODEL, VOICE_MODELS } from "../shared/app-rc";
 import { rcError, type RcError, type RcUiReply } from "../shared/rc";
 import type { UpdateState } from "../shared/updates";
 import { languageFor, modelFor } from "../shared/stt";
@@ -36,8 +37,20 @@ const hasThread = (s: HudState) => s.threadId !== null || s.threadDraft !== null
 /** What an rc caller reads of the updates: no address, no other profile. */
 const updatesView = (u: UpdateState) => ({ channel: u.channel, version: u.current, state: u.phase, newer: u.release?.version ?? null, checkedAt: u.checkedAt, error: u.error });
 
-const OURS = new Set([SIDEBAR_OPEN, SIDEBAR_WIDTH, THREAD_FOCUS, THREAD_PANE_WIDTH, UPDATES, VOICE_LANGUAGE, VOICE_MICROPHONE, VOICE_MODEL, VOICE_MODELS].map((e) => e.name));
+const OURS = new Set([INBOX_STATE, SIDEBAR_OPEN, SIDEBAR_WIDTH, THREAD_FOCUS, THREAD_PANE_WIDTH, UPDATES, VOICE_LANGUAGE, VOICE_MICROPHONE, VOICE_MODEL, VOICE_MODELS].map((e) => e.name));
 export const isAppPath = (path: string) => OURS.has(path);
+
+const inboxOpen = (s: HudState) =>
+  s.railTab === "inbox" && (s.form === "side" || (s.form === "full" && sidebarOpen(s)));
+
+const inboxStateView = (s: HudState, count: number) => ({
+  open: inboxOpen(s),
+  count,
+  archived: s.inboxArchivedView,
+  selected: s.inboxSelectedGroup,
+  opened: s.inboxOpenedGroup,
+  unfolded: [...s.inboxUnfoldedGroups].sort(),
+});
 
 const DEFAULT_MIC = "default";
 
@@ -46,6 +59,10 @@ export async function readApp(c: RcAppContext, paths: string[]): Promise<Record<
   const s = c.hud.getState();
   const out: Record<string, unknown> = {};
   const wants = (name: string) => paths.includes(name);
+  if (wants(INBOX_STATE.name)) {
+    const snap = await c.api.getInbox();
+    out[INBOX_STATE.name] = inboxStateView(s, snap?.count ?? 0);
+  }
   if (wants(SIDEBAR_OPEN.name)) out[SIDEBAR_OPEN.name] = sidebarOpen(s);
   if (wants(SIDEBAR_WIDTH.name)) out[SIDEBAR_WIDTH.name] = s.railWidth;
   if (wants(THREAD_FOCUS.name)) out[THREAD_FOCUS.name] = s.threadFocus;
@@ -125,11 +142,18 @@ export async function planApp(c: RcAppContext, patch: Record<string, unknown>): 
 }
 
 /** The paths of this file that moved with the companion's store. */
-export function appChanges(s: HudState, prev: HudState): Record<string, unknown> {
+export function appChanges(s: HudState, prev: HudState, inboxCount = 0): Record<string, unknown> {
+  const inboxChanged =
+    inboxOpen(s) !== inboxOpen(prev) ||
+    s.inboxArchivedView !== prev.inboxArchivedView ||
+    s.inboxSelectedGroup !== prev.inboxSelectedGroup ||
+    s.inboxOpenedGroup !== prev.inboxOpenedGroup ||
+    s.inboxUnfoldedGroups !== prev.inboxUnfoldedGroups;
   return {
     ...(sidebarOpen(s) !== sidebarOpen(prev) ? { [SIDEBAR_OPEN.name]: sidebarOpen(s) } : {}),
     ...(s.railWidth !== prev.railWidth ? { [SIDEBAR_WIDTH.name]: s.railWidth } : {}),
     ...(s.threadFocus !== prev.threadFocus ? { [THREAD_FOCUS.name]: s.threadFocus } : {}),
+    ...(inboxChanged ? { [INBOX_STATE.name]: inboxStateView(s, inboxCount) } : {}),
   };
 }
 
@@ -173,9 +197,106 @@ function back(c: RcAppContext): RcUiReply {
   return { ok: true, value: { closed: closed === "cmdk" ? "search" : closed } };
 }
 
+async function openInboxAction(c: RcAppContext, args: Record<string, unknown>): Promise<RcUiReply> {
+  const conn = await c.api.getState();
+  if (!conn.capabilities.includes(CAP.inbox)) {
+    return no(409, "rc_unavailable", "Inbox is not available on this server");
+  }
+  const held = closeSettings(c);
+  if (held) return held;
+  const s = c.hud.getState();
+  s.setCmdk(false);
+  const groupArg = typeof args.group === "string" ? args.group : undefined;
+  const eventArg = typeof args.event === "number" ? args.event : undefined;
+  if (eventArg !== undefined && !groupArg) {
+    return no(400, "rc_invalid", "event requires group");
+  }
+  if (!groupArg) {
+    s.openInbox();
+    return { ok: true, value: { open: true } };
+  }
+  const snap = await c.api.getInbox();
+  const grp = snap?.groups?.find((g) => g.group === groupArg);
+  if (!grp) {
+    return no(400, "rc_invalid", `no Inbox group ${groupArg}`, "axe inbox list shows them");
+  }
+  const row = describeInboxGroup(grp);
+  let target: InboxOpenTarget = row.openTarget;
+  if (eventArg !== undefined) {
+    let ev = grp.events.find((e) => e.id === eventArg);
+    if (!ev) {
+      const more = await c.api.listInboxEvents(groupArg, grp.events[grp.events.length - 1]?.id);
+      if (more.ok) ev = more.value.events.find((e) => e.id === eventArg);
+    }
+    if (!ev) {
+      return no(400, "rc_invalid", `group ${groupArg} has no event ${eventArg}`);
+    }
+    target = describeInboxEvent(grp, ev).openTarget;
+  }
+
+  s.openInbox();
+  s.setInboxSelectedGroup(row.group);
+  if (eventArg !== undefined && row.isStack) {
+    s.setInboxUnfolded(row.group, true);
+  }
+
+  // An item opened by remote control is NOT marked read until the owner uses the window.
+  const chatIdToSuppress = target.kind === "chat" || target.kind === "thread" ? target.chatId : null;
+  if (target.kind === "thread") {
+    if (s.preview) s.setPreview(null);
+    const parentId = target.parentChatId;
+    if (parentId !== null) s.showChat(parentId, target.chatId);
+    else s.setChat(target.chatId);
+    if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+    if (c.hud.getState().form === "side") s.setRailTab("bots");
+    s.setInboxOpenedGroup(row.group);
+  } else if (target.kind === "chat") {
+    if (s.preview) s.setPreview(null);
+    s.setChat(target.chatId);
+    if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+    if (c.hud.getState().form === "side") s.setRailTab("bots");
+    s.setInboxOpenedGroup(row.group);
+  } else if (target.kind === "ref") {
+    if (c.workspace) {
+      await dispatchAppLink(target.ref, {
+        api: {} as never,
+        workspace: c.workspace,
+        hud: c.hud,
+        serverHost: conn.host,
+        serverUrl: conn.serverUrl,
+        ...(target.view ? { view: target.view } : {}),
+      });
+    }
+    s.setInboxOpenedGroup(row.group);
+  } else {
+    s.setPreview({ kind: "notice", title: row.title, notices: target.notices });
+    s.setInboxOpenedGroup(row.group);
+  }
+
+  if (row.isUnread && row.latestEventId > 0) {
+    if (chatIdToSuppress !== null) c.hud.getState().setSuppressAutoReadChatId(chatIdToSuppress);
+    c.hud.getState().setPendingRcRead({ group: row.group, upto: row.latestEventId, chatId: chatIdToSuppress });
+  }
+
+  return {
+    ok: true,
+    value: {
+      open: c.hud.getState().railTab === "inbox",
+      group: row.group,
+      ...(eventArg !== undefined ? { event: eventArg } : {}),
+    },
+  };
+}
+
 export async function actApp(c: RcAppContext, name: string, args: Record<string, unknown>): Promise<RcUiReply | null> {
   const s = c.hud.getState();
   switch (name) {
+    case INBOX_OPEN.name:
+      return openInboxAction(c, args);
+    case INBOX_CLOSE.name: {
+      s.setRailTab("bots");
+      return { ok: true, value: { open: false } };
+    }
     case "search.open": {
       const held = closeSettings(c);
       if (held) return held;
