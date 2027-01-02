@@ -62,20 +62,25 @@ export function NoticeView({ eventId }: { eventId?: number }) {
     }
     for (const item of model.items) {
       const blocks = readMarkdown(item.markdownBody || item.body);
+      const showTitle = model.items.length > 1 || item.title !== model.title;
       out.push({
         key: `notice-${item.id}`,
         el: () => (
           <View style={[s.card, { backgroundColor: theme.surface2, borderColor: item.severity === "high" ? theme.statusDanger + "55" : theme.borderColor }]}>
-            <View style={s.head}>
-              <T weight="600" color={item.severity === "high" ? "statusDanger" : "textPrimary"} style={s.fill}>
-                {item.title}
-              </T>
-              {item.createdAt ? (
-                <T size="small" color="textTertiary">
-                  {fullDate(item.createdAt)}
-                </T>
-              ) : null}
-            </View>
+            {(showTitle || item.createdAt) ? (
+              <View style={s.head}>
+                {showTitle && (
+                  <T weight="600" color={item.severity === "high" ? "statusDanger" : "textPrimary"} style={s.fill}>
+                    {item.title}
+                  </T>
+                )}
+                {item.createdAt ? (
+                  <T size="small" color="textTertiary">
+                    {fullDate(item.createdAt)}
+                  </T>
+                ) : null}
+              </View>
+            ) : null}
             {blocks.length > 0 ? (
               blocks.map((t, i) => <Block key={i} t={t} first={i === 0} />)
             ) : (

@@ -115,7 +115,7 @@ fake.runtimes = [
 
 fake.capabilities = ["inbox"];
 fake.services = [
-  { name: "payments", bot: "harbor", enabled: true, node: "office-mini", kind: "daemon", labels: ["billing"], status: { state: "failed", restarts: 3, failures: 3, last_exit: "exit code 1" } },
+  { name: "payments", bot: "harbor", enabled: true, node: "office-mini", kind: "daemon", labels: ["billing"], status: { state: "crash-looping", restarts: 3, failures: 3, last_exit: "exit code 1", last_error: "The card provider did not answer" } },
   { name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } },
 ];
 fake.serviceLogs["payments"] = [
@@ -133,7 +133,7 @@ fake.events.push({
   at: atMinutes(4),
   actor: "agent",
   kind: "note",
-  body: "blocked: Should schools that already booked keep the old price?\nresolver: owner",
+  body: "blocked: Should schools that already booked keep the old price?",
 });
 
 const mkEv = (id, partial) => ({

@@ -426,7 +426,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
           />
         </View>
         <View style={[s.fill, tab !== "inbox" && s.hidden]}>
-          <InboxTab inbox={inbox} supported={inboxSupported} now={now} visible={focused && tab === "inbox"} padBottom={padBottom} listRef={inboxList as never} />
+          <InboxTab inbox={inbox} supported={inboxSupported} now={now} visible={tab === "inbox"} padBottom={padBottom} listRef={inboxList as never} />
         </View>
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}

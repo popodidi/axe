@@ -33,7 +33,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "routine-view" }, timeout: 10000 }
 - takeScreenshot: 74-inbox-routine-${MODE}
 - tapOn: "Close"
-- scrollUntilVisible: { element: { id: "inbox-row-server" }, direction: DOWN, centerElement: true, timeout: 20000 }
+- scrollUntilVisible: { element: { id: "inbox-row-server" }, direction: DOWN, visibilityPercentage: 50, timeout: 20000 }
 - tapOn: { id: "inbox-row-server" }
 - extendedWaitUntil: { visible: { id: "notice-view" }, timeout: 10000 }
 - extendedWaitUntil: { visible: ".*Backup finished cleanly.*", timeout: 10000 }
@@ -48,7 +48,10 @@ appId: io.axeos.mobile.edge
 - assertVisible: "35 more"
 - takeScreenshot: 76-inbox-40-${MODE}
 - tapOn: { id: "inbox-stack-more-service:mail" }
-- extendedWaitUntil: { visible: "15 more", timeout: 10000 }
+- scrollUntilVisible: { element: { id: "inbox-stack-more-service:mail" }, direction: DOWN, visibilityPercentage: 50, timeout: 20000 }
+- assertVisible: "15 more"
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-stack-pill-service:mail" }, timeout: 10000 }
 - tapOn: { id: "inbox-stack-pill-service:mail" }
 # Live new event while Inbox is open.
 - runScript: { file: scene.js, env: { SCENE: "inbox-live" } }
