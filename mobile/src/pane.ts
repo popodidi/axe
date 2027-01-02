@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { Column, Fold } from "./columns";
 
 /** In a split view a choice changes this page's params. Elsewhere it opens a page. */
-export type Choice = { id: string; parent?: string; root?: string; bot?: string; at?: string; jump?: string };
+export type Choice = { id: string; parent?: string; root?: string; bot?: string; at?: string; jump?: string; inboxGroup?: string; inboxTitle?: string; inboxUpto?: string };
 export const Choose = createContext<((params: Choice) => void) | undefined>(undefined);
 
 export const SideSearch = createContext(false);

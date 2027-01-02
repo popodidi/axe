@@ -7,11 +7,12 @@ import { createContext, useContext, useEffect, useState, type ReactElement, type
 import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View, type FlatListProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePins, useSession } from "../hooks";
-import { copyOf, type Item } from "../links";
+import { inboxActions } from "../inbox-actions";
+import { copyOf, type InboxItemRef, type Item } from "../links";
 import { NEW_SIZE, pinOf } from "../pins";
 import { session } from "../session";
 import { GUTTER, useTheme, type Theme } from "../theme";
-import { chevronIcon, Dot, Glyph, pinIcon } from "../ui/glyphs";
+import { chevronIcon, Dot, Glyph, mailIcon, pinIcon } from "../ui/glyphs";
 import { ConnNote, Soft, SyncLine } from "../ui/parts";
 import { MONO, T } from "../ui/text";
 
@@ -23,6 +24,8 @@ export type Sheet = {
   close: () => void;
   /** Over the whole screen, not in a sheet. */
   full?: boolean;
+  /** Inbox group this sheet was opened from (offers Unread and Archive in the header). */
+  inbox?: InboxItemRef;
 };
 export const SheetContext = createContext<Sheet>({ shown: true, close: () => {} });
 /** Makes the sheet higher by this much, as far as it goes, and says how high it is then. Absent where nothing can grow. */
@@ -51,7 +54,7 @@ function usePinItem(item: Item | undefined, say: (words: string, failed: boolean
 
 export function Top({ item, icon, title, subtitle, failed = false, state, menu = [], low = false }: { item?: Item; icon?: ReactNode; title: string; subtitle?: string; /** `subtitle` says what went wrong. */ failed?: boolean; state?: { label: string; color: keyof Theme }; menu?: MenuItem[]; /** One line, for a phone that is turned: only Close is left. */ low?: boolean }) {
   const theme = useTheme();
-  const { back, close, full } = useSheet();
+  const { back, close, full, inbox } = useSheet();
   const { conn } = useSession();
   const [open, setOpen] = useState(false);
   /** What a menu item did, for a moment; what it could not do stays until the next. */
@@ -102,6 +105,28 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
           )}
           <SyncLine align="left" />
         </View>
+        {inbox && !low && (
+          <>
+            <IconButton
+              testID="inbox-header-unread"
+              icon={mailIcon}
+              label="Mark as unread"
+              onPress={() => {
+                void inboxActions.markUnread(inbox.group);
+                close();
+              }}
+            />
+            <IconButton
+              testID="inbox-header-archive"
+              icon={actionIcons.archive}
+              label="Archive"
+              onPress={() => {
+                void inboxActions.archive(inbox.group, inbox.title, inbox.upto);
+                close();
+              }}
+            />
+          </>
+        )}
         {items.length > 0 && !low && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
         <IconButton icon={headerIcons.close} label="Close" onPress={close} />
       </View>

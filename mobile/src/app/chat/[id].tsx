@@ -26,10 +26,11 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { previousChat } from "../../back";
+import { back as navBack, previousChat } from "../../back";
 import { Panes } from "../../panes";
 import { Choose, SideSearch, type Choice } from "../../pane";
 import { act, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
+import { inboxActions } from "../../inbox-actions";
 import { askStopChat, useBots, useRights } from "../../bots";
 import { follow, openBot } from "../../links";
 import { session } from "../../session";
@@ -38,7 +39,7 @@ import { openSearch } from "../../search";
 import { AllThreadsRow, MOST, ThreadActions, ThreadRow, useOpenThread } from "../../threads";
 import { notIn, type Box, type Unsent } from "../../writing";
 import { Composer, Editor } from "../../ui/composer";
-import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
+import { chevronIcon, Glyph, mailIcon, Mark } from "../../ui/glyphs";
 import { Menu, MenuItem, usePick } from "../../ui/menu";
 import { Message, Pending } from "../../ui/message";
 import { ConnNote, Fade, Header, Notice } from "../../ui/parts";
@@ -241,8 +242,9 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const locked = readOnly || !!chat?.archived_at;
   const canThread = !!chat && !locked && !thread && takesThreads(chat, conn.capabilities);
   const starting = useStarting(box);
+  const suppressRead = useRef(false);
   useEffect(() => {
-    if (attended && last && !readOnly && last.sender !== me) void act({ type: "markRead", chatId: id, seq: last.id });
+    if (!suppressRead.current && attended && last && !readOnly && last.sender !== me) void act({ type: "markRead", chatId: id, seq: last.id });
   }, [attended, id, last, me, readOnly]);
 
   // What was not sent stays below what was; one already in the list is not shown twice.
@@ -417,10 +419,53 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const large = useWindowDimensions().fontScale >= 2;
   const rootHeld = held !== null && held.m.id === root?.id;
 
+  const inboxGroup = params.inboxGroup;
+  const inboxTitle = params.inboxTitle || title;
+  const inboxUpto = Number(params.inboxUpto) || 0;
+  const leaveInboxChat = onBack ?? navBack;
+  const inboxHeaderActions = inboxGroup ? (
+    <View style={s.inboxActions}>
+      <Pressable
+        testID="inbox-header-unread"
+        accessibilityRole="button"
+        accessibilityLabel="Mark as unread"
+        onPress={() => {
+          suppressRead.current = true;
+          void inboxActions.markUnread(inboxGroup);
+          leaveInboxChat();
+        }}
+        style={({ pressed }) => [s.inboxBtn, pressed && s.pressed]}
+      >
+        <Glyph icon={mailIcon} size={20} color="textPrimary" />
+      </Pressable>
+      <Pressable
+        testID="inbox-header-archive"
+        accessibilityRole="button"
+        accessibilityLabel="Archive"
+        onPress={() => {
+          suppressRead.current = true;
+          void inboxActions.archive(inboxGroup, inboxTitle, inboxUpto);
+          leaveInboxChat();
+        }}
+        style={({ pressed }) => [s.inboxBtn, pressed && s.pressed]}
+      >
+        <Glyph icon={actionIcons.archive} size={20} color="textPrimary" />
+      </Pressable>
+    </View>
+  ) : undefined;
+
   return (
     <View style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack && !sideSearch ? openSearch : undefined} />
+        <Header
+          title={title}
+          subtitle={subtitle}
+          onBack={onBack}
+          onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined}
+          titleHint={owner ? "Threads, runs and settings" : "Settings"}
+          onSearch={onBack && !sideSearch ? openSearch : undefined}
+          right={inboxHeaderActions}
+        />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
@@ -557,4 +602,6 @@ const s = StyleSheet.create({
   gap: { height: 12 },
   reactions: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 8 },
   reaction: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
+  inboxActions: { flexDirection: "row", alignItems: "center" },
+  inboxBtn: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center" },
 });

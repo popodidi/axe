@@ -356,7 +356,75 @@ function defaultInbox() {
     },
   ];
 }
+function defaultArchivedInbox() {
+  return [
+    {
+      group: "task:412",
+      kind: "task",
+      name: "Renew the web certificate",
+      state: "done",
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(701, {
+          kind: "task.done",
+          source_ref: "task:412",
+          title: "Renew the web certificate",
+          body: "Good until March 2027",
+          created_at: atMinutes(2880),
+          read_at: atMinutes(2800),
+          archived_at: atMinutes(2700),
+        }),
+      ],
+    },
+    {
+      group: "service:mail-sync",
+      kind: "service",
+      name: "mail-sync",
+      state: "running",
+      waiting: false,
+      new: 0,
+      failures: 1,
+      more: false,
+      events: [
+        mkEv(702, {
+          kind: "service.failed",
+          source_ref: "service:mail-sync",
+          title: "Failed",
+          body: "It was down for 2 minutes",
+          created_at: atMinutes(4320),
+          read_at: atMinutes(4200),
+          archived_at: atMinutes(4100),
+        }),
+      ],
+    },
+    {
+      group: "routine:9",
+      kind: "routine",
+      name: "Monday report",
+      state: null,
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(703, {
+          kind: "routine.failed",
+          source_ref: "routine:9",
+          title: "Failed",
+          body: "One sheet was missing",
+          created_at: atMinutes(5760),
+          read_at: atMinutes(5700),
+          archived_at: atMinutes(5600),
+        }),
+      ],
+    },
+  ];
+}
 fake.inbox = defaultInbox();
+fake.archivedInbox = defaultArchivedInbox();
 
 fake.about.harbor.allowed_nodes = ["office-mini"];
 fake.about.ledger = { agent: "claude-1", allowed_nodes: ["office-mini"] };
@@ -425,7 +493,10 @@ const SCENES = {
     fake.up = true;
     fake.drop();
   },
-  "inbox-reset": () => fake.setInbox(defaultInbox()),
+  "inbox-reset": () => {
+    fake.archivedInbox = defaultArchivedInbox();
+    fake.setInbox(defaultInbox());
+  },
   "inbox-empty": () => fake.setInbox([]),
   "inbox-live": () =>
     fake.setInbox([

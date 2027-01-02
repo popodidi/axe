@@ -10,6 +10,9 @@ import { session } from "./session";
 
 export type OverviewId = "axe.cost" | "axe.attention" | "axe.goals";
 
+/** Inbox group context passed to an opened sheet or chat so its header can offer Unread and Archive. */
+export type InboxItemRef = { group: string; title: string; upto: number };
+
 /** What the sheet shows. `other` is what this version cannot. */
 export type Item =
   | { kind: "task"; id: number }
@@ -170,7 +173,7 @@ const KEYBOARD_MS = 600;
  * still goes down is laid out for the room between them and stays that way:
  * its header ends up under the status bar, out of reach. So the keyboard goes first.
  */
-export async function openSheet(to: string, view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> }) {
+export async function openSheet(to: string, view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> }, inbox?: InboxItemRef) {
   if (Platform.OS === "android" && Keyboard.isVisible()) {
     await new Promise<void>((done) => {
       const gone = Keyboard.addListener("keyboardDidHide", () => finish());
@@ -183,7 +186,14 @@ export async function openSheet(to: string, view?: { config?: Record<string, unk
       Keyboard.dismiss();
     });
   }
-  router.push({ pathname: "/open", params: view ? { to, view: JSON.stringify(view) } : { to } });
+  router.push({
+    pathname: "/open",
+    params: {
+      to,
+      ...(view ? { view: JSON.stringify(view) } : {}),
+      ...(inbox ? { inbox: JSON.stringify(inbox) } : {}),
+    },
+  });
 }
 
 /** Two quick taps open one sheet. */

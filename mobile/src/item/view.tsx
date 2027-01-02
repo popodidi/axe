@@ -2,7 +2,7 @@
 import { widgetOf, type DescribedWidget } from "@axe-os/client-core";
 import { useMemo, type ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
-import { itemOf, type Item } from "../links";
+import { itemOf, type InboxItemRef, type Item } from "../links";
 import { useTheme } from "../theme";
 import { OverviewView } from "../tiles/overviews";
 import { PulseView } from "../tiles/pulse";
@@ -49,7 +49,7 @@ function ItemView({ item, view }: { item: Item; view?: LayerViewConfig }) {
   }
 }
 
-type LayerProps = { top: boolean; /** Something else is over it, though nothing in this page is. */ covered?: boolean; back?: () => void; close: () => void; full?: boolean };
+type LayerProps = { top: boolean; /** Something else is over it, though nothing in this page is. */ covered?: boolean; back?: () => void; close: () => void; full?: boolean; inbox?: InboxItemRef };
 
 export function Layer({ target, view, ...rest }: { target: string; view?: LayerViewConfig } & LayerProps) {
   const item = useMemo<Item>(() => itemOf(target) ?? { kind: "other", ref: target.slice(0, 200) }, [target]);
@@ -60,10 +60,10 @@ export function Layer({ target, view, ...rest }: { target: string; view?: LayerV
   );
 }
 
-export function Over({ top, covered = false, back, close, full = false, children }: LayerProps & { children: ReactNode }) {
+export function Over({ top, covered = false, back, close, full = false, inbox, children }: LayerProps & { children: ReactNode }) {
   const theme = useTheme();
   const shown = top && !covered;
-  const sheet = useMemo<Sheet>(() => ({ shown, back, close, full }), [shown, back, close, full]);
+  const sheet = useMemo<Sheet>(() => ({ shown, back, close, full, inbox }), [shown, back, close, full, inbox]);
   return (
     <SheetContext.Provider value={sheet}>
       <View

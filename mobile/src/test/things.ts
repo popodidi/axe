@@ -111,6 +111,8 @@ export abstract class Things {
   pins: Pin[] | null = null;
   /** The owner's Inbox groups; null: an older server, which has no Inbox. */
   inbox: InboxGroup[] | null = null;
+  /** Archived Inbox groups. */
+  archivedInbox: InboxGroup[] = [];
   /** Each service's recent log text, by name. */
   serviceLogs: Record<string, string> = {};
   /** Each routine's recent task firings, by routine id. */
@@ -260,19 +262,22 @@ export abstract class Things {
     if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
     if (path === "/api/inbox" && init.method === "GET") {
       if (!this.inbox) return none();
-      const groups = this.inbox.map((g) => ({
+      const archived = q.get("archived") === "1" || q.get("archived") === "true";
+      const source = archived ? this.archivedInbox : this.inbox;
+      const groups = source.map((g) => ({
         ...g,
         events: g.events.slice(0, 5),
         more: g.more || g.events.length > 5,
       }));
-      const count = groups.filter((g) => g.new > 0 || g.waiting).length;
+      const count = this.inbox.filter((g) => g.new > 0 || g.waiting).length;
       return reply(200, { count, groups, next: null });
     }
     if (path === "/api/inbox/events" && init.method === "GET") {
       if (!this.inbox) return none();
       const key = q.get("group") ?? "";
       const before = q.get("before") ? Number(q.get("before")) : null;
-      const g = this.inbox.find((x) => x.group === key);
+      const archived = q.get("archived") === "1" || q.get("archived") === "true";
+      const g = (archived ? this.archivedInbox : this.inbox).find((x) => x.group === key);
       if (!g) return reply(200, { group: key, events: [], next: null });
       const filtered = before !== null ? g.events.filter((e) => e.id < before) : g.events;
       const page = filtered.slice(0, 20);
@@ -295,6 +300,98 @@ export abstract class Things {
       }
       this.touch("inbox");
       return reply(200, { read });
+    }
+    if (path === "/api/inbox/archive" && init.method === "POST") {
+      if (!this.inbox) return none();
+      const body = JSON.parse(init.body || "{}") as { group: string; upto?: number };
+      const upto = typeof body.upto === "number" ? body.upto : Number.MAX_SAFE_INTEGER;
+      const idx = this.inbox.findIndex((g) => g.group === body.group);
+      if (idx < 0) return reply(200, { group: body.group, archived: [], read: [] });
+      const g = this.inbox[idx]!;
+      const archivedIds: number[] = [];
+      const readIds: number[] = [];
+      const remaining: InboxGroup["events"] = [];
+      const moved: InboxGroup["events"] = [];
+      for (const e of g.events) {
+        if (e.id <= upto) {
+          archivedIds.push(e.id);
+          if (!e.read_at) {
+            readIds.push(e.id);
+            e.read_at = at(0);
+          }
+          e.archived_at = at(0);
+          moved.push(e);
+        } else {
+          remaining.push(e);
+        }
+      }
+      if (remaining.length === 0) {
+        this.inbox.splice(idx, 1);
+      } else {
+        g.events = remaining;
+        g.new = remaining.filter((e) => !e.read_at).length;
+      }
+      if (moved.length > 0) {
+        const existingArch = this.archivedInbox.find((x) => x.group === body.group);
+        if (existingArch) {
+          existingArch.events = [...moved, ...existingArch.events].sort((a, b) => b.id - a.id);
+        } else {
+          this.archivedInbox.unshift({ ...g, waiting: false, new: 0, events: moved, more: false });
+        }
+      }
+      this.touch("inbox");
+      return reply(200, { group: body.group, archived: archivedIds, read: readIds });
+    }
+    if (path === "/api/inbox/unarchive" && init.method === "POST") {
+      if (!this.inbox) return none();
+      const body = JSON.parse(init.body || "{}") as { group: string; archived?: number[]; read?: number[] };
+      const idx = this.archivedInbox.findIndex((g) => g.group === body.group);
+      if (idx < 0) return reply(200, { unarchived: 0, unread: 0 });
+      const arch = this.archivedInbox[idx]!;
+      const archSet = body.archived ? new Set(body.archived) : null;
+      const readSet = body.read ? new Set(body.read) : new Set<number>();
+      const restored: InboxGroup["events"] = [];
+      const stayed: InboxGroup["events"] = [];
+      let unreadCount = 0;
+      for (const e of arch.events) {
+        if (!archSet || archSet.has(e.id)) {
+          e.archived_at = null;
+          if (readSet.has(e.id)) {
+            e.read_at = null;
+            unreadCount++;
+          }
+          restored.push(e);
+        } else {
+          stayed.push(e);
+        }
+      }
+      if (stayed.length === 0) this.archivedInbox.splice(idx, 1);
+      else arch.events = stayed;
+      if (restored.length > 0) {
+        const existing = this.inbox.find((x) => x.group === body.group);
+        if (existing) {
+          existing.events = [...restored, ...existing.events].sort((a, b) => b.id - a.id);
+          existing.new = existing.events.filter((e) => !e.read_at).length;
+        } else {
+          this.inbox.unshift({
+            ...arch,
+            events: restored,
+            new: restored.filter((e) => !e.read_at).length,
+          });
+        }
+      }
+      this.touch("inbox");
+      return reply(200, { unarchived: restored.length, unread: unreadCount });
+    }
+    if (path === "/api/inbox/unread" && init.method === "POST") {
+      if (!this.inbox) return none();
+      const body = JSON.parse(init.body || "{}") as { group: string };
+      const g = this.inbox.find((x) => x.group === body.group);
+      if (!g || g.events.length === 0) return reply(200, { unread: 0 });
+      g.events[0]!.read_at = null;
+      g.new = g.events.filter((e) => !e.read_at).length;
+      this.touch("inbox");
+      return reply(200, { unread: 1 });
     }
     if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
     const routineTasks = /^\/api\/routines\/(\d+)\/tasks$/.exec(path);

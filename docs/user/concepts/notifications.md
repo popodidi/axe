@@ -102,7 +102,10 @@ axe inbox unarchive chat:4        # bring it back
   message (or the chosen event in a stack). On the phone, the Inbox tab keeps
   its copy in the local store so it shows at once on opening and without a
   connection; on an older server without the `inbox` capability, the tab says
-  the server needs an update.
+  the server needs an update. Swipe right to archive (with a 5-second Undo),
+  swipe left to mark read or unread, hold a row for the same actions in words,
+  or use Unread and Archive in an open item's header. Open **Archived** from
+  the Inbox menu and swipe left to move a row back.
 
 - **Order.** What is new and what waits for you, newest first (at most 200),
   then 50 earlier groups at a time. `count` is the number of things with news,

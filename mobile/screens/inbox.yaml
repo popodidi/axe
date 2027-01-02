@@ -60,6 +60,44 @@ appId: io.axeos.mobile.edge
 - runScript: { file: scene.js, env: { SCENE: "inbox-empty" } }
 - extendedWaitUntil: { visible: "Nothing new", timeout: 15000 }
 - takeScreenshot: 77-inbox-empty-${MODE}
+# Open thread from Inbox -> Unread & Archive in header -> go back.
+- tapOn: { id: "inbox-row-chat:20" }
+- extendedWaitUntil: { visible: { id: "inbox-header-unread" }, timeout: 10000 }
+- assertVisible: { id: "inbox-header-archive" }
+- takeScreenshot: 78-inbox-thread-${MODE}
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: { id: "inbox-row-service:payments" }, timeout: 10000 }
+# Hold a row -> menu with Open, Show 3 events, Mark as read, Archive.
+- longPressOn: { id: "inbox-row-service:payments" }
+- extendedWaitUntil: { visible: "Show 3 events", timeout: 10000 }
+- assertVisible: "Mark as read"
+- assertVisible: "Archive"
+- takeScreenshot: 79-inbox-hold-${MODE}
+- tapOn: "Archive"
+- extendedWaitUntil: { visible: { id: "inbox-undo-toast" }, timeout: 10000 }
+- takeScreenshot: 80-inbox-undo-${MODE}
+- tapOn: { id: "inbox-undo" }
+- extendedWaitUntil: { visible: { id: "inbox-row-service:payments" }, timeout: 10000 }
+# Full swipe right to archive -> Undo brings it back.
+- swipe: { start: "18%,29%", end: "88%,29%", duration: 350 }
+- extendedWaitUntil: { visible: { id: "inbox-undo-toast" }, timeout: 10000 }
+- tapOn: { id: "inbox-undo" }
+- extendedWaitUntil: { visible: { id: "inbox-row-service:payments" }, timeout: 10000 }
+# Inbox menu -> Archived -> swipe left to Move back.
+- tapOn: { id: "inbox-menu-button" }
+- extendedWaitUntil: { visible: "Archived", timeout: 10000 }
+- tapOn: "Archived"
+- extendedWaitUntil: { visible: { id: "inbox-archived-list" }, timeout: 10000 }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:412" }, timeout: 10000 }
+- assertVisible: "Kept for 90 days"
+- takeScreenshot: 81-inbox-archived-${MODE}
+- swipe: { from: { id: "inbox-row-task:412" }, direction: LEFT, duration: 350 }
+- tapOn:
+    id: "inbox-swipe-unarchive-task:412"
+    optional: true
+- extendedWaitUntil: { notVisible: { id: "inbox-row-task:412" }, timeout: 10000 }
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 10000 }
 # Restore default Inbox for subsequent walks.
 - runScript: { file: scene.js, env: { SCENE: "inbox-reset" } }
 - extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 15000 }
