@@ -60,6 +60,10 @@ appId: io.axeos.mobile.edge
 - runScript: { file: scene.js, env: { SCENE: "inbox-empty" } }
 - extendedWaitUntil: { visible: "Nothing new", timeout: 15000 }
 - takeScreenshot: 77-inbox-empty-${MODE}
+# Restore default Inbox before testing Inbox 10 actions (swipes, hold menu, header actions, Archived).
+- runScript: { file: scene.js, env: { SCENE: "inbox-reset" } }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 15000 }
+- extendedWaitUntil: { visible: { id: "inbox-row-chat:20" }, timeout: 10000 }
 # Open thread from Inbox -> Unread & Archive in header -> go back.
 - tapOn: { id: "inbox-row-chat:20" }
 - extendedWaitUntil: { visible: { id: "inbox-header-unread" }, timeout: 10000 }
