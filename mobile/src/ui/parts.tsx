@@ -64,10 +64,10 @@ export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: reado
 }
 
 /** A round button with an icon alone. */
-export function Round({ icon, label, onPress, testID }: { icon: Icon; label: string; onPress: () => void; testID?: string }) {
+export function Round({ icon, label, onPress, expanded, testID }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean; testID?: string }) {
   const theme = useTheme();
   return (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityState={expanded === undefined ? undefined : { expanded }} accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
       <Glyph icon={icon} color="textPrimary" size={20} />
     </Pressable>
   );

@@ -12,6 +12,9 @@ import { session } from "../session";
 import { DETENTS, PINS_DETENTS } from "../sheet-size";
 import { useTheme } from "../theme";
 
+// A cold chat link needs the same Back destination as a tap on Home.
+export const unstable_settings = { anchor: "index" };
+
 /** A link can open over any screen. Leave a saved server and its drafts alone. */
 function WhileConnected() {
   const { ready, server } = useSession();

@@ -27,8 +27,9 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { Alert, FlatList, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { previousChat } from "../../back";
+import { MIN } from "../../columns";
 import { Panes } from "../../panes";
-import { Choose, SideSearch, type Choice } from "../../pane";
+import { Choose, SideSearch, ToggleThreads, type Choice } from "../../pane";
 import { act, useInlineThreads, useKeyboardShown, useNow, useSession, useStarting, useThreadMode, useUnsent, useView } from "../../hooks";
 import { askStopChat, useBots, useRights } from "../../bots";
 import { follow, openBot } from "../../links";
@@ -132,6 +133,7 @@ function useRoot(rootId: number | null, parentId: number | null): { root: ChatMe
 
 /** What the title opens: the chat's threads, its bot's runs and page, and what can be done with the open thread. */
 function TitleMenu({ chat, known, thread, at, editable, onProblem, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; editable?: Chat; onProblem: (problem: string) => void; onClose: () => void }) {
+  const toggleThreads = useContext(ToggleThreads);
   const open = useOpenThread(chat.id, !!thread);
   const threads = useInlineThreads(chat.id, known);
   const count = Math.max(chat.thread_summary?.total ?? 0, threads.length);
@@ -149,7 +151,7 @@ function TitleMenu({ chat, known, thread, at, editable, onProblem, onClose }: { 
             {threads.map((t) => (
               <ThreadRow key={t.id} t={t} now={now} onPress={() => pick(() => t.id !== thread?.id && open(t.id))} />
             ))}
-            {count > 0 && <AllThreadsRow count={count} inset={GUTTER + 26} onPress={() => pick(() => router.push({ pathname: "/threads/[id]", params: { id: chat.id } }))} />}
+            {count > 0 && <AllThreadsRow count={count} inset={GUTTER + 26} onPress={() => pick(toggleThreads)} />}
           </>
         )}
       </Picked>
@@ -184,7 +186,9 @@ function Reactions({ mine, onPick }: { mine: string | undefined; onPick: (emoji:
  * With `bot`, the chat with a bot that has none yet: the first send makes it too.
  */
 export default function ChatScreen({ home = false }: { home?: boolean }) {
-  const params = useLocalSearchParams<Choice & { inline?: string }>();
+  const route = useLocalSearchParams<Choice & { inline?: string }>();
+  // Expo Router copies path params to the anchor of a cold link.
+  const params: typeof route = home && !route.inline ? { id: "" } : route;
   const id = !params.id ? null : params.bot ? 0 : Number(params.id);
   const summary = useView(id ? { kind: "chats.summary" } : null);
   const parent = params.root ? id : summary?.chats.find((c) => c.id === id)?.parent_chat_id ?? (Number(params.parent) || null);
@@ -194,14 +198,14 @@ export default function ChatScreen({ home = false }: { home?: boolean }) {
       parent={parent}
       home={home}
       inline={!!params.inline}
-      conversation={(above, visible, onBack) => (
-        <ConversationPane params={above ? { id: String(parent) } : params} attended={visible} onBack={onBack} />
+      conversation={(above, visible, onBack, picked, chatBack) => (
+        <ConversationPane params={picked ? { id: String(picked), parent: String(parent ?? id) } : above ? { id: String(parent) } : params} attended={visible} onBack={onBack} chatBack={chatBack} />
       )}
     />
   );
 }
 
-type ConversationProps = { params: Choice; attended: boolean; onBack?: () => void };
+type ConversationProps = { params: Choice; attended: boolean; onBack?: () => void; chatBack?: (() => void) | null };
 type Created = { id: number; box: Box };
 
 /** A different choice gets a fresh conversation. The first send only gives this one an id. */
@@ -212,7 +216,7 @@ function ConversationPane(props: ConversationProps) {
   return <Conversation key={box === created?.id ? created.box : box} {...props} box={box} onCreated={setCreated} />;
 }
 
-function Conversation({ params, attended, onBack, box, onCreated }: ConversationProps & { box: Box; onCreated: (chat: Created) => void }) {
+function Conversation({ params, attended, onBack, chatBack, box, onCreated }: ConversationProps & { box: Box; onCreated: (chat: Created) => void }) {
   const choose = useContext(Choose);
   const sideSearch = useContext(SideSearch);
   const newBot = params.bot ?? null;
@@ -414,13 +418,14 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
   // At the largest text sizes the box needs the room of the line above it.
-  const large = useWindowDimensions().fontScale >= 2;
+  const { width, fontScale } = useWindowDimensions();
+  const large = fontScale >= 2;
   const rootHeld = held !== null && held.m.id === root?.id;
 
   return (
     <View style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack && !sideSearch ? openSearch : undefined} />
+        <Header title={title} subtitle={subtitle} onBack={chatBack === undefined ? onBack : chatBack ?? undefined} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack && !sideSearch ? openSearch : undefined} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
@@ -429,6 +434,10 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
             ref={list}
             testID="messages"
             inverted
+            // On wide screens every mounted Markdown row reflows on each split resize.
+            // Keep one viewport on either side ready before the first frame.
+            windowSize={width >= 2 * MIN ? 3 : undefined}
+            initialNumToRender={width >= 2 * MIN ? 6 : undefined}
             // On iPad a tap above the widening list can send it back to the latest message.
             scrollsToTop={!choose}
             data={lines}

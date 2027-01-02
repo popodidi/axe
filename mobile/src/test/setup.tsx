@@ -179,8 +179,21 @@ jest.mock("react-native-webview", () => {
   return { WebView: (props: object) => <View {...props} /> };
 });
 
-// Reanimated's own stand-in does not load here. Only the gestures look at it, and none of ours uses it.
-jest.mock("react-native-reanimated/mock", () => ({ default: { createAnimatedComponent: (c: unknown) => c }, isSharedValue: () => false, useComposedEventHandler: () => undefined }));
+// Expo Router loads this mock for both gesture handlers and pane animations.
+jest.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: () => void) => fn() }));
+jest.mock("react-native-reanimated", () => require("react-native-reanimated/mock"));
+jest.mock("react-native-reanimated/mock", () => ({
+  __esModule: true,
+  isSharedValue: () => false,
+  useComposedEventHandler: () => undefined,
+  default: { createAnimatedComponent: (c: unknown) => c, View: require("react-native").View },
+  Easing: { out: (fn: unknown) => fn, cubic: (n: number) => n ** 3 },
+  ReduceMotion: { Never: "never" },
+  useSharedValue: (value: number) => require("react").useRef({ value }).current,
+  useAnimatedStyle: (style: () => object) => style(),
+  cancelAnimation: jest.fn(),
+  withTiming: jest.fn((to, _config, finish) => { finish(true); return to; }),
+}));
 
 /** The closed web view: what the app posts to a page is in `posts`; a test speaks for the page through its props. */
 jest.mock("../../modules/closed-web-view", () => {

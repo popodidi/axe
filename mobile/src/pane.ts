@@ -7,6 +7,7 @@ import type { Column, Fold } from "./columns";
 export type Choice = { id: string; parent?: string; root?: string; bot?: string; at?: string; jump?: string };
 export const Choose = createContext<((params: Choice) => void) | undefined>(undefined);
 
+export const ToggleThreads = createContext(() => {});
 export const SideSearch = createContext(false);
 export const Division = createContext<Fold | undefined>(undefined);
 
