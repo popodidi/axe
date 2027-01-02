@@ -1287,11 +1287,11 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
 
   /** The owner's Inbox (`GET /api/inbox`). A server without one answers 404. */
   listInbox(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal) {
-    const q = new URLSearchParams();
-    if (opts?.before !== undefined) q.set("before", String(opts.before));
-    if (opts?.archived) q.set("archived", "1");
-    const qs = q.toString();
-    return this.request<InboxList>("GET", `/api/inbox${qs ? `?${qs}` : ""}`, undefined, signal);
+    const qs = query([
+      ["before", opts?.before],
+      ["archived", opts?.archived ? "1" : undefined],
+    ]);
+    return this.request<InboxList>("GET", `/api/inbox${qs}`, undefined, signal);
   }
 
   /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
