@@ -1431,6 +1431,21 @@ enum Control {
   CONTROL_RAIL_TAB_INBOX = 557 [(name) = "rail-tab-inbox"];
   CONTROL_RAIL_TAB_SWITCH = 558 [(name) = "rail-tab-switch"];
   CONTROL_TASK_ESCALATION = 559 [(name) = "task-escalation"];
+  CONTROL_NOTICE_BOT_CHAT = 560 [(name) = "notice-bot-chat"];
+  CONTROL_NOTICE_ITEM = 561 [(name) = "notice-item"];
+  CONTROL_NOTICE_PREVIEW = 562 [(name) = "notice-preview"];
+  CONTROL_ROUTINE_ABOUT_TASK = 563 [(name) = "routine-about-task"];
+  CONTROL_ROUTINE_BOT_CHAT = 564 [(name) = "routine-bot-chat"];
+  CONTROL_ROUTINE_MISSING = 565 [(name) = "routine-missing"];
+  CONTROL_ROUTINE_PRESET = 566 [(name) = "routine-preset"];
+  CONTROL_ROUTINE_RUNS = 567 [(name) = "routine-runs"];
+  CONTROL_ROUTINE_RUNS_EMPTY = 568 [(name) = "routine-runs-empty"];
+  CONTROL_ROUTINE_RUNS_ERROR = 569 [(name) = "routine-runs-error"];
+  CONTROL_SERVICE_BOT_CHAT = 570 [(name) = "service-bot-chat"];
+  CONTROL_SERVICE_EVENTS = 571 [(name) = "service-events"];
+  CONTROL_SERVICE_LOG = 572 [(name) = "service-log"];
+  CONTROL_SERVICE_PRESET = 573 [(name) = "service-preset"];
+  CONTROL_SERVICE_WHAT_HAPPENED = 574 [(name) = "service-what-happened"];
 }
 
 // A key chord the app acts on. No other key is looked at.
@@ -1477,6 +1492,8 @@ enum Pane {
   PANE_CUSTOM = 15;
   PANE_RUN = 16;
   PANE_TERMINAL = 17;
+  PANE_SERVICE = 18;
+  PANE_ROUTINE = 19;
 }
 
 // An HTTP method.
