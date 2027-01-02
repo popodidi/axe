@@ -1,5 +1,5 @@
 //! The owner's pins: the widgets and docs a phone or tablet shows above the
-//! chats, in the owner's order, each in one of three sizes. One list per
+//! chats, in the owner's order, each in one of five sizes. One list per
 //! server, the same on every device.
 //!
 //! A change names one pin and what happens to it, never the whole list, and
@@ -17,25 +17,66 @@ use crate::refs;
 /// The most pins the list holds.
 pub const MAX: usize = 50;
 
-/// How much room a pin takes: a third of a row, a row, or a row twice as tall.
+/// How much room a pin takes on the 3-column tile grid:
+/// 1x1 (`small`), 2x1, 2x2, 3x1 (`wide`), or 3x2 (`large`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "PinSize"))]
 #[serde(rename_all = "lowercase")]
 pub enum Size {
     #[default]
     Small,
+    #[serde(rename = "2x1")]
+    TwoByOne,
+    #[serde(rename = "2x2")]
+    TwoByTwo,
     Wide,
     Large,
 }
 
 impl Size {
-    pub const ALL: [Size; 3] = [Size::Small, Size::Wide, Size::Large];
+    pub const ALL: [Size; 5] = [
+        Size::Small,
+        Size::TwoByOne,
+        Size::TwoByTwo,
+        Size::Wide,
+        Size::Large,
+    ];
+
+    /// Accepted values for `axe pin add/set --size`: both canonical names and grid labels.
+    pub const CLI_VALUES: [&'static str; 8] =
+        ["small", "1x1", "2x1", "2x2", "wide", "3x1", "large", "3x2"];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Size::Small => "small",
+            Size::TwoByOne => "2x1",
+            Size::TwoByTwo => "2x2",
             Size::Wide => "wide",
             Size::Large => "large",
+        }
+    }
+
+    /// Grid label used in widget manifests (`tileSizes`) and glance `sizes`.
+    pub fn grid_label(self) -> &'static str {
+        match self {
+            Size::Small => "1x1",
+            Size::TwoByOne => "2x1",
+            Size::TwoByTwo => "2x2",
+            Size::Wide => "3x1",
+            Size::Large => "3x2",
+        }
+    }
+
+    /// Parses either a canonical pin size (`small`, `2x1`, `2x2`, `wide`, `large`)
+    /// or a grid label (`1x1`, `2x1`, `2x2`, `3x1`, `3x2`).
+    pub fn parse_cli(s: &str) -> Option<Size> {
+        match s {
+            "small" | "1x1" => Some(Size::Small),
+            "2x1" => Some(Size::TwoByOne),
+            "2x2" => Some(Size::TwoByTwo),
+            "wide" | "3x1" => Some(Size::Wide),
+            "large" | "3x2" => Some(Size::Large),
+            _ => None,
         }
     }
 }
@@ -262,6 +303,32 @@ mod tests {
             &long,
         ] {
             assert!(item(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn size_ordering_and_cli_parsing() {
+        assert_eq!(
+            Size::ALL.map(Size::as_str),
+            ["small", "2x1", "2x2", "wide", "large"]
+        );
+        assert_eq!(
+            Size::ALL.map(Size::grid_label),
+            ["1x1", "2x1", "2x2", "3x1", "3x2"]
+        );
+        for (input, want) in [
+            ("small", Some(Size::Small)),
+            ("1x1", Some(Size::Small)),
+            ("2x1", Some(Size::TwoByOne)),
+            ("2x2", Some(Size::TwoByTwo)),
+            ("wide", Some(Size::Wide)),
+            ("3x1", Some(Size::Wide)),
+            ("large", Some(Size::Large)),
+            ("3x2", Some(Size::Large)),
+            ("4x1", None),
+            ("huge", None),
+        ] {
+            assert_eq!(Size::parse_cli(input), want, "{input:?}");
         }
     }
 }

@@ -11,7 +11,8 @@ import type { PinSize } from "@axe-os/api-types";
 import { ago } from "./chat-list";
 import type { Tone } from "./blocks";
 import { PIN_SIZES } from "./pins";
-import { tileOf, type TileBlock, type TileStat } from "./tile";
+import { tileBlocksFor, tileOf, type TileBlock, type TileStat } from "./tile";
+import { isTileSize, tileSizeToPinSize, type TileSize } from "./widget-contract";
 
 /** The most a glance doc holds, in bytes of UTF-8. */
 export const MAX_GLANCE_BYTES = 16 * 1024;
@@ -30,6 +31,8 @@ export type Glance = {
   /** After this long they are old. */
   staleMs: number | null;
   blocks: readonly TileBlock[];
+  /** Optional per-size blocks; overrides `blocks` for the named size. */
+  sizes?: Partial<Record<PinSize, readonly TileBlock[]>>;
 };
 
 const TONES: readonly unknown[] = ["ok", "warn", "failed", "idle"] satisfies Tone[];
@@ -141,6 +144,14 @@ const READ: Record<string, (b: Fields) => TileBlock | null> = {
   },
 };
 
+const readBlocks = (list: unknown[]): TileBlock[] =>
+  list
+    .flatMap((b): TileBlock[] => {
+      const read = fields(b) && typeof b.type === "string" && Object.hasOwn(READ, b.type) ? READ[b.type]!(b) : null;
+      return read ? [read] : [];
+    })
+    .slice(0, MOST.blocks);
+
 /** What a glance doc says, or null when it is none a tile can show. */
 export function readGlance(content: string | undefined): Glance | null {
   if (typeof content !== "string" || content.length > MAX_GLANCE_BYTES || utf8Bytes(content) > MAX_GLANCE_BYTES) return null;
@@ -150,7 +161,8 @@ export function readGlance(content: string | undefined): Glance | null {
   } catch {
     return null;
   }
-  if (!fields(doc) || typeof doc.updated_at !== "string" || !Array.isArray(doc.blocks)) return null;
+  if (!fields(doc) || typeof doc.updated_at !== "string") return null;
+  if (doc.blocks === undefined && doc.sizes === undefined) return null;
   const time = TIME_RE.exec(doc.updated_at);
   const at = time ? Date.parse(time[1]! + (time[2] ?? "").slice(0, 4) + time[3]!) : NaN;
   if (Number.isNaN(at)) return null;
@@ -160,24 +172,80 @@ export function readGlance(content: string | undefined): Glance | null {
     if (!stale) return null;
     staleMs = Number(stale[1]) * UNITS[stale[2]!]!;
   }
-  const blocks = doc.blocks.flatMap((b): TileBlock[] => {
-    const read = fields(b) && typeof b.type === "string" && Object.hasOwn(READ, b.type) ? READ[b.type]!(b) : null;
-    return read ? [read] : [];
-  });
-  return { at, staleMs, blocks: blocks.slice(0, MOST.blocks) };
+  let blocks: TileBlock[] = [];
+  if (doc.blocks !== undefined) {
+    if (!Array.isArray(doc.blocks)) return null;
+    blocks = readBlocks(doc.blocks);
+  }
+  let sizes: Partial<Record<PinSize, readonly TileBlock[]>> | undefined;
+  if (doc.sizes !== undefined) {
+    if (!fields(doc.sizes)) return null;
+    const parsed: Partial<Record<PinSize, readonly TileBlock[]>> = {};
+    let any = false;
+    for (const [k, v] of Object.entries(doc.sizes)) {
+      if (!isTileSize(k)) continue;
+      if (!Array.isArray(v)) return null;
+      parsed[tileSizeToPinSize(k)] = readBlocks(v);
+      any = true;
+    }
+    if (any) sizes = parsed;
+  }
+  return sizes ? { at, staleMs, blocks, sizes } : { at, staleMs, blocks };
 }
 
 /** "2h old" once a glance is older than it says it may be, else "". */
 export const glanceAge = (g: Glance, now: number): string => (g.staleMs !== null && now - g.at > g.staleMs ? `${ago(new Date(g.at).toISOString(), now)} old` : "");
 
-/** The sizes a bot-made widget has content for: Small always, and a larger one that shows more than the one before. */
-export function glanceSizes(g: Glance | null): readonly PinSize[] {
-  if (!g?.blocks.length) return ["small"];
+const hasContent = (g: Glance, size: PinSize): boolean => {
+  const blocks = tileBlocksFor(g, size);
+  if (!blocks.length) return false;
+  const { side, parts } = tileOf(blocks, size);
+  return side !== null || parts.length > 0;
+};
+
+const inferBlockSizes = (blocks: readonly TileBlock[]): PinSize[] => {
+  if (!blocks.length) return [];
   const shown = (size: PinSize) => {
-    const { side, parts } = tileOf(g.blocks, size);
+    const { side, parts } = tileOf(blocks, size);
     return JSON.stringify([side, parts]);
   };
-  return shown("large") === shown("wide") ? ["small", "wide"] : PIN_SIZES;
+  const out: PinSize[] = ["small", "2x1"];
+  if (shown("2x2") !== shown("2x1")) out.push("2x2");
+  out.push("wide");
+  if (shown("large") !== shown("wide")) out.push("large");
+  return out;
+};
+
+/**
+ * The sizes a bot-made widget has content for, in canonical order.
+ * If `manifestTileSizes` is provided, returns those declared sizes that have
+ * renderable content (or `["small"]` if none).
+ * Else if `g.sizes` is present, includes its keys (plus inferred sizes from
+ * `g.blocks` if present).
+ * Else infers supported sizes from `g.blocks` across all 5 sizes.
+ */
+export function glanceSizes(g: Glance | null, manifestTileSizes?: readonly TileSize[]): readonly PinSize[] {
+  if (!g) return ["small"];
+  if (manifestTileSizes !== undefined) {
+    const declared = new Set(manifestTileSizes.map(tileSizeToPinSize));
+    const supported = PIN_SIZES.filter((z) => declared.has(z) && hasContent(g, z));
+    return supported.length > 0 ? supported : ["small"];
+  }
+  if (g.sizes && Object.keys(g.sizes).length > 0) {
+    const allowed = new Set<PinSize>();
+    for (const z of PIN_SIZES) {
+      if (Object.hasOwn(g.sizes, z) && hasContent(g, z)) allowed.add(z);
+    }
+    if (g.blocks.length > 0) {
+      for (const z of inferBlockSizes(g.blocks)) {
+        if (!Object.hasOwn(g.sizes, z) && hasContent(g, z)) allowed.add(z);
+      }
+    }
+    const supported = PIN_SIZES.filter((z) => allowed.has(z));
+    return supported.length > 0 ? supported : ["small"];
+  }
+  const inferred = inferBlockSizes(g.blocks);
+  return inferred.length > 0 ? inferred : ["small"];
 }
 
 /** The type and size of a picture a tile may draw, from its first bytes: a still PNG or JPEG that is not too large. */

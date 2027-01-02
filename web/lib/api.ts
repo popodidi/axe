@@ -1694,7 +1694,7 @@ export type Rule = { id: number, match: RuleMatch, use: Array<RuleUse>, priority
  */
 owner?: string, };
 
-export type PinSize = "small" | "wide" | "large";
+export type PinSize = "small" | "2x1" | "2x2" | "wide" | "large";
 
 export type Pin = { 
 /**

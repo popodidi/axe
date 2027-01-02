@@ -24,7 +24,7 @@ function BlocksTile({ entry, pin, inSight, label }: { entry: DescribedWidget; pi
   const beat = useNow(inSight && tick !== null ? Math.max(tick, TICK) : null);
   const now = useMemo(() => Math.max(beat, Date.now()), [beat, data]);
   const large = useTileScale() > 1.3;
-  const room = TILE_ROOM[pin.size] + (large && pin.size === "wide" ? TILE_LINE.text : 0);
+  const room = TILE_ROOM[pin.size] + (large && (pin.size === "wide" || pin.size === "2x1") ? TILE_LINE.text : 0);
   const parts = useMemo(() => tileParts(entry.describe(data, entry.defaults, now), pin.size, room), [entry, data, now, pin.size, room]);
   const words = sayParts(parts);
   useEffect(() => label(words), [label, words]);

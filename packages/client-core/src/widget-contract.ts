@@ -7,11 +7,46 @@
  * `axe.task`, `axe.chat`) and store/agent-generated widgets — uses this
  * exact contract. There is no parallel special-case built-in model.
  */
+import type { PinSize } from "@axe-os/api-types";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import type { JsonSchemaObject, JsonSchemaProperty } from "./widget";
 
 export const CANVAS_WIDGET_SCHEMA_VERSION = "canvas.widget.v1" as const;
 export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;
+
+/** Grid size labels used in widget manifests (`tileSizes`) and glance `sizes`, in canonical order. */
+export const TILE_SIZES = ["1x1", "2x1", "2x2", "3x1", "3x2"] as const;
+export type TileSize = (typeof TILE_SIZES)[number];
+
+const TILE_TO_PIN: Record<TileSize, PinSize> = {
+  "1x1": "small",
+  "2x1": "2x1",
+  "2x2": "2x2",
+  "3x1": "wide",
+  "3x2": "large",
+};
+
+const PIN_TO_TILE: Record<PinSize, TileSize> = {
+  small: "1x1",
+  "2x1": "2x1",
+  "2x2": "2x2",
+  wide: "3x1",
+  large: "3x2",
+};
+
+export function isTileSize(v: unknown): v is TileSize {
+  return typeof v === "string" && (TILE_SIZES as readonly string[]).includes(v);
+}
+
+/** Lossless conversion from manifest/glance grid label (`1x1`..`3x2`) to canonical `PinSize`. */
+export function tileSizeToPinSize(size: TileSize): PinSize {
+  return TILE_TO_PIN[size];
+}
+
+/** Lossless conversion from canonical `PinSize` to manifest/glance grid label (`1x1`..`3x2`). */
+export function pinSizeToTileSize(size: PinSize): TileSize {
+  return PIN_TO_TILE[size];
+}
 
 export type HostTrustTier = 1 | 2 | 3 | 4;
 export type ReadinessState = "loading" | "ready" | "error" | "stale";
@@ -51,6 +86,8 @@ export type WidgetManifest = {
   defaults: Readonly<Record<string, unknown>>;
   /** The path of the store doc its tile on a phone's home screen shows (glance.ts). */
   glance?: string;
+  /** Optional tile sizes this widget supports on the home screen (e.g. `["1x1", "2x1", "2x2"]`). */
+  tileSizes?: readonly TileSize[];
 };
 
 export type RegisteredWidget = {
@@ -425,6 +462,34 @@ export function validateManifest(raw: unknown): ContractResult<WidgetManifest> {
       ok: false,
       error: { status: 400, code: "rc_invalid", message: "glance must be the path of a store doc", fields: [{ path: "glance", message: "must be a doc path such as widgets/<id>/glance.json" }] },
     };
+  }
+  if (raw.tileSizes !== undefined) {
+    if (!Array.isArray(raw.tileSizes) || raw.tileSizes.length === 0) {
+      return {
+        ok: false,
+        error: {
+          status: 400,
+          code: "rc_invalid",
+          message: "tileSizes must be a non-empty array of unique valid tile sizes",
+          fields: [{ path: "tileSizes", message: `must be a non-empty array of: ${TILE_SIZES.join(", ")}` }],
+        },
+      };
+    }
+    const seen = new Set<string>();
+    for (const s of raw.tileSizes) {
+      if (!isTileSize(s) || seen.has(s)) {
+        return {
+          ok: false,
+          error: {
+            status: 400,
+            code: "rc_invalid",
+            message: "tileSizes must contain unique valid tile sizes",
+            fields: [{ path: "tileSizes", message: `must be unique values from: ${TILE_SIZES.join(", ")}` }],
+          },
+        };
+      }
+      seen.add(s);
+    }
   }
   return { ok: true, value: raw as WidgetManifest };
 }

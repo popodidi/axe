@@ -5,6 +5,7 @@ import { kindIcons } from "@axe-os/tokens";
 import type { Block, Choice, Row } from "./blocks";
 import { formatTaskStateLabel, relTime } from "./text";
 import { botName, described, NO_VALUES, text, waiting, type Values } from "./widget";
+import { TILE_SIZES } from "./widget-contract";
 
 /** Rows shown at once; a notice says how many more match. */
 export const TASKS_ROW_LIMIT = 200;
@@ -66,6 +67,7 @@ export const tasks = described<TasksData>()({
   icon: kindIcons.board,
   search: { hint: "Task board", words: "tasks task board progress overview" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Overview",
   inputs: NO_VALUES,
   settings: {

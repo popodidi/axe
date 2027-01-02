@@ -5,6 +5,7 @@ import type { Block, Choice, Row, Tone } from "./blocks";
 import { contextLabel, OUTCOME_LABEL, runOutcome } from "./runs";
 import { duration, relTime } from "./text";
 import { described, NO_VALUES, waiting, type Values } from "./widget";
+import { TILE_SIZES } from "./widget-contract";
 
 /** The most runs read, of tasks and bots together; a line below the list says so. */
 export const RUNS_LIMIT = 100;
@@ -68,6 +69,7 @@ export const runs = described<RunsData>()({
   icon: kindIcons.runs,
   search: { hint: "Task and bot runs", words: "runs run running activity live sessions" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "Activity",
   inputs: NO_VALUES,
   settings: {

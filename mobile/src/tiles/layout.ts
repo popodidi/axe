@@ -22,7 +22,7 @@ export function gridOf(width: number, fontScale: number): Grid {
   const small = 2 * PAD + 68 * scale;
   // Large text wraps a wide tile's last line.
   const wide = small + (large ? TILE_LINE.text * scale : 0);
-  return { width, columns: large ? 2 : 3, height: (size) => (size === "small" ? small : size === "wide" ? wide : small + 100 * scale) };
+  return { width, columns: large ? 2 : 3, height: (size) => (size === "small" ? small : size === "wide" || size === "2x1" ? wide : small + 100 * scale) };
 }
 
 export function layOut(pins: readonly Pin[], { width, columns, height }: Grid): Layout {

@@ -6,6 +6,7 @@ import type { Block, Choice, Row, Tone } from "./blocks";
 import { withoutHints } from "./node-manage";
 import { nodeTitle } from "./nodes";
 import { botName, described, NO_VALUES, text, waiting, type Values } from "./widget";
+import { TILE_SIZES } from "./widget-contract";
 
 /** Lines of log an open row shows. */
 export const SERVICE_LOG_LINES = 100;
@@ -153,6 +154,7 @@ export const services = described<ServicesData>()({
   icon: kindIcons.services,
   search: { hint: "Long-running and scheduled services", words: "services service daemons cron scheduled logs" },
   overview: true,
+  tileSizes: TILE_SIZES,
   heading: () => "All services",
   inputs: NO_VALUES,
   settings: {

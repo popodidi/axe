@@ -7,24 +7,41 @@
 import type { Pin, PinSize } from "@axe-os/api-types";
 import { parseRef } from "./refs";
 import { isStoreWidgetId } from "./store-widgets";
+import { tileSizeToPinSize } from "./widget-contract";
 import { widgetOf } from "./widgets";
 
 /** The most pins the server keeps. */
 export const MAX_PINS = 50;
 
-export const PIN_SIZES: readonly PinSize[] = ["small", "wide", "large"];
+export const PIN_SIZES: readonly PinSize[] = ["small", "2x1", "2x2", "wide", "large"];
 
 /**
- * The sizes an item has content for, smallest first; none when it cannot be
- * pinned. A built-in overview fills all three, a doc shows only its icon and
- * name, and a store widget too unless its tile has content (`glanceSizes`).
+ * The sizes an item has content for, in canonical order; none when it cannot be
+ * pinned. Built-in overviews declare their supported `tileSizes`, a doc shows
+ * only its icon and name (`small`), and a store widget too unless its tile has
+ * content (`glanceSizes`).
  */
 export function pinSizes(item: string): readonly PinSize[] {
   const ref = parseRef(item);
   if (ref?.kind === "doc") return ["small"];
   if (ref?.kind !== "widget") return [];
   if (isStoreWidgetId(ref.id)) return ["small"];
-  return widgetOf(ref.id)?.overview ? PIN_SIZES : [];
+  const w = widgetOf(ref.id);
+  if (!w) return [];
+  if (w.tileSizes?.length) {
+    const allowed = new Set(w.tileSizes.map(tileSizeToPinSize));
+    return PIN_SIZES.filter((z) => allowed.has(z));
+  }
+  return w.overview ? PIN_SIZES : [];
+}
+
+/**
+ * The initial size when pinning `item`: its first supported size instead of
+ * forcing `"small"` when a widget does not support `1x1`.
+ */
+export function defaultPinSize(item: string, supported?: readonly PinSize[]): PinSize {
+  const sizes = supported !== undefined ? supported : pinSizes(item);
+  return sizes[0] ?? "small";
 }
 
 export const isPinned = (pins: readonly Pin[], item: string): boolean => pins.some((p) => p.item === item);

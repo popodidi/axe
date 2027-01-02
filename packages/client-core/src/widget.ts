@@ -6,6 +6,7 @@
 import type { ViewSnapshot, ViewSpec, ViewStatus } from "@axe-os/data-hub";
 import type { Icon } from "@axe-os/tokens";
 import type { Block } from "./blocks";
+import type { TileSize } from "./widget-contract";
 
 /** Minimal JSON Schema draft-2020-12 subset for widget config & bindings. */
 export type JsonSchemaProperty = {
@@ -55,6 +56,8 @@ type Common<Id extends string> = {
   search?: { hint: string; words: string };
   /** Shows everything of its kind, so one at a time is enough. */
   overview?: boolean;
+  /** Tile sizes this widget supports on the home screen. */
+  tileSizes?: readonly TileSize[];
   /** Its title before its content has given one. */
   heading(inputs: Values): string;
   /** The item it shows. */
