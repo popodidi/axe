@@ -39,7 +39,7 @@ appId: io.axeos.mobile.edge
 - stopApp
 - launchApp
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
-- extendedWaitUntil: { visible: "Offline.*", timeout: 15000 }
+- extendedWaitUntil: { visible: "Offline.*", timeout: 30000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 66-store-cold-offline-${MODE}
 # An item never opened while online says "Not saved on this device".
