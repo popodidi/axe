@@ -14,6 +14,7 @@ export * from "./frames";
 export * from "./glance";
 export * from "./html-csp";
 export * from "./image-src";
+export * from "./inbox";
 export * from "./node-title";
 export * from "./messages";
 export * from "./nodes";

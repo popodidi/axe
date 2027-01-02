@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+import { CAP } from "@axe-os/client-core";
+import type { InboxGroup } from "@axe-os/api-types";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { INBOX_RAIL_WIDTH, RAIL_WIDTH } from "../shared/profiles";
+import { MockApi } from "../test/mock-api";
+import { mountApp } from "../test/render";
+
+function sampleGroups(): InboxGroup[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      group: "task:42",
+      kind: "task",
+      name: "January price list",
+      new: 1,
+      state: "escalated",
+      waiting: true,
+      more: false,
+      events: [
+        {
+          id: 201,
+          principal: "owner",
+          kind: "task.escalated",
+          origin_channel: "",
+          source_ref: "task:42",
+          title: "January price list",
+          body: "Should schools keep the old rate?",
+          severity: "high",
+          data: { task_id: 42, question: "Should schools keep the old rate?" },
+          created_at: now,
+          read_at: null,
+        },
+      ],
+    },
+    {
+      group: "service:payments",
+      kind: "service",
+      name: "payments",
+      new: 2,
+      failures: 3,
+      state: "failed",
+      waiting: false,
+      more: false,
+      events: [
+        {
+          id: 200,
+          principal: "owner",
+          kind: "service.failed",
+          origin_channel: "",
+          source_ref: "service:payments",
+          title: "payments failed",
+          body: "Card gateway timed out",
+          severity: "high",
+          data: { service: "payments", times: 3 },
+          created_at: now,
+          read_at: null,
+        },
+      ],
+    },
+    {
+      group: "task:10",
+      kind: "task",
+      name: "Booking index",
+      new: 0,
+      state: "done",
+      waiting: false,
+      more: false,
+      events: [
+        {
+          id: 190,
+          principal: "owner",
+          kind: "task.done",
+          origin_channel: "",
+          source_ref: "task:10",
+          title: "Booking index",
+          body: "Opens in 0.3 s",
+          severity: "low",
+          data: { task_id: 10 },
+          created_at: now,
+          read_at: now,
+        },
+      ],
+    },
+  ];
+}
+
+function setup(opts: { capabilities: string[]; inbox?: { count: number; groups: InboxGroup[]; next: number | null } }) {
+  const mock = new MockApi();
+  mock.state = { ...mock.state, capabilities: opts.capabilities };
+  if (opts.inbox) mock.inbox = opts.inbox;
+  const mounted = mountApp(mock);
+  mounted.hud.getState().setForm("full");
+  return { mock, ...mounted };
+}
+
+describe("Desktop Inbox in ChatRail", () => {
+  it("hides the Bots | Inbox switch on an older server without the inbox capability", async () => {
+    const { hud } = setup({ capabilities: [CAP.chatWs, CAP.topics, CAP.threads] });
+    await waitFor(() => expect(screen.getByTestId("chat-rail")).toBeTruthy());
+    expect(screen.queryByTestId("rail-tab-switch")).toBeNull();
+    expect(hud.getState().railTab).toBe("bots");
+  });
+
+  it("switches between Bots and Inbox, widens the panel, keeps Bots width, and supports keyboard navigation", async () => {
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups: sampleGroups(), next: null },
+    });
+
+    const inboxTab = await screen.findByTestId("rail-tab-inbox");
+    expect(inboxTab.getAttribute("aria-label")).toBe("Inbox, 2 new");
+    expect(screen.getByTestId("rail-inbox-count").textContent).toBe("2");
+
+    // Switch to Inbox
+    fireEvent.click(inboxTab);
+    await waitFor(() => expect(screen.getByTestId("inbox-rail")).toBeTruthy());
+    expect(hud.getState().railTab).toBe("inbox");
+    expect(hud.getState().inboxRailWidth).toBe(INBOX_RAIL_WIDTH.default);
+    expect(hud.getState().railWidth).toBe(RAIL_WIDTH.default);
+
+    // Waiting escalated task has 3 lines, service has 2 lines, VoiceOver labels present
+    const taskRow = screen.getByTestId("inbox-row-task:42");
+    expect(taskRow.getAttribute("aria-label")).toContain("January price list");
+    expect(taskRow.getAttribute("aria-label")).toContain("waiting for you");
+    expect(taskRow.querySelector('[data-lines="3"]')).toBeTruthy();
+
+    const svcRow = screen.getByTestId("inbox-row-service:payments");
+    expect(svcRow.querySelector('[data-lines="2"]')).toBeTruthy();
+
+    // Keyboard navigation: J moves highlight down, K moves up
+    fireEvent.keyDown(window, { key: "j" });
+    expect(hud.getState().inboxSelectedGroup).toBe("task:42");
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(hud.getState().inboxSelectedGroup).toBe("service:payments");
+    fireEvent.keyDown(window, { key: "k" });
+    expect(hud.getState().inboxSelectedGroup).toBe("task:42");
+
+    // Clicking service:payments opens its preview and marks it read optimistically,
+    // while keeping it pinned in New until leaving Inbox
+    fireEvent.click(svcRow);
+    await waitFor(() => expect(screen.getByTestId("rail-inbox-count").textContent).toBe("1"));
+    expect(screen.getByTestId("inbox-new-list").querySelector('[data-testid="inbox-row-service:payments"]')).toBeTruthy();
+
+    // First Esc closes the preview modal; second Esc returns from Inbox to Bots
+    if (hud.getState().preview !== null) {
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => expect(hud.getState().preview).toBeNull());
+    }
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(hud.getState().railTab).toBe("bots"));
+
+    // Returning to Inbox: service:payments is now in Earlier
+    fireEvent.click(screen.getByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-earlier-list")).toBeTruthy());
+    expect(screen.getByTestId("inbox-earlier-list").querySelector('[data-testid="inbox-row-service:payments"]')).toBeTruthy();
+  });
+
+  it("ignores Inbox keys while typing in an input or composer", async () => {
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups: sampleGroups(), next: null },
+    });
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-rail")).toBeTruthy());
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: "j" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(hud.getState().inboxSelectedGroup).toBeNull();
+    expect(hud.getState().railTab).toBe("inbox");
+    input.remove();
+  });
+
+  it("shows empty state when Inbox has no groups", async () => {
+    setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 0, groups: [], next: null },
+    });
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-empty")).toBeTruthy());
+    expect(screen.getByText("All caught up")).toBeTruthy();
+  });
+});

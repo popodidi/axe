@@ -115,6 +115,15 @@ axe inbox unarchive chat:4        # bring it back
   Bringing a group back leaves it read. An app undoes an archive by sending its
   answer back: what was new is new again, and a chat's read cursor is where it
   was, unless you read on in the chat meanwhile.
+- **In Axe Desktop.** In full chat, the side panel switches between **Bots** and
+  **Inbox** with its count of new things (hidden when connected to an older server
+  without the `inbox` capability). The panel widens while Inbox is open (380 px by
+  default, draggable and remembered per profile) and yields first when the window
+  narrows; **Bots** keeps its own width. Clicking a row opens the chat, thread
+  beside its bot's chat, or preview modal (with an escalated task's question on
+  top); Cmd+click opens a canvas pane. Arrows, `J`/`K`, `Enter` and `Esc` navigate
+  the list whenever focus is not in a message box, and a quiet strip at the bottom
+  shows which bots are working.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The

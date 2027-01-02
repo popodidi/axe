@@ -58,6 +58,7 @@ export type {
   NodesListDiff,
   NodesListSnapshot,
   PinsListSnapshot,
+  InboxListSnapshot,
   NodeSttSnapshot,
   RefsBatchDiff,
   RefsBatchSnapshot,

@@ -24,6 +24,10 @@ import {
   type ChatSearchKind,
   type FormState,
   type FormSubmitted,
+  type InboxGroup,
+  type InboxList,
+  type InboxReadBody,
+  type InboxReadResult,
   type NodeSummary,
   type Pin,
   type PinList,
@@ -74,6 +78,7 @@ import type {
   NodeLogsSnapshot,
   NodesListSnapshot,
   PinsListSnapshot,
+  InboxListSnapshot,
   NodeSttSnapshot,
   RefsBatchSnapshot,
   RulesListSnapshot,
@@ -124,6 +129,7 @@ export const DEFAULT_FRESH_MS = {
   tasks: 15_000,
   tunnels: 15_000,
   pins: 60_000,
+  inbox: 15_000,
   stats: 30_000,
 } as const;
 
@@ -349,6 +355,7 @@ export type CanvasResourceSpec = Extract<
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail" }
   | { kind: "pins.list" }
+  | { kind: "inbox.list" }
   | { kind: "stats.cost" }
   | { kind: "stats.history" }
   | { kind: "stats.attention" }
@@ -397,6 +404,7 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "tunnels.list":
     case "tunnels.detail":
     case "pins.list":
+    case "inbox.list":
     case "stats.cost":
     case "stats.history":
     case "stats.attention":
@@ -530,6 +538,7 @@ export class AxeDataHub {
     tasks: number;
     tunnels: number;
     pins: number;
+    inbox: number;
     stats: number;
   };
   private readonly coalesceMs: number;
@@ -1364,6 +1373,10 @@ export class AxeDataHub {
       this.refreshCanvasViews((s) => s.kind === "pins.list", force);
       return;
     }
+    if (scope === "inbox") {
+      this.refreshCanvasViews((s) => s.kind === "inbox.list", force);
+      return;
+    }
     if (scope === "stats") {
       this.refreshCanvasViews((s) => s.kind.startsWith("stats."), force);
       return;
@@ -2037,6 +2050,10 @@ export class AxeDataHub {
       }
       case "removePin": {
         return (await this.changePins(() => this.transport.removePin?.(a.item))) as HubActionResult<A>;
+      }
+      case "readInbox": {
+        const body: InboxReadBody = a.all ? { all: true, upto: a.upto } : { group: a.group ?? "", upto: a.upto };
+        return (await this.readInbox(body)) as HubActionResult<A>;
       }
       case "addRuntime": {
         if (!this.transport.addRuntime) {
@@ -4642,6 +4659,19 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "inbox.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const data = (slice?.data as InboxList | null | undefined) ?? null;
+        const snap: InboxListSnapshot = {
+          kind: "inbox.list",
+          status: slice?.status ?? "idle",
+          count: data?.count ?? 0,
+          groups: data ? data.groups : null,
+          next: data?.next ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "tunnels.detail": {
         const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsDetailSnapshot = {
@@ -5079,6 +5109,8 @@ export class AxeDataHub {
         return this.freshMs.tunnels;
       case "pins.list":
         return this.freshMs.pins;
+      case "inbox.list":
+        return this.freshMs.inbox;
       case "stats.cost":
       case "stats.history":
       case "stats.attention":
@@ -5103,6 +5135,41 @@ export class AxeDataHub {
     slice.rev++;
     this.notifyCanvasView(slice.key);
     if (again) this.refreshCanvasViews((s) => s.kind === "pins.list", true);
+    return res;
+  }
+
+  /** Marks one Inbox group (or all) read optimistically, rolling back if the server refuses. */
+  private async readInbox(body: InboxReadBody): Promise<Result<InboxReadResult>> {
+    if (!this.transport.readInbox) {
+      return { ok: false, status: 501, error: "inbox is not supported" };
+    }
+    const epoch = this.epoch;
+    const slice = this.canvasViews.get(canvasKey({ kind: "inbox.list" }));
+    const prev = slice ? ((slice.data as InboxList | null | undefined) ?? null) : null;
+    let optimisticRev: number | null = null;
+    if (slice && prev) {
+      const nowIso = new Date(this.clock.now()).toISOString();
+      const next = applyOptimisticInboxRead(prev, body, nowIso);
+      if (next !== prev) {
+        slice.data = next;
+        slice.rev++;
+        optimisticRev = slice.rev;
+        this.notifyCanvasView(slice.key);
+      }
+    }
+    const res = await this.transport.readInbox(body);
+    if (this.disposed || epoch !== this.epoch) return res;
+    if (!res.ok) {
+      if (slice && optimisticRev !== null && slice.rev === optimisticRev) {
+        slice.data = prev;
+        slice.rev++;
+        this.notifyCanvasView(slice.key);
+      }
+      return res;
+    }
+    if (slice && (slice.inFlight !== null || (optimisticRev !== null && slice.rev !== optimisticRev))) {
+      this.refreshCanvasViews((s) => s.kind === "inbox.list", true);
+    }
     return res;
   }
 
@@ -5316,6 +5383,8 @@ export class AxeDataHub {
           return this.transport.getTunnel ? this.transport.getTunnel(spec.tunnelId, signal) : null;
         case "pins.list":
           return this.transport.listPins ? this.transport.listPins(signal).then(pinsFrom) : null;
+        case "inbox.list":
+          return this.transport.listInbox ? this.transport.listInbox(undefined, signal).then(inboxFrom) : null;
         case "stats.cost":
           return this.transport.getStats
             ? this.transport.getStats(
@@ -5870,6 +5939,26 @@ function resourceSearchKey(spec: { q?: string; kinds?: SearchKind[]; scope?: str
 /** A transport reply with its value reshaped (a refusal passes through). */
 /** A server without a pin list answers 404: null, which is no failure. */
 const pinsFrom = (r: Result<PinList>): Result<Pin[] | null> => (r.ok ? { ok: true, value: r.value.pins } : r.status === 404 ? { ok: true, value: null } : r);
+
+const inboxFrom = (r: Result<InboxList>): Result<InboxList | null> =>
+  r.ok ? { ok: true, value: r.value } : r.status === 404 ? { ok: true, value: null } : r;
+
+function applyOptimisticInboxRead(inbox: InboxList, body: InboxReadBody, nowIso: string): InboxList {
+  let changed = false;
+  const groups: InboxGroup[] = inbox.groups.map((g) => {
+    const match = "all" in body ? body.all : g.group === body.group;
+    if (!match || g.new <= 0) return g;
+    const events = g.events.map((e) => (e.id <= body.upto && !e.read_at ? { ...e, read_at: nowIso } : e));
+    const newestId = g.events[0]?.id ?? 0;
+    const remaining = newestId <= body.upto ? 0 : events.filter((e) => !e.read_at).length;
+    if (remaining === g.new && events.every((e, i) => e === g.events[i])) return g;
+    changed = true;
+    return { ...g, new: remaining, events };
+  });
+  if (!changed) return inbox;
+  const count = groups.reduce((acc, g) => acc + (g.new > 0 ? 1 : 0), 0);
+  return { ...inbox, count, groups };
+}
 
 async function mapOk<T, U>(call: Promise<Result<T>>, f: (v: T) => U): Promise<Result<U>> {
   const r = await call;

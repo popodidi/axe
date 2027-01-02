@@ -33,6 +33,8 @@ export const CAP = {
   chatKindFilter: "chat_kind_filter",
   /** Find in one chat's messages: `GET /api/chats/{id}/find`. */
   chatFind: "chat_find",
+  /** Owner's grouped Inbox (`GET /api/inbox`, `POST /api/inbox/read`, topic `inbox`). */
+  inbox: "inbox",
 } as const;
 
 export type Compat =

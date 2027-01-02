@@ -1341,6 +1341,8 @@ export const validate = {
         return [{ kind: "tunnels.list" }] as const;
       case "pins.list":
         return [{ kind: "pins.list" }] as const;
+      case "inbox.list":
+        return [{ kind: "inbox.list" }] as const;
       case "tunnels.detail": {
         const tunnelId = text(r.tunnelId, "tunnelId", 128);
         if (!tunnelId) throw new InvalidPayload("tunnelId: required");
@@ -1909,6 +1911,13 @@ const hubActionValidators: HubActionValidators = {
   },
   removePin(r) {
     return { type: "removePin", item: pinItem(r.item) };
+  },
+  readInbox(r) {
+    const upto = id(r.upto, "upto");
+    if (r.all === true) return { type: "readInbox", all: true, upto };
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required unless all is true");
+    return { type: "readInbox", group, upto };
   },
   editBot(r) {
     return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };

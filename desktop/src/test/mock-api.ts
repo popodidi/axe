@@ -299,6 +299,8 @@ export class MockApi implements AxeApi {
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
   /** The pins for the phone; null: a server without the list. */
   pins: import("@axe-os/api-types").Pin[] | null = null;
+  inbox: import("@axe-os/api-types").InboxList | null = null;
+  inboxReadError: { status: number; error: string } | null = null;
   /** What the server answers to every change of the pins. */
   pinRefusal: { ok: false; status: number; error: string } | null = null;
   workspaces = new Map<string, unknown>();
@@ -513,6 +515,28 @@ export class MockApi implements AxeApi {
           if (this.pinRefusal) return this.pinRefusal;
           this.pins = (this.pins ?? []).filter((p) => p.item !== item);
           return { ok: true, value: { pins: this.pins } };
+        },
+        listInbox: async () =>
+          this.inbox ? { ok: true, value: structuredClone(this.inbox) } : { ok: false, status: 404, error: "not found" },
+        readInbox: async (body) => {
+          if (this.inboxReadError) return { ok: false, ...this.inboxReadError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          let read = 0;
+          const now = new Date().toISOString();
+          for (const g of this.inbox.groups) {
+            const match = "all" in body ? body.all : g.group === body.group;
+            if (!match) continue;
+            for (const e of g.events) {
+              if (e.id <= body.upto && !e.read_at) {
+                e.read_at = now;
+                read++;
+              }
+            }
+            const newestId = g.events[0]?.id ?? 0;
+            g.new = newestId <= body.upto ? 0 : g.events.filter((e) => !e.read_at).length;
+          }
+          this.inbox.count = this.inbox.groups.filter((g) => g.new > 0).length;
+          return { ok: true, value: { read } };
         },
         listTunnels: async () => {
           const key = "tunnels.list";
@@ -1903,6 +1927,7 @@ export class MockApi implements AxeApi {
       if (patch.companionSide) v.client = { ...v.client, companionSide: patch.companionSide };
       if (patch.sideWidth) v.client = { ...v.client, sideWidth: patch.sideWidth };
       if (patch.railWidth) v.client = { ...v.client, railWidth: patch.railWidth };
+      if (patch.inboxRailWidth) v.client = { ...v.client, inboxRailWidth: patch.inboxRailWidth };
       this.setProfiles({ profiles: this.profiles.profiles.map((x) => (x.id === id ? v : x)) });
       return { ok: true as const, value: v };
     });

@@ -250,6 +250,7 @@ export class ProfileStore {
     if (patch.companionSide !== undefined) p.client.companionSide = patch.companionSide;
     if (patch.sideWidth !== undefined) p.client.sideWidth = patch.sideWidth;
     if (patch.railWidth !== undefined) p.client.railWidth = patch.railWidth;
+    if (patch.inboxRailWidth !== undefined) p.client.inboxRailWidth = patch.inboxRailWidth;
     this.save(d);
     return structuredClone(p);
   }
@@ -347,6 +348,7 @@ function clientView(c: Profile["client"]): ClientSettings {
   if (c.companionSide === "left" || c.companionSide === "right") v.companionSide = c.companionSide;
   if (typeof c.sideWidth === "number") v.sideWidth = c.sideWidth;
   if (typeof c.railWidth === "number") v.railWidth = c.railWidth;
+  if (typeof c.inboxRailWidth === "number") v.inboxRailWidth = c.inboxRailWidth;
   return v;
 }
 

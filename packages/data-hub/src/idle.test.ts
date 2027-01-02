@@ -50,6 +50,7 @@ const views: { [K in ViewSpec["kind"]]: Extract<ViewSpec, { kind: K }> } = {
   "tunnels.list": { kind: "tunnels.list" },
   "tunnels.detail": { kind: "tunnels.detail", tunnelId: "t" },
   "pins.list": { kind: "pins.list" },
+  "inbox.list": { kind: "inbox.list" },
   "stats.cost": { kind: "stats.cost" },
   "stats.history": { kind: "stats.history" },
   "stats.attention": { kind: "stats.attention" },
@@ -64,6 +65,7 @@ const answers: Record<string, unknown> = {
   // A run that ended: its log has no tail.
   getRunLog: { run: { id: 1, status: "ended", ended_at: "2026-12-12T09:00:00Z" }, page: { generation: "g", start: 0, end: 0, size: 0, lines: [] } },
   getRunMeta: { id: 1, status: "ended", ended_at: "2026-12-12T09:00:00Z" },
+  listInbox: { count: 0, groups: [], next: null },
 };
 
 async function openAll() {

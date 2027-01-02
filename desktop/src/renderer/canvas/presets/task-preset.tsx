@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
-import { type CanvasBoxHost, nodeTitleOf, type PaneInstance } from "@axe-os/client-core";
+import { type CanvasBoxHost, escalationQuestionFromTaskEvents, nodeTitleOf, type PaneInstance } from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useCanvasMarkdown } from "../canvas-markdown";
@@ -138,6 +138,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const artifacts = events.filter((e) => e.kind === "artifact" && e.body);
   const runsCount = runsSnap && runsSnap.status === "ready" ? runsSnap.runs.length : task.runs;
   const statusLabel = formatTaskStateLabel(task.state);
+  const escalationQuestion = task.state === "escalated" ? escalationQuestionFromTaskEvents(events) : null;
   // Its node (task 4143, read-only): pinned, else requested, else auto; shown
   // once the server has more than one node. A pending task on a node that is
   // not connected waits for it.
@@ -155,13 +156,14 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           <div
             className={styles.callout}
             role="note"
-            aria-label={`Status: ${statusLabel}. Awaiting owner action`}
+            data-testid={`task-escalation-${pane.paneId}`}
+            aria-label={`Status: ${statusLabel}. ${escalationQuestion ?? "Awaiting owner action"}`}
           >
             <span className={styles.calloutIcon} aria-hidden="true">
               <StatusIcon state="escalated" />
             </span>
             <span className={styles.calloutText}>
-              Awaiting owner action. Resolve it in chat.
+              {escalationQuestion ?? "Awaiting owner action. Resolve it in chat."}
             </span>
           </div>
         )}

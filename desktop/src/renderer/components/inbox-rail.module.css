@@ -1,0 +1,400 @@
+/* Inbox list inside ChatRail: matches the panel's row language, selection pill,
+   quiet monochrome density, and bottom working strip. */
+.root {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2px) var(--space-6px) var(--space-1);
+  -webkit-app-region: initial;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-10px) var(--space-10px) var(--space-4px);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.sectionHeader:first-child {
+  padding-top: var(--space-4px);
+}
+
+.sectionCount {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  min-width: 0;
+}
+
+.item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10px);
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-10px);
+  border: 1px solid transparent;
+  border-radius: var(--chat-rail-radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-control);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.item:hover:not([data-selected]) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.item[data-selected] {
+  border: var(--pill-selected-border);
+  background: var(--pill-selected-bg);
+  background-clip: padding-box;
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  color: var(--text-primary);
+}
+
+.item:focus-visible {
+  border: var(--pill-focus-border);
+  outline: none;
+}
+
+.item[data-selected]:focus-visible {
+  border: var(--pill-selected-focus-border);
+}
+
+.iconSlot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  margin-top: 1px;
+  border: var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+
+.iconSlot[data-tone="danger"] {
+  border-color: transparent;
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+}
+
+.iconSlot[data-tone="warning"] {
+  border-color: transparent;
+  background: var(--status-warning-bg);
+  color: var(--status-warning);
+}
+
+.iconSlot svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.monogramWrap {
+  flex: none;
+  margin-top: 1px;
+}
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+}
+
+.titleRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.title {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item[data-earlier] .title {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.item[data-earlier][data-selected] .title {
+  color: var(--text-primary);
+}
+
+.snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: 1.38;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  word-break: break-word;
+}
+
+.snippet[data-lines="3"] {
+  -webkit-line-clamp: 3;
+}
+
+.item[data-earlier] .snippet {
+  color: var(--text-tertiary);
+}
+
+.prefix {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.prefix[data-tone="danger"] {
+  color: var(--status-danger);
+}
+
+.prefix[data-tone="warning"] {
+  color: var(--status-warning);
+}
+
+.item[data-earlier] .prefix[data-tone="neutral"] {
+  color: var(--text-tertiary);
+}
+
+.trail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-6px);
+  min-width: var(--space-3);
+  padding-top: 1px;
+}
+
+.time {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.dot {
+  width: var(--space-6px);
+  height: var(--space-6px);
+  border-radius: var(--radius-pill);
+  background: var(--accent-blue);
+}
+
+.offlineBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: var(--space-4px) var(--space-10px);
+  padding: var(--space-6px) var(--space-10px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+
+.stateWrap {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6px);
+  padding: var(--space-4) var(--space-2) var(--space-7);
+  text-align: center;
+}
+
+.stateIcon {
+  color: var(--text-tertiary);
+}
+
+.stateIcon svg {
+  width: var(--space-3);
+  height: var(--space-3);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stateTitle {
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+
+.stateBody {
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: 1.4;
+}
+
+.retryBtn {
+  margin-top: var(--space-4px);
+  padding: var(--space-4px) var(--space-12px);
+  border: var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+
+.retryBtn:hover {
+  background: var(--surface-hover);
+}
+
+.skeletonList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-10px);
+}
+
+.skeletonRow {
+  display: flex;
+  gap: var(--space-10px);
+  padding: var(--space-6px) 0;
+}
+
+.skeletonIcon {
+  flex: none;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.skeletonLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-6px);
+  padding-top: var(--space-2px);
+}
+
+.skeletonLine {
+  height: var(--space-10px);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+}
+
+.skeletonLineShort {
+  width: 55%;
+}
+
+.workingStrip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-10px) var(--space-12px);
+  border: 0;
+  border-top: var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.workingStrip:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.workingLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+}
+
+.workingDot {
+  flex: none;
+  width: var(--space-6px);
+  height: var(--space-6px);
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+}
+
+.workingNames {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workingLabel {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.workingCount {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}

@@ -1011,3 +1011,48 @@ export type StatsQuery = {
 };
 
 export type StatsData = Record<string, unknown>;
+
+/** One notification event inside an Inbox group (`GET /api/inbox` / `GET /api/inbox/events`). */
+export type InboxNotification = {
+  id: number;
+  principal: string;
+  kind: string;
+  origin_channel: string;
+  source_ref: string;
+  title: string;
+  body: string;
+  severity: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  read_at?: string | null;
+  read_seq?: number | null;
+  archived_at?: string | null;
+};
+
+/** One thing with news for the owner (`GET /api/inbox`). */
+export type InboxGroup = {
+  group: string;
+  kind: string;
+  name: string;
+  new: number;
+  failures?: number | null;
+  state?: string | null;
+  waiting: boolean;
+  events: InboxNotification[];
+  more: boolean;
+};
+
+/** The owner's Inbox (`GET /api/inbox`). */
+export type InboxList = {
+  count: number;
+  groups: InboxGroup[];
+  next: number | null;
+};
+
+/** Body for `POST /api/inbox/read`. */
+export type InboxReadBody = { group: string; upto: number } | { all: true; upto: number };
+
+/** Answer from `POST /api/inbox/read`. */
+export type InboxReadResult = {
+  read: number;
+};

@@ -30,12 +30,12 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
-import { chatNotOpened, chatTitle } from "@axe-os/client-core";
+import { CAP, chatNotOpened, chatTitle, type InboxRowModel } from "@axe-os/client-core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useToast } from "@axe-os/ui";
+import { motionMs, useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
-import { clampRailWidth, clampWidth, executeChatCommand, FULL_RAIL_MIN_WIDTH, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
+import { clampInboxRailWidth, clampRailWidth, clampWidth, executeChatCommand, FULL_RAIL_MIN_WIDTH, focusActiveChatComposer, overlayLayerOpen, type RailTab } from "../hud-store";
 import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { botsOf, isReadOnly, isThread, renameableBot, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { CommandId } from "../../shared/commands";
@@ -45,9 +45,9 @@ import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
-import { useHubBots, useHubChats, useHubFallback, useHubRuntimes, useHubTouch } from "../hub-client";
+import { useHubBots, useHubChats, useHubFallback, useHubInbox, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
-import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
+import { INBOX_RAIL_WIDTH, RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
 import type { RcDriveView } from "../../shared/rc";
 import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
@@ -105,6 +105,7 @@ export function Hud({
   onCommand,
   onWidth,
   onRailWidth,
+  onInboxRailWidth,
   local = false,
   nodeRunning = false,
   ownNode = null,
@@ -121,6 +122,7 @@ export function Hud({
   onCommand?: (id: CommandId, layout?: string) => void;
   onWidth?: (w: number) => void;
   onRailWidth?: (w: number) => void;
+  onInboxRailWidth?: (w: number) => void;
   local?: boolean;
   nodeRunning?: boolean;
   /** The node the app enrolled for this server. */
@@ -141,6 +143,10 @@ export function Hud({
   const side = useHud((s) => s.side);
   const resizing = useHud((s) => s.resizing);
   const railWidth = useHud((s) => s.railWidth);
+  const inboxRailWidth = useHud((s) => s.inboxRailWidth);
+  const railTab = useHud((s) => s.railTab);
+  const inboxSelectedGroup = useHud((s) => s.inboxSelectedGroup);
+  const inboxScrollTop = useHud((s) => s.inboxScrollTop);
   const railResizing = useHud((s) => s.railResizing);
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
@@ -172,6 +178,8 @@ export function Hud({
   const frame = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const railContainerRef = useRef<HTMLDivElement>(null);
+  const railResizerRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
   const resizerRef = useRef<HTMLDivElement>(null);
   const titleTriggerRef = useRef<HTMLButtonElement>(null);
   const [refs] = useState(() => ({ frame, content, chat: card, resizer: resizerRef }));
@@ -187,16 +195,59 @@ export function Hud({
       store.getState().setNarrowRailOpen(false);
     }
   }, [narrowRailOpen, isFull, isNarrowFull, store]);
+  const hasInboxAbility = conn.capabilities.includes(CAP.inbox);
+  const inbox = useHubInbox(hasInboxAbility && connected);
+  const inboxEnabled = hasInboxAbility && !(inbox.snap?.status === "ready" && inbox.snap.groups === null);
+  const activeRailTab: RailTab = inboxEnabled && railTab === "inbox" ? "inbox" : "bots";
+  useEffect(() => {
+    if (!inboxEnabled && railTab === "inbox") {
+      store.getState().setRailTab("bots");
+    }
+  }, [inboxEnabled, railTab, store]);
+
   const railDocked = isFull && !isNarrowFull && !railCollapsed;
   const railOverlay = isFull && isNarrowFull && narrowRailOpen;
   const railVisible = railDocked || railOverlay;
-  const effectiveRailMax = Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, win.w - FULL_MAIN_MIN_WIDTH));
+  const activeLimits = activeRailTab === "inbox" ? INBOX_RAIL_WIDTH : RAIL_WIDTH;
+  const clampActiveRail = activeRailTab === "inbox" ? clampInboxRailWidth : clampRailWidth;
+  const rawRailWidth = activeRailTab === "inbox" ? inboxRailWidth : railWidth;
+  const effectiveRailMax = Math.min(activeLimits.max, Math.max(activeLimits.min, win.w - FULL_MAIN_MIN_WIDTH));
   const effectiveRailWidth = isNarrowFull
-    ? clampRailWidth(railWidth, Math.max(RAIL_WIDTH.min, win.w - NARROW_OVERLAY_MARGIN))
-    : clampRailWidth(railWidth, effectiveRailMax);
+    ? clampActiveRail(rawRailWidth, Math.max(activeLimits.min, win.w - NARROW_OVERLAY_MARGIN))
+    : clampActiveRail(rawRailWidth, effectiveRailMax);
+  const prevTabWidthRef = useRef<{ tab: RailTab; width: number }>({ tab: activeRailTab, width: effectiveRailWidth });
   useLayoutEffect(() => {
-    railContainerRef.current?.style.setProperty("--chat-rail-width", `${effectiveRailWidth}px`);
-  }, [effectiveRailWidth, isFull, chats.data]);
+    const railEl = railContainerRef.current;
+    railEl?.style.setProperty("--chat-rail-width", `${effectiveRailWidth}px`);
+    const prev = prevTabWidthRef.current;
+    prevTabWidthRef.current = { tab: activeRailTab, width: effectiveRailWidth };
+    if (prev.tab === activeRailTab || !railDocked || isNarrowFull || railResizing) return;
+    const delta = prev.width - effectiveRailWidth;
+    if (delta === 0) return;
+    // Skip CSS width transition on the slot so main lays out once at its target width
+    // (no frame-by-frame text reflow), then glide main & resizer on the compositor.
+    railEl?.setAttribute("data-tab-switching", "");
+    const ms = motionMs("--duration-layout");
+    const mainEl = mainRef.current;
+    const resEl = railResizerRef.current;
+    if (ms <= 0 || !mainEl || typeof mainEl.animate !== "function") {
+      railEl?.removeAttribute("data-tab-switching");
+      return;
+    }
+    const easing = getComputedStyle(document.documentElement).getPropertyValue("--ease-layout").trim() || "ease";
+    const frames = [{ transform: `translateX(${delta}px)` }, { transform: "none" }];
+    const anims: Animation[] = [mainEl.animate(frames, { duration: ms, easing })];
+    if (resEl && typeof resEl.animate === "function") {
+      anims.push(resEl.animate(frames, { duration: ms, easing }));
+    }
+    const clear = () => railEl?.removeAttribute("data-tab-switching");
+    const timer = window.setTimeout(clear, ms + 20);
+    return () => {
+      window.clearTimeout(timer);
+      for (const a of anims) a.cancel();
+      clear();
+    };
+  }, [effectiveRailWidth, activeRailTab, railDocked, isNarrowFull, railResizing, isFull, chats.data]);
 
   // Focus handoff: closing the sidebar while focus is inside it returns focus
   // to the outer Sidebar toggle button before inert hides the subtree.
@@ -444,6 +495,15 @@ export function Hud({
           requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="chat-list-toggle"]')?.focus());
           return;
         }
+        // When Inbox is open in the docked rail and focus is not inside a composer/input,
+        // Esc returns the panel to Bots without disturbing the chat or thread.
+        const targetEl = e.target instanceof HTMLElement ? e.target : document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const inEditable = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest("[contenteditable='true'], [data-composer-input], input, textarea, select")));
+        if (!layer && railDocked && store.getState().railTab === "inbox" && !inEditable) {
+          e.preventDefault();
+          store.getState().setRailTab("bots");
+          return;
+        }
         const typing = typingInThread();
         // Focus only shows side by side: narrow, the thread already covers
         // the chat, so Esc closes it rather than leaving an unseen focus.
@@ -458,7 +518,7 @@ export function Hud({
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
-  }, [store, returnFocus, railOverlay, runChatShortcut]);
+  }, [store, returnFocus, railOverlay, railDocked, runChatShortcut]);
 
   const closeThread = useCallback(() => {
     const typing = typingInThread();
@@ -586,13 +646,16 @@ export function Hud({
     const startX = e.clientX;
     const startW = effectiveRailWidth;
     const maxW = effectiveRailMax;
+    const forInbox = activeRailTab === "inbox";
+    const clamp = forInbox ? clampInboxRailWidth : clampRailWidth;
     store.getState().setRailResizing(true);
     beginResizeDrag();
     let rafId = 0;
     let pendingX: number | null = null;
     const apply = (clientX: number) => {
-      const next = clampRailWidth(startW + (clientX - startX), maxW);
-      store.getState().setRailWidth(next);
+      const next = clamp(startW + (clientX - startX), maxW);
+      if (forInbox) store.getState().setInboxRailWidth(next);
+      else store.getState().setRailWidth(next);
     };
     const flush = () => {
       rafId = 0;
@@ -630,7 +693,8 @@ export function Hud({
       const st = store.getState();
       st.setRailResizing(false);
       endResizeDrag();
-      onRailWidth?.(clampRailWidth(st.railWidth, maxW));
+      if (forInbox) onInboxRailWidth?.(clampInboxRailWidth(st.inboxRailWidth, maxW));
+      else onRailWidth?.(clampRailWidth(st.railWidth, maxW));
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
@@ -638,20 +702,90 @@ export function Hud({
   };
   const resizeRailKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     let next: number | null = null;
-    if (e.key === "ArrowRight") next = clampRailWidth(effectiveRailWidth + WIDTH_STEP, effectiveRailMax);
-    else if (e.key === "ArrowLeft") next = clampRailWidth(effectiveRailWidth - WIDTH_STEP, effectiveRailMax);
-    else if (e.key === "Home") next = RAIL_WIDTH.min;
+    if (e.key === "ArrowRight") next = clampActiveRail(effectiveRailWidth + WIDTH_STEP, effectiveRailMax);
+    else if (e.key === "ArrowLeft") next = clampActiveRail(effectiveRailWidth - WIDTH_STEP, effectiveRailMax);
+    else if (e.key === "Home") next = activeLimits.min;
     else if (e.key === "End") next = effectiveRailMax;
     if (next === null) return;
     e.preventDefault();
-    store.getState().setRailWidth(next);
-    onRailWidth?.(next);
+    if (activeRailTab === "inbox") {
+      store.getState().setInboxRailWidth(next);
+      onInboxRailWidth?.(next);
+    } else {
+      store.getState().setRailWidth(next);
+      onRailWidth?.(next);
+    }
   };
   const resetRailWidth = () => {
-    const next = clampRailWidth(RAIL_WIDTH.default, effectiveRailMax);
-    store.getState().setRailWidth(next);
-    onRailWidth?.(next);
+    const next = clampActiveRail(activeLimits.default, effectiveRailMax);
+    if (activeRailTab === "inbox") {
+      store.getState().setInboxRailWidth(next);
+      onInboxRailWidth?.(next);
+    } else {
+      store.getState().setRailWidth(next);
+      onRailWidth?.(next);
+    }
   };
+
+  const handleOpenInboxRow = useCallback(
+    (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
+      const s = store.getState();
+      const target = row.openTarget;
+      const pane = mod.metaKey || mod.ctrlKey;
+      const newTab = pane && mod.shiftKey;
+
+      const isWritableChat = target.kind === "chat" && !target.readOnly;
+      const isThreadTarget = target.kind === "thread";
+      const alreadyViewing =
+        (isWritableChat && s.chatId === target.chatId && s.threadId === null) ||
+        (isThreadTarget && s.threadId === target.chatId);
+
+      // Non-chat items, read-only bot-to-bot chats, and already-open chats mark read at once;
+      // opening a different writable chat/thread lets ChatSurface mark it read under today's rule.
+      if (row.isUnread && row.latestEventId > 0 && ((!isWritableChat && !isThreadTarget) || alreadyViewing)) {
+        void api.hubAction({ type: "readInbox", group: row.group, upto: row.latestEventId });
+      }
+
+      if (target.kind === "thread") {
+        const parentId = target.parentChatId ?? list.find((c) => c.id === target.chatId)?.parent_chat_id ?? null;
+        if (parentId !== null) {
+          s.showChat(parentId, target.chatId);
+        } else {
+          s.setChat(target.chatId);
+        }
+        if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+        if (railOverlay) s.setNarrowRailOpen(false);
+        return;
+      }
+      if (target.kind === "chat") {
+        s.setChat(target.chatId);
+        if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+        if (railOverlay) s.setNarrowRailOpen(false);
+        return;
+      }
+      if (target.kind === "ref") {
+        void links?.openLink(target.ref, { pane, newTab });
+        if (railOverlay) s.setNarrowRailOpen(false);
+        return;
+      }
+      void links?.openControlPlane({ path: "/", preview: !pane, pane, newTab });
+      if (railOverlay) s.setNarrowRailOpen(false);
+    },
+    [api, links, list, railOverlay, store],
+  );
+
+  const handleMarkAllInboxRead = useCallback(() => {
+    const groups = inbox.groups;
+    if (!groups || groups.length === 0) return;
+    let maxId = 0;
+    for (const g of groups) {
+      const id = g.events[0]?.id ?? 0;
+      if (id > maxId) maxId = id;
+    }
+    if (maxId > 0) {
+      void api.hubAction({ type: "readInbox", all: true, upto: maxId });
+    }
+  }, [api, inbox.groups]);
 
   let body;
   let showsChat = false;
@@ -867,15 +1001,38 @@ export function Hud({
                     botActions={botActions}
                     onNewBot={onSettings && (() => onSettings("bots", { k: "new" }))}
                     onClose={() => store.getState().setNarrowRailOpen(false)}
+                    inbox={
+                      inboxEnabled
+                        ? {
+                            enabled: true,
+                            tab: activeRailTab,
+                            count: inbox.count,
+                            groups: inbox.groups,
+                            isPending: inbox.isPending,
+                            isError: inbox.isError,
+                            error: inbox.error,
+                            selectedGroup: inboxSelectedGroup,
+                            scrollTop: inboxScrollTop,
+                            keysActive: railVisible && !overlayLayerOpen(store.getState()),
+                            onTabChange: (t) => store.getState().setRailTab(t),
+                            onSelectGroup: (g) => store.getState().setInboxSelectedGroup(g),
+                            onScrollTop: (top) => store.getState().setInboxScrollTop(top),
+                            onOpenRow: handleOpenInboxRow,
+                            onMarkAllRead: handleMarkAllInboxRead,
+                            onRetry: inbox.refetch,
+                          }
+                        : undefined
+                    }
                   />
                 </div>
                 {railDocked && (
                   <div data-command="sidebar.width"
+                    ref={railResizerRef}
                     className={styles.railResizer}
                     role="separator"
                     aria-orientation="vertical"
                     aria-label="Sidebar width"
-                    aria-valuemin={RAIL_WIDTH.min}
+                    aria-valuemin={activeLimits.min}
                     aria-valuemax={effectiveRailMax}
                     aria-valuenow={effectiveRailWidth}
                     tabIndex={0}
@@ -887,7 +1044,7 @@ export function Hud({
                 )}
               </>
             )}
-            <div className={styles.main} data-chat={showsChat || undefined}>
+            <div ref={mainRef} className={styles.main} data-chat={showsChat || undefined}>
               <TourContext.Provider value={tourBot ? startTour : null}>{body}</TourContext.Provider>
             </div>
           </div>

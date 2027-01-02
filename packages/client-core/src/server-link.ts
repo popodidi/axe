@@ -33,6 +33,9 @@ import {
   type Ask,
   type Goal,
   type GoalEvent,
+  type InboxList,
+  type InboxReadBody,
+  type InboxReadResult,
   type StatsData,
   type StatsQuery,
   type Tunnel,
@@ -1280,6 +1283,20 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
 
   removePin(item: string) {
     return this.request<PinList>("DELETE", `/api/pins/${encodeURIComponent(item)}`);
+  }
+
+  /** The owner's Inbox (`GET /api/inbox`). A server without one answers 404. */
+  listInbox(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal) {
+    const q = new URLSearchParams();
+    if (opts?.before !== undefined) q.set("before", String(opts.before));
+    if (opts?.archived) q.set("archived", "1");
+    const qs = q.toString();
+    return this.request<InboxList>("GET", `/api/inbox${qs ? `?${qs}` : ""}`, undefined, signal);
+  }
+
+  /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
+  readInbox(body: InboxReadBody) {
+    return this.request<InboxReadResult>("POST", "/api/inbox/read", body);
   }
 
   /** The Desktops connected now that let others drive them. */

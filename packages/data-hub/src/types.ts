@@ -8,6 +8,10 @@ import type {
   Ask,
   BotRun,
   Goal,
+  InboxGroup,
+  InboxList,
+  InboxReadBody,
+  InboxReadResult,
   NodeSeries,
   RoutineSummary,
   Service,
@@ -215,6 +219,10 @@ export type AxeTransport = {
   addPin?(body: PinAddBody): Promise<Result<PinList>>;
   setPin?(item: string, body: PinSetBody): Promise<Result<PinList>>;
   removePin?(item: string): Promise<Result<PinList>>;
+  /** The owner's Inbox (`GET /api/inbox`); a server without one answers 404. */
+  listInbox?(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxList>>;
+  /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
+  readInbox?(body: InboxReadBody): Promise<Result<InboxReadResult>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
 };
 
@@ -330,6 +338,7 @@ export type ViewSpec =
   | { kind: "routines.list"; owner?: string; label?: string }
   | { kind: "tunnels.list" }
   | { kind: "pins.list" }
+  | { kind: "inbox.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
   | {
       kind: "stats.cost";
@@ -733,6 +742,19 @@ export type PinsListSnapshot = ViewFreshness & {
   error: string | null;
 };
 
+/** The owner's Inbox: new and waiting groups first, then earlier ones. */
+export type InboxListSnapshot = ViewFreshness & {
+  kind: "inbox.list";
+  status: ViewStatus;
+  /** Number of groups with news (what a badge shows). */
+  count: number;
+  /** Null until the server answered, and once `ready` on a server without `inbox`. */
+  groups: InboxGroup[] | null;
+  /** Cursor for the next page of earlier groups, or null. */
+  next: number | null;
+  error: string | null;
+};
+
 export type StatsCostSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "stats.cost";
@@ -813,6 +835,7 @@ export type ViewSnapshot =
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
   | PinsListSnapshot
+  | InboxListSnapshot
   | StatsCostSnapshot
   | StatsHistorySnapshot
   | StatsAttentionSnapshot
@@ -891,7 +914,9 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                 ? StatsFlowSnapshot
                                                 : S extends { kind: "pins.list" }
                                                   ? PinsListSnapshot
-                                                  : S extends { kind: "bot.detail" }
+                                                  : S extends { kind: "inbox.list" }
+                                                    ? InboxListSnapshot
+                                                    : S extends { kind: "bot.detail" }
                                                   ? BotDetailSnapshot
                                                   : S extends { kind: "node.detail" }
                                                   ? NodeDetailSnapshot
@@ -1011,6 +1036,7 @@ export type TouchScope =
   | "routines"
   | "tunnels"
   | "pins"
+  | "inbox"
   | "stats"
   | { kind: "chat.messages"; chatId: number }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
@@ -1110,6 +1136,7 @@ export type HubAction =
   | ({ type: "addPin" } & PinAddBody)
   | ({ type: "setPin"; item: string } & PinSetBody)
   | { type: "removePin"; item: string }
+  | { type: "readInbox"; group?: string; all?: true; upto: number }
   | ManageAction;
 
 export type HubActionResult<A extends HubAction = HubAction> =
@@ -1161,7 +1188,9 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                   ? Result<null>
                                   : A extends { type: "addPin" | "setPin" | "removePin" }
                                     ? Result<PinList>
-                                    : A extends { type: infer K extends ManageType }
+                                    : A extends { type: "readInbox" }
+                                      ? Result<InboxReadResult>
+                                      : A extends { type: infer K extends ManageType }
                                     ? Result<ManageResult<K>>
                                     : Result<unknown>;
 
@@ -1193,6 +1222,7 @@ export type HubOptions = {
     tasks: number;
     tunnels: number;
     pins: number;
+    inbox: number;
     stats: number;
   }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */

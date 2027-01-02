@@ -288,6 +288,7 @@ describe("hubAction validation", () => {
       addPin: { type: "addPin", item: "widget:axe.tasks", size: "wide", before: null },
       setPin: { type: "setPin", item: "doc:notes/plan.md", before: "widget:axe.pulse" },
       removePin: { type: "removePin", item: "widget:axe.tasks" },
+      readInbox: { type: "readInbox", group: "task:12", upto: 42 },
       editBot: { type: "editBot", bot: "helper", edit: { identity: "", agent: "claude-1", repos: [], allow_nodes: ["n2"], max_concurrent_runs: 2 }, expect: { identity: "", repos: ["shop"] } },
       pauseBot: { type: "pauseBot", bot: "helper" },
       resumeBot: { type: "resumeBot", bot: "helper" },

@@ -60,7 +60,7 @@ import type { ChatMessage } from "../shared/api-types";
 import type { SEARCH_FILTERS } from "@axe-os/client-core";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
-import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
+import { INBOX_RAIL_WIDTH, RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 import type { Tour } from "./tour";
 
 type SearchFilter = (typeof SEARCH_FILTERS)[number];
@@ -89,10 +89,16 @@ export type CmdkPlacementIntent = {
 export const FULL_RAIL_MIN_WIDTH = 760;
 export const narrowFull = () => innerWidth < FULL_RAIL_MIN_WIDTH;
 
+export type RailTab = "bots" | "inbox";
+
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
   const hi = Math.max(RAIL_WIDTH.min, Math.min(RAIL_WIDTH.max, Math.round(max)));
   return Math.round(Math.min(hi, Math.max(RAIL_WIDTH.min, w)));
+};
+export const clampInboxRailWidth = (w: number, max: number = INBOX_RAIL_WIDTH.max) => {
+  const hi = Math.max(INBOX_RAIL_WIDTH.min, Math.min(INBOX_RAIL_WIDTH.max, Math.round(max)));
+  return Math.round(Math.min(hi, Math.max(INBOX_RAIL_WIDTH.min, w)));
 };
 
 /** The Full chat list's open thread page and its filter (see `railPage` above). */
@@ -115,6 +121,14 @@ export type HudState = {
   resizing: boolean;
   /** Full-area left sidebar width (px), persisted per profile. */
   railWidth: number;
+  /** Full-area left sidebar width while Inbox is open (px), persisted per profile. */
+  inboxRailWidth: number;
+  /** Which list the Full-area left sidebar shows (`bots` or `inbox`). */
+  railTab: RailTab;
+  /** Highlighted group key in the Inbox list. */
+  inboxSelectedGroup: string | null;
+  /** Remembered scrollTop of the Inbox list while switching tabs. */
+  inboxScrollTop: number;
   /** Full-area left sidebar is being dragged: no transition, pointer-exact. */
   railResizing: boolean;
   chatId: number | null;
@@ -174,6 +188,10 @@ export type HudState = {
   setWidth(width: number): void;
   setResizing(on: boolean): void;
   setRailWidth(width: number): void;
+  setInboxRailWidth(width: number): void;
+  setRailTab(tab: RailTab): void;
+  setInboxSelectedGroup(group: string | null): void;
+  setInboxScrollTop(top: number): void;
   setRailResizing(on: boolean): void;
   /** ⌘.: ends an agent's control of the window. Remote control is not
    * built yet, so there is nothing to end: false. The seam for it. */
@@ -220,7 +238,7 @@ export type HudState = {
   escape(): Layer | null;
 };
 
-export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "chatId" | "threadId">, never>> & {
+export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "inboxRailWidth" | "railTab" | "chatId" | "threadId">, never>> & {
   form?: Form;
   lastExpanded?: ExpandedForm;
 };
@@ -241,6 +259,10 @@ export function createHud(init: HudInit = {}) {
     width: init.width !== undefined ? clampWidth(init.width) : SIDE_WIDTH.default,
     resizing: false,
     railWidth: init.railWidth !== undefined ? clampRailWidth(init.railWidth) : RAIL_WIDTH.default,
+    inboxRailWidth: init.inboxRailWidth !== undefined ? clampInboxRailWidth(init.inboxRailWidth) : INBOX_RAIL_WIDTH.default,
+    railTab: init.railTab ?? "bots",
+    inboxSelectedGroup: null,
+    inboxScrollTop: 0,
     railResizing: false,
     chatId: init.chatId ?? null,
     threadId: init.threadId ?? null,
@@ -301,6 +323,10 @@ export function createHud(init: HudInit = {}) {
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
     setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
+    setInboxRailWidth: (inboxRailWidth) => set({ inboxRailWidth: clampInboxRailWidth(inboxRailWidth) }),
+    setRailTab: (railTab) => set({ railTab }),
+    setInboxSelectedGroup: (inboxSelectedGroup) => set({ inboxSelectedGroup }),
+    setInboxScrollTop: (inboxScrollTop) => set({ inboxScrollTop }),
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
     setChat: (id) => set((s) => (s.chatId === id ? {} : otherChat(id))),

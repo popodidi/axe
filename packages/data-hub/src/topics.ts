@@ -12,6 +12,7 @@ export type HubTopic =
   | "docs"
   | "forms"
   | "goals"
+  | "inbox"
   | "node"
   | "node_samples"
   | "pins"
@@ -73,6 +74,7 @@ export const VIEW_TOPICS = {
   "tunnels.list": ["tunnels"],
   "tunnels.detail": ["tunnels"],
   "pins.list": ["pins"],
+  "inbox.list": ["inbox"],
   "stats.cost": ["tasks", "activity", "runtimes"],
   "stats.history": ["tasks", "activity"],
   "stats.attention": ["tasks", "activity"],
