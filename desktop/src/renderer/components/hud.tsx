@@ -33,6 +33,7 @@
 import {
   CAP,
   chatNotOpened,
+  chatRailItems,
   chatTitle,
   dropInboxUndo,
   INBOX_UNDO_TOAST_MS,
@@ -64,7 +65,7 @@ import type { RcDriveView } from "../../shared/rc";
 import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
 import { useProfiles } from "../profiles";
-import { useConnection } from "../use-connection";
+import { useConnection, useSyncState } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { useBotActions } from "./bot-actions";
 import { ChatRail } from "./chat-rail";
@@ -72,6 +73,7 @@ import { ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { ConnStateView } from "./conn-state";
 import { FirstRun } from "./first-run";
+import { InboxHeaderActions, InboxRail, InboxTabSwitch, type WorkingBotStripItem } from "./inbox-rail";
 import { PreviewModal } from "./preview-modal";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import { requestRuntimes } from "../settings-request";
@@ -162,7 +164,9 @@ export function Hud({
   const inboxArchivedView = useHud((s) => s.inboxArchivedView);
   const inboxUnfoldedGroups = useHud((s) => s.inboxUnfoldedGroups);
   const inboxScrollTop = useHud((s) => s.inboxScrollTop);
+  const pendingRcRead = useHud((s) => s.pendingRcRead);
   const railResizing = useHud((s) => s.railResizing);
+  const sync = useSyncState();
   const chatId = useHud((s) => s.chatId);
   const threadId = useHud((s) => s.threadId);
   const threadDraft = useHud((s) => s.threadDraft);
@@ -427,10 +431,34 @@ export function Hud({
   }, [tour, tourShows, store]);
 
   // Main keeps notification banners quiet for what the window shows; hidden
-  // chat shows no chat.
+  // chat and side-chat Inbox show no chat.
+  const sideInboxActive = !isFull && inboxEnabled && activeRailTab === "inbox";
   useEffect(() => {
-    api.setViewing(form === "hidden" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
-  }, [api, form, chatId, threadId]);
+    api.setViewing(form === "hidden" || sideInboxActive ? [] : [chatId, threadId].filter((v): v is number => v !== null));
+  }, [api, form, sideInboxActive, chatId, threadId]);
+
+  // Remote control `inbox.open` leaves the opened item unread until the owner uses the window.
+  useEffect(() => {
+    if (!pendingRcRead) return;
+    const consume = (e: Event) => {
+      if (!e.isTrusted) return;
+      const cur = store.getState().pendingRcRead;
+      if (!cur) return;
+      store.getState().setPendingRcRead(null);
+      if (cur.chatId !== null && store.getState().suppressAutoReadChatId === cur.chatId) {
+        store.getState().setSuppressAutoReadChatId(null);
+      }
+      if (cur.upto > 0) {
+        void api.hubAction({ type: "readInbox", group: cur.group, upto: cur.upto });
+      }
+    };
+    window.addEventListener("pointerdown", consume, true);
+    window.addEventListener("keydown", consume, true);
+    return () => {
+      window.removeEventListener("pointerdown", consume, true);
+      window.removeEventListener("keydown", consume, true);
+    };
+  }, [api, pendingRcRead, store]);
 
   // A data load after a (re)connect; the bot list through the shared freshness gate.
   useEffect(() => {
@@ -778,6 +806,7 @@ export function Hud({
       if (target.kind === "thread") {
         if (s.preview) s.setPreview(null);
         if (s.suppressAutoReadChatId === target.chatId) s.setSuppressAutoReadChatId(null);
+        if (s.pendingRcRead) s.setPendingRcRead(null);
         const parentId = target.parentChatId ?? list.find((c) => c.id === target.chatId)?.parent_chat_id ?? null;
         if (parentId !== null) {
           s.showChat(parentId, target.chatId);
@@ -785,30 +814,39 @@ export function Hud({
           s.setChat(target.chatId);
         }
         if (target.messageId) s.jumpTo(target.chatId, target.messageId);
-        if (!pane) s.setInboxOpenedGroup(row.group);
+        if (!pane) {
+          s.setInboxOpenedGroup(row.group);
+          if (!isFull) s.setRailTab("bots");
+        }
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
       if (target.kind === "chat") {
         if (s.preview) s.setPreview(null);
         if (s.suppressAutoReadChatId === target.chatId) s.setSuppressAutoReadChatId(null);
+        if (s.pendingRcRead) s.setPendingRcRead(null);
         s.setChat(target.chatId);
         if (target.messageId) s.jumpTo(target.chatId, target.messageId);
-        if (!pane) s.setInboxOpenedGroup(row.group);
+        if (!pane) {
+          s.setInboxOpenedGroup(row.group);
+          if (!isFull) s.setRailTab("bots");
+        }
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
       if (target.kind === "ref") {
+        if (s.pendingRcRead) s.setPendingRcRead(null);
         void links?.openLink(target.ref, { pane, newTab, ...(target.view ? { view: target.view } : {}) });
         if (!pane) s.setInboxOpenedGroup(row.group);
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
+      if (s.pendingRcRead) s.setPendingRcRead(null);
       s.setPreview({ kind: "notice", title: row.title, notices: target.notices });
       if (!pane) s.setInboxOpenedGroup(row.group);
       if (railOverlay) s.setNarrowRailOpen(false);
     },
-    [api, links, list, railOverlay, store],
+    [api, isFull, links, list, railOverlay, store],
   );
 
   const handleOpenInboxRow = useCallback(
@@ -972,6 +1010,13 @@ export function Hud({
     [api, closeInboxRowIfOpen, toast],
   );
 
+  const sideWorkingBots: WorkingBotStripItem[] = useMemo(() => {
+    if (!sideInboxActive) return [];
+    return chatRailItems(list, me, unopened)
+      .filter((item) => !item.readOnly && item.chatId !== null && (item.state === "working" || item.threadWorking > 0))
+      .map((item) => ({ chatId: item.chatId!, name: item.label }));
+  }, [sideInboxActive, list, unopened, me]);
+
   const handleMarkAllInboxRead = useCallback(() => {
     const groups = inbox.groups;
     if (!groups || groups.length === 0) return;
@@ -1094,6 +1139,15 @@ export function Hud({
         me={me}
         capabilities={conn.capabilities}
         status={status}
+        leading={
+          !isFull && inboxEnabled && !sideInboxActive ? (
+            <InboxTabSwitch
+              activeTab="bots"
+              count={inbox.count}
+              onTabChange={(t) => store.getState().setRailTab(t)}
+            />
+          ) : undefined
+        }
         onSwitcher={() => store.getState().setTitlePopoverOpen(!store.getState().titlePopoverOpen)}
         switcherMeta={isFull && activeThreadCount > 0 ? `${activeThreadCount} ${activeThreadCount === 1 ? "thread" : "threads"}` : undefined}
         switcherOpen={titlePopoverOpen}
@@ -1264,7 +1318,76 @@ export function Hud({
               </>
             )}
             <div ref={mainRef} className={styles.main} data-chat={showsChat || undefined}>
-              <TourContext.Provider value={tourBot ? startTour : null}>{body}</TourContext.Provider>
+              <div
+                className={styles.sideChatWrap}
+                data-covered={(showsChat && sideInboxActive) || undefined}
+                aria-hidden={showsChat && sideInboxActive ? true : undefined}
+                inert={showsChat && sideInboxActive ? true : undefined}
+              >
+                <TourContext.Provider value={tourBot ? startTour : null}>{body}</TourContext.Provider>
+              </div>
+              {showsChat && sideInboxActive && (
+                <section className={styles.sideInbox} aria-label="Inbox">
+                  <header className={styles.sideInboxHeader}>
+                    <InboxTabSwitch
+                      activeTab="inbox"
+                      count={inbox.count}
+                      onTabChange={(t) => store.getState().setRailTab(t)}
+                    />
+                    <div className={styles.sideInboxHeaderRight}>
+                      <InboxHeaderActions
+                        count={inbox.count}
+                        archivedView={inboxArchivedView}
+                        onMarkAllRead={handleMarkAllInboxRead}
+                        onToggleArchivedView={() => store.getState().setInboxArchivedView(!store.getState().inboxArchivedView)}
+                      />
+                    </div>
+                  </header>
+                  <InboxRail
+                    groups={inboxArchivedView ? archivedInbox.groups : inbox.groups}
+                    isPending={inboxArchivedView ? archivedInbox.isPending : inbox.isPending}
+                    isError={inboxArchivedView ? archivedInbox.isError : inbox.isError}
+                    error={inboxArchivedView ? archivedInbox.error : inbox.error}
+                    offline={sync.phase === "offline"}
+                    selectedGroup={inboxSelectedGroup}
+                    openedGroup={inboxOpenedGroup}
+                    archivedView={inboxArchivedView}
+                    unfoldedGroups={inboxUnfoldedGroups}
+                    scrollTop={inboxScrollTop}
+                    workingBots={sideWorkingBots}
+                    keysActive={!isHidden && !overlayLayerOpen(store.getState())}
+                    previewKeysActive={
+                      !isHidden &&
+                      preview !== null &&
+                      inboxOpenedGroup !== null &&
+                      !cmdk &&
+                      !titlePopoverOpen &&
+                      !store.getState().recording
+                    }
+                    onSelectGroup={(g) => store.getState().setInboxSelectedGroup(g)}
+                    onToggleUnfolded={(g) => store.getState().toggleInboxUnfolded(g)}
+                    onSetUnfolded={(g, open) => store.getState().setInboxUnfolded(g, open)}
+                    onScrollTop={(top) => store.getState().setInboxScrollTop(top)}
+                    onOpenRow={handleOpenInboxRow}
+                    onOpenEvent={handleOpenInboxEvent}
+                    onLoadMoreEvents={handleLoadMoreInboxEvents}
+                    onArchiveRow={handleArchiveInboxRow}
+                    onUnarchiveRow={handleUnarchiveInboxRow}
+                    onReadRow={handleReadInboxRow}
+                    onUnreadRow={handleUnreadInboxRow}
+                    onUndoArchive={() => void handleUndoInboxArchive()}
+                    onExitArchived={() => store.getState().setInboxArchivedView(false)}
+                    onRetry={inboxArchivedView ? archivedInbox.refetch : inbox.refetch}
+                    onEscape={() => store.getState().setRailTab("bots")}
+                    onOpenWorkingBot={(botChatId) => {
+                      const s = store.getState();
+                      s.setChat(botChatId);
+                      s.setRailTab("bots");
+                      s.focusComposer(botChatId);
+                    }}
+                  />
+                </section>
+              )}
             </div>
           </div>
         </div>
@@ -1298,6 +1421,8 @@ export function Hud({
           onTakeOver={() => void api.rcTakeOver()}
           onSettings={onSettings}
           ownNode={ownNode}
+          inboxEnabled={inboxEnabled}
+          inboxCount={inbox.count}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i, place) => {
             const s = store.getState();

@@ -17,7 +17,7 @@
  * this only presents them. The Electron glue is injected (`NotifyDeps`).
  */
 import type { AxeNotification, NotifCursor } from "../../shared/api-types";
-import { type BridgeEvent, parseRef } from "@axe-os/client-core";
+import { type BridgeEvent, inboxGroupOfNotification, parseRef } from "@axe-os/client-core";
 import type { ChatTarget, OpenTarget, Result } from "../../shared/ipc";
 import type { NotificationPrefs } from "../../shared/profiles";
 import { plainText } from "./plain-text";
@@ -42,6 +42,8 @@ export type NotifyDeps = {
   viewing(): number[];
   unread(): Promise<Result<AxeNotification[]>>;
   read(id: number): Promise<unknown>;
+  /** Marks an Inbox group read up to `upto` when the server supports `inbox`. */
+  readGroup?(group: string, upto: number): Promise<unknown>;
   /** Shows the window and opens the target there; null: just the window. */
   open(t: OpenTarget | null): void;
   /** The unread count or rows changed. */
@@ -247,7 +249,16 @@ export class NotificationCenter {
   }
 
   private click(group: AxeNotification[]) {
-    this.d.open(openTarget(group[group.length - 1]));
+    const last = group[group.length - 1];
+    this.d.open(openTarget(last));
+    if (this.d.readGroup) {
+      const inboxGroup = inboxGroupOfNotification(last);
+      const upto = Math.max(...group.map((n) => n.id));
+      if (inboxGroup && upto > 0) {
+        void this.d.readGroup(inboxGroup, upto);
+        return;
+      }
+    }
     for (const n of group) void this.d.read(n.id);
   }
 }

@@ -138,6 +138,8 @@ export type HudState = {
   inboxUnfoldedGroups: ReadonlySet<string>;
   /** Chat id whose automatic markRead is temporarily suppressed after marking it unread (when no other chat can take its place). */
   suppressAutoReadChatId: number | null;
+  /** Item opened via remote control (`inbox.open`): stays unread until the owner uses the window. */
+  pendingRcRead: { group: string; upto: number; chatId: number | null } | null;
   /** Remembered scrollTop of the Inbox list while switching tabs. */
   inboxScrollTop: number;
   /** Full-area left sidebar is being dragged: no transition, pointer-exact. */
@@ -201,12 +203,15 @@ export type HudState = {
   setRailWidth(width: number): void;
   setInboxRailWidth(width: number): void;
   setRailTab(tab: RailTab): void;
+  /** Reveals the companion if hidden, ensures the rail is visible in full mode, and switches to Inbox. */
+  openInbox(): void;
   setInboxSelectedGroup(group: string | null): void;
   setInboxOpenedGroup(group: string | null): void;
   setInboxArchivedView(on: boolean): void;
   toggleInboxUnfolded(group: string): void;
   setInboxUnfolded(group: string, open: boolean): void;
   setSuppressAutoReadChatId(chatId: number | null): void;
+  setPendingRcRead(pending: { group: string; upto: number; chatId: number | null } | null): void;
   setInboxScrollTop(top: number): void;
   setRailResizing(on: boolean): void;
   /** ⌘.: ends an agent's control of the window. Remote control is not
@@ -282,6 +287,7 @@ export function createHud(init: HudInit = {}) {
     inboxArchivedView: false,
     inboxUnfoldedGroups: new Set<string>(),
     suppressAutoReadChatId: null,
+    pendingRcRead: null,
     inboxScrollTop: 0,
     railResizing: false,
     chatId: init.chatId ?? null,
@@ -345,7 +351,21 @@ export function createHud(init: HudInit = {}) {
     setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
     setInboxRailWidth: (inboxRailWidth) => set({ inboxRailWidth: clampInboxRailWidth(inboxRailWidth) }),
     setRailTab: (railTab) =>
-      set(railTab === "bots" ? { railTab, inboxOpenedGroup: null, inboxArchivedView: false } : { railTab }),
+      set(
+        railTab === "bots"
+          ? { railTab, inboxOpenedGroup: null, inboxArchivedView: false, pendingRcRead: null }
+          : { railTab, titlePopoverOpen: false },
+      ),
+    openInbox: () =>
+      set((s) => {
+        const nextForm = s.form === "hidden" ? s.lastExpanded : s.form;
+        return {
+          form: nextForm,
+          railTab: "inbox",
+          titlePopoverOpen: false,
+          ...(nextForm === "full" ? (narrowFull() ? { narrowRailOpen: true } : { railCollapsed: false }) : {}),
+        };
+      }),
     setInboxSelectedGroup: (inboxSelectedGroup) => set({ inboxSelectedGroup }),
     setInboxOpenedGroup: (inboxOpenedGroup) => set({ inboxOpenedGroup }),
     setInboxArchivedView: (inboxArchivedView) => set({ inboxArchivedView, inboxUnfoldedGroups: new Set<string>() }),
@@ -365,6 +385,7 @@ export function createHud(init: HudInit = {}) {
         return { inboxUnfoldedGroups: next };
       }),
     setSuppressAutoReadChatId: (suppressAutoReadChatId) => set({ suppressAutoReadChatId }),
+    setPendingRcRead: (pendingRcRead) => set({ pendingRcRead }),
     setInboxScrollTop: (inboxScrollTop) => set({ inboxScrollTop }),
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,

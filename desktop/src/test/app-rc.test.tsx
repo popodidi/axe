@@ -441,3 +441,80 @@ describe("always the owner's", () => {
     b.remove();
   });
 });
+
+describe("Inbox remote control", () => {
+  it("supports inbox.open, inbox.close, owner-only inbox.state, and keeps RC-opened items unread until used", async () => {
+    const api = new MockApi();
+    const now = new Date().toISOString();
+    api.state = { ...api.state, capabilities: ["chat_ws_user", "chat_ws_topics", "chat_threads", "inbox"] };
+    api.inbox = {
+      count: 1,
+      next: null,
+      groups: [
+        {
+          group: "task:42",
+          kind: "task",
+          name: "January price list",
+          new: 1,
+          state: "escalated",
+          waiting: true,
+          more: false,
+          events: [
+            {
+              id: 201,
+              principal: "owner",
+              kind: "task.escalated",
+              origin_channel: "",
+              source_ref: "task:42",
+              title: "January price list",
+              body: "Keep old rate?",
+              severity: "high",
+              data: { task_id: 42, question: "Keep old rate?" },
+              created_at: now,
+              read_at: null,
+            },
+          ],
+        },
+      ],
+    };
+    const t = await setup(api);
+
+    // inbox.state is private (owner-only): bot gets rc_denied
+    const botShow = await t.host.handle({
+      rid: 900,
+      actor: bot,
+      verb: "show",
+      body: { paths: ["inbox.state"] },
+    });
+    expect(botShow).toMatchObject({ ok: false, error: { code: "rc_denied" } });
+
+    // Owner can read inbox.state
+    let ownerShow!: RcResult;
+    await act(async () => {
+      ownerShow = await t.host.handle({
+        rid: 901,
+        actor: { principal: "owner", kind: "owner" },
+        verb: "show",
+        body: { paths: ["inbox.state"] },
+      });
+    });
+    expect(ownerShow).toMatchObject({
+      ok: true,
+      body: { state: { "inbox.state": { open: false, count: 1, archived: false, selected: null, opened: null, unfolded: [] } } },
+    });
+
+    // Bot can open Inbox and open group task:42 without marking it read
+    expect(await t.do("inbox.open", { group: "task:42" })).toMatchObject({ ok: true, body: { open: true, group: "task:42" } });
+    expect(t.hud.getState().railTab).toBe("inbox");
+    expect(t.hud.getState().inboxSelectedGroup).toBe("task:42");
+    expect(t.hud.getState().preview).toMatchObject({ kind: "task", taskId: 42 });
+    // Still unread! Pending RC read is armed, readInbox was NOT called.
+    expect(t.hud.getState().pendingRcRead).toMatchObject({ group: "task:42", upto: 201 });
+    expect(api.calls.filter((c) => c.method === "hubAction" && (c.args[0] as { type?: string })?.type === "readInbox")).toHaveLength(0);
+
+    // inbox.close returns to Bots and clears pendingRcRead
+    expect(await t.do("inbox.close", {})).toMatchObject({ ok: true, body: { open: false } });
+    expect(t.hud.getState().railTab).toBe("bots");
+    expect(t.hud.getState().pendingRcRead).toBeNull();
+  });
+});

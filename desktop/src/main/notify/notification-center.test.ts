@@ -182,4 +182,20 @@ describe("the opt-in", () => {
     expect(muteUntil("hour", now)).toBe(now + 3600_000);
     expect(muteUntil("tomorrow", now)).toBe(new Date(2026, 11, 18, 8, 0).getTime());
   });
+
+  it("marks the whole Inbox group read when clicking a banner on an inbox-capable server", () => {
+    const readGroup = vi.fn(async () => ({ ok: true }));
+    const { c, d, shown, tick } = rig();
+    Object.assign(d, { readGroup });
+    c.onEvent({
+      type: "notification",
+      notification: { ...task(12, 42), kind: "service.failed", source_ref: "service:payments", title: "payments failed" },
+      replay: false,
+    });
+    tick();
+    shown[0].click();
+    expect(d.open).toHaveBeenCalledWith({ kind: "ref", ref: "service:payments" });
+    expect(readGroup).toHaveBeenCalledWith("service:payments", 12);
+    expect(d.read).not.toHaveBeenCalled();
+  });
 });

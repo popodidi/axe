@@ -197,3 +197,49 @@ export const UPDATES_CHECK = defineRc({
   summary: "Look for an app update now; installing it is always the owner's",
   schema: NO_ARGS,
 });
+
+export const INBOX_OPEN = defineRc({
+  name: "inbox.open",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Open the Inbox, optionally opening a group (and event) without marking it read until the owner uses the window",
+  schema: {
+    type: "object",
+    properties: {
+      group: { type: "string", minLength: 1, maxLength: 200 },
+      event: { type: "integer", minimum: 1 },
+    },
+    additionalProperties: false,
+  },
+});
+
+export const INBOX_CLOSE = defineRc({
+  name: "inbox.close",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Close the Inbox and return to Bots",
+  schema: NO_ARGS,
+});
+
+export const INBOX_STATE = defineRc({
+  name: "inbox.state",
+  kind: "read",
+  scope: "view",
+  private: true,
+  summary: "Current state of the Inbox in this window (owner only)",
+  schema: {
+    type: "object",
+    properties: {
+      open: { type: "boolean" },
+      count: { type: "integer", minimum: 0 },
+      archived: { type: "boolean" },
+      selected: { type: ["string", "null"] },
+      opened: { type: ["string", "null"] },
+      unfolded: { type: "array", items: { type: "string" } },
+    },
+    required: ["open", "count", "archived", "selected", "opened", "unfolded"],
+    additionalProperties: false,
+  },
+});

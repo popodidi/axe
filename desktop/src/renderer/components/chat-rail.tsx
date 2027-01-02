@@ -36,7 +36,7 @@ import { chatOwnsKey } from "../key-scope";
 import { menuItems, type BotActions } from "./bot-actions";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { InboxRail, type WorkingBotStripItem } from "./inbox-rail";
+import { InboxHeaderActions, InboxRail, InboxTabSwitch, type WorkingBotStripItem } from "./inbox-rail";
 import styles from "./chat-rail.module.css";
 
 const NEAR_END_PX = 120;
@@ -2035,37 +2035,7 @@ export function ChatRail({
         >
           <div className={styles.header}>
             {showInboxTab && inbox ? (
-              <div className={styles.tabSwitch} role="tablist" aria-label="Sidebar view" data-testid="rail-tab-switch">
-                <button
-                  data-command="chat.expand"
-                  type="button"
-                  role="tab"
-                  className={styles.tabBtn}
-                  aria-selected={activeTab === "bots"}
-                  aria-label="Bots"
-                  data-testid="rail-tab-bots"
-                  onClick={() => inbox.onTabChange("bots")}
-                >
-                  Bots
-                </button>
-                <button
-                  data-command="chat.expand"
-                  type="button"
-                  role="tab"
-                  className={styles.tabBtn}
-                  aria-selected={activeTab === "inbox"}
-                  aria-label={inbox.count > 0 ? `Inbox, ${inbox.count} new` : "Inbox"}
-                  data-testid="rail-tab-inbox"
-                  onClick={() => inbox.onTabChange("inbox")}
-                >
-                  <span>Inbox</span>
-                  {inbox.count > 0 && (
-                    <span className={styles.tabBadge} data-testid="rail-inbox-count" aria-hidden="true">
-                      {inbox.count}
-                    </span>
-                  )}
-                </button>
-              </div>
+              <InboxTabSwitch activeTab={activeTab} count={inbox.count} onTabChange={inbox.onTabChange} />
             ) : (
               <span className={styles.title}>Bots</span>
             )}
@@ -2083,41 +2053,12 @@ export function ChatRail({
                 </>
               ) : (
                 inbox && (
-                  <>
-                    {!inbox.archivedView && inbox.count > 0 && (
-                      <button
-                        data-command="chat.expand"
-                        type="button"
-                        className={styles.markAllRead}
-                        aria-label="Mark all read"
-                        title="Mark all read"
-                        data-testid="inbox-mark-all-read"
-                        onClick={inbox.onMarkAllRead}
-                      >
-                        <svg viewBox="0 0 16 16" aria-hidden="true">
-                          <path d="M1.5 8.5 4.6 11.6 10.6 4.8" />
-                          <path d="M7.6 11.6 14.2 4.8" />
-                        </svg>
-                      </button>
-                    )}
-                    <button
-                      data-command="chat.expand"
-                      type="button"
-                      className={styles.markAllRead}
-                      data-active={inbox.archivedView || undefined}
-                      aria-label={inbox.archivedView ? "Back to Inbox" : "Archived"}
-                      aria-pressed={inbox.archivedView}
-                      title={inbox.archivedView ? "Back to Inbox" : "Archived"}
-                      data-testid="inbox-archived-toggle"
-                      onClick={inbox.onToggleArchivedView}
-                    >
-                      <svg viewBox="0 0 16 16" aria-hidden="true">
-                        <rect x="2.2" y="2.8" width="11.6" height="2.8" rx="0.8" />
-                        <path d="M3.4 5.6v6.8a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.6" />
-                        <path d="M6.4 8.8h3.2" />
-                      </svg>
-                    </button>
-                  </>
+                  <InboxHeaderActions
+                    count={inbox.count}
+                    archivedView={inbox.archivedView}
+                    onMarkAllRead={inbox.onMarkAllRead}
+                    onToggleArchivedView={inbox.onToggleArchivedView}
+                  />
                 )
               )}
               {overlay && onClose && (

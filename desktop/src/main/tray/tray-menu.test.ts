@@ -72,6 +72,48 @@ describe("menu bar menu", () => {
     expect(trayUnreadCount({ chatUnread: 0, unreadBadge: true })).toBe(0);
   });
 
+  it("uses Inbox count (things, not messages) and Inbox jump rows when server supports inbox", () => {
+    // 10 messages from 1 bot -> Inbox count is 1, even though notification/chat unread is 10
+    expect(
+      trayUnreadCount({
+        notifications: { unread: 10, rows: [], mutedUntil: null, badge: true },
+        inbox: { count: 1, rows: [{ group: "chat:4", label: "atlas (10)" }] },
+        chatUnread: 10,
+      }),
+    ).toBe(1);
+    expect(
+      trayUnreadCount({
+        notifications: { unread: 10, rows: [], mutedUntil: null, badge: false },
+        inbox: { count: 1, rows: [{ group: "chat:4", label: "atlas (10)" }] },
+        chatUnread: 10,
+      }),
+    ).toBe(0);
+
+    const openInbox = vi.fn();
+    const openInboxGroup = vi.fn();
+    const act = { ...actions(), openInbox, openInboxGroup };
+    const m = trayMenu(
+      model(REMOTE, { server: "remote" }, {
+        notifications: { unread: 10, rows: [], mutedUntil: null, badge: true },
+        inbox: {
+          count: 2,
+          rows: [
+            { group: "task:42", label: "January price list · Escalated" },
+            { group: "service:payments", label: "payments · Failed 3 times" },
+          ],
+        },
+      }),
+      act,
+    );
+    expect(byId(m, "unread")!.label).toBe("Inbox · 2 new");
+    expect(byId(m, "inbox:task:42")!.label).toBe("January price list · Escalated");
+    expect(byId(m, "open-inbox")!.label).toBe("Open Inbox");
+    click(byId(m, "inbox:task:42"));
+    expect(openInboxGroup).toHaveBeenCalledWith("task:42");
+    click(byId(m, "open-inbox"));
+    expect(openInbox).toHaveBeenCalledTimes(1);
+  });
+
   it("Local Server + Local Node: the summary, the daemon items and both quits", () => {
     const act = actions();
     const m = trayMenu(model(LOCAL, { server: "running", node: "running", runs: 1 }), act);

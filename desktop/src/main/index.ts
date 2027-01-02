@@ -28,7 +28,7 @@ import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname, userInfo } from "node:os";
 import { BrowserWindow, ClipboardItem, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
-import { frameCsp } from "@axe-os/client-core";
+import { CAP, describeInboxGroup, formatInboxMenuRowLabel, frameCsp, splitInboxGroups } from "@axe-os/client-core";
 import { frameShell } from "@axe-os/ui/html-frame";
 import appIcon from "../../build/icons/512x512.png?asset";
 import axeDark from "../../build/app-icons/axe-dark.png?asset";
@@ -93,7 +93,7 @@ import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
 import type { DaemonSupervisor } from "./supervisor/daemon-supervisor";
 import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
-import { NotificationCenter } from "./notify/notification-center";
+import { NotificationCenter, TOP_ROWS } from "./notify/notification-center";
 import { OpenTargets } from "./notify/open-target";
 import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
 import { Telemetry } from "./telemetry";
@@ -243,6 +243,7 @@ let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
 let trayHubUnsub: (() => void) | null = null;
+let trayInboxUnsub: (() => void) | null = null;
 let resumeMain: (() => void) | undefined;
 let win: BrowserWindow | null = null;
 let cardsView: CardsView | null = null;
@@ -288,7 +289,7 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 }
 
 /** The macOS end-to-end check's handle on Main (`AXE_DESKTOP_TEST_HOOKS=1`). */
-type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; widgetViews?: WidgetViewManager };
+type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; badgeCount?: number; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; widgetViews?: WidgetViewManager };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
@@ -589,6 +590,10 @@ app.whenReady().then(async () => {
     viewing: () => (win && win.isVisible() && win.isFocused() ? viewing : []),
     unread: () => bridge.unreadNotifications(),
     read: (id) => bridge.readNotification(id),
+    readGroup: (group, upto) =>
+      bridge.state.capabilities.includes(CAP.inbox)
+        ? hub.action({ type: "readInbox", group, upto })
+        : Promise.resolve({ ok: false, status: 404, error: "inbox unsupported" }),
     open: (t) => openTargets.open(t),
     changed: () => notificationsChanged(),
   });
@@ -824,9 +829,34 @@ app.whenReady().then(async () => {
     updateAppMenu();
   }
   let cli: CliStatus | null = null;
+  const inboxTrayView = () => {
+    const connected = bridge.state.status === "connected";
+    if (!connected || bridge.state.principal !== "owner" || !bridge.state.capabilities.includes(CAP.inbox)) return undefined;
+    const snap = hub.snapshot({ kind: "inbox.list" });
+    if (snap.status !== "ready" || snap.groups === null) return undefined;
+    const { newGroups } = splitInboxGroups(snap.groups);
+    const rows = newGroups.slice(0, TOP_ROWS).map((g) => {
+      const row = describeInboxGroup(g);
+      return { group: g.group, label: formatInboxMenuRowLabel(row) };
+    });
+    return { count: snap.count, rows };
+  };
+  const syncInboxSub = () => {
+    const want =
+      bridge.state.status === "connected" &&
+      bridge.state.principal === "owner" &&
+      bridge.state.capabilities.includes(CAP.inbox);
+    if (want && !trayInboxUnsub) {
+      trayInboxUnsub = hub.subscribe({ kind: "inbox.list" }, () => notificationsChanged()).unsubscribe;
+    } else if (!want && trayInboxUnsub) {
+      trayInboxUnsub();
+      trayInboxUnsub = null;
+    }
+  };
   const updateTray = () => {
     const connected = bridge.state.status === "connected";
     const notifications = connected && bridge.state.principal === "owner" ? center.view() : undefined;
+    const inbox = inboxTrayView();
     const chatUnread = connected ? hub.getUnreadCount() : 0;
     tray?.update({
       profiles: store.views(),
@@ -836,6 +866,7 @@ app.whenReady().then(async () => {
       update: updates.state,
       home: homedir(),
       notifications,
+      inbox,
       chatUnread,
       unreadBadge: settings.app.notifications.badge,
     });
@@ -844,9 +875,11 @@ app.whenReady().then(async () => {
   let badged = -1;
   notificationsChanged = () => {
     const v = center.view();
+    const inbox = inboxTrayView();
     const chatUnread = bridge.state.status === "connected" ? hub.getUnreadCount() : 0;
-    const n = trayUnreadCount({ notifications: v, chatUnread, unreadBadge: settings.app.notifications.badge });
+    const n = trayUnreadCount({ notifications: v, inbox, chatUnread, unreadBadge: settings.app.notifications.badge });
     if (n !== badged) badged = app.setBadgeCount(n) ? n : badged;
+    if (hooks) hooks.badgeCount = n;
     updateTray();
   };
   // Keep Main's chats.summary live even when the window is hidden so tray/Dock unread stays current.
@@ -1232,7 +1265,8 @@ app.whenReady().then(async () => {
     if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
     if (s.status === "unauthorized") widgetWindows?.switchProfile(null);
     send(CH.state, s);
-    updateTray();
+    syncInboxSub();
+    notificationsChanged();
     checkSkew();
   });
   bridge.onEvent((e) => {
@@ -1269,6 +1303,31 @@ app.whenReady().then(async () => {
         }
       },
       openNotification: (id) => center.open(id),
+      openInbox: () => openTargets.open({ kind: "inbox" }),
+      openInboxGroup: (group) => {
+        const snap = hub.snapshot({ kind: "inbox.list" });
+        const found = snap.groups?.find((g) => g.group === group);
+        if (!found) {
+          openTargets.open({ kind: "inbox" });
+          return;
+        }
+        const row = describeInboxGroup(found);
+        if (row.isUnread && row.latestEventId > 0) {
+          void hub.action({ type: "readInbox", group: row.group, upto: row.latestEventId });
+        }
+        const target = row.openTarget;
+        if (target.kind === "chat") {
+          openTargets.open({ kind: "chat", chatId: target.chatId, threadId: null });
+        } else if (target.kind === "thread") {
+          openTargets.open({ kind: "chat", chatId: target.parentChatId ?? target.chatId, threadId: target.parentChatId ? target.chatId : null });
+        } else if (target.kind === "ref") {
+          openTargets.open({ kind: "ref", ref: target.ref });
+        } else if (target.notices[0]) {
+          openTargets.open({ kind: "notice", notice: target.notices[0] });
+        } else {
+          openTargets.open({ kind: "inbox" });
+        }
+      },
       mute: (how) => {
         settings.set({ notifications: { mutedUntil: how === "off" ? null : muteUntil(how, Date.now()) } });
         notify();
@@ -1321,6 +1380,8 @@ app.on("before-quit", () => {
   widgetViews?.destroyAll();
   trayHubUnsub?.();
   trayHubUnsub = null;
+  trayInboxUnsub?.();
+  trayInboxUnsub = null;
   hubBridge?.dispose();
   hub?.dispose();
   // The active profile's daemons keep running (§3.5).
