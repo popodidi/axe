@@ -38,6 +38,8 @@ import {
   INBOX_UNDO_TOAST_MS,
   popInboxUndo,
   pushInboxUndo,
+  type InboxEventModel,
+  type InboxOpenTarget,
   type InboxRowModel,
   type InboxUndoEntry,
 } from "@axe-os/client-core";
@@ -158,6 +160,7 @@ export function Hud({
   const inboxSelectedGroup = useHud((s) => s.inboxSelectedGroup);
   const inboxOpenedGroup = useHud((s) => s.inboxOpenedGroup);
   const inboxArchivedView = useHud((s) => s.inboxArchivedView);
+  const inboxUnfoldedGroups = useHud((s) => s.inboxUnfoldedGroups);
   const inboxScrollTop = useHud((s) => s.inboxScrollTop);
   const railResizing = useHud((s) => s.railResizing);
   const chatId = useHud((s) => s.chatId);
@@ -750,10 +753,9 @@ export function Hud({
     }
   };
 
-  const handleOpenInboxRow = useCallback(
-    (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
+  const openInboxTarget = useCallback(
+    (row: InboxRowModel, target: InboxOpenTarget, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
       const s = store.getState();
-      const target = row.openTarget;
       const pane = mod.metaKey || mod.ctrlKey;
       const newTab = pane && mod.shiftKey;
 
@@ -797,7 +799,7 @@ export function Hud({
         return;
       }
       if (target.kind === "ref") {
-        void links?.openLink(target.ref, { pane, newTab });
+        void links?.openLink(target.ref, { pane, newTab, ...(target.view ? { view: target.view } : {}) });
         if (!pane) s.setInboxOpenedGroup(row.group);
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
@@ -807,6 +809,26 @@ export function Hud({
       if (railOverlay) s.setNarrowRailOpen(false);
     },
     [api, links, list, railOverlay, store],
+  );
+
+  const handleOpenInboxRow = useCallback(
+    (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
+      openInboxTarget(row, row.openTarget, mod);
+    },
+    [openInboxTarget],
+  );
+
+  const handleOpenInboxEvent = useCallback(
+    (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
+      openInboxTarget(row, ev.openTarget, mod);
+    },
+    [openInboxTarget],
+  );
+
+  const handleLoadMoreInboxEvents = useCallback(
+    (group: string, before: number, archived: boolean) =>
+      api.hubAction({ type: "listInboxEvents", group, before, archived }),
+    [api],
   );
 
   const isInboxRowCurrentlyOpen = useCallback(
@@ -871,6 +893,7 @@ export function Hud({
     (row: InboxRowModel, nextRow: InboxRowModel | null) => {
       const s = store.getState();
       const wasOpen = isInboxRowCurrentlyOpen(row);
+      s.setInboxUnfolded(row.group, false);
       s.setInboxSelectedGroup(nextRow?.group ?? null);
       if (wasOpen) {
         if (nextRow) {
@@ -1189,6 +1212,7 @@ export function Hud({
                             selectedGroup: inboxSelectedGroup,
                             openedGroup: inboxOpenedGroup,
                             archivedView: inboxArchivedView,
+                            unfoldedGroups: inboxUnfoldedGroups,
                             scrollTop: inboxScrollTop,
                             keysActive: railVisible && !overlayLayerOpen(store.getState()),
                             previewKeysActive:
@@ -1200,8 +1224,12 @@ export function Hud({
                               !store.getState().recording,
                             onTabChange: (t) => store.getState().setRailTab(t),
                             onSelectGroup: (g) => store.getState().setInboxSelectedGroup(g),
+                            onToggleUnfolded: (g) => store.getState().toggleInboxUnfolded(g),
+                            onSetUnfolded: (g, open) => store.getState().setInboxUnfolded(g, open),
                             onScrollTop: (top) => store.getState().setInboxScrollTop(top),
                             onOpenRow: handleOpenInboxRow,
+                            onOpenEvent: handleOpenInboxEvent,
+                            onLoadMoreEvents: handleLoadMoreInboxEvents,
                             onArchiveRow: handleArchiveInboxRow,
                             onUnarchiveRow: handleUnarchiveInboxRow,
                             onReadRow: handleReadInboxRow,

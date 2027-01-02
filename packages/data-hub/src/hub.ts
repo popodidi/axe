@@ -26,6 +26,7 @@ import {
   type FormSubmitted,
   type InboxArchiveBody,
   type InboxArchived,
+  type InboxEvents,
   type InboxGroup,
   type InboxList,
   type InboxReadBody,
@@ -2075,6 +2076,15 @@ export class AxeDataHub {
       case "unreadInbox": {
         return (await this.unreadInbox({ group: a.group })) as HubActionResult<A>;
       }
+      case "listInboxEvents": {
+        if (!this.transport.listInboxEvents) {
+          return { ok: false, status: 501, error: "inbox is not supported" } as HubActionResult<A>;
+        }
+        return (await this.transport.listInboxEvents(a.group, {
+          ...(a.before !== undefined ? { before: a.before } : {}),
+          ...(a.archived ? { archived: true } : {}),
+        })) as HubActionResult<A>;
+      }
       case "addRuntime": {
         if (!this.transport.addRuntime) {
           return { ok: false, status: 501, error: "addRuntime not supported" } as HubActionResult<A>;
@@ -2506,7 +2516,17 @@ export class AxeDataHub {
         return { ok: false, status: 0, error: "connection changed" };
       }
       const slice = this.messagesByChat.get(chatId);
-      if (!slice || slice.status !== "ready") return { ok: true, value: { found: false } };
+      if (!slice || slice.status !== "ready") {
+        if (slice?.inFlight && slice.inFlight.epoch === reqEpoch) {
+          await slice.inFlight.promise;
+          continue;
+        }
+        if (this.connected && (!slice || slice.status === "idle")) {
+          await this.fetchMessages(chatId, limit, false);
+          if (this.messagesByChat.get(chatId)?.status === "ready") continue;
+        }
+        return { ok: true, value: { found: false } };
+      }
       if (slice.ids.includes(targetId)) return { ok: true, value: { found: true } };
       const before = slice.ids[0];
       if (before === undefined || before < targetId) return { ok: true, value: { found: false } };

@@ -6,13 +6,17 @@
  * Esc), and a quiet bottom working-bots strip.
  */
 import {
+  describeInboxEvent,
   describeInboxGroup,
+  mergeInboxEvents,
+  moreInboxEventsLabel,
   nextInboxGroupAfterRemoval,
   splitInboxGroups,
+  type InboxEventModel,
   type InboxKind,
   type InboxRowModel,
 } from "@axe-os/client-core";
-import type { InboxGroup } from "@axe-os/api-types";
+import type { InboxEvents, InboxGroup, InboxNotification, Result } from "@axe-os/api-types";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { BotMonogram } from "./bot-monogram";
@@ -121,11 +125,36 @@ function MarkUnreadGlyph() {
   );
 }
 
+function ChevronDownGlyph() {
+  return (
+    <svg viewBox="0 0 12 12" aria-hidden="true">
+      <path d="M3 4.5 6 7.5 9 4.5" />
+    </svg>
+  );
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+type ExtraEventsState = {
+  events: InboxNotification[];
+  next: number | null;
+  loading: boolean;
+  error: string | null;
+};
+
 function InboxRow({
   row,
   selected,
   archivedView,
+  unfolded,
+  nowMs,
+  extra,
+  onToggleUnfold,
+  onLoadMore,
   onOpen,
+  onOpenEvent,
   onArchive,
   onUnarchive,
   onRead,
@@ -134,12 +163,53 @@ function InboxRow({
   row: InboxRowModel;
   selected: boolean;
   archivedView: boolean;
+  unfolded: boolean;
+  nowMs: number;
+  extra: ExtraEventsState | undefined;
+  onToggleUnfold: (row: InboxRowModel) => void;
+  onLoadMore: (row: InboxRowModel) => void;
   onOpen: (row: InboxRowModel, ev: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onOpenEvent: (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
   onArchive: (row: InboxRowModel) => void;
   onUnarchive: (row: InboxRowModel) => void;
   onRead: (row: InboxRowModel) => void;
   onUnread: (row: InboxRowModel) => void;
 }) {
+  // Smooth, interruptible unfold/fold state: keeps the drawer mounted while collapsing
+  // and immediately reverses if toggled mid-motion; skips animation under reduced motion.
+  const [drawerMounted, setDrawerMounted] = useState(unfolded);
+  const [drawerOpen, setDrawerOpen] = useState(unfolded);
+  const reduced = prefersReducedMotion();
+  if (unfolded && !drawerMounted) setDrawerMounted(true);
+  if (unfolded && reduced && !drawerOpen) setDrawerOpen(true);
+  if (!unfolded && drawerOpen) setDrawerOpen(false);
+  if (!unfolded && reduced && drawerMounted) setDrawerMounted(false);
+
+  useEffect(() => {
+    if (unfolded) {
+      if (reduced) return;
+      const raf = requestAnimationFrame(() => setDrawerOpen(true));
+      return () => cancelAnimationFrame(raf);
+    }
+    if (reduced || !drawerMounted) return;
+    const timer = window.setTimeout(() => setDrawerMounted(false), 260);
+    return () => window.clearTimeout(timer);
+  }, [unfolded, reduced, drawerMounted]);
+
+  const mergedEvents = useMemo(
+    () => (drawerMounted ? mergeInboxEvents(row.events, extra?.events ?? []) : []),
+    [drawerMounted, row.events, extra?.events],
+  );
+  const eventModels = useMemo(
+    () =>
+      drawerMounted
+        ? mergedEvents.map((ev) => describeInboxEvent({ group: row.group, kind: row.kind, name: row.title }, ev, { nowMs, archived: archivedView }))
+        : [],
+    [drawerMounted, mergedEvents, row.group, row.kind, row.title, nowMs, archivedView],
+  );
+  const hasMore = extra ? extra.next !== null : row.hasMore;
+  const moreLabel = moreInboxEventsLabel(row, mergedEvents.length, hasMore);
+
   const menuActions: ItemActions = archivedView
     ? {
         open: () => onOpen(row, { metaKey: false, ctrlKey: false, shiftKey: false }),
@@ -151,61 +221,142 @@ function InboxRow({
         archive: () => onArchive(row),
       };
 
+  const iconVisual = row.monogram ? (
+    <span className={styles.monogramWrap} aria-hidden="true">
+      <BotMonogram name={row.kind === "thread" ? (row.prefix ?? row.title) : row.title} size="rail" selected={selected} />
+    </span>
+  ) : (
+    <span className={styles.iconSlot} data-tone={row.tone} aria-hidden="true">
+      <KindGlyph kind={row.kind} tone={row.tone} />
+    </span>
+  );
+
+  const bodyContent = (
+    <span className={styles.body}>
+      <span className={styles.titleRow}>
+        <span className={styles.title}>{row.title}</span>
+      </span>
+      {row.isStack && unfolded && row.unfoldedSubtitle ? (
+        <span className={styles.snippet} data-lines="2">
+          <span className={styles.prefix} data-tone={row.prefix && row.unfoldedSubtitle === row.prefix ? row.prefixTone : "neutral"}>
+            {row.unfoldedSubtitle}
+          </span>
+        </span>
+      ) : (
+        (row.prefix || row.summary) && (
+          <span className={styles.snippet} data-lines={row.maxLines}>
+            {row.prefix && (
+              <span className={styles.prefix} data-tone={row.prefixTone}>
+                {row.prefix}
+              </span>
+            )}
+            {row.prefix && row.summary ? " · " : ""}
+            {row.summary}
+          </span>
+        )
+      )}
+    </span>
+  );
+
   return (
-    <li className={styles.row} data-inbox-group={row.group}>
+    <li className={styles.row} data-inbox-group={row.group} data-unfolded={unfolded || undefined}>
       <div
         ref={itemMenu(menuActions)}
         className={styles.rowWrap}
         data-selected={selected || undefined}
         data-earlier={!row.inNewSection || undefined}
+        data-stack={row.isStack || undefined}
+        data-unfolded={unfolded || undefined}
       >
-        <button
-          data-command="chat.open"
-          type="button"
-          className={styles.item}
-          data-testid={`inbox-row-${row.group}`}
-          data-inbox-row={row.group}
-          data-selected={selected || undefined}
-          data-earlier={!row.inNewSection || undefined}
-          data-unread={row.isUnread || undefined}
-          aria-current={selected ? "true" : undefined}
-          aria-label={row.accessibleLabel}
-          onClick={(e) => onOpen(row, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
-        >
-          {row.monogram ? (
-            <span className={styles.monogramWrap} aria-hidden="true">
-              <BotMonogram name={row.kind === "thread" ? (row.prefix ?? row.title) : row.title} size="rail" selected={selected} />
+        {row.isStack ? (
+          <div
+            className={styles.item}
+            data-inbox-row={row.group}
+            data-selected={selected || undefined}
+            data-earlier={!row.inNewSection || undefined}
+            data-unread={row.isUnread || undefined}
+            data-stack="true"
+            data-stack-depth={row.stackDepth}
+            data-unfolded={unfolded || undefined}
+          >
+            <button
+              data-command="chat.expand"
+              type="button"
+              className={styles.stackTrigger}
+              data-testid={`inbox-stack-toggle-${row.group}`}
+              data-stack-depth={row.stackDepth}
+              data-unfolded={unfolded || undefined}
+              aria-expanded={unfolded}
+              aria-label={unfolded ? `Fold ${row.title}` : `Unfold ${row.title} (${row.stackBadge} events)`}
+              onClick={() => onToggleUnfold(row)}
+            >
+              {row.stackDepth >= 2 && <span className={styles.stackCard2} aria-hidden="true" />}
+              {row.stackDepth >= 1 && <span className={styles.stackCard1} aria-hidden="true" />}
+              <span className={styles.stackFront}>{iconVisual}</span>
+            </button>
+            <button
+              data-command="chat.open"
+              type="button"
+              className={styles.openTrigger}
+              data-testid={`inbox-row-${row.group}`}
+              data-inbox-row-btn={row.group}
+              data-unread={row.isUnread || undefined}
+              aria-current={selected ? "true" : undefined}
+              aria-label={row.accessibleLabel}
+              onClick={(e) => onOpen(row, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
+            >
+              {bodyContent}
+            </button>
+            <span className={styles.trail}>
+              {row.time && (
+                <time className={styles.time} dateTime={row.createdAt ?? undefined}>
+                  {row.time}
+                </time>
+              )}
+              <button
+                data-command="chat.expand"
+                type="button"
+                className={styles.stackPill}
+                data-testid={`inbox-stack-pill-${row.group}`}
+                data-unread={row.isUnread || undefined}
+                data-unfolded={unfolded || undefined}
+                aria-expanded={unfolded}
+                aria-label={unfolded ? `Fold ${row.title}` : `Unfold ${row.title} (${row.stackBadge} events)`}
+                onClick={() => onToggleUnfold(row)}
+              >
+                <span className={styles.stackPillCount}>{row.stackBadge}</span>
+                <span className={styles.stackPillChevron} aria-hidden="true">
+                  <ChevronDownGlyph />
+                </span>
+              </button>
             </span>
-          ) : (
-            <span className={styles.iconSlot} data-tone={row.tone} aria-hidden="true">
-              <KindGlyph kind={row.kind} tone={row.tone} />
+          </div>
+        ) : (
+          <button
+            data-command="chat.open"
+            type="button"
+            className={styles.item}
+            data-testid={`inbox-row-${row.group}`}
+            data-inbox-row={row.group}
+            data-selected={selected || undefined}
+            data-earlier={!row.inNewSection || undefined}
+            data-unread={row.isUnread || undefined}
+            aria-current={selected ? "true" : undefined}
+            aria-label={row.accessibleLabel}
+            onClick={(e) => onOpen(row, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
+          >
+            {iconVisual}
+            {bodyContent}
+            <span className={styles.trail}>
+              {row.time && (
+                <time className={styles.time} dateTime={row.createdAt ?? undefined}>
+                  {row.time}
+                </time>
+              )}
+              {row.isUnread && <span className={styles.dot} aria-hidden="true" />}
             </span>
-          )}
-          <span className={styles.body}>
-            <span className={styles.titleRow}>
-              <span className={styles.title}>{row.title}</span>
-            </span>
-            {(row.prefix || row.summary) && (
-              <span className={styles.snippet} data-lines={row.maxLines}>
-                {row.prefix && (
-                  <span className={styles.prefix} data-tone={row.prefixTone}>
-                    {row.prefix}
-                  </span>
-                )}
-                {row.prefix && row.summary ? " · " : ""}
-                {row.summary}
-              </span>
-            )}
-          </span>
-          <span className={styles.trail}>
-            {row.time && (
-              <time className={styles.time} dateTime={row.createdAt ?? undefined}>
-                {row.time}
-              </time>
-            )}
-            {row.isUnread && <span className={styles.dot} aria-hidden="true" />}
-          </span>
-        </button>
+          </button>
+        )}
         <div className={styles.rowActions} role="group" aria-label={`Actions for ${row.title}`}>
           {archivedView ? (
             <button
@@ -257,6 +408,65 @@ function InboxRow({
           )}
         </div>
       </div>
+      {row.isStack && drawerMounted && (
+        <div
+          className={styles.stackDrawer}
+          data-open={drawerOpen || undefined}
+          data-testid={`inbox-stack-drawer-${row.group}`}
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && !unfolded) {
+              setDrawerMounted(false);
+            }
+          }}
+        >
+          <div className={styles.stackDrawerInner}>
+            <ul className={styles.eventList} data-testid={`inbox-stack-events-${row.group}`}>
+              {eventModels.map((ev) => (
+                <li key={ev.id} className={styles.eventItem}>
+                  <button
+                    data-command="chat.open"
+                    type="button"
+                    className={styles.eventBtn}
+                    data-testid={`inbox-event-${ev.id}`}
+                    data-unread={ev.isUnread || undefined}
+                    aria-label={ev.accessibleLabel}
+                    onClick={(e) => onOpenEvent(row, ev, { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })}
+                  >
+                    <span className={styles.eventDotCol} aria-hidden="true">
+                      <span className={styles.eventDot} data-tone={ev.tone} data-unread={ev.isUnread || undefined} />
+                    </span>
+                    <span className={styles.eventText}>{ev.text}</span>
+                    {ev.time && (
+                      <time className={styles.eventTime} dateTime={ev.createdAt}>
+                        {ev.time}
+                      </time>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {moreLabel && (
+              <div className={styles.moreRow}>
+                <button
+                  data-command="chat.expand"
+                  type="button"
+                  className={styles.moreBtn}
+                  data-testid={`inbox-stack-more-${row.group}`}
+                  disabled={extra?.loading}
+                  onClick={() => onLoadMore(row)}
+                >
+                  {extra?.loading ? "Loading…" : moreLabel}
+                </button>
+                {extra?.error && (
+                  <span className={styles.moreError} role="alert">
+                    {extra.error}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </li>
   );
 }
@@ -277,13 +487,18 @@ export function InboxRail({
   selectedGroup,
   openedGroup,
   archivedView,
+  unfoldedGroups,
   scrollTop,
   workingBots,
   keysActive,
   previewKeysActive,
   onSelectGroup,
+  onToggleUnfolded,
+  onSetUnfolded,
   onScrollTop,
   onOpenRow,
+  onOpenEvent,
+  onLoadMoreEvents,
   onArchiveRow,
   onUnarchiveRow,
   onReadRow,
@@ -302,6 +517,7 @@ export function InboxRail({
   selectedGroup: string | null;
   openedGroup: string | null;
   archivedView: boolean;
+  unfoldedGroups: ReadonlySet<string>;
   scrollTop: number;
   workingBots: readonly WorkingBotStripItem[];
   /** True when full Inbox keys (arrows, J/K, Enter, E, U, Cmd+Z, Esc) should act. */
@@ -309,8 +525,12 @@ export function InboxRail({
   /** True when a preview modal opened from the Inbox has focus (E, U, Cmd+Z act). */
   previewKeysActive: boolean;
   onSelectGroup: (group: string | null) => void;
+  onToggleUnfolded: (group: string) => void;
+  onSetUnfolded: (group: string, open: boolean) => void;
   onScrollTop: (top: number) => void;
   onOpenRow: (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onOpenEvent: (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onLoadMoreEvents: (group: string, before: number, archived: boolean) => Promise<Result<InboxEvents>>;
   onArchiveRow: (row: InboxRowModel, nextRow: InboxRowModel | null) => void;
   onUnarchiveRow: (row: InboxRowModel) => void;
   onReadRow: (row: InboxRowModel) => void;
@@ -324,7 +544,15 @@ export function InboxRail({
   // Rows read during this visit to Inbox stay in place in "New" until the user leaves.
   const [pinnedRead, setPinnedRead] = useState<ReadonlySet<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [extraByGroup, setExtraByGroup] = useState<Record<string, ExtraEventsState>>({});
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Reset loaded extra pages when switching between Inbox and Archived views.
+  const [prevArchivedView, setPrevArchivedView] = useState(archivedView);
+  if (prevArchivedView !== archivedView) {
+    setPrevArchivedView(archivedView);
+    setExtraByGroup({});
+  }
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
@@ -374,6 +602,76 @@ export function InboxRail({
       onOpenRow(row, mod);
     },
     [archivedView, onOpenRow, onSelectGroup],
+  );
+
+  const handleOpenEvent = useCallback(
+    (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => {
+      onSelectGroup(row.group);
+      if (!archivedView && row.isUnread && !row.isWaiting) {
+        setPinnedRead((prev) => {
+          if (prev.has(row.group)) return prev;
+          const next = new Set(prev);
+          next.add(row.group);
+          return next;
+        });
+      }
+      onOpenEvent(row, ev, mod);
+    },
+    [archivedView, onOpenEvent, onSelectGroup],
+  );
+
+  const handleToggleUnfold = useCallback(
+    (row: InboxRowModel) => {
+      if (!row.isStack) return;
+      onSelectGroup(row.group);
+      onToggleUnfolded(row.group);
+    },
+    [onSelectGroup, onToggleUnfolded],
+  );
+
+  const handleLoadMore = useCallback(
+    (row: InboxRowModel) => {
+      const cur = extraByGroup[row.group];
+      if (cur?.loading) return;
+      const before = cur ? cur.next : (row.events[row.events.length - 1]?.id ?? null);
+      if (before === null) return;
+      const viewFlag = archivedView;
+      setExtraByGroup((prev) => ({
+        ...prev,
+        [row.group]: {
+          events: mergeInboxEvents(prev[row.group]?.events ?? [], row.events),
+          next: before,
+          loading: true,
+          error: null,
+        },
+      }));
+      void onLoadMoreEvents(row.group, before, viewFlag).then((res) => {
+        setExtraByGroup((prev) => {
+          const existing = prev[row.group]?.events ?? [];
+          if (!res.ok) {
+            return {
+              ...prev,
+              [row.group]: {
+                events: existing,
+                next: before,
+                loading: false,
+                error: res.error || "Could not load more",
+              },
+            };
+          }
+          return {
+            ...prev,
+            [row.group]: {
+              events: mergeInboxEvents(existing, res.value.events),
+              next: res.value.next,
+              loading: false,
+              error: null,
+            },
+          };
+        });
+      });
+    },
+    [archivedView, extraByGroup, onLoadMoreEvents],
   );
 
   // Scroll highlighted row into view when moved via keyboard.
@@ -483,10 +781,32 @@ export function InboxRail({
         scrollRowIntoView(prev.group);
         return;
       }
+      if (key === "ArrowRight" && !mod && selectedGroup) {
+        const row = flatRows.find((r) => r.group === selectedGroup);
+        if (row?.isStack && !unfoldedGroups.has(row.group)) {
+          e.preventDefault();
+          onSetUnfolded(row.group, true);
+          return;
+        }
+      }
+      if (key === "ArrowLeft" && !mod && selectedGroup) {
+        const row = flatRows.find((r) => r.group === selectedGroup);
+        if (row && unfoldedGroups.has(row.group)) {
+          e.preventDefault();
+          onSetUnfolded(row.group, false);
+          return;
+        }
+      }
       if (key === "Enter" && selectedGroup) {
         const active = document.activeElement;
         // Let native button activation handle Enter if focus is on a different control (e.g. tab switch or action button).
-        if (active instanceof HTMLButtonElement && active.dataset.inboxRow !== selectedGroup) return;
+        if (
+          active instanceof HTMLButtonElement &&
+          active.dataset.inboxRow !== selectedGroup &&
+          active.dataset.inboxRowBtn !== selectedGroup
+        ) {
+          return;
+        }
         const row = flatRows.find((r) => r.group === selectedGroup);
         if (!row) return;
         e.preventDefault();
@@ -502,7 +822,9 @@ export function InboxRail({
     flatRows,
     selectedGroup,
     openedGroup,
+    unfoldedGroups,
     onSelectGroup,
+    onSetUnfolded,
     handleOpen,
     handleArchive,
     handleUnread,
@@ -579,7 +901,13 @@ export function InboxRail({
               row={row}
               selected={selectedGroup === row.group}
               archivedView
+              unfolded={unfoldedGroups.has(row.group)}
+              nowMs={nowMs}
+              extra={extraByGroup[row.group]}
+              onToggleUnfold={handleToggleUnfold}
+              onLoadMore={handleLoadMore}
               onOpen={handleOpen}
+              onOpenEvent={handleOpenEvent}
               onArchive={handleArchive}
               onUnarchive={onUnarchiveRow}
               onRead={handleRead}
@@ -613,7 +941,13 @@ export function InboxRail({
                   row={row}
                   selected={selectedGroup === row.group}
                   archivedView={false}
+                  unfolded={unfoldedGroups.has(row.group)}
+                  nowMs={nowMs}
+                  extra={extraByGroup[row.group]}
+                  onToggleUnfold={handleToggleUnfold}
+                  onLoadMore={handleLoadMore}
                   onOpen={handleOpen}
+                  onOpenEvent={handleOpenEvent}
                   onArchive={handleArchive}
                   onUnarchive={onUnarchiveRow}
                   onRead={handleRead}
@@ -635,7 +969,13 @@ export function InboxRail({
                   row={row}
                   selected={selectedGroup === row.group}
                   archivedView={false}
+                  unfolded={unfoldedGroups.has(row.group)}
+                  nowMs={nowMs}
+                  extra={extraByGroup[row.group]}
+                  onToggleUnfold={handleToggleUnfold}
+                  onLoadMore={handleLoadMore}
                   onOpen={handleOpen}
+                  onOpenEvent={handleOpenEvent}
                   onArchive={handleArchive}
                   onUnarchive={onUnarchiveRow}
                   onRead={handleRead}

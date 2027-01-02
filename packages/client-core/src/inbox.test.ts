@@ -1,10 +1,14 @@
 import type { InboxGroup, InboxNotification } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
 import {
+  describeInboxEvent,
   describeInboxGroup,
   dropInboxUndo,
   formatInboxRelativeTime,
+  inboxEventOpenTarget,
   inboxOpenTarget,
+  mergeInboxEvents,
+  moreInboxEventsLabel,
   nextInboxGroupAfterRemoval,
   popInboxUndo,
   pushInboxUndo,
@@ -201,5 +205,89 @@ describe("client-core inbox", () => {
     expect(row.isUnread).toBe(false);
     expect(row.isWaiting).toBe(false);
     expect(row.accessibleLabel).toContain("archived");
+  });
+
+  it("computes stack depth, badge, and unfolded subtitle for 1, 2, 3+, and 40 events", () => {
+    const single = describeInboxGroup(grp({ new: 1, events: [ev(10)], more: false }), { nowMs: NOW });
+    expect(single.isStack).toBe(false);
+    expect(single.stackDepth).toBe(0);
+    expect(single.stackBadge).toBeNull();
+
+    const pair = describeInboxGroup(
+      grp({ group: "chat:4", kind: "chat", name: "harbor", new: 2, waiting: false, events: [ev(12), ev(11)], more: false }),
+      { nowMs: NOW },
+    );
+    expect(pair.isStack).toBe(true);
+    expect(pair.stackDepth).toBe(1);
+    expect(pair.stackBadge).toBe("2");
+    expect(pair.unfoldedSubtitle).toBe("2 new messages");
+
+    const triple = describeInboxGroup(
+      grp({ group: "service:payments", kind: "service", name: "payments", state: "failed", failures: 3, new: 3, waiting: false, events: [ev(13), ev(12), ev(11)], more: false }),
+      { nowMs: NOW },
+    );
+    expect(triple.isStack).toBe(true);
+    expect(triple.stackDepth).toBe(2);
+    expect(triple.stackBadge).toBe("3");
+    expect(triple.unfoldedSubtitle).toBe("Failed 3 times");
+
+    const forty = describeInboxGroup(
+      grp({ group: "chat:8", kind: "chat", name: "scout", new: 40, waiting: false, events: [ev(40), ev(39), ev(38), ev(37), ev(36)], more: true }),
+      { nowMs: NOW },
+    );
+    expect(forty.stackDepth).toBe(2);
+    expect(forty.stackBadge).toBe("40");
+    expect(moreInboxEventsLabel(forty, 5, true)).toBe("35 more");
+    expect(moreInboxEventsLabel(forty, 25, true)).toBe("15 more");
+    expect(moreInboxEventsLabel(forty, 40, false)).toBeNull();
+
+    const earlierWithMore = describeInboxGroup(
+      grp({ group: "chat:9", kind: "chat", name: "ledger", new: 0, waiting: false, events: [ev(5), ev(4), ev(3), ev(2), ev(1)], more: true }),
+      { nowMs: NOW },
+    );
+    expect(earlierWithMore.isStack).toBe(true);
+    expect(earlierWithMore.stackDepth).toBe(2);
+    expect(earlierWithMore.stackBadge).toBe("5+");
+    expect(moreInboxEventsLabel(earlierWithMore, 5, true)).toBe("Show more");
+  });
+
+  it("resolves event-level open targets for chat, task, and service events", () => {
+    const chatTarget = inboxEventOpenTarget(
+      { group: "chat:4", kind: "chat" },
+      ev(50, { kind: "chat.message", data: { chat_id: 4, message_id: 777 } }),
+    );
+    expect(chatTarget).toEqual({ kind: "chat", chatId: 4, threadId: null, readOnly: false, messageId: 777 });
+
+    const taskTarget = inboxEventOpenTarget(
+      { group: "task:42", kind: "task" },
+      ev(51, { kind: "task.escalated", source_ref: "task:42", body: "Keep old rate?", created_at: "2027-01-01T09:50:00Z" }),
+    );
+    expect(taskTarget).toEqual({
+      kind: "ref",
+      ref: "task:42",
+      view: { config: { tab: "events", highlightEventAt: "2027-01-01T09:50:00Z", highlightEventText: "Keep old rate?" } },
+    });
+
+    const svcEv = describeInboxEvent(
+      { group: "service:payments", kind: "service", name: "payments" },
+      ev(52, { kind: "service.failed", source_ref: "service:payments", body: "Stopped with code 1 during a refund", created_at: "2027-01-01T09:40:00Z" }),
+      { nowMs: NOW },
+    );
+    expect(svcEv.tone).toBe("danger");
+    expect(svcEv.time).toBe("20m");
+    expect(svcEv.openTarget).toEqual({
+      kind: "ref",
+      ref: "service:payments",
+      view: { config: { highlightEventId: 52, highlight: "Stopped with code 1 during a refund" } },
+    });
+  });
+
+  it("merges fresh newest events with older loaded pages without duplicates", () => {
+    const merged = mergeInboxEvents(
+      [ev(41, { body: "brand new" }), ev(40, { read_at: "2027-01-01T10:00:00Z" }), ev(39)],
+      [ev(40, { read_at: null }), ev(35), ev(30)],
+    );
+    expect(merged.map((e) => e.id)).toEqual([41, 40, 39, 35, 30]);
+    expect(merged.find((e) => e.id === 40)?.read_at).toBe("2027-01-01T10:00:00Z");
   });
 });

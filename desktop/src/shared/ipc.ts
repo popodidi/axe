@@ -1968,6 +1968,22 @@ const hubActionValidators: HubActionValidators = {
     if (!group) throw new InvalidPayload("group: required");
     return { type: "unreadInbox", group };
   },
+  listInboxEvents(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    const before = r.before !== undefined ? id(r.before, "before") : undefined;
+    let archived: boolean | undefined;
+    if (r.archived !== undefined) {
+      if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+      archived = r.archived;
+    }
+    return {
+      type: "listInboxEvents",
+      group,
+      ...(before !== undefined ? { before } : {}),
+      ...(archived !== undefined ? { archived } : {}),
+    };
+  },
   editBot(r) {
     return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };
   },

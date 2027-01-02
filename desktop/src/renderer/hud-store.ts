@@ -72,7 +72,7 @@ export type PaneView = { config?: Record<string, unknown>; uiState?: Record<stri
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; view?: PaneView; target: string }
-  | { kind: "service"; name: string; target: string }
+  | { kind: "service"; name: string; view?: PaneView; target: string }
   | { kind: "routine"; routineId: number; target: string }
   | { kind: "notice"; title?: string; notices: readonly NoticeInput[] }
   | { kind: "run"; source: RunSource; runId: number; view?: PaneView; target: string }
@@ -134,6 +134,8 @@ export type HudState = {
   inboxOpenedGroup: string | null;
   /** Whether the Inbox panel is showing the Archived list. */
   inboxArchivedView: boolean;
+  /** Group keys currently unfolded as inline stacks in the Inbox list. */
+  inboxUnfoldedGroups: ReadonlySet<string>;
   /** Chat id whose automatic markRead is temporarily suppressed after marking it unread (when no other chat can take its place). */
   suppressAutoReadChatId: number | null;
   /** Remembered scrollTop of the Inbox list while switching tabs. */
@@ -202,6 +204,8 @@ export type HudState = {
   setInboxSelectedGroup(group: string | null): void;
   setInboxOpenedGroup(group: string | null): void;
   setInboxArchivedView(on: boolean): void;
+  toggleInboxUnfolded(group: string): void;
+  setInboxUnfolded(group: string, open: boolean): void;
   setSuppressAutoReadChatId(chatId: number | null): void;
   setInboxScrollTop(top: number): void;
   setRailResizing(on: boolean): void;
@@ -276,6 +280,7 @@ export function createHud(init: HudInit = {}) {
     inboxSelectedGroup: null,
     inboxOpenedGroup: null,
     inboxArchivedView: false,
+    inboxUnfoldedGroups: new Set<string>(),
     suppressAutoReadChatId: null,
     inboxScrollTop: 0,
     railResizing: false,
@@ -343,7 +348,22 @@ export function createHud(init: HudInit = {}) {
       set(railTab === "bots" ? { railTab, inboxOpenedGroup: null, inboxArchivedView: false } : { railTab }),
     setInboxSelectedGroup: (inboxSelectedGroup) => set({ inboxSelectedGroup }),
     setInboxOpenedGroup: (inboxOpenedGroup) => set({ inboxOpenedGroup }),
-    setInboxArchivedView: (inboxArchivedView) => set({ inboxArchivedView }),
+    setInboxArchivedView: (inboxArchivedView) => set({ inboxArchivedView, inboxUnfoldedGroups: new Set<string>() }),
+    toggleInboxUnfolded: (group) =>
+      set((s) => {
+        const next = new Set(s.inboxUnfoldedGroups);
+        if (next.has(group)) next.delete(group);
+        else next.add(group);
+        return { inboxUnfoldedGroups: next };
+      }),
+    setInboxUnfolded: (group, open) =>
+      set((s) => {
+        if (s.inboxUnfoldedGroups.has(group) === open) return {};
+        const next = new Set(s.inboxUnfoldedGroups);
+        if (open) next.add(group);
+        else next.delete(group);
+        return { inboxUnfoldedGroups: next };
+      }),
     setSuppressAutoReadChatId: (suppressAutoReadChatId) => set({ suppressAutoReadChatId }),
     setInboxScrollTop: (inboxScrollTop) => set({ inboxScrollTop }),
     setRailResizing: (railResizing) => set({ railResizing }),

@@ -3,7 +3,7 @@
  * state, what happened, a link to its bot's chat, and the last 100 log lines
  * rendered via the Services widget's shared words and `Blocks`.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, fullDate, PaneSection, Skeleton } from "@axe-os/ui";
 import type { InboxListSnapshot, NodesListSnapshot, ServiceLogsSnapshot, ServicesListSnapshot } from "@axe-os/data-hub";
 import {
@@ -112,6 +112,28 @@ export function ServicePreset({ pane, host }: { pane: PaneInstance; host: Canvas
     }),
     [pane.paneId],
   );
+
+  const highlightEventId = typeof pane.config.highlightEventId === "number" ? pane.config.highlightEventId : null;
+  const highlightNeedle = typeof pane.config.highlight === "string" ? pane.config.highlight.trim().toLowerCase() : null;
+  const highlightedEventId = useMemo(() => {
+    if (highlightEventId !== null && model.recentEvents.some((ev) => ev.id === highlightEventId)) {
+      return highlightEventId;
+    }
+    if (highlightNeedle) {
+      const hit = model.recentEvents.find(
+        (ev) => ev.body.toLowerCase().includes(highlightNeedle) || ev.title.toLowerCase().includes(highlightNeedle),
+      );
+      if (hit) return hit.id;
+    }
+    return null;
+  }, [highlightEventId, highlightNeedle, model.recentEvents]);
+
+  const highlightedEventRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (highlightedEventId !== null) {
+      highlightedEventRef.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [highlightedEventId]);
 
   if (!servicesSnap || servicesSnap.status === "loading" || servicesSnap.status === "idle") {
     return (
@@ -252,15 +274,23 @@ export function ServicePreset({ pane, host }: { pane: PaneInstance; host: Canvas
       {model.recentEvents.length > 0 && (
         <PaneSection title="Recent events">
           <ul className={styles.list} data-testid={`service-events-${pane.paneId}`}>
-            {model.recentEvents.map((ev) => (
-              <li key={ev.id} className={styles.eventRow}>
-                <div className={styles.eventHead}>
-                  <span className={styles.eventTitle}>{ev.title}</span>
-                  {ev.createdAt && <span className={styles.eventTime}>{fullDate(ev.createdAt)}</span>}
-                </div>
-                {ev.body && <p className={styles.eventBody}>{ev.body}</p>}
-              </li>
-            ))}
+            {model.recentEvents.map((ev) => {
+              const isHighlighted = ev.id === highlightedEventId;
+              return (
+                <li
+                  key={ev.id}
+                  ref={isHighlighted ? highlightedEventRef : undefined}
+                  className={styles.eventRow}
+                  data-highlighted={isHighlighted || undefined}
+                >
+                  <div className={styles.eventHead}>
+                    <span className={styles.eventTitle}>{ev.title}</span>
+                    {ev.createdAt && <span className={styles.eventTime}>{fullDate(ev.createdAt)}</span>}
+                  </div>
+                  {ev.body && <p className={styles.eventBody}>{ev.body}</p>}
+                </li>
+              );
+            })}
           </ul>
         </PaneSection>
       )}

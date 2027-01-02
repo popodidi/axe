@@ -10,6 +10,7 @@ import type {
   Goal,
   InboxArchiveBody,
   InboxArchived,
+  InboxEvents,
   InboxGroup,
   InboxList,
   InboxReadBody,
@@ -229,6 +230,8 @@ export type AxeTransport = {
   removePin?(item: string): Promise<Result<PinList>>;
   /** The owner's Inbox (`GET /api/inbox`); a server without one answers 404. */
   listInbox?(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxList>>;
+  /** One page of older events for an Inbox group (`GET /api/inbox/events`). */
+  listInboxEvents?(group: string, opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxEvents>>;
   /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
   readInbox?(body: InboxReadBody): Promise<Result<InboxReadResult>>;
   /** Archives one Inbox group up to an event (`POST /api/inbox/archive`). */
@@ -1167,6 +1170,7 @@ export type HubAction =
   | { type: "archiveInbox"; group: string; upto: number }
   | { type: "unarchiveInbox"; body: InboxArchived }
   | { type: "unreadInbox"; group: string }
+  | { type: "listInboxEvents"; group: string; before?: number; archived?: boolean }
   | ManageAction;
 
 export type HubActionResult<A extends HubAction = HubAction> =
@@ -1226,7 +1230,9 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                           ? Result<InboxUnarchiveResult>
                                           : A extends { type: "unreadInbox" }
                                             ? Result<InboxUnreadResult>
-                                            : A extends { type: infer K extends ManageType }
+                                            : A extends { type: "listInboxEvents" }
+                                              ? Result<InboxEvents>
+                                              : A extends { type: infer K extends ManageType }
                                     ? Result<ManageResult<K>>
                                     : Result<unknown>;
 

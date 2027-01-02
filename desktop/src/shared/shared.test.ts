@@ -292,6 +292,7 @@ describe("hubAction validation", () => {
       archiveInbox: { type: "archiveInbox", group: "task:12", upto: 42 },
       unarchiveInbox: { type: "unarchiveInbox", body: { group: "task:12", archived: [42], read: [42] } },
       unreadInbox: { type: "unreadInbox", group: "task:12" },
+      listInboxEvents: { type: "listInboxEvents", group: "task:12", before: 42, archived: false },
       editBot: { type: "editBot", bot: "helper", edit: { identity: "", agent: "claude-1", repos: [], allow_nodes: ["n2"], max_concurrent_runs: 2 }, expect: { identity: "", repos: ["shop"] } },
       pauseBot: { type: "pauseBot", bot: "helper" },
       resumeBot: { type: "resumeBot", bot: "helper" },

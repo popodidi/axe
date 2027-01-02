@@ -1061,6 +1061,13 @@ export type InboxList = {
   next: number | null;
 };
 
+/** One page of events for an Inbox group (`GET /api/inbox/events`). */
+export type InboxEvents = {
+  group: string;
+  events: InboxNotification[];
+  next: number | null;
+};
+
 /** Body for `POST /api/inbox/read`. */
 export type InboxReadBody = { group: string; upto: number } | { all: true; upto: number };
 

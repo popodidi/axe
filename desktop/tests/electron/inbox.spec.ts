@@ -495,3 +495,155 @@ test.describe("Desktop Inbox (I-4)", () => {
     }
   });
 });
+
+test.describe("Desktop Inbox stacks (I-5)", () => {
+  test("unfold, fold in mid-motion, 40 events, live event while unfolded, task Events tab, and jump to unloaded old chat message", async () => {
+    const axe = new LocalAxe();
+    await axe.start();
+    try {
+      axe.cli("bot", "add", "atlas");
+      axe.cli("bot", "add", "scout");
+      axe.cli("bot", "add", "harbor");
+      axe.cli("subscription", "set", "--all", "--events", "blocked,escalated,done");
+      axe.cli("subscription", "set", "--all-chats");
+
+      // Pair atlas chat so the window can focus it last, leaving scout & harbor unread
+      const atlasChat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:atlas" });
+
+      // 1. Task with 2 events (escalated + blocked) -> depth 1 stack, clicking an event opens Events tab
+      axe.cli("task", "add", "--title", "January price list", "--owner", "bot:scout");
+      axe.cliAs({ AXE_ACTOR: "bot:scout" }, "task", "set", "1", "--state", "blocked", "--note", "Waiting on ledger numbers");
+      axe.cliAs(
+        { AXE_ACTOR: "bot:scout" },
+        "task",
+        "escalate",
+        "1",
+        "--blocked",
+        "Should schools keep the old rate?",
+        "--resolver",
+        "owner: decide",
+        "--resume",
+        "decided",
+        "--class",
+        "decision",
+      );
+
+      // 2. Chat with 40 unread events from bot:scout -> newest 5 + "35 more", 20 at a time
+      const scoutChat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:scout" });
+      for (let i = 1; i <= 40; i++) {
+        axe.cliAs({ AXE_ACTOR: "bot:scout" }, "chat", "send", String(scoutChat.id), `Ticket update #${i}`);
+      }
+
+      // 3. Chat with an old unread message beyond DEFAULT_HISTORY_LIMIT (100) so it is not loaded yet
+      const harborChat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:harbor" });
+      axe.cliAs({ AXE_ACTOR: "bot:harbor" }, "chat", "send", String(harborChat.id), "Old unloaded milestone message");
+      const harborMsgs = await axe.api<{ messages: { id: number; text: string }[] }>("GET", `/api/chats/${harborChat.id}/messages?limit=10`);
+      const oldMsg = harborMsgs.messages.find((m) => m.text.includes("Old unloaded milestone message"))!;
+      // Post 110 owner messages so oldMsg falls past the initial 100-message page without adding owner inbox rows
+      for (let i = 1; i <= 110; i++) {
+        await axe.api("POST", `/api/chats/${harborChat.id}/messages`, {
+          text: `Spacer note ${i}`,
+          client: "headless_cli",
+        });
+      }
+      axe.cliAs({ AXE_ACTOR: "bot:harbor" }, "chat", "send", String(harborChat.id), "Latest harbor check-in");
+      // Make atlas the most recently active chat so Electron opens on atlas, keeping task:1, scout & harbor unread
+      await axe.api("POST", `/api/chats/${atlasChat.id}/messages`, { text: "Starting here", client: "headless_cli" });
+
+      const app = await electron.launch({
+        args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: join(axe.dir, "desktop-home"),
+          DISPLAY: process.env.DISPLAY ?? "",
+          XAUTHORITY: process.env.XAUTHORITY ?? "",
+          AXE_SERVER: axe.url,
+          AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+          AXE_DESKTOP_USER_DATA: join(axe.dir, "user-data"),
+          DO_NOT_TRACK: "1",
+        },
+      });
+      try {
+        const page = await app.firstWindow();
+        await expect(page.getByTestId("hud")).toBeVisible({ timeout: 30_000 });
+        const offer = page.getByTestId("notify-offer").getByRole("button", { name: /Not now|Dismiss/i });
+        if (await offer.isVisible().catch(() => false)) await offer.click();
+        if ((await page.getByTestId("hud").getAttribute("data-form")) !== "full") {
+          await page.getByTestId("chrome-chat-layout").click();
+        }
+
+        const inboxTab = page.getByTestId("rail-tab-inbox");
+        await expect(inboxTab).toBeVisible({ timeout: 20_000 });
+        await inboxTab.click();
+        await expect(page.getByTestId("inbox-rail")).toBeVisible();
+
+        const scoutGroup = `chat:${scoutChat.id}`;
+        const harborGroup = `chat:${harborChat.id}`;
+        const scoutToggle = page.getByTestId(`inbox-stack-toggle-${scoutGroup}`);
+        const scoutPill = page.getByTestId(`inbox-stack-pill-${scoutGroup}`);
+        await expect(scoutToggle).toBeVisible({ timeout: 15_000 });
+        await expect(scoutToggle).toHaveAttribute("data-stack-depth", "2");
+        await expect(scoutPill).toContainText("40");
+
+        // Unfold then immediately fold in mid-motion (~40ms) -> cleanly folds without getting stuck
+        await scoutPill.click();
+        await expect(page.getByTestId(`inbox-stack-drawer-${scoutGroup}`)).toBeVisible();
+        await page.waitForTimeout(40);
+        await scoutPill.click();
+        await expect(page.getByTestId(`inbox-stack-drawer-${scoutGroup}`)).toBeHidden({ timeout: 5_000 });
+        // Unfolding/folding marks nothing read
+        await expect(page.getByTestId("rail-inbox-count")).toHaveText("3");
+
+        // Unfold again via icon stack trigger -> newest 5 + "35 more"
+        await scoutToggle.click();
+        const scoutEvents = page.getByTestId(`inbox-stack-events-${scoutGroup}`);
+        await expect(scoutEvents.locator("li")).toHaveCount(5);
+        await expect(scoutEvents.locator("li").first()).toContainText("Ticket update #40");
+        const moreBtn = page.getByTestId(`inbox-stack-more-${scoutGroup}`);
+        await expect(moreBtn).toHaveText("35 more");
+
+        // Load 20 more -> 25 shown + "15 more"
+        await moreBtn.click();
+        await expect(scoutEvents.locator("li")).toHaveCount(25, { timeout: 10_000 });
+        await expect(moreBtn).toHaveText("15 more");
+
+        // Load remaining 15 -> 40 shown, "more" gone
+        await moreBtn.click();
+        await expect(scoutEvents.locator("li")).toHaveCount(40, { timeout: 10_000 });
+        await expect(moreBtn).toBeHidden();
+
+        // New event arrives while unfolded -> appears at the top without collapsing or losing loaded events
+        axe.cliAs({ AXE_ACTOR: "bot:scout" }, "chat", "send", String(scoutChat.id), "Live update #41 while unfolded");
+        await expect(scoutEvents.locator("li").first()).toContainText("Live update #41 while unfolded", { timeout: 15_000 });
+        await expect(scoutEvents.locator("li")).toHaveCount(41);
+
+        // Left arrow folds the highlighted stack; Right arrow unfolds it again
+        await page.keyboard.press("ArrowLeft");
+        await expect(page.getByTestId(`inbox-stack-drawer-${scoutGroup}`)).toBeHidden({ timeout: 5_000 });
+        await page.keyboard.press("ArrowRight");
+        await expect(page.getByTestId(`inbox-stack-events-${scoutGroup}`)).toBeVisible({ timeout: 5_000 });
+
+        // Unfold task:1 and click an event -> opens task preview directly on its Events tab
+        await page.getByTestId("inbox-stack-pill-task:1").click();
+        const taskEventsList = page.getByTestId("inbox-stack-events-task:1");
+        await expect(taskEventsList).toBeVisible();
+        await taskEventsList.locator("button").first().click();
+        await expect(page.getByRole("tab", { name: /^Events/i })).toHaveAttribute("aria-selected", "true", { timeout: 10_000 });
+        await page.keyboard.press("Escape");
+
+        // Unfold harbor chat stack and click the old unloaded message -> loads history, scrolls to it, and flashes it
+        await page.getByTestId(`inbox-stack-pill-${harborGroup}`).click();
+        const harborEvents = page.getByTestId(`inbox-stack-events-${harborGroup}`);
+        await expect(harborEvents).toBeVisible();
+        await harborEvents.getByRole("button", { name: /Old unloaded milestone message/i }).click();
+        const jumpedMsg = page.locator(`[data-message-id="${oldMsg.id}"]`);
+        await expect(jumpedMsg).toBeVisible({ timeout: 15_000 });
+        await expect(jumpedMsg).toContainText("Old unloaded milestone message");
+      } finally {
+        await app.close();
+      }
+    } finally {
+      await axe.stop();
+    }
+  });
+});

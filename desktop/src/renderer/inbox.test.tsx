@@ -369,4 +369,115 @@ describe("Desktop Inbox in ChatRail", () => {
     // Row is put back after refusal
     expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy();
   });
+
+  it("unfolds and folds stacks via icon, pill, and Right/Left keys without marking read; paginates 40 events and opens at events", async () => {
+    const now = new Date().toISOString();
+    const fortyEvents = Array.from({ length: 40 }, (_, i) => {
+      const id = 500 - i;
+      return {
+        id,
+        principal: "owner",
+        kind: "chat.message",
+        origin_channel: "",
+        source_ref: `chat:1:${1000 + id}`,
+        title: "scout",
+        body: `Message #${40 - i}`,
+        severity: "normal",
+        data: { chat_id: 1, message_id: 1000 + id, sender: "bot:scout" },
+        created_at: now,
+        read_at: null,
+      };
+    });
+    const taskEvents = [
+      {
+        id: 602,
+        principal: "owner",
+        kind: "task.escalated",
+        origin_channel: "",
+        source_ref: "task:42",
+        title: "January price list",
+        body: "Keep old rate?",
+        severity: "high",
+        data: { task_id: 42, question: "Keep old rate?" },
+        created_at: now,
+        read_at: null,
+      },
+      {
+        id: 601,
+        principal: "owner",
+        kind: "task.blocked",
+        origin_channel: "",
+        source_ref: "task:42",
+        title: "January price list",
+        body: "Waiting for ledger numbers",
+        severity: "normal",
+        data: { task_id: 42 },
+        created_at: now,
+        read_at: null,
+      },
+    ];
+    const groups: InboxGroup[] = [
+      {
+        group: "chat:1",
+        kind: "chat",
+        name: "scout",
+        new: 40,
+        waiting: false,
+        more: true,
+        events: fortyEvents.slice(0, 5),
+      },
+      {
+        group: "task:42",
+        kind: "task",
+        name: "January price list",
+        new: 2,
+        state: "escalated",
+        waiting: true,
+        more: false,
+        events: taskEvents,
+      },
+    ];
+
+    const { mock, hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups, next: null },
+    });
+    mock.inboxEventsByGroup.set("chat:1", fortyEvents);
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await screen.findByTestId("inbox-stack-toggle-chat:1");
+
+    // 40 events -> stack depth 2, 2 events -> stack depth 1
+    expect(screen.getByTestId("inbox-stack-toggle-chat:1").getAttribute("data-stack-depth")).toBe("2");
+    expect(screen.getByTestId("inbox-stack-toggle-task:42").getAttribute("data-stack-depth")).toBe("1");
+
+    // Unfold via stack pill: shows newest 5 + "35 more", marks NOTHING read (count still 2)
+    fireEvent.click(screen.getByTestId("inbox-stack-pill-chat:1"));
+    await waitFor(() => expect(screen.getByTestId("inbox-stack-events-chat:1")).toBeTruthy());
+    expect(screen.getByTestId("inbox-stack-events-chat:1").querySelectorAll("li")).toHaveLength(5);
+    expect(screen.getByTestId("inbox-stack-more-chat:1").textContent).toBe("35 more");
+    expect(screen.getByTestId("rail-inbox-count").textContent).toBe("2");
+
+    // Load 20 more -> 25 shown + "15 more"
+    fireEvent.click(screen.getByTestId("inbox-stack-more-chat:1"));
+    await waitFor(() => expect(screen.getByTestId("inbox-stack-events-chat:1").querySelectorAll("li")).toHaveLength(25));
+    expect(screen.getByTestId("inbox-stack-more-chat:1").textContent).toBe("15 more");
+
+    // Load remaining 15 -> 40 shown, "more" button gone
+    fireEvent.click(screen.getByTestId("inbox-stack-more-chat:1"));
+    await waitFor(() => expect(screen.getByTestId("inbox-stack-events-chat:1").querySelectorAll("li")).toHaveLength(40));
+    expect(screen.queryByTestId("inbox-stack-more-chat:1")).toBeNull();
+
+    // Left key folds chat:1; ArrowDown + Right key unfolds task:42
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(hud.getState().inboxUnfoldedGroups.has("chat:1")).toBe(false);
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(hud.getState().inboxSelectedGroup).toBe("task:42");
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await waitFor(() => expect(screen.getByTestId("inbox-stack-events-task:42")).toBeTruthy());
+
+    // Clicking a task event opens the task preview on its Events tab
+    fireEvent.click(screen.getByTestId("inbox-event-601"));
+    await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 42, view: { config: { tab: "events" } } }));
+  });
 });

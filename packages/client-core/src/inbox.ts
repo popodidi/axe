@@ -11,8 +11,19 @@ export type InboxTone = "danger" | "warning" | "neutral";
 export type InboxOpenTarget =
   | { kind: "chat"; chatId: number; threadId: null; readOnly: boolean; messageId: number | null }
   | { kind: "thread"; chatId: number; parentChatId: number | null; messageId: number | null }
-  | { kind: "ref"; ref: string }
+  | { kind: "ref"; ref: string; view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> } }
   | { kind: "server"; notices: InboxNotification[] };
+
+export type InboxEventModel = {
+  id: number;
+  text: string;
+  tone: InboxTone;
+  isUnread: boolean;
+  time: string;
+  createdAt: string;
+  openTarget: InboxOpenTarget;
+  accessibleLabel: string;
+};
 
 export type InboxRowModel = {
   group: string;
@@ -23,6 +34,8 @@ export type InboxRowModel = {
   prefixTone: InboxTone;
   /** Main body snippet shown after the prefix. */
   summary: string;
+  /** Subtitle shown on the header row while unfolded (avoids repeating the first event's body). */
+  unfoldedSubtitle: string | null;
   /** Overall row severity tone (used for the icon badge). */
   tone: InboxTone;
   /** True when the group has at least one unread event. */
@@ -42,6 +55,16 @@ export type InboxRowModel = {
   latestEventId: number;
   /** Unread event count for this group. */
   newCount: number;
+  /** Newest events carried by the group (up to 5, newest first). */
+  events: InboxNotification[];
+  /** True when the server has older events before `events`. */
+  hasMore: boolean;
+  /** True when the group has multiple events and renders as a foldable stack. */
+  isStack: boolean;
+  /** Number of peeking card edges behind the icon tile: 0 (single), 1 (two events), 2 (three or more). */
+  stackDepth: 0 | 1 | 2;
+  /** Compact count text on the stack pill ("2", "3", "10", "40", "5+"), null when not a stack. */
+  stackBadge: string | null;
   /** Where clicking this row navigates. */
   openTarget: InboxOpenTarget;
   /** One-sentence screen-reader / VoiceOver label. */
@@ -335,9 +358,38 @@ export function describeInboxGroup(
   const time = formatInboxRelativeTime(createdAt, opts.nowMs);
   const openTarget = inboxOpenTarget(group);
 
+  const visibleCount = Math.max(group.new, group.events.length);
+  const isStack = visibleCount >= 2 || group.more;
+  const stackDepth: 0 | 1 | 2 = !isStack ? 0 : !group.more && visibleCount === 2 ? 1 : 2;
+  const stackBadge = !isStack
+    ? null
+    : group.new >= 2
+      ? String(group.new)
+      : group.more
+        ? `${group.events.length}+`
+        : String(group.events.length);
+
+  let unfoldedSubtitle: string | null = null;
+  if (isStack) {
+    if (prefix && (kind === "service" || kind === "task" || kind === "routine" || kind === "runtime" || kind === "node")) {
+      unfoldedSubtitle = prefix;
+    } else if (kind === "chat" || kind === "thread") {
+      if (!opts.archived && group.new >= 2) {
+        unfoldedSubtitle = `${group.new} new messages`;
+      } else {
+        unfoldedSubtitle = `${stackBadge} messages`;
+      }
+    } else if (!opts.archived && group.new >= 2) {
+      unfoldedSubtitle = `${group.new} new events`;
+    } else {
+      unfoldedSubtitle = `${stackBadge} events`;
+    }
+  }
+
   const voiceParts = [
     group.name,
     opts.archived ? "archived" : isWaiting ? "waiting for you" : isUnread ? "new" : "earlier",
+    stackBadge ? `${stackBadge} events` : null,
     prefix,
     summary,
     time ? (time === "now" ? "just now" : `${time} ago`) : null,
@@ -350,6 +402,7 @@ export function describeInboxGroup(
     prefix,
     prefixTone,
     summary,
+    unfoldedSubtitle,
     tone,
     isUnread,
     isWaiting,
@@ -360,9 +413,167 @@ export function describeInboxGroup(
     monogram,
     latestEventId: latest?.id ?? 0,
     newCount: group.new,
+    events: group.events,
+    hasMore: group.more,
+    isStack,
+    stackDepth,
+    stackBadge,
     openTarget,
     accessibleLabel: voiceParts.join(", "),
   };
+}
+
+function eventToneOf(kind: InboxKind, ev: InboxNotification, isUnread: boolean): InboxTone {
+  const k = ev.kind;
+  if (
+    k === "service.failed" ||
+    k === "service.crash_loop" ||
+    k === "task.escalated" ||
+    k === "routine.failed" ||
+    k === "routine.escalated"
+  ) {
+    return "danger";
+  }
+  if (k === "server.runtime" || k === "server.nearly_out") {
+    return "warning";
+  }
+  if (kind === "node") {
+    const low = (ev.title ?? "").toLowerCase();
+    if (low.includes("offline") || low.includes("upgrade")) return "danger";
+    if (low.includes("old")) return "warning";
+  }
+  if (ev.severity === "high" && isUnread) return "danger";
+  return "neutral";
+}
+
+function serviceLogNeedle(ev: InboxNotification): string | null {
+  const body = cleanText(ev.body ?? "");
+  if (body) return body;
+  const title = cleanText(ev.title ?? "");
+  return title || null;
+}
+
+/** Resolves what clicking one event inside an unfolded Inbox stack opens. */
+export function inboxEventOpenTarget(group: Pick<InboxGroup, "group" | "kind">, ev: InboxNotification): InboxOpenTarget {
+  const kind = normalizeKind(group.kind);
+  const messageId = posInt(ev.data?.message_id);
+
+  if (kind === "thread") {
+    const idFromGroup = posInt(Number(group.group.replace(/^chat:/, "")));
+    const chatId = posInt(ev.data?.chat_id) ?? idFromGroup ?? 0;
+    const parentChatId = posInt(ev.data?.parent_chat_id);
+    return { kind: "thread", chatId, parentChatId, messageId };
+  }
+  if (kind === "chat") {
+    const idFromGroup = posInt(Number(group.group.replace(/^chat:/, "")));
+    const chatId = posInt(ev.data?.chat_id) ?? idFromGroup ?? 0;
+    const readOnly = ev.kind === "chat.observed";
+    return { kind: "chat", chatId, threadId: null, readOnly, messageId };
+  }
+  if (kind === "task") {
+    const ref = parseRef(group.group) ? group.group : ev.source_ref && parseRef(ev.source_ref) ? ev.source_ref : null;
+    if (ref) {
+      const text = cleanText(escalationQuestionFromEvent(ev) ?? ev.body ?? "");
+      return {
+        kind: "ref",
+        ref,
+        view: {
+          config: {
+            tab: "events",
+            ...(ev.created_at ? { highlightEventAt: ev.created_at } : {}),
+            ...(text ? { highlightEventText: text } : {}),
+          },
+        },
+      };
+    }
+  }
+  if (kind === "service") {
+    const ref = parseRef(group.group) ? group.group : ev.source_ref && parseRef(ev.source_ref) ? ev.source_ref : null;
+    if (ref) {
+      const needle = serviceLogNeedle(ev);
+      return {
+        kind: "ref",
+        ref,
+        view: { config: { highlightEventId: ev.id, ...(needle ? { highlight: needle } : {}) } },
+      };
+    }
+  }
+  if (kind === "node") return { kind: "ref", ref: "page:nodes" };
+  if (kind === "runtime") return { kind: "ref", ref: "page:runtimes" };
+  if (kind === "routine") {
+    if (parseRef(group.group)) return { kind: "ref", ref: group.group };
+    if (ev.source_ref && parseRef(ev.source_ref)) return { kind: "ref", ref: ev.source_ref };
+  }
+  return { kind: "server", notices: [ev] };
+}
+
+/** Builds the single-line display model for one event inside an unfolded Inbox stack. */
+export function describeInboxEvent(
+  group: Pick<InboxGroup, "group" | "kind" | "name">,
+  ev: InboxNotification,
+  opts: { nowMs?: number; archived?: boolean } = {},
+): InboxEventModel {
+  const kind = normalizeKind(group.kind);
+  const isUnread = opts.archived ? false : !ev.read_at;
+  const tone = eventToneOf(kind, ev, isUnread);
+  let text = "";
+  if (kind === "task" && ev.kind === "task.escalated") {
+    text = cleanText(escalationQuestionFromEvent(ev) ?? ev.body ?? ev.title ?? "");
+  } else {
+    text = cleanText(ev.body ?? "");
+  }
+  if (!text) {
+    text = cleanText(ev.title ?? "");
+  }
+  if (!text) {
+    text = ev.kind;
+  }
+  const time = formatInboxRelativeTime(ev.created_at, opts.nowMs);
+  const openTarget = inboxEventOpenTarget(group, ev);
+  const voiceParts = [
+    text,
+    time ? (time === "now" ? "just now" : `${time} ago`) : null,
+  ].filter(Boolean);
+  return {
+    id: ev.id,
+    text,
+    tone,
+    isUnread,
+    time,
+    createdAt: ev.created_at,
+    openTarget,
+    accessibleLabel: voiceParts.join(", "),
+  };
+}
+
+/**
+ * Merges a group's fresh newest events (from `GET /api/inbox`) with any older pages
+ * loaded via `GET /api/inbox/events`. Deduplicates by event id (preferring fresh
+ * metadata such as updated `read_at`) and keeps newest-first order.
+ */
+export function mergeInboxEvents(
+  fresh: readonly InboxNotification[],
+  extra: readonly InboxNotification[],
+): InboxNotification[] {
+  if (extra.length === 0) return [...fresh];
+  const byId = new Map<number, InboxNotification>();
+  for (const ev of extra) byId.set(ev.id, ev);
+  for (const ev of fresh) byId.set(ev.id, ev);
+  return [...byId.values()].sort((a, b) => b.id - a.id);
+}
+
+/**
+ * Label for the pagination row inside an unfolded stack ("35 more" when the remaining
+ * unread count is known, "Show more" otherwise, or null when all events are loaded).
+ */
+export function moreInboxEventsLabel(
+  row: Pick<InboxRowModel, "newCount">,
+  loadedCount: number,
+  hasMore: boolean,
+): string | null {
+  if (!hasMore) return null;
+  if (row.newCount > loadedCount) return `${row.newCount - loadedCount} more`;
+  return "Show more";
 }
 
 /**

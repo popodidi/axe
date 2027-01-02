@@ -303,6 +303,7 @@ export class MockApi implements AxeApi {
   pins: import("@axe-os/api-types").Pin[] | null = null;
   inbox: import("@axe-os/api-types").InboxList | null = null;
   inboxArchived: import("@axe-os/api-types").InboxList | null = null;
+  inboxEventsByGroup = new Map<string, import("@axe-os/api-types").InboxNotification[]>();
   inboxReadError: { status: number; error: string } | null = null;
   inboxArchiveError: { status: number; error: string } | null = null;
   inboxUnarchiveError: { status: number; error: string } | null = null;
@@ -535,6 +536,15 @@ export class MockApi implements AxeApi {
             return list ? { ok: true, value: structuredClone(list) } : { ok: false, status: 404, error: "not found" };
           }
           return this.inbox ? { ok: true, value: structuredClone(this.inbox) } : { ok: false, status: 404, error: "not found" };
+        },
+        listInboxEvents: async (group, opts) => {
+          const custom = this.inboxEventsByGroup.get(opts?.archived ? `archived:${group}` : group);
+          const source = custom ?? (opts?.archived ? this.inboxArchived : this.inbox)?.groups.find((g) => g.group === group)?.events;
+          if (!source) return { ok: false, status: 404, error: "not found" };
+          const filtered = opts?.before !== undefined ? source.filter((e) => e.id < opts.before!) : source;
+          const page = filtered.slice(0, 20);
+          const next = filtered.length > 20 ? (page[page.length - 1]?.id ?? null) : null;
+          return { ok: true, value: { group, events: structuredClone(page), next } };
         },
         readInbox: async (body) => {
           if (this.inboxReadError) return { ok: false, ...this.inboxReadError };

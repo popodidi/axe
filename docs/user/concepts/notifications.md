@@ -131,7 +131,14 @@ axe inbox unarchive chat:4        # bring it back
   item, and `Cmd+Z` (`Ctrl+Z` on Linux/Windows) or the 5-second **Undo** toast
   to undo step by step. Hover or focus a row for its read/unread and archive
   buttons, right-click for the row menu, and use the **Archived** button in the
-  Inbox header to inspect archived items and move them back. A quiet strip at
+  Inbox header to inspect archived items and move them back. A thing with several
+  events appears as a small stack: click the icon stack or its count pill (or
+  press `Right` / `Left`) to unfold and fold it in place without marking anything
+  read, showing the newest five events and loading 20 more at a time. Clicking
+  the row's words still opens the thing; clicking an event opens it at that
+  event (a chat jumps to and marks the message, loading older history if needed,
+  a task opens its **Events** tab, and a service highlights the matching log
+  line). Read and archive always act on the whole group. A quiet strip at
   the bottom shows which bots are working.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report

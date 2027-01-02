@@ -7,7 +7,7 @@
  * pane header). Single title/status hierarchy — never duplicates title in the
  * pane header or status badge in the body.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import { type CanvasBoxHost, escalationQuestionFromTaskEvents, nodeTitleOf, type PaneInstance } from "@axe-os/client-core";
@@ -92,7 +92,42 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }, [host, taskId]);
 
   const task = taskSnap?.task ?? null;
-  const events = eventsSnap?.events ?? [];
+  const events = useMemo(() => eventsSnap?.events ?? [], [eventsSnap]);
+
+  const highlightEventAt = typeof pane.config.highlightEventAt === "string" ? pane.config.highlightEventAt : null;
+  const highlightEventText = typeof pane.config.highlightEventText === "string" ? pane.config.highlightEventText.trim().toLowerCase() : null;
+  const highlightedEventId = useMemo(() => {
+    if (tab !== "events" || events.length === 0 || (!highlightEventAt && !highlightEventText)) return null;
+    if (highlightEventText) {
+      for (let i = events.length - 1; i >= 0; i--) {
+        const body = (events[i]?.body ?? "").toLowerCase();
+        if (body && body.includes(highlightEventText)) return events[i]!.id;
+      }
+    }
+    if (highlightEventAt) {
+      const targetMs = Date.parse(highlightEventAt);
+      if (Number.isFinite(targetMs)) {
+        let bestId: number | null = null;
+        let bestDiff = 10_000;
+        for (const ev of events) {
+          const diff = Math.abs(Date.parse(ev.at) - targetMs);
+          if (Number.isFinite(diff) && diff < bestDiff) {
+            bestDiff = diff;
+            bestId = ev.id;
+          }
+        }
+        if (bestId !== null) return bestId;
+      }
+    }
+    return null;
+  }, [tab, events, highlightEventAt, highlightEventText]);
+
+  const highlightedRowRef = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (highlightedEventId !== null) {
+      highlightedRowRef.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [highlightedEventId]);
 
   // Single title/status hierarchy: header shows `#<id>` + single state badge;
   // body shows the single `<h2>` task title (no duplicate title or status badge).
@@ -286,13 +321,21 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             <p className={styles.empty}>No events recorded yet.</p>
           ) : (
             <ol className={styles.list}>
-              {events.map((ev) => (
-                <li key={ev.id} className={styles.activityRow}>
-                  <span className={styles.metaText}>{fullDate(ev.at)}</span>
-                  <span className={styles.actor}>{ev.actor}</span>
-                  <span className={styles.rowBody}>{ev.body || ev.kind}</span>
-                </li>
-              ))}
+              {events.map((ev) => {
+                const isHighlighted = ev.id === highlightedEventId;
+                return (
+                  <li
+                    key={ev.id}
+                    ref={isHighlighted ? highlightedRowRef : undefined}
+                    className={styles.activityRow}
+                    data-highlighted={isHighlighted || undefined}
+                  >
+                    <span className={styles.metaText}>{fullDate(ev.at)}</span>
+                    <span className={styles.actor}>{ev.actor}</span>
+                    <span className={styles.rowBody}>{ev.body || ev.kind}</span>
+                  </li>
+                );
+              })}
             </ol>
           )}
         </PaneSection>

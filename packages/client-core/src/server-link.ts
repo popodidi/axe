@@ -35,6 +35,7 @@ import {
   type GoalEvent,
   type InboxArchiveBody,
   type InboxArchived,
+  type InboxEvents,
   type InboxList,
   type InboxReadBody,
   type InboxReadResult,
@@ -1303,6 +1304,16 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       ["archived", opts?.archived ? "1" : undefined],
     ]);
     return this.request<InboxList>("GET", `/api/inbox${qs}`, undefined, signal);
+  }
+
+  /** One page of older events for an Inbox group (`GET /api/inbox/events`). */
+  listInboxEvents(group: string, opts?: { before?: number; archived?: boolean }, signal?: AbortSignal) {
+    const qs = query([
+      ["group", group],
+      ["before", opts?.before],
+      ["archived", opts?.archived ? "1" : undefined],
+    ]);
+    return this.request<InboxEvents>("GET", `/api/inbox/events${qs}`, undefined, signal);
   }
 
   /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */

@@ -231,4 +231,19 @@ describe("inbox.list", () => {
     t.sub.unsubscribe();
     t.hub.dispose();
   });
+
+  it("fetches older events for a group via listInboxEvents", async () => {
+    const listInboxEvents = vi.fn(async () => ({
+      ok: true as const,
+      value: { group: "chat:4", events: [notif(9), notif(8)], next: 8 },
+    }));
+    const t = open({ listInbox: async () => okList(), listInboxEvents });
+    await settle();
+
+    const res = await t.hub.action({ type: "listInboxEvents", group: "chat:4", before: 10, archived: false });
+    expect(res).toEqual({ ok: true, value: { group: "chat:4", events: [notif(9), notif(8)], next: 8 } });
+    expect(listInboxEvents).toHaveBeenCalledWith("chat:4", { before: 10 });
+    t.sub.unsubscribe();
+    t.hub.dispose();
+  });
 });

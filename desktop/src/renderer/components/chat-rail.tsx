@@ -21,8 +21,8 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, type InboxRowModel, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE, railBot, withBots } from "@axe-os/client-core";
-import type { InboxGroup } from "@axe-os/api-types";
+import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, type InboxEventModel, type InboxRowModel, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE, railBot, withBots } from "@axe-os/client-core";
+import type { InboxEvents, InboxGroup, Result } from "@axe-os/api-types";
 import { actionIcons, kindIcons } from "@axe-os/tokens";
 import { ActionMenu, IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
@@ -1526,13 +1526,18 @@ export type ChatRailInboxProps = {
   selectedGroup: string | null;
   openedGroup: string | null;
   archivedView: boolean;
+  unfoldedGroups: ReadonlySet<string>;
   scrollTop: number;
   keysActive: boolean;
   previewKeysActive: boolean;
   onTabChange: (tab: RailTab) => void;
   onSelectGroup: (group: string | null) => void;
+  onToggleUnfolded: (group: string) => void;
+  onSetUnfolded: (group: string, open: boolean) => void;
   onScrollTop: (top: number) => void;
   onOpenRow: (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onOpenEvent: (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onLoadMoreEvents: (group: string, before: number, archived: boolean) => Promise<Result<InboxEvents>>;
   onArchiveRow: (row: InboxRowModel, nextRow: InboxRowModel | null) => void;
   onUnarchiveRow: (row: InboxRowModel) => void;
   onReadRow: (row: InboxRowModel) => void;
@@ -2132,13 +2137,18 @@ export function ChatRail({
               selectedGroup={inbox.selectedGroup}
               openedGroup={inbox.openedGroup}
               archivedView={inbox.archivedView}
+              unfoldedGroups={inbox.unfoldedGroups}
               scrollTop={inbox.scrollTop}
               workingBots={workingBots}
               keysActive={inbox.keysActive && !isPageActive}
               previewKeysActive={inbox.previewKeysActive && !isPageActive}
               onSelectGroup={inbox.onSelectGroup}
+              onToggleUnfolded={inbox.onToggleUnfolded}
+              onSetUnfolded={inbox.onSetUnfolded}
               onScrollTop={inbox.onScrollTop}
               onOpenRow={inbox.onOpenRow}
+              onOpenEvent={inbox.onOpenEvent}
+              onLoadMoreEvents={inbox.onLoadMoreEvents}
               onArchiveRow={inbox.onArchiveRow}
               onUnarchiveRow={inbox.onUnarchiveRow}
               onReadRow={inbox.onReadRow}
