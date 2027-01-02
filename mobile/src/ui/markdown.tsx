@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
 import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, type CalloutType } from "@axe-os/client-core";
 import { createContext, memo, useContext, useMemo, useState, type ContextType, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { Follow, Hold, leads } from "../links";
 import { useTheme, type Theme } from "../theme";
@@ -57,7 +57,7 @@ function words(text: string, env: Env): ReactNode {
     const status = env.known!.status?.(h.ref) ?? "";
     if (dot) {
       out.push(
-        <Text key={`${h.start}-dot`} testID={`inline-dot-${h.ref}`} style={{ color: env.theme[dot] }} accessibilityElementsHidden importantForAccessibility="no">
+        <Text key={`${h.start}-dot`} testID={`inline-dot-${h.ref}`} style={[s.inlineDot, { color: env.theme[dot] }]} accessibilityElementsHidden importantForAccessibility="no">
           {"●\u00A0"}
         </Text>,
       );
@@ -317,6 +317,7 @@ const s = StyleSheet.create({
   em: { fontStyle: "italic" },
   del: { textDecorationLine: "line-through" },
   link: { textDecorationLine: "underline" },
+  inlineDot: Platform.select({ ios: { fontSize: 11 }, default: {} }),
   code: { fontFamily: MONO, fontSize: 15 },
   pre: { borderRadius: radius.md, flexDirection: "row", alignItems: "flex-start" },
   // From the code's own width, never `flex: 1`: that starts from none, and the
