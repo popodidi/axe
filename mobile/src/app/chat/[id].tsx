@@ -423,7 +423,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
         <Header title={title} subtitle={subtitle} onBack={onBack} onTitle={owner ? () => setMenu(true) : newBot !== null ? () => openBot(newBot) : undefined} titleHint={owner ? "Threads, runs and settings" : "Settings"} onSearch={onBack && !sideSearch ? openSearch : undefined} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
-      {lines.length || root ? (
+      {lines.length || (root && !view?.hasMore) ? (
         <View style={s.fill}>
           <FlatList
             ref={list}
