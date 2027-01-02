@@ -257,9 +257,19 @@ export class Server extends Things {
     for (const s of this.open) s.ws.onmessage?.({ data: JSON.stringify(frame) });
   }
 
+  private capsOf(base?: unknown): string[] | undefined {
+    if (this.capabilities) return this.capabilities;
+    const list = Array.isArray(base) ? (base as string[]) : [];
+    if (this.inbox !== null && !list.includes("inbox")) return [...list, "inbox"];
+    return undefined;
+  }
+
   private tell() {
     if (!this.open.length) return;
-    for (const f of this.act<{ type: string }[]>("frames")) this.send(f.type === "hello" && this.capabilities ? { ...f, capabilities: this.capabilities } : this.dressed(f));
+    for (const f of this.act<{ type: string; capabilities?: unknown }[]>("frames")) {
+      const caps = f.type === "hello" ? this.capsOf(f.capabilities) : undefined;
+      this.send(caps ? { ...f, capabilities: caps } : this.dressed(f));
+    }
   }
 
   drop(code = 1006) {
@@ -286,7 +296,11 @@ export class Server extends Things {
       return reply(201, { secret: this.key });
     }
     if (init.headers.authorization !== `Bearer ${this.key}`) return reply(401, { error: "unauthorized" });
-    if (path === "/api/version") return reply(200, { ...this.act<object>("version"), version: this.version, max_blob_bytes: this.maxBlobBytes, ...(this.capabilities ? { capabilities: this.capabilities } : {}) });
+    if (path === "/api/version") {
+      const v = this.act<{ capabilities?: unknown }>("version");
+      const caps = this.capsOf(v.capabilities);
+      return reply(200, { ...v, version: this.version, max_blob_bytes: this.maxBlobBytes, ...(caps ? { capabilities: caps } : {}) });
+    }
     if (this.refused.includes(path.split("?")[0]!)) return reply(403, { error: "forbidden" });
     const fault = this.faults.find((f) => f.how.length && f.on.test(`${init.method} ${path}`))?.how.shift();
     if (fault === "lose") throw lost();

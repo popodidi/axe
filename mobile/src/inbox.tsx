@@ -380,7 +380,7 @@ function InboxRow({
             <Pressable
               testID={`inbox-stack-more-${row.group}`}
               accessibilityRole="button"
-              accessibilityLabel={extra?.loading ? "Loading more events" : `Load ${moreLabel}`}
+              accessibilityLabel={extra?.loading ? "Loading more events" : moreLabel}
               disabled={extra?.loading}
               onPress={() => {
                 const oldest = mergedEvents[mergedEvents.length - 1];

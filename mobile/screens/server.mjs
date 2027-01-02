@@ -113,7 +113,6 @@ fake.runtimes = [
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
 
-fake.capabilities = ["inbox"];
 fake.services = [
   { name: "payments", bot: "harbor", enabled: true, node: "office-mini", kind: "daemon", labels: ["billing"], status: { state: "crash-looping", restarts: 3, failures: 3, last_exit: "exit code 1", last_error: "The card provider did not answer" } },
   { name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } },
