@@ -19,7 +19,7 @@ pub enum Work {
     /// id that does not parse is the handler's 400.
     Rule(String),
     /// A new selection rule (the body's `rule`, when it parses): a bot adds
-    /// one only for its own work (`rule::check_bot_rule`).
+    /// one for its own work or with a runtime grant.
     NewRule(Option<axe_core::rule::NewRule>),
     /// A task by id (an id that does not parse, or no such task: the
     /// handler's 400 or 404).

@@ -89,6 +89,9 @@ pub const SHELL_TTL: i64 = 86_400;
 /// never `*`. No bot role holds it; only the owner grants it.
 pub const DOC_ATTACH: &str = "doc.attach";
 
+/// Delegating label rules on `label:<name>` or `*`. Only the owner grants it.
+pub const LABEL_RUNTIME: &str = "label.runtime";
+
 /// The [`DOC_ATTACH`] resource for the docs under `policy/`.
 pub const POLICY: &str = "policy";
 
@@ -129,6 +132,7 @@ pub const PERMS: &[&str] = &[
     TUNNEL_SHELL,
     "admission.manage",
     "label.rename",
+    LABEL_RUNTIME,
     "setup.rw",
     "pin.rw",
     "owner.identity",
@@ -197,7 +201,7 @@ pub fn role_perms(role: &str) -> Option<&'static [&'static str]> {
 }
 
 /// One grant: a role or a single permission on a resource (`*`,
-/// `bot:<name>` or, for [`DOC_ATTACH`], a doc scope).
+/// `bot:<name>`, `label:<name>` or a doc scope).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub role: bool,
@@ -387,8 +391,8 @@ pub fn actor_ok(principal: &str, actor: Option<&str>) -> bool {
 }
 
 /// Adds a binding: `principal` gets role or permission `name` on
-/// `resource`. Requires `iam.admin`. Only the owner can grant `bot.runtime`
-/// and [`DOC_ATTACH`], including through a wildcard. Audits the change and
+/// `resource`. Requires `iam.admin`. Only the owner can grant `bot.runtime`,
+/// [`LABEL_RUNTIME`] and [`DOC_ATTACH`], including through a wildcard. Audits the change and
 /// returns whether it was new.
 #[allow(clippy::too_many_arguments)]
 pub fn grant(
@@ -411,7 +415,12 @@ pub fn grant(
     }
     // Even a delegated IAM administrator cannot grant these directly or via
     // an all-permissions binding.
-    if caller.principal != OWNER && matches!(name, "bot.runtime" | DOC_ATTACH | "*" | ROLE_OWNER) {
+    if caller.principal != OWNER
+        && matches!(
+            name,
+            "bot.runtime" | LABEL_RUNTIME | DOC_ATTACH | "*" | ROLE_OWNER
+        )
+    {
         return Err(crate::db::Forbidden(format!("only the owner may grant {name}")).into());
     }
     if role && role_perms(name).is_none() {
@@ -426,6 +435,13 @@ pub fn grant(
                 "{DOC_ATTACH} applies to one named scope: global, label:<name>, owner:<name>, \
                  repo:<name> or {POLICY}, not {resource:?}"
             );
+        }
+    } else if !role && name == LABEL_RUNTIME {
+        if resource != "*" {
+            let label = resource.strip_prefix("label:").with_context(|| {
+                format!("{LABEL_RUNTIME} applies to label:<name> or *, not {resource:?}")
+            })?;
+            crate::db::validate_name("label", label)?;
         }
     } else if resource != "*" && !resource.starts_with("bot:") {
         bail!("a resource is * or bot:<name>, not {resource:?}");
@@ -543,12 +559,12 @@ pub fn acts_as(conn: &Connection, ctx: &Ctx) -> Result<Option<String>> {
     Ok(owner.filter(|o| o.starts_with("bot:")))
 }
 
-/// Whether `ctx` may use `perm` on `resource` (`*`, `bot:<name>` or, for
-/// [`DOC_ATTACH`], a doc scope): the principal's bindings grant it
+/// Whether `ctx` may use `perm` on `resource` (`*`, `bot:<name>`,
+/// `label:<name>` or a doc scope): the principal's bindings grant it
 /// ([`effective_perm`]: on another bot, `bot.self` needs `bot.control`) and, when the credential carries a role
 /// override, that role has it too (an override only ever narrows).
 pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result<bool> {
-    let own = if resource.starts_with("bot:") || perm == DOC_ATTACH {
+    let own = if resource.starts_with("bot:") || matches!(perm, DOC_ATTACH | LABEL_RUNTIME) {
         acts_as(conn, ctx)?
     } else {
         None
@@ -696,6 +712,17 @@ pub struct Binding {
     pub resource: String,
     pub created_by: String,
     pub created_at: String,
+}
+
+/// Does anyone hold this permission on this exact name? Wildcards cover
+/// both sides of a rename and cannot change access when a name moves.
+pub fn granted_on(conn: &Connection, perm: &str, resource: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM iam_bindings
+         WHERE grant_kind='perm' AND grant_name=?1 AND resource=?2)",
+        params![perm, resource],
+        |row| row.get(0),
+    )?)
 }
 
 /// Bindings, oldest first, optionally of one principal and/or on one
@@ -1609,6 +1636,51 @@ mod tests {
     }
 
     #[test]
+    fn label_runtime_resources_and_delegation() {
+        let conn = db();
+        let owner = Ctx {
+            principal: OWNER.into(),
+            ..Ctx::default()
+        };
+        let admin = Ctx {
+            principal: "bot:admin".into(),
+            ..Ctx::default()
+        };
+        let bind = |caller, perm, resource| {
+            grant(
+                &conn,
+                caller,
+                &By::system(),
+                "bot:admin",
+                false,
+                perm,
+                resource,
+                None,
+                1,
+            )
+        };
+        assert!(!check(&conn, &admin, "label.runtime", "label:docs").unwrap());
+        bind(&owner, "iam.admin", "*").unwrap();
+        for perm in ["label.runtime", "*"] {
+            assert!(bind(&admin, perm, "*").is_err());
+        }
+        for scope in [
+            "label:",
+            "label:*",
+            "label:bad name",
+            "bot:worker",
+            "global",
+            "docs",
+        ] {
+            assert!(bind(&owner, "label.runtime", scope).is_err(), "{scope}");
+        }
+        assert!(bind(&owner, "bot.runtime", "label:docs").is_err());
+        bind(&owner, "label.runtime", "label:docs").unwrap();
+        assert!(check(&conn, &admin, "label.runtime", "label:docs").unwrap());
+        assert!(!check(&conn, &admin, "label.runtime", "label:other").unwrap());
+    }
+
+    #[test]
     fn roles_name_known_perms_only() {
         for (role, perms) in ROLES {
             for p in *perms {
@@ -1621,6 +1693,7 @@ mod tests {
         for r in [ROLE_BOT, ROLE_NODE, ROLE_OPS, ROLE_STATS] {
             assert!(!role_perms(r).unwrap().contains(&"iam.admin"), "{r}");
             assert!(!role_perms(r).unwrap().contains(&"bot.runtime"), "{r}");
+            assert!(!role_perms(r).unwrap().contains(&LABEL_RUNTIME), "{r}");
         }
         assert!(!BOT_PERMS.iter().any(|p| p.starts_with("dispatcher.")));
         // Security config is the human's (store doc

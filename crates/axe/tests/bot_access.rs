@@ -811,3 +811,65 @@ fn a_bot_does_not_approve_the_owners_task() {
     );
     assert_eq!(s, 403, "{v}");
 }
+
+#[test]
+fn label_runtime_rename_preserves_access_at_both_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (_, a, b) = two_bots(&srv);
+    srv.ok(&["rule", "add", "--match", "label=old", "--use", "codex"]);
+    srv.ok(&[
+        "iam",
+        "grant",
+        "bot:a",
+        "--perm",
+        "label.runtime",
+        "--on",
+        "label:planned",
+    ]);
+    srv.ok(&[
+        "iam",
+        "grant",
+        "bot:b",
+        "--perm",
+        "label.runtime",
+        "--on",
+        "label:old",
+    ]);
+    // Test each end independently, including a grant on a name with no
+    // label yet, and an unrelated bot taking a holder's access away.
+    srv.ok(&["rule", "add", "--match", "label=plain", "--use", "codex"]);
+    for (token, from, to) in [
+        (&a, "plain", " planned "),
+        (&b, "plain", "planned"),
+        (&a, "old", "new"),
+        (&b, "old", "new"),
+    ] {
+        let (status, err) = call(
+            &srv,
+            "POST",
+            &format!("/api/labels/{from}/rename"),
+            token,
+            Some(json!({"to":to,"why":"rename"})),
+        );
+        assert_eq!(status, 403, "{err}");
+        assert!(
+            err["error"].as_str().unwrap().contains("label.runtime"),
+            "{err}"
+        );
+    }
+    assert!(srv.ok(&["rule", "list"]).contains("label=old"));
+    srv.ok(&["label", "rename", "old", "new", "--why", "rename"]);
+    assert!(srv.ok(&["rule", "list"]).contains("label=new"));
+    srv.ok_as(
+        "bot:a",
+        &[
+            "label",
+            "rename",
+            "new",
+            "fresh",
+            "--why",
+            "no scoped grant",
+        ],
+    );
+}

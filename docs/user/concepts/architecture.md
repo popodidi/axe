@@ -190,8 +190,8 @@ login and the default harness has none.
 
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)
-or a bot's. A bot, or a task run of a task it owns, adds a rule confined to its
-own area only: either `bot=<itself>`, alone or with `channel=` (its own model/effort and failover rule), or
+or a bot's. By default a bot, or a run of a task it owns, adds a rule in its
+own area: either `bot=<itself>`, alone or with `channel=` (its own model/effort and failover rule), or
 `owner=bot:<itself>` plus optional `label`, `workload` or `repo`
 (`rule::check_bot_rule`), and each `--use` entry needs a runtime in its node's
 last report that serves it and is neither disabled nor still being added
@@ -208,8 +208,12 @@ its last `session_agent` among healthy siblings, with no cross-harness
 spillover). The owner can delegate primary, backup, and `bot=<target>` rule selection on
 specific bots or all bots with
 [`bot.runtime`](../reference/api.md#delegating-runtime-selection).
-Runtime management, logins, repos, labels, node placement, shared rules and
-the default rule stay the owner's. Ownership does not change selection: a bot rule competes by
+With `label.runtime` on a label or `*`, a bot can add or remove a rule
+matching that label alone. Such rules stay shared (`rules.owner` is null).
+Adding `owner=bot:<target>` for another bot's tasks requires both grants
+to add or remove the rule. The target owns a rule added this way.
+Runtime management, logins, repos, bot labels, node placement, other shared
+rules and the default rule stay the owner's. Ownership does not change selection: a bot rule competes by
 specificity, then priority, then age like any other, so
 `owner=bot:x,label=writing` (two keys) beats the owner's `label=writing`
 for x's writing tasks, the owner's rule still decides every other bot's,

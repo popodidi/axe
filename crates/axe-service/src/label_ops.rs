@@ -1,4 +1,5 @@
 //! Label rename (`label.rename`).
+use axe_core::iam;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -46,8 +47,37 @@ pub static RENAME: Op = Op {
         let b: RenameBody = call.req.json()?;
         crate::doc_ops::may_rename_label(call, name, &b.to)?;
         let actor = call.caller.actor(b.who.actor, b.who.session);
+        // Rules move, IAM bindings stay on their names. A bot must not
+        // transfer access to the new name or take it from another holder.
+        let mut conn = call.host.conn(false);
+        if let Some(ctx) = call
+            .caller
+            .bot
+            .as_ref()
+            .filter(|_| call.caller.owned_work_gated())
+        {
+            for label in [name.trim(), b.to.trim()] {
+                let resource = format!("label:{label}");
+                if iam::granted_on(&conn, iam::LABEL_RUNTIME, &resource)? {
+                    drop(conn);
+                    let why = format!(
+                        "{} may not rename label {name} to {}: label.runtime is granted on \
+                         {resource} and does not move. Ask the owner to rename it",
+                        ctx.principal, b.to
+                    );
+                    return Err(crate::host::security_denial(
+                        call.host,
+                        call.caller,
+                        ctx,
+                        call.req,
+                        &why,
+                        &resource,
+                    ));
+                }
+            }
+        }
         let renamed = axe_core::label::rename(
-            &mut call.host.conn(false),
+            &mut conn,
             &actor,
             &axe_core::label::Request {
                 from: name,
@@ -58,6 +88,7 @@ pub static RENAME: Op = Op {
             },
             Some(call.host.docs()),
         )?;
+        drop(conn);
         let warnings = call.host.label_rename_warnings(name, &renamed.to);
         Reply::ok(json!({"renamed": renamed, "warnings": warnings}))
     },

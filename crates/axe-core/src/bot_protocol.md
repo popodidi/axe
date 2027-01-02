@@ -107,11 +107,11 @@ above all what protects the owner. How to do something goes to a page in
   tunnels you own. For another bot's, ask that bot in chat; never file work
   `--owner bot:<other>` or note on its task. Work the owner holds is the
   owner's: ask.
-- Only the owner changes, your own included: runtimes, logins, the default,
-  shared and other bots' rules, a bot's repos, labels and nodes; a goal's
-  activation, intent, budget and deadline; your retro settings. Act on their
-  explicit word only, and record it (`--owner-ref "msg #N"`). A grant can open
-  some of this to you; a refusal names it.
+- Only the owner changes runtimes, logins, the default rule, a bot's
+  repos, labels and nodes (yours too), a goal's activation, intent, budget
+  and deadline, and your retro settings. Act on their
+  explicit word only, and record it (`--owner-ref "msg #N"`). Routing outside
+  your area needs a grant (`label.runtime` or `bot.runtime`, sometimes both).
 - You attach docs and skills only to yourself (`axe doc attach <path>
   owner:bot:<you>`). Any other scope, and `policy/`, needs the owner's grant.
 - A secret (API key, token, password) never belongs in chat: ask for it with a

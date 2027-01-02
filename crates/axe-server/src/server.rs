@@ -845,19 +845,21 @@ fn with_spend(st: &State, view: &mut serde_json::Value) {
 }
 
 /// The runtimes a rule is checked against, each tagged with its node
-/// (`node`: the node id): a rule scoped to a bot (owning it, or matching
+/// (`node`: the node id): a rule scoped to a bot (matching
 /// `owner=bot:<b>` / `bot=<b>`) uses its allowed nodes' reports, a shared
 /// rule every node's. An explicit `node/runtime` tuple must name an
 /// enrolled node, within the bot's allowed nodes for a scoped rule (the G3
-/// ceiling: a bot writes tuples only on its own allowed nodes); a bot's own
-/// rule uses only runtimes its nodes have and are enabled.
+/// ceiling: a bot writes tuples only on its own allowed nodes); a bot caller
+/// must find an enabled match for each entry, including in shared rules.
 fn rule_runtimes(
     st: &State,
-    owner: Option<&str>,
+    caller_bot: Option<&str>,
     rule: &crate::rule::NewRule,
 ) -> Result<Vec<serde_json::Value>> {
-    let scope = owner
-        .or(rule.matcher.owner.as_deref())
+    let scope = rule
+        .matcher
+        .owner
+        .as_deref()
         .and_then(|o| o.strip_prefix("bot:"))
         .or(rule.matcher.bot.as_deref());
     let allowed: Option<Vec<String>> = match scope {
@@ -892,7 +894,7 @@ fn rule_runtimes(
             }
         }
     }
-    if owner.is_none() && rule.uses.iter().all(|u| crate::harness::known(&u.harness)) {
+    if caller_bot.is_none() && rule.uses.iter().all(|u| crate::harness::known(&u.harness)) {
         return Ok(vec![]);
     }
     let nodes: Vec<String> = match &allowed {
@@ -916,7 +918,9 @@ fn rule_runtimes(
             list.push(r);
         }
     }
-    let Some(owner) = owner else { return Ok(list) };
+    let Some(caller) = caller_bot else {
+        return Ok(list);
+    };
     let shown = nodes
         .iter()
         .map(|n| node_shown(n))
@@ -953,8 +957,8 @@ fn rule_runtimes(
         return Err(HttpError(
             403,
             format!(
-                "{owner} may not add this rule: {why}; a bot's rule uses only runtimes its \
-                 nodes have and are enabled (`axe runtimes list --node ID`), and adding or \
+                "{caller} may not add this rule: {why}; a bot's rule uses only runtimes that \
+                 are enabled on a matching node (`axe runtimes list --node ID`), and adding or \
                  enabling one is the owner's: ask the owner"
             ),
         )
@@ -1386,10 +1390,10 @@ impl axe_service::Host for State {
 
     fn rule_runtimes(
         &self,
-        owner: Option<&str>,
+        caller_bot: Option<&str>,
         rule: &crate::rule::NewRule,
     ) -> Result<Vec<serde_json::Value>, axe_service::ServiceError> {
-        rule_runtimes(self, owner, rule).map_err(service_error)
+        rule_runtimes(self, caller_bot, rule).map_err(service_error)
     }
 
     fn runtime_config(

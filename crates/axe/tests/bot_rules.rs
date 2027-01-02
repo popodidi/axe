@@ -74,7 +74,7 @@ fn rm_as(s: &Server, who: &str, id: i64) -> (u16, Value) {
 fn add_as(s: &Server, who: &str, matcher: Value, uses: &[&str]) -> (u16, Value) {
     let uses: Vec<Value> = uses
         .iter()
-        .map(|u| serde_json::to_value(u.parse::<axe::rule::Use>().unwrap()).unwrap())
+        .map(|u| serde_json::to_value(axe::rule::Use::rule_entry(u)).unwrap())
         .collect();
     post_as(
         s,
@@ -665,6 +665,8 @@ fn runtime_grant_is_owner_only_scoped_and_revocable() {
     s.ok(&["iam", "grant", "bot:ops", "--perm", "iam.admin"]);
     for mut body in [
         json!({"perm":"bot.runtime"}),
+        json!({"perm":"label.runtime","resource":"label:docs"}),
+        json!({"perm":"label.runtime"}),
         json!({"perm":"*"}),
         json!({"role":"roles/owner"}),
     ] {
@@ -707,7 +709,7 @@ fn task_runtime_edit_uses_and_records_its_owning_bot() {
     .unwrap();
     let out = s
         .cli(&["bot", "set", "x", "--agent", "codex-1", "--why", "switch"])
-        .env("AXE_TOKEN", token)
+        .env("AXE_TOKEN", &token)
         .env("AXE_ACTOR", "agent")
         .output()
         .unwrap();
@@ -720,6 +722,55 @@ fn task_runtime_edit_uses_and_records_its_owning_bot() {
             .any(|e| e["kind"] == "agent" && e["actor"] == "bot:ops"),
         "{log}"
     );
+
+    let as_task = |args: &[&str]| {
+        s.cli(args)
+            .env("AXE_TOKEN", &token)
+            .env("AXE_ACTOR", "agent")
+            .output()
+            .unwrap()
+    };
+    let args = [
+        "rule",
+        "add",
+        "--match",
+        "label=docs",
+        "--use",
+        "codex",
+        "--why",
+        "task routing",
+    ];
+    let denied = as_task(&args);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr)
+            .contains("axe iam grant bot:ops --perm label.runtime --on label:docs"),
+        "{denied:?}"
+    );
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "label.runtime",
+        "--on",
+        "label:docs",
+    ]);
+    let added = as_task(&args);
+    assert!(added.status.success(), "{added:?}");
+    let id = rule_id(&String::from_utf8_lossy(&added.stdout));
+    let removed = as_task(&["rule", "rm", &id.to_string(), "--why", "task finished"]);
+    assert!(removed.status.success(), "{removed:?}");
+    let log = s.get("/api/rules/events");
+    for (kind, reason) in [("added", "task routing"), ("removed", "task finished")] {
+        assert!(
+            log.as_array().unwrap().iter().any(|e| e["rule_id"] == id
+                && e["kind"] == kind
+                && e["actor"] == "bot:ops"
+                && e["body"]["why"] == reason),
+            "{log}"
+        );
+    }
 }
 
 #[test]
@@ -1090,4 +1141,192 @@ fn a_bot_without_its_own_rule_gets_one() {
     assert_eq!(runs_on(&s), (json!("claude"), Value::Null, vec![]));
     s.ok(&["bot", "set", "x", "--agent", "claude", "--why", "test"]);
     assert_eq!(runs_on(&s).2, ["claude"]);
+}
+
+#[test]
+fn label_runtime_is_scoped_shared_revocable_and_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    for bot in ["ops", "worker"] {
+        seed_bot(&s.db, bot);
+    }
+    report(
+        &s,
+        json!([
+            rt("codex-1", "codex", "ok"),
+            rt("claude-1", "claude-code", "disabled")
+        ]),
+    );
+    let add = |m| add_as(&s, "bot:ops", m, &["codex"]);
+    let docs = json!({"label":"docs"});
+    let id = rule_id(&s.ok(&["rule", "add", "--match", "label=docs", "--use", "codex"]));
+    for (status, error) in [add(docs.clone()), rm_as(&s, "bot:ops", id)] {
+        assert_eq!(status, 403, "{error}");
+        assert_eq!(error["missing_perm"], "label.runtime", "{error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("axe iam grant bot:ops --perm label.runtime --on label:docs"),
+            "{error}"
+        );
+    }
+    let bind = |verb: &str, who: &str, scope: &str| {
+        s.ok(&["iam", verb, who, "--perm", "label.runtime", "--on", scope]);
+    };
+    bind("grant", "bot:ops", "label:docs");
+    let access = s.get("/api/iam/bindings");
+    assert!(access["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["principal"] == "bot:ops"
+            && b["grant"] == "label.runtime"
+            && b["resource"] == "label:docs"));
+    assert_eq!(rm_as(&s, "bot:ops", id).0, 200);
+    for m in [
+        json!({}),
+        json!({"label":"other"}),
+        json!({"goal":"g"}),
+        json!({"repo":"r"}),
+        json!({"workload":"fix"}),
+        json!({"label":"docs","repo":"r"}),
+        json!({"label":"docs","owner":"human"}),
+        json!({"label":"docs","bot":"worker"}),
+    ] {
+        assert_eq!(add(m.clone()).0, 403, "{m}");
+    }
+    for bad in ["claude-code", "claude-1", "unknown"] {
+        let (status, err) = add_as(&s, "bot:ops", docs.clone(), &["codex", bad]);
+        assert_eq!(status, 403, "{bad}: {err}");
+    }
+    let id = rule_id(&s.ok_as(
+        "bot:ops",
+        &[
+            "rule",
+            "add",
+            "--match",
+            "label=docs",
+            "--use",
+            "codex::high",
+            "--why",
+            "review docs",
+        ],
+    ));
+    assert!(s.get("/api/rules")[0]["owner"].is_null());
+    s.ok(&[
+        "task",
+        "add",
+        "--title",
+        "review",
+        "--owner",
+        "bot:worker",
+        "--label",
+        "docs",
+    ]);
+    let out = s.ok(&["rule", "explain", "--task", "1"]);
+    assert!(
+        out.contains(&format!("rule:{id} (label=docs) owned by owner"))
+            && out.contains("codex::high"),
+        "{out}"
+    );
+    bind("revoke", "bot:ops", "label:docs");
+    assert_eq!(add(docs).0, 403);
+    assert_eq!(rm_as(&s, "bot:ops", id).0, 403);
+    bind("grant", "bot:worker", "*");
+    s.ok_as(
+        "bot:worker",
+        &["rule", "rm", &id.to_string(), "--why", "restore defaults"],
+    );
+    assert_eq!(
+        add_as(&s, "bot:worker", json!({"label":"other"}), &["codex"]).0,
+        200
+    );
+    let events: Vec<Value> = serde_json::from_str(&s.ok(&["rule", "log", "--json"])).unwrap();
+    for (kind, actor, why) in [
+        ("added", "bot:ops", "review docs"),
+        ("removed", "bot:worker", "restore defaults"),
+    ] {
+        assert!(
+            events.iter().any(|e| e["rule_id"] == id
+                && e["kind"] == kind
+                && e["actor"] == actor
+                && e["body"]["why"] == why),
+            "{events:?}"
+        );
+    }
+}
+
+#[test]
+fn label_runtime_for_another_bots_tasks_requires_both_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    for bot in ["ops", "worker"] {
+        seed_bot(&s.db, bot);
+    }
+    report(&s, json!([rt("codex-1", "codex", "ok")]));
+    let matcher = json!({"label":"docs","owner":"bot:worker"});
+    let add = || add_as(&s, "bot:ops", matcher.clone(), &["codex"]);
+    let bind = |verb: &str, perm: &str, scope: &str| {
+        s.ok(&["iam", verb, "bot:ops", "--perm", perm, "--on", scope]);
+    };
+    let id = rule_id(&s.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=docs",
+        "--match",
+        "owner=bot:worker",
+        "--use",
+        "codex",
+    ]));
+    let refused = |missing: &str| {
+        for (status, err) in [add(), rm_as(&s, "bot:ops", id)] {
+            assert_eq!(status, 403, "{err}");
+            assert_eq!(err["missing_perm"], missing, "{err}");
+            assert!(err["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("axe iam grant bot:ops --perm {missing} --on ")));
+        }
+    };
+    bind("grant", "bot.control", "*");
+    refused("label.runtime");
+    assert_eq!(
+        add_as(&s, "bot:ops", json!({"label":"docs"}), &["codex"]).0,
+        403
+    );
+    bind("revoke", "bot.control", "*");
+    bind("grant", "bot.runtime", "bot:worker");
+    refused("label.runtime");
+    bind("revoke", "bot.runtime", "bot:worker");
+    bind("grant", "label.runtime", "label:docs");
+    refused("bot.runtime");
+    bind("grant", "bot.control", "*");
+    refused("bot.runtime");
+    bind("revoke", "bot.control", "*");
+    bind("grant", "bot.runtime", "bot:worker");
+    assert_eq!(rm_as(&s, "bot:ops", id).0, 200);
+    let (status, rule) = add();
+    assert_eq!(status, 200, "{rule}");
+    assert_eq!(rule["owner"], "bot:worker");
+    let id = rule["id"].as_i64().unwrap();
+    let event = &s.get("/api/rules/events")[0];
+    assert_eq!(event["actor"], "bot:ops");
+    assert_eq!(
+        event["body"]["why"],
+        "label.runtime on label:docs and bot.runtime on bot:worker"
+    );
+    for m in [
+        json!({"label":"other","owner":"bot:worker"}),
+        json!({"owner":"bot:worker","label":"docs","repo":"r"}),
+        json!({"owner":"bot:worker","label":"docs","workload":"fix"}),
+    ] {
+        assert_eq!(add_as(&s, "bot:ops", m.clone(), &["codex"]).0, 403, "{m}");
+    }
+    // General control cannot remove this bot-owned rule after revocation.
+    bind("grant", "bot.control", "*");
+    bind("revoke", "label.runtime", "label:docs");
+    assert_eq!(rm_as(&s, "bot:ops", id).0, 403);
+    assert_eq!(rm_as(&s, "bot:worker", id).0, 200);
 }

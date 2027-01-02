@@ -141,8 +141,9 @@ The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
 `bot.reach` on it, `axe bot access deny` takes it back and `axe bot access
 show <bot>` lists who may reach it. `axe iam list|grant|revoke` manage any
-binding (a role or one permission, on `*` or `bot:<name>`; `doc.attach` is on
-a [doc scope](#delegating-doc-scopes)), e.g.
+binding (a role or one permission on `*` or `bot:<name>`, with `label:<name>`
+or `*` for `label.runtime` and a [doc scope](#delegating-doc-scopes) for
+`doc.attach`), e.g.
 `axe iam grant bot:ops --perm bot.control --on bot:worker`. Both are
 `GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
 need `iam.admin` (the owner), are recorded in `iam_events` and send the
@@ -166,10 +167,46 @@ each selected runtime (and every `--use` entry in the rule) as enabled. Use
 `none` to clear the backup. The target's [bot log](../primitives/bot.md#runtime-settings)
 and `axe rule log` record each change with the acting bot and reason.
 
-The grant gives no control over other settings, `owner=bot:<target>` task
-rules, shared rules, runtime creation or logins. If any field needs permission
-the caller lacks, the server refuses the whole request with 403. A bot can
-still change its own backup and `bot=<self>` rules (alone or with `channel`) without a grant.
+To delegate routing for tasks with a particular label, the owner runs
+
+```sh
+axe iam grant bot:ops --perm label.runtime --on label:docs
+```
+
+Now `ops` or a run of a task it owns can add a shared rule and remove any
+rule matching just that label, including one the owner added. For example,
+
+```sh
+axe rule add --match label=docs --use codex --use claude-code --why "Prefer Codex for docs"
+axe rule explain --task 42
+axe rule rm 7 --why "Restore the default for docs"
+```
+
+Use the actual task and rule ids. Each entry needs an enabled runtime
+in at least one node's report, on that specific node for `node/runtime`.
+Pending runtimes do not count. At placement the task still runs only on
+its owner's allowed nodes. The rule stays shared, so any holder for that
+label can replace it. `axe rule log` shows the acting bot and the reason
+given with `--why`. If omitted for a delegated label rule, the log records
+the permissions used.
+
+To add or remove a rule matching both `label=docs` and `owner=bot:worker`,
+`ops` needs **both** grants above. A rule it adds belongs to `bot:worker`
+and uses only enabled runtimes on that bot's allowed nodes. The label grant
+covers no other combination. A bot can still route its own tasks with
+`owner=bot:<itself>` and change its own backup and `bot=<self>` rules
+(with or without `channel`) without a grant.
+
+Use `--on '*'` for all labels. Revoke a named grant with
+`axe iam revoke bot:ops --perm label.runtime --on label:docs`. Grants
+stay with the name when the owner renames a label. A bot cannot rename
+a label into or out of a name with a specific `label.runtime` grant.
+
+Only the owner can grant either runtime permission, even with delegated
+IAM administration. Neither comes with the default bot role or
+`bot.control`. A missing grant gives a 403 naming the permission and
+the command the owner can run. Neither grant covers the default rule,
+runtime creation, logins, or changes to a bot's labels, repos or nodes.
 
 ### Delegating doc scopes
 
@@ -211,10 +248,12 @@ bot creation). A bot or task run credential changes only its own work
 (`work_denial`): a task, goal, routine, service or tunnel whose owner is
 itself (a task run: its task's owner), or another bot's with `bot.control`
 on `bot:<name>`. Selection rules are owned work too: a rule's `owner` is
-`bot:<name>` or absent (the human owner's); a bot adds one only for its own
+`bot:<name>` or absent (shared). By default a bot adds rules for its own
 work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`) or its
 own runs (match `bot=<itself>`, alone or with `channel`; both on
-runtimes the node reports enabled) and removes only its own. Creating work for another owner (a task, goal or routine
+runtimes the node reports enabled). It can remove any rule confined to
+its own area, including one the owner added. The owner can also
+[delegate bot and label rules](#delegating-runtime-selection). Creating work for another owner (a task, goal or routine
 `owner`, a service with `owner` `bot:<other>`, a tunnel for
 `bot:<other>` or `task:<N>`), moving one's own to it, and every write on
 another's (task notes, artifacts, edits, waits, escalations, aborts;
@@ -243,8 +282,10 @@ The owner manages security config. A bot or task run can read it. `roles/bot.def
 `admission.manage`, `repo.rw`, `setup.rw` or `pin.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
 set|rm`, `axe pin add|set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
-own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
-reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
+own area. `POST /api/rules` and `DELETE /api/rules/<id>` are [owned work](#owned-work).
+Shared label rules require [`label.runtime`](#delegating-runtime-selection),
+and adding another bot's task owner to the match also requires `bot.runtime`.
+The reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`, `/api/pins`) need only `stats.read`.
 On top of the route table (`check_bot_exec_fields` in
 `crates/axe-service/src/bot_ops.rs` and `security_gate` in
@@ -968,7 +1009,8 @@ CLI and the registry against each other.
 | `store.stats` | Read | `GET /api/store/stats` | | | `doc.rw` | |
 | `telemetry.max` | Read | `GET /api/telemetry` | | | `task.rw` | |
 
-`rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
+`rule.add` takes `{"rule": {"match", "use", "priority"}}`. Both `rule.add` and
+`rule.rm` accept an optional top-level `why` for the event body. `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
 `?task=<id>` or `?bot=<name>`, the latter with an optional
 `&channel=axe_chat|telegram|background` or `&context=<key>` for its runs there

@@ -409,10 +409,7 @@ pub(crate) fn may_rename_label(call: &Call, from: &str, to: &str) -> Result<(), 
     let (from, to) = (from.trim(), to.trim());
     let mut scopes = call.host.docs().renamed_scopes(from, to)?;
     let named = doc::Scope::Label(to.into()).to_string();
-    let granted = iam::bindings(&call.host.conn(true), None, Some(&named))?
-        .iter()
-        .any(|b| b.resource == named);
-    if granted {
+    if iam::granted_on(&call.host.conn(true), iam::DOC_ATTACH, &named)? {
         scopes.insert(doc::Scope::Label(from.into()));
     }
     let policy = [from, to].into_iter().any(doc::is_policy);

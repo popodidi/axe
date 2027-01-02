@@ -196,3 +196,51 @@ fn a_bot_uses_only_its_own_nodes_runtimes() {
     assert_eq!(claude["name"], "claude-1", "{view}");
     assert!(!claude.to_string().contains("\"y\""), "{view}");
 }
+
+#[test]
+fn label_runtime_checks_shared_entries_across_nodes_and_scoped_entries_on_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    report(&s, "a", json!([rt("claude-1", "claude-code")]));
+    report(&s, "b", json!([rt("codex-1", "codex")]));
+    for (bot, node, runtime) in [("ops", "a", "claude-1"), ("worker", "b", "codex-1")] {
+        let (ok, text) = add(&s, dir.path(), bot, runtime, Some(node));
+        assert!(ok, "{text}");
+    }
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "label.runtime",
+        "--on",
+        "label:docs",
+    ]);
+    s.ok(&[
+        "iam",
+        "grant",
+        "bot:ops",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "bot:worker",
+    ]);
+    let rule = |target: bool, entry: &str| {
+        let mut args = vec!["rule", "add", "--match", "label=docs", "--use", entry];
+        if target {
+            args.extend(["--match", "owner=bot:worker"]);
+        }
+        out(s.run_as("bot:ops", &args))
+    };
+    for (target, entry, expected) in [
+        (false, "codex", true),
+        (false, "a/codex-1", false),
+        (false, "b/codex-1", true),
+        (true, "claude-code", false),
+        (true, "a/claude-1", false),
+        (true, "b/codex-1", true),
+    ] {
+        let (ok, text) = rule(target, entry);
+        assert_eq!(ok, expected, "{target} {entry}: {text}");
+    }
+}

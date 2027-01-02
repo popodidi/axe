@@ -10,8 +10,9 @@
 //! row in `rule_events`.
 //!
 //! A rule has an owner (`rules.owner`): none is the human owner's (every
-//! rule from before v49, and any the owner adds); `bot:<name>` is a rule a
-//! bot added for its own area ([`check_bot_rule`]). A bot adds rules for its
+//! rule from before v49, any the owner adds, and delegated shared label
+//! rules); `bot:<name>` identifies the bot whose area a rule covers
+//! ([`check_bot_rule`]). Without delegation a bot adds rules for its
 //! own area (`bot=<name>` or `owner=bot:<name>`) and removes any rule confined
 //! to its own area ([`in_bot_area`], including owner-created ones); the owner
 //! adds and removes any. Ownership changes nothing in selection: a bot rule
@@ -168,6 +169,18 @@ impl Match {
     pub fn bot_only(&self) -> Option<&str> {
         let keys = 1 + usize::from(self.channel.is_some());
         self.bot.as_deref().filter(|_| self.specificity() == keys)
+    }
+
+    /// A label alone or with just a bot task owner. Match has one label
+    /// slot and rejects repeated keys, so this names exactly one resource.
+    pub fn label_rule(&self) -> Option<&str> {
+        if let Some(owner) = &self.owner {
+            crate::db::validate_name("bot", owner.strip_prefix("bot:")?).ok()?;
+        }
+        let label = self.label.as_deref()?;
+        crate::db::validate_name("label", label).ok()?;
+        let keys = 1 + usize::from(self.owner.is_some());
+        (self.specificity() == keys).then_some(label)
     }
 
     /// Number of keys set: more is more specific.
@@ -794,7 +807,7 @@ fn insert(
     actor: &Actor,
     r: &NewRule,
     owner: Option<&str>,
-    kind: &str,
+    why: Option<&str>,
 ) -> Result<i64> {
     if let Some(o) = owner {
         if !o.starts_with("bot:") {
@@ -823,7 +836,10 @@ fn insert(
     if let Some(o) = owner {
         body["owner"] = json!(o);
     }
-    audit(conn, Some(id), actor, kind, &body)?;
+    if let Some(why) = why {
+        body["why"] = json!(why);
+    }
+    audit(conn, Some(id), actor, "added", &body)?;
     Ok(id)
 }
 
@@ -876,7 +892,7 @@ pub(crate) fn rename_bot(tx: &Transaction, actor: &Actor, old: &str, new: &str) 
 
 /// Adds the owner's rule and logs an `added` event.
 pub fn add(conn: &mut Connection, actor: &Actor, r: &NewRule) -> Result<Rule> {
-    add_owned(conn, actor, r, None, &[])
+    add_owned(conn, actor, r, None, &[], None)
 }
 
 /// Adds a rule owned by `owner` (`bot:<name>`, which must pass
@@ -887,10 +903,11 @@ pub fn add_owned(
     r: &NewRule,
     owner: Option<&str>,
     runtimes: &[Value],
+    why: Option<&str>,
 ) -> Result<Rule> {
     let r = &r.checked_on(runtimes)?;
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let id = insert(&tx, actor, r, owner, "added")?;
+    let id = insert(&tx, actor, r, owner, why)?;
     let rule = get(&tx, id)?;
     tx.commit()?;
     Ok(rule)
@@ -999,7 +1016,7 @@ pub fn put_bot_target(
                 priority: 0,
             },
             None,
-            "added",
+            Some(why),
         )?;
         return Ok(true);
     };
@@ -1135,7 +1152,7 @@ pub fn move_bot_tuples(
 
 /// Removes a rule and logs a `removed` event holding what it was.
 pub fn remove(conn: &mut Connection, actor: &Actor, id: i64) -> Result<Rule> {
-    remove_owned(conn, actor, id, None)
+    remove_owned(conn, actor, id, None, None)
 }
 
 /// [`remove`] by bot `by` (`bot:<name>`): any rule confined to its own area
@@ -1146,6 +1163,7 @@ pub fn remove_owned(
     actor: &Actor,
     id: i64,
     by: Option<&str>,
+    why: Option<&str>,
 ) -> Result<Rule> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let old = get(&tx, id)?;
@@ -1160,13 +1178,11 @@ pub fn remove_owned(
         }
     }
     tx.execute("DELETE FROM rules WHERE id=?1", [id])?;
-    audit(
-        &tx,
-        Some(id),
-        actor,
-        "removed",
-        &serde_json::to_value(&old)?,
-    )?;
+    let mut body = serde_json::to_value(&old)?;
+    if let Some(why) = why {
+        body["why"] = json!(why);
+    }
+    audit(&tx, Some(id), actor, "removed", &body)?;
     tx.commit()?;
     Ok(old)
 }
@@ -1718,24 +1734,26 @@ mod tests {
             &new(&["bot=x"], &["claude-code:opus:high"], 0),
             Some("bot:x"),
             &[],
+            None,
         )
         .unwrap();
 
         // bot:x removes owner-created rules in its own area.
-        remove_owned(&mut c, &bot_x, r_bot.id, Some("bot:x")).unwrap();
-        remove_owned(&mut c, &bot_x, r_work.id, Some("bot:x")).unwrap();
+        remove_owned(&mut c, &bot_x, r_bot.id, Some("bot:x"), None).unwrap();
+        remove_owned(&mut c, &bot_x, r_work.id, Some("bot:x"), None).unwrap();
         // bot:x is refused on shared, default, and other-bot rules.
         for id in [r_label.id, r_def.id, r_other.id] {
-            let err = remove_owned(&mut c, &bot_x, id, Some("bot:x")).unwrap_err();
+            let err = remove_owned(&mut c, &bot_x, id, Some("bot:x"), None).unwrap_err();
             assert!(
                 err.downcast_ref::<db::Forbidden>().is_some(),
                 "expected Forbidden for rule {id}: {err:#}"
             );
         }
         // bot:y cannot remove bot:x's rule.
-        let err = remove_owned(&mut c, &Actor::new("bot:y"), r_self.id, Some("bot:y")).unwrap_err();
+        let err =
+            remove_owned(&mut c, &Actor::new("bot:y"), r_self.id, Some("bot:y"), None).unwrap_err();
         assert!(err.downcast_ref::<db::Forbidden>().is_some());
         // Owner can remove bot:x's rule.
-        remove_owned(&mut c, &owner, r_self.id, None).unwrap();
+        remove_owned(&mut c, &owner, r_self.id, None, None).unwrap();
     }
 }

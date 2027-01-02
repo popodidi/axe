@@ -2344,7 +2344,8 @@ struct IamGrant {
     /// One permission, e.g. bot.reach or service.manage
     #[arg(long)]
     perm: Option<String>,
-    /// What it applies to: `*` (default) or bot:<name>; for doc.attach one
+    /// What it applies to: `*` (default) or bot:<name>. For label.runtime,
+    /// use label:<name> or `*`. For doc.attach use one
     /// scope: global, label:<name>, owner:<name>, repo:<name>, or policy
     #[arg(long = "on", default_value = "*")]
     on: String,
@@ -4098,11 +4099,16 @@ enum RuleCmd {
     /// --use codex::high`, `--match bot=ops --use mac/claude-1 --use
     /// vm/codex-1`, or `--default --use claude-code`. Its `--use` entries
     /// resolve to ordered (node, runtime) tuples and the first usable one
-    /// runs the work. From a bot (or its task run) the rule is confined to
+    /// runs the work. Without delegation a bot (or its task run) stays in
     /// its own area: either `bot=<itself>` (alone or with `channel=`) or
     /// `owner=bot:<itself>` (plus label, workload or repo), its tuples on its allowed nodes, and
-    /// each `--use` needs a runtime there that exists and is enabled
+    /// each `--use` needs a runtime there that exists and is enabled.
+    /// The owner can delegate label rules with label.runtime and bot rules
+    /// with bot.runtime. A label plus another bot's owner needs both.
     Add {
+        /// Reason for the rule log
+        #[arg(long)]
+        why: Option<String>,
         /// KEY=VALUE, repeatable; keys: workload, repo, goal, label, bot (a
         /// bot's runs), owner, channel (bot runs in axe_chat, telegram or
         /// background contexts; with bot= for one bot's, alone for every
@@ -4132,8 +4138,13 @@ enum RuleCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a rule (a bot: any rule confined to its own area; the owner: any)
-    Rm { id: i64 },
+    /// Remove a rule (a bot: its own area or a delegated rule)
+    Rm {
+        id: i64,
+        /// Reason for the rule log
+        #[arg(long)]
+        why: Option<String>,
+    },
     /// How a task or bot is placed: its allowed nodes and constraints
     /// (pinned or requested node), the list it walks (use layer, then the
     /// winning rule), every (node, runtime) tuple in order with its status
@@ -4171,6 +4182,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
     use axe_service::ops::rule as rule_op;
     match command {
         RuleCmd::Add {
+            why,
             matches,
             default: _,
             uses,
@@ -4191,7 +4203,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
             let r: crate::rule::Rule = c.send(
                 rule_op::ADD.method(),
                 &rule_op::ADD.url(&[]),
-                json!({"rule":rule}),
+                json!({"rule":rule, "why":why}),
             )?;
             println!("rule {} added: {}", r.id, format_rule(&r));
         }
@@ -4235,10 +4247,13 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
                 }
             }
         }
-        RuleCmd::Rm { id } => {
+        RuleCmd::Rm { id, why } => {
             let id = id.to_string();
-            let r: crate::rule::Rule =
-                c.send(rule_op::RM.method(), &rule_op::RM.url(&[&id]), json!({}))?;
+            let r: crate::rule::Rule = c.send(
+                rule_op::RM.method(),
+                &rule_op::RM.url(&[&id]),
+                json!({"why":why}),
+            )?;
             println!("rule {} removed: {}", r.id, format_rule(&r));
         }
         RuleCmd::Log { before, json } => {

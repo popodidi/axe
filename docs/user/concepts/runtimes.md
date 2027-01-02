@@ -68,6 +68,14 @@ the next entry. `axe rule explain --task 42` shows the selected entry and
 runtime from the last report, including why earlier entries were skipped.
 The node checks health and load again when it claims the task.
 
+**Label rules.** The owner can [delegate](../reference/api.md#delegating-runtime-selection)
+the example above with `label.runtime` on `label:code-fix` or `*`. Each
+entry must have an enabled match on at least one reporting node, or on
+the named node for a tuple. To restrict that rule to another bot's tasks
+with `--match owner=bot:worker`, the caller also needs `bot.runtime` on
+`bot:worker`. Use `--why` on add and removal to explain the change in
+`axe rule log`.
+
 **Per node.** Each node has its own runtimes. A `--use` entry may name one
 (node, runtime) tuple as `node/runtime[:model[:effort]]`; a bare harness
 entry stands for every runtime of it on the bot's allowed nodes, in allowed

@@ -4,14 +4,25 @@ How a bot changes which runtime, model and effort work runs on, and what it
 hands to the owner when they ask in free text.
 
 - `/runtimes` shows the runtimes; its Routing view is read only.
-- Routing is security config: only the owner changes runtimes, logins, the
-  default rule, shared or other principals' rules and a bot's repos, labels
-  or node (your own included).
+- Only the owner changes runtimes, logins, the default rule and a bot's
+  repos, labels or nodes (your own included). Outside your area, check
+  the owner's grants before changing rules.
 - If the owner granted you `bot.runtime` on a bot or on all bots, you may
   set that bot's `--agent` and `--backup` with `axe bot set` and `--why`, and
   add or remove its `bot=<bot>` rules, alone or with `channel=` (`axe rule add --match bot=<bot>
   --use ...`, `axe rule rm <id>`). Choose enabled runtimes its node reports
   or clear the backup with `none`.
+- With `label.runtime` on `label:docs` or `*`, you or your task run can
+  add and remove shared rules matching just `label=docs`, including the
+  owner's. Use `axe rule add --match label=docs --use codex --why "..."`
+  and `axe rule rm <id> --why "..."`. Check `axe rule log`. Each entry
+  needs an enabled runtime on some node, or on the named node for a tuple.
+  For that label plus `--match owner=bot:<target>` on another bot's tasks,
+  you also need `bot.runtime` on the target. It owns the rule and its
+  allowed nodes must serve the entries. `bot.control` supplies neither grant.
+  If refused, give the owner the grant command from the 403, for example
+  `axe iam grant bot:ops --perm label.runtime --on label:docs`. Only the owner
+  can rename into or out of a name with a specific label grant.
 - Your own area is yours to route (on enabled runtimes your node reports,
   `axe runtimes list`):
   - your own backup runtime: `axe bot set <you> --backup <runtime|none> --why ...`

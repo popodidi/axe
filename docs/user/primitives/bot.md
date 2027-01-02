@@ -79,7 +79,12 @@ axe bot set worker --agent codex-1 --backup claude-1 --why "Switch the primary t
 Both runtimes (and every `--use` entry in a `bot=worker` rule) must be enabled
 on the worker's node. Changing the primary requires an idle bot and starts a
 fresh session on the next run. `axe bot log worker` shows who changed each
-setting and why. See
+setting and why.
+
+To let `ops` route tasks labeled `docs`, the owner runs
+`axe iam grant bot:ops --perm label.runtime --on label:docs`.
+That covers shared `label=docs` rules. For `label=docs` together with
+`owner=bot:worker`, `ops` also needs the `bot.runtime` grant above. See
 [Delegating runtime selection](../reference/api.md#delegating-runtime-selection)
 for how to grant access to all bots or revoke a grant.
 

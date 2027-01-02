@@ -75,7 +75,7 @@
     {
       "id": "rule.add",
       "kind": "write",
-      "summary": "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is confined to its own area",
+      "summary": "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot needs its own area or a runtime grant",
       "http": {
         "method": "POST",
         "path": "/api/rules"
@@ -111,7 +111,7 @@
     {
       "id": "rule.rm",
       "kind": "destructive",
-      "summary": "Remove a rule (a bot: any rule confined to its own area)",
+      "summary": "Remove a rule (a bot: its own area or a delegated rule)",
       "http": {
         "method": "DELETE",
         "path": "/api/rules/{id}"

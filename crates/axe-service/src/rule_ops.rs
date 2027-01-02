@@ -27,7 +27,7 @@ pub static LIST: Op = Op {
 pub static ADD: Op = Op {
     id: "rule.add",
     kind: OpKind::Write,
-    summary: "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot's is confined to its own area",
+    summary: "Add a rule (`{\"rule\": {\"match\", \"use\", \"priority\"}}`); a bot needs its own area or a runtime grant",
     http: Route {
         method: "POST",
         path: "/api/rules",
@@ -45,7 +45,7 @@ pub static ADD: Op = Op {
 pub static RM: Op = Op {
     id: "rule.rm",
     kind: OpKind::Destructive,
-    summary: "Remove a rule (a bot: any rule confined to its own area)",
+    summary: "Remove a rule (a bot: its own area or a delegated rule)",
     http: Route {
         method: "DELETE",
         path: "/api/rules/{id}",
@@ -109,67 +109,112 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(rule::list(&c.host.conn(true))?)
 }
 
+/// Who made the edit and the bot area core should enforce. A shared
+/// label rule has no bot owner, even when a bot made the change.
+struct Edit {
+    actor: axe_core::db::Actor,
+    area: Option<String>,
+    why: Option<String>,
+}
+
+fn edit(
+    conn: &axe_core::Connection,
+    caller: &crate::Caller,
+    who: Who,
+    why: Option<String>,
+    m: &rule::Match,
+    stored_owner: Option<&str>,
+) -> Result<Edit, ServiceError> {
+    let mut edit = Edit {
+        actor: caller.actor(who.actor, who.session),
+        area: None,
+        why,
+    };
+    let Some(ctx) = &caller.bot else {
+        return Ok(edit);
+    };
+    let me = axe_core::iam::acts_as(conn, ctx)?
+        .ok_or_else(|| ServiceError::forbidden("this run acts for no bot"))?;
+    edit.area = if let Some(label) = m.label_rule() {
+        // Recheck under the writer lock. A rename or a reused id can change
+        // the match since the gate, and core has no bot to check for shared rules.
+        if let Some(no) = crate::host::label_rule_denial(conn, ctx, &me, label, m.owner.as_deref())?
+        {
+            return Err(no.error());
+        }
+        if m.owner.as_deref() != Some(&me) {
+            // As for bot runtime edits, attribute a task run's grant to its
+            // owning bot, keeping the session. With no supplied reason, log
+            // the authority used rather than guessing the caller's intent.
+            edit.actor.name = me;
+            if edit.why.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                let mut why = format!("label.runtime on label:{label}");
+                if let Some(target) = &m.owner {
+                    why.push_str(&format!(" and bot.runtime on {target}"));
+                }
+                edit.why = Some(why);
+            }
+        }
+        m.owner.clone()
+    } else if let Some(target) = m.bot_only() {
+        Some(format!("bot:{target}"))
+    } else {
+        Some(stored_owner.unwrap_or(&me).to_string())
+    };
+    Ok(edit)
+}
+
 fn add(c: &Call) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     struct Add {
         rule: NewRule,
+        why: Option<String>,
         #[serde(flatten)]
         who: Who,
     }
     let b: Add = c.req.json()?;
-    // A bot's (or its task run's) rule is its own: for its own work (the
-    // owned-work gate; `rule::check_bot_rule` again in core), or a
-    // `bot=<target>` rule (alone or with `channel=`) delegated via `bot.runtime`/`bot.control` (owned by
-    // `bot:<target>` and validated against `target`'s node's enabled runtimes).
-    let caller_bot = c.caller.acts_as(&c.host.conn(true))?;
-    let owner = match (caller_bot, b.rule.matcher.bot_only()) {
-        (Some(_), Some(target)) => Some(format!("bot:{target}")),
-        (o, _) => o,
-    };
-    let runtimes = c.host.rule_runtimes(owner.as_deref(), &b.rule)?;
-    let actor = c.caller.actor(b.who.actor, b.who.session);
+    let caller_bot = c.caller.bot.as_ref().map(|ctx| ctx.principal.as_str());
+    let runtimes = c.host.rule_runtimes(caller_bot, &b.rule)?;
+    let mut conn = c.host.conn(false);
+    let edit = edit(&conn, c.caller, b.who, b.why, &b.rule.matcher, None)?;
     Reply::ok(rule::add_owned(
-        &mut c.host.conn(false),
-        &actor,
+        &mut conn,
+        &edit.actor,
         &b.rule,
-        owner.as_deref(),
+        edit.area.as_deref(),
         &runtimes,
+        edit.why.as_deref(),
     )?)
 }
 
 fn rm(c: &Call) -> Result<Reply, ServiceError> {
+    #[derive(Deserialize)]
+    struct Remove {
+        why: Option<String>,
+        #[serde(flatten)]
+        who: Who,
+    }
     let id = c.req.param("id");
     let id: i64 = id
         .parse()
         .map_err(|_| ServiceError::bad_request(format!("invalid rule id {id:?}")))?;
-    let b: Who = c.req.json()?;
-    let caller_bot = c.caller.acts_as(&c.host.conn(true))?;
-    let by = match caller_bot {
-        Some(me) => {
-            let conn = c.host.conn(true);
-            let r = rule::get(&conn, id).ok();
-            match r {
-                Some(r) if r.matcher.bot_only().is_some() => {
-                    r.matcher.bot_only().map(|b| format!("bot:{b}"))
-                }
-                Some(r)
-                    if r.owner
-                        .as_deref()
-                        .is_some_and(|o| o.starts_with("bot:") && o != me) =>
-                {
-                    r.owner
-                }
-                _ => Some(me),
-            }
-        }
-        None => None,
-    };
-    let actor = c.caller.actor(b.actor, b.session);
+    let b: Remove = c.req.json()?;
+    let mut conn = c.host.conn(false);
+    let r = rule::get(&conn, id)?;
+    let edit = edit(
+        &conn,
+        c.caller,
+        b.who,
+        b.why,
+        &r.matcher,
+        r.owner.as_deref(),
+    )?;
     Reply::ok(rule::remove_owned(
-        &mut c.host.conn(false),
-        &actor,
+        &mut conn,
+        &edit.actor,
         id,
-        by.as_deref(),
+        edit.area.as_deref(),
+        edit.why.as_deref(),
     )?)
 }
 

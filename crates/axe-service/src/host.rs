@@ -44,11 +44,11 @@ pub trait Host: Send + Sync + 'static {
     /// Whether a node reaching for work that is not its own is refused
     /// (`[server] node_binding = "enforce"`) or only recorded (`"audit"`).
     fn node_binding_enforced(&self) -> bool;
-    /// Runtime reports for validating a rule. A bot may only select
-    /// enabled runtimes on its own node.
+    /// Runtime reports for the matcher's scope. Bot callers must select
+    /// enabled runtimes even when the resulting rule is shared.
     fn rule_runtimes(
         &self,
-        owner: Option<&str>,
+        caller_bot: Option<&str>,
         rule: &NewRule,
     ) -> Result<Vec<Value>, ServiceError>;
     /// The runtime config a task or bot resolves to, and what its node has
@@ -750,21 +750,65 @@ impl<'h> Service<'h> {
             axe_core::info!("axe server: owned work (audit): {}", no.why);
             return Ok(());
         }
-        let mut err = ServiceError::forbidden(no.why)
-            .with("missing_perm", "bot.control")
-            .with("owner", no.owner.clone());
-        if no.owner.starts_with("bot:") {
-            err = err.with("blocked_by", no.owner);
-        }
-        Err(err)
+        Err(no.error())
     }
 }
 
 /// A refused change to owned work: whose it is and why.
-struct NotYours {
+pub(crate) struct NotYours {
     owner: String,
     target: String,
     why: String,
+    perm: &'static str,
+}
+
+impl NotYours {
+    pub(crate) fn error(self) -> ServiceError {
+        let mut err = ServiceError::forbidden(self.why)
+            .with("missing_perm", self.perm)
+            .with("owner", self.owner.clone());
+        if self.perm != "bot.control" {
+            err = err.with("blocked_by", self.target);
+        } else if self.owner.starts_with("bot:") {
+            err = err.with("blocked_by", self.owner);
+        }
+        err
+    }
+}
+
+/// The exact label shapes share the same gate for add and remove, even
+/// for an owner-created rule. A bot's own tasks need no extra grant.
+pub(crate) fn label_rule_denial(
+    conn: &Connection,
+    ctx: &iam::Ctx,
+    me: &str,
+    label: &str,
+    owner: Option<&str>,
+) -> anyhow::Result<Option<NotYours>> {
+    if owner == Some(me) {
+        return Ok(None);
+    }
+    let resource = format!("label:{label}");
+    let grants = [
+        (iam::LABEL_RUNTIME, Some(resource.as_str())),
+        ("bot.runtime", owner),
+    ];
+    for (perm, target) in grants {
+        let Some(target) = target else { continue };
+        if !iam::check(conn, ctx, perm, target)? {
+            return Ok(Some(NotYours {
+                owner: owner.unwrap_or("human").into(),
+                target: target.into(),
+                perm,
+                why: format!(
+                    "{me} lacks {perm} on {target}. Please ask the owner to run \
+                     `axe iam grant {me} --perm {perm} --on {target}`. \
+                     To scope a new rule to your own tasks, add --match owner={me}"
+                ),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// How to get another principal's work done: ask it in chat.
@@ -800,12 +844,10 @@ fn work_denial(
         });
     Ok(match work {
         Work::NewRule(rule) => {
-            // Only a rule for the caller's own area, or a `bot=<target>`
-            // rule (alone or with `channel=`) when the caller holds `bot.runtime` (or `bot.control`) on
-            // `bot:<target>`. The runtimes it uses are checked by the handler
-            // (`Host::rule_runtimes`).
+            // The handler checks runtimes against the matcher's scope.
             let Some(o) = me else {
                 return Ok(Some(NotYours {
+                    perm: "bot.control",
                     owner: "human".into(),
                     target: "rules".into(),
                     why: format!(
@@ -816,6 +858,9 @@ fn work_denial(
                 }));
             };
             if let Some(r) = rule.as_ref() {
+                if let Some(label) = r.matcher.label_rule() {
+                    return label_rule_denial(conn, ctx, &o, label, r.matcher.owner.as_deref());
+                }
                 if let Some(target) = r.matcher.bot_only() {
                     let res = format!("bot:{target}");
                     if o == res
@@ -829,6 +874,7 @@ fn work_denial(
             rule.as_ref()
                 .and_then(|r| axe_core::rule::check_bot_rule(&o, r))
                 .map(|why| NotYours {
+                    perm: "bot.control",
                     owner: "human".into(),
                     target: "rules".into(),
                     why: format!(
@@ -844,6 +890,9 @@ fn work_denial(
             let Ok(r) = axe_core::rule::get(conn, n) else {
                 return Ok(None);
             };
+            if let (Some(me), Some(label)) = (me.as_deref(), r.matcher.label_rule()) {
+                return label_rule_denial(conn, ctx, me, label, r.matcher.owner.as_deref());
+            }
             let in_area = me
                 .as_deref()
                 .is_some_and(|m| axe_core::rule::in_bot_area(m, &r.matcher));
@@ -872,6 +921,7 @@ fn work_denial(
                 ask_hint(&owner)
             );
             Some(NotYours {
+                perm: "bot.control",
                 owner,
                 target: format!("rule {n}"),
                 why,
@@ -930,7 +980,12 @@ fn item_denial(
             "{who} may not {what}: {target} is {owner}'s; {}",
             ask_hint(&owner)
         );
-        NotYours { owner, target, why }
+        NotYours {
+            owner,
+            target,
+            why,
+            perm: "bot.control",
+        }
     };
     // Work made for (or moved to) another principal: the new owner's call.
     let give = |owner: Option<String>, what: &str| -> anyhow::Result<Option<NotYours>> {
@@ -945,6 +1000,7 @@ fn item_denial(
                 ask_hint(&o)
             );
             NotYours {
+                perm: "bot.control",
                 owner: o.clone(),
                 target: o,
                 why,
