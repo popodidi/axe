@@ -168,12 +168,19 @@ export class SqliteHubStore implements HubStore {
 
   setMeta(patch: Partial<Pick<StoreMeta, "bootId" | "messageAt">>): void {
     const db = this.conn();
-    if (patch.bootId !== undefined) {
-      db.runSync("UPDATE meta SET boot_id = ?", [patch.bootId]);
-    }
-    if (patch.messageAt !== undefined) {
-      db.runSync("UPDATE meta SET message_at = ?", [patch.messageAt]);
-    }
+    db.withTransactionSync(() => {
+      if (patch.bootId !== undefined) {
+        const cur = db.getFirstSync<{ boot_id: string | null }>("SELECT boot_id FROM meta LIMIT 1");
+        const bootChanged = cur !== null && cur.boot_id !== patch.bootId;
+        db.runSync("UPDATE meta SET boot_id = ?", [patch.bootId]);
+        if (bootChanged) {
+          db.runSync("UPDATE views SET seen = NULL");
+        }
+      }
+      if (patch.messageAt !== undefined) {
+        db.runSync("UPDATE meta SET message_at = ?", [patch.messageAt]);
+      }
+    });
   }
 
   listChats(): Chat[] {
@@ -242,17 +249,15 @@ export class SqliteHubStore implements HubStore {
   putMessages(chatId: number, messages: readonly ChatMessage[], messageAt?: number): void {
     if ((messages.length === 0 && messageAt === undefined) || !this.db) return;
     const db = this.db;
-    let maxId = messageAt ?? 0;
-    for (const m of messages) {
-      if (m.id > maxId) maxId = m.id;
-    }
     // Rule 1: messages and meta.message_at are saved in ONE atomic transaction.
+    // Only advance meta.message_at when the caller explicitly passes the global
+    // stream cursor `messageAt` (never from a single-chat REST history fetch).
     db.withTransactionSync(() => {
       for (const m of messages) {
         db.runSync("INSERT OR REPLACE INTO messages (chat_id, id, json) VALUES (?, ?, ?)", [chatId, m.id, JSON.stringify(m)]);
       }
-      if (maxId > 0) {
-        db.runSync("UPDATE meta SET message_at = MAX(message_at, ?)", [maxId]);
+      if (messageAt !== undefined && messageAt > 0) {
+        db.runSync("UPDATE meta SET message_at = MAX(message_at, ?)", [messageAt]);
       }
     });
   }

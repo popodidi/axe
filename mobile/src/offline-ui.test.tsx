@@ -20,6 +20,7 @@ async function launch() {
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
   jest.spyOn(AppState, "addEventListener").mockImplementation((() => ({ remove() {} })) as never);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, { timeout: 4000 }));
 }
 
 beforeEach(() => {
@@ -48,6 +49,7 @@ test("Settings shows saved size and Clear removes cached data while keeping draf
   expect(session.storageUsage().totalBytes).toBeGreaterThan(0);
 
   // Navigate to Server screen via the server button on Home.
+  await fireEvent.press(await screen.findByTestId("tab-home"));
   await fireEvent.press(await screen.findByText(/localhost|axe\.example/i));
   const sizeEl = await screen.findByTestId("storage-size");
   expect(sizeEl.props.children).not.toBe("0 B");

@@ -104,6 +104,7 @@ function makeRig(opts: {
         return { ok: true, status: 200, text: async () => "{}" };
       },
       openWs: (url) => {
+        if (net.down) throw new Error("network down");
         const on: Record<string, ((...args: unknown[]) => void)[]> = {};
         const s = {
           url,

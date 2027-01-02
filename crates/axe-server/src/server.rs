@@ -154,6 +154,10 @@ impl Signal {
     fn topics_since(&self, seen: u64) -> Topics {
         self.notifier.topics_since(seen)
     }
+    /// Current change counter and per-topic last change counters.
+    fn snapshot(&self, node_samples: bool) -> (u64, std::collections::BTreeMap<String, u64>) {
+        self.notifier.snapshot(node_samples)
+    }
     /// [`Signal::bump`] for a write to the notification log no request made,
     /// if there was one.
     fn nudge_notifications(&self) {
@@ -199,6 +203,9 @@ struct State {
     /// The change signal: event streams and the Telegram board loops wait
     /// on it.
     changes: Signal,
+    /// Fresh random id per server process start; clients void cached topic
+    /// `seen` counters whenever this changes.
+    boot_id: String,
     stop: Arc<AtomicBool>,
     connections: AtomicUsize,
     /// `[server] max_connections`: connections held at once.
@@ -2602,6 +2609,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         local_only: (no_auth && loopback && hosts.is_none())
             .then(|| axe_core::hosts::host_name(&opts.listen)),
         changes: Signal::default(),
+        boot_id: uuid::Uuid::new_v4().to_string(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
         max_connections: cfg.server.max_connections,

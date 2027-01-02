@@ -300,6 +300,7 @@ pub fn state(path: &Path) -> State {
         no_auth: true,
         local_only: None,
         changes: Default::default(),
+        boot_id: uuid::Uuid::new_v4().to_string(),
         stop: Default::default(),
         connections: Default::default(),
         max_connections: cfg.server.max_connections,

@@ -41,7 +41,19 @@ export { asksListKey, DEFAULT_RUNS_LIMIT, mergeRuns, runFailed, runsListKey, sor
 export { ACTIVE_TASKS, selectTasks, taskMatches, tasksListFetchKey } from "./tasks-list";
 export { canSend, CHANGED, changedParts, manageRequest, MANAGE_SCOPES, noRoute, serverHas, TOO_OLD } from "./manage";
 export type { BotExpect, ManageAction, ManageRequest, ManageResult, ManageScope, ManageType, ServerFeature, TelegramEdit } from "./manage";
-export { TOPIC_PACE_MS, VIEW_TOPICS, viewsOf, type HubTopic } from "./topics";
+export { TOPIC_PACE_MS, VIEW_TOPICS, serverSeqForKind, viewsOf, type HubTopic } from "./topics";
+export {
+  DEFAULT_PREFETCH_DELAY_MS,
+  PREFETCH_CHAT_MESSAGES_LIMIT,
+  PREFETCH_MAX_DOCS,
+  PREFETCH_MAX_FILES,
+  PREFETCH_MAX_FILE_BYTES,
+  PREFETCH_RECENT_CHATS,
+  extractPrefetchTargets,
+  recentChatsForPrefetch,
+  type PrefetchFileTarget,
+  type PrefetchTargets,
+} from "./prefetch";
 export type {
   AxeTransport,
   BlobMetaSnapshot,

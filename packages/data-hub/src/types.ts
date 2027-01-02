@@ -256,7 +256,18 @@ export type HubEvent =
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
   | { type: "topics_changed"; seq: number; topics: string[] }
   /** `gap`: messages said before it are not told: the connection had no place to go on from. */
-  | { type: "resync"; gap?: boolean };
+  | { type: "resync"; gap?: boolean }
+  /** Incremental catch-up metadata from a server supporting `chat_ws_sync`. */
+  | {
+      type: "sync_hello";
+      bootId: string;
+      seq: number;
+      topicSeqs: Record<string, number>;
+      missedOverflow: boolean;
+      resumed: boolean;
+      gap: boolean;
+      last: number;
+    };
 
 /** Which list of runs an id is from: task runs and bot runs are numbered separately. */
 export type RunSource = "task" | "bot";
@@ -1246,6 +1257,12 @@ export type HubOptions = {
   store?: HubStore | null;
   /** Close the socket while the app is in the background (true on phone, false on Desktop). */
   pauseInBackground?: boolean;
+  /** Whether the current network is metered (cellular); defaults to true so mobile data never prefetches. */
+  metered?: boolean;
+  /** Optional platform callback to prefetch a file/blob (up to 5 MB) into the device cache on Wi-Fi. */
+  prefetchFile?: (sha256: string, name: string, size: number | undefined, signal: AbortSignal) => Promise<void>;
+  /** Idle delay in ms before starting Wi-Fi prefetch (default: 1500). */
+  prefetchDelayMs?: number;
   clock?: HubClock;
   /** Whether the server connection is live initially (default: true). */
   connected?: boolean;

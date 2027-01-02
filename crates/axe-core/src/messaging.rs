@@ -2815,6 +2815,10 @@ pub fn find(
 pub struct Feed {
     who: String,
     last: i64,
+    /// Set when `max_missed` was supplied and more than that many visible
+    /// messages waited after `after`: the feed jumped to `newest` instead of
+    /// replaying them, so the client reloads visible views.
+    missed_overflow: bool,
     /// Chats the reader was shown as visible (not tracked for the owner,
     /// who sees every chat).
     seen: std::collections::HashSet<i64>,
@@ -2826,6 +2830,18 @@ impl Feed {
     /// A reader as `who` (the owner, or a bot), from message `after` on;
     /// with none, from the newest message on (live only).
     pub fn start(conn: &Connection, who: &str, after: Option<i64>) -> Result<Feed> {
+        Self::start_bounded(conn, who, after, None)
+    }
+
+    /// Like [`Feed::start`], but when `max_missed` is `Some(cap)` and strictly
+    /// more than `cap` visible messages exist after `after`, skips replay,
+    /// jumps `last` to the newest message id, and sets [`Feed::missed_overflow`].
+    pub fn start_bounded(
+        conn: &Connection,
+        who: &str,
+        after: Option<i64>,
+        max_missed: Option<i64>,
+    ) -> Result<Feed> {
         let seen = if is_owner(who) {
             Default::default()
         } else {
@@ -2837,9 +2853,33 @@ impl Feed {
             conn.query_row("SELECT COALESCE(MAX(id),0) FROM chat_messages", [], |r| {
                 r.get(0)
             })?;
+        let mut last = after.unwrap_or(newest).max(0);
+        let mut missed_overflow = false;
+        if let (Some(_), Some(cap)) = (after, max_missed) {
+            let cap = cap.max(0);
+            if last < newest {
+                let count: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM (
+                        SELECT 1 FROM chat_messages m
+                        WHERE m.id>?1
+                          AND (?2='owner' OR m.chat_id IN (
+                              SELECT chat_id FROM chat_members
+                              WHERE principal=?2 AND left_at IS NULL))
+                        LIMIT ?3
+                     )",
+                    params![last, who, cap + 1],
+                    |r| r.get(0),
+                )?;
+                if count > cap {
+                    last = newest;
+                    missed_overflow = true;
+                }
+            }
+        }
         Ok(Feed {
             who: who.to_string(),
-            last: after.unwrap_or(newest).max(0),
+            last,
+            missed_overflow,
             seen,
             threads: Default::default(),
         })
@@ -2854,6 +2894,11 @@ impl Feed {
     /// it does not see).
     pub fn last(&self) -> i64 {
         self.last
+    }
+
+    /// Whether more than `max_missed` visible messages waited after `after`.
+    pub fn missed_overflow(&self) -> bool {
+        self.missed_overflow
     }
 
     fn sees(&self, conn: &Connection, chat: i64) -> Result<bool> {

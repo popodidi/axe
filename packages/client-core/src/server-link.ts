@@ -106,7 +106,19 @@ import {
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, compatRangeOf, maxBlobBytes, mobileCompatRefusal } from "./protocol";
 import { sttFrom } from "./stt";
 
-export type SavedServerFacts = { principal?: string; capabilities?: string[]; serverVersion?: string };
+export type SavedServerFacts = {
+  principal?: string;
+  capabilities?: string[];
+  serverVersion?: string;
+  serverProtocol?: number;
+  minProtocol?: number;
+  maxBlobBytes?: number | null;
+  /** Last persisted message id (`meta.message_at`) so cold start sends `?after=`. */
+  messageAt?: number;
+};
+
+/** Cap on missed messages replayed over the socket before reloading visible views. */
+export const MAX_MISSED_MESSAGES = 500;
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string; savedFacts?: SavedServerFacts };
 
@@ -254,6 +266,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected probing = false;
   protected attempt = 0;
   protected dropped = false;
+  protected fastFactsReady = false;
   protected stopped = true;
   /** The newest message id delivered: the reconnect cursor (null until
    * the first `hello` of this server). */
@@ -279,6 +292,14 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       clientVersion: "",
       ...deps,
     };
+    const savedAt = cfg.savedFacts?.messageAt;
+    if (typeof savedAt === "number" && savedAt > 0) this.last = savedAt;
+    this.fastFactsReady = Boolean(
+      cfg.savedFacts &&
+        Array.isArray(cfg.savedFacts.capabilities) &&
+        cfg.savedFacts.capabilities.length > 0 &&
+        cfg.savedFacts.serverVersion,
+    );
     this.state = this.blank("connecting");
   }
 
@@ -350,9 +371,9 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       principal: saved?.principal || "owner",
       capabilities: saved?.capabilities ? [...saved.capabilities] : [],
       serverVersion: saved?.serverVersion || "",
-      serverProtocol: 0,
-      minProtocol: 0,
-      maxBlobBytes: null,
+      serverProtocol: saved?.serverProtocol ?? 0,
+      minProtocol: saved?.minProtocol ?? 0,
+      maxBlobBytes: saved?.maxBlobBytes ?? null,
     };
   }
 
@@ -417,19 +438,27 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   configure(cfg: LinkConfig) {
     this.stop();
     this.cfg = cfg;
-    this.last = null;
+    const savedAt = cfg.savedFacts?.messageAt;
+    this.last = typeof savedAt === "number" && savedAt > 0 ? savedAt : null;
     this.notif = null;
     this.attempt = 0;
     this.dropped = false;
+    this.fastFactsReady = Boolean(
+      cfg.savedFacts &&
+        Array.isArray(cfg.savedFacts.capabilities) &&
+        cfg.savedFacts.capabilities.length > 0 &&
+        cfg.savedFacts.serverVersion,
+    );
     this.state = this.blank("connecting");
     for (const cb of this.stateListeners) cb(this.state);
     return this.start();
   }
 
-  /** A user's Retry: reconnect now. */
+  /** A user's Retry: reconnect now with a full handshake to pick up version/compat changes. */
   retry() {
     this.clearTimer();
     this.attempt = 0;
+    this.fastFactsReady = false;
     this.closeWs();
     this.epoch++;
     this.stopped = false;
@@ -655,6 +684,17 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected async connect(epoch: number) {
     if (epoch !== this.epoch || this.stopped) return;
     this.set({ status: this.dropped ? "reconnecting" : "connecting", detail: undefined, nextTryAt: null });
+    // Fast path: when we already have saved server facts (or facts from an
+    // earlier connect), open the socket at once; full handshake only if that fails.
+    if (this.fastFactsReady) {
+      this.openSocket(epoch, true);
+      return;
+    }
+    return this.fullHandshake(epoch);
+  }
+
+  protected async fullHandshake(epoch: number) {
+    if (epoch !== this.epoch || this.stopped) return;
     let health: R;
     try {
       health = await this.raw("GET", "/healthz");
@@ -690,17 +730,20 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     });
     const no = this.refusal(ver);
     if (no) return this.toState(no.status, no.detail);
-    this.openSocket(epoch);
+    this.fastFactsReady = true;
+    this.openSocket(epoch, false);
   }
 
-  protected openSocket(epoch: number) {
+  protected openSocket(epoch: number, fastPath = false) {
     const base = this.serverUrl.replace(/^http/, "ws");
     const topics = this.state.capabilities.includes(CAP.topics);
+    const hasSync = this.state.capabilities.includes(CAP.sync);
     const q = query([
       ...this.socketQuery(),
       ["topics", topics ? "1" : undefined],
       ["node_samples", topics && this.state.capabilities.includes(CAP.nodeSamples) ? "1" : undefined],
       ["after", this.last ?? undefined],
+      ["max_missed", this.last !== null && hasSync ? MAX_MISSED_MESSAGES : undefined],
       ["after_notif", this.notif ?? undefined],
     ]);
     const url = `${base}/api/chat/ws${q}`;
@@ -708,11 +751,20 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     try {
       ws = this.deps.openWs(url, this.headers(false));
     } catch {
+      if (fastPath) {
+        this.fastFactsReady = false;
+        void this.fullHandshake(epoch);
+        return;
+      }
       this.set({ status: "reconnecting" });
       return this.schedule(epoch);
     }
     this.ws = ws;
     const resumed = this.dropped;
+    let gotHello = false;
+    let catchingUp = false;
+    let replayedCount = 0;
+    let overflowEmitted = false;
     // Anything from the server proves the socket alive.
     const heard = () => {
       if (epoch === this.epoch && this.ws === ws) this.arm(ws, epoch);
@@ -729,18 +781,58 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       if (!f) return;
       switch (f.type) {
         case "hello": {
+          gotHello = true;
+          catchingUp = true;
+          replayedCount = 0;
+          overflowEmitted = f.missed_overflow === true;
           if (f.protocol < 2) {
             this.toState("server_too_old", `Server ${this.state.host} speaks chat protocol ${f.protocol}`);
             return;
           }
+          const c = compat({ protocol: f.protocol, min_protocol: f.min_protocol });
+          if (!c.ok) {
+            this.toState(
+              c.reason,
+              c.reason === "client_too_old"
+                ? `Server ${this.state.host} requires protocol ${c.need}`
+                : `Server ${this.state.host} speaks chat protocol ${f.protocol}`,
+            );
+            return;
+          }
           // It never got as far as this before, but chats were read meanwhile.
           const gap = this.last === null;
-          if (this.last === null) this.last = f.last;
+          if (this.last === null || f.missed_overflow) this.last = f.last;
           this.attempt = 0;
           this.dropped = false;
-          this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined, nextTryAt: null });
+          this.fastFactsReady = true;
+          const hasSyncHello = typeof f.boot_id === "string" && f.topic_seqs !== undefined;
+          // Emit sync_hello BEFORE transitioning status to "connected" so the
+          // hub can compare cached views' `seen` counters against `topic_seqs`
+          // before `setConnected(true)` decides which views need fetching.
+          if (hasSyncHello) {
+            this.emit({
+              type: "sync_hello",
+              bootId: f.boot_id!,
+              seq: f.seq ?? 0,
+              topicSeqs: f.topic_seqs!,
+              missedOverflow: f.missed_overflow === true,
+              resumed,
+              gap,
+              last: f.last,
+            });
+          }
+          this.set({
+            status: "connected",
+            principal: f.principal,
+            capabilities: f.capabilities,
+            serverVersion: f.server_version || this.state.serverVersion,
+            serverProtocol: f.protocol,
+            minProtocol: f.min_protocol || this.state.minProtocol,
+            detail: undefined,
+            nextTryAt: null,
+          });
           this.onHello(ws);
-          if (resumed) this.emit(gap ? { type: "resync", gap } : { type: "resync" });
+          if (resumed && !hasSyncHello) this.emit(gap ? { type: "resync", gap } : { type: "resync" });
           if (f.notifications) {
             if (this.notif === null) this.notif = f.notifications.last;
             this.emit({ type: "notifications_sync", cursor: f.notifications });
@@ -748,6 +840,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
           return;
         }
         case "ready":
+          catchingUp = false;
           this.last = Math.max(this.last ?? 0, f.last);
           return;
         case "message":
@@ -755,6 +848,13 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
           // below the cursor is a duplicate or a stale reordering.
           if (this.last !== null && f.message.id <= this.last) return;
           this.last = f.message.id;
+          if (catchingUp) {
+            replayedCount++;
+            if (replayedCount > MAX_MISSED_MESSAGES && !overflowEmitted) {
+              overflowEmitted = true;
+              this.emit({ type: "resync", gap: true });
+            }
+          }
           this.emit(f);
           return;
         case "notification":
@@ -766,7 +866,17 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
       }
     });
     ws.on("error", () => {});
-    ws.on("close", (code) => this.lost(ws, epoch, code));
+    ws.on("close", (code) => {
+      if (fastPath && !gotHello && epoch === this.epoch && this.ws === ws && !this.stopped && code !== REVOKED) {
+        this.clearBeat();
+        this.onSocketEnd();
+        this.ws = null;
+        this.fastFactsReady = false;
+        void this.fullHandshake(epoch);
+        return;
+      }
+      this.lost(ws, epoch, code);
+    });
   }
 
   /** `ws` closed (or was found dead): reconnect, unless it was revoked. */

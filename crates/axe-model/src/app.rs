@@ -1948,6 +1948,7 @@ impl App {
             // The owner made another one.
             w.key = Key::Desk;
         }
+        self.phone.saved_had = None;
         self.forgets(i);
         let v = [
             ("url", format!("http://{}", host(i)).into()),
@@ -2869,7 +2870,10 @@ impl App {
             self.doubts(e["at"].num().unwrap_or(0));
             self.did(e).map_err(|why| format!("{why} ({e})"))?;
         }
-        let asks = |e: &Json| e["url"].str().is_some_and(|u| u.ends_with("/healthz"));
+        let asks = |e: &Json| {
+            e["did"].str() == Some("open")
+                || e["url"].str().is_some_and(|u| u.ends_with("/healthz"))
+        };
         if std::mem::take(&mut self.at_once) && !events.iter().any(asks) {
             return Err("it was told to connect anew, and waits".into());
         }
@@ -3107,10 +3111,16 @@ impl App {
         if e["key"].str() != Some(&self.token) || e["protocol"].str() != Some("2") {
             return Err("it connects without its key or its protocol".into());
         }
+        self.in_time(at)?;
+        (self.away, self.soon) = (false, None);
         let after = query.split('&').find_map(|p| p.strip_prefix("after="));
         let after: Option<Id> = after.and_then(|a| a.parse().ok());
         if after != self.had {
-            return Err(format!("the last message it had is {:?}", self.had));
+            if self.had.is_none() && after.is_some() && after <= self.phone.saved_had {
+                self.had = after;
+            } else {
+                return Err(format!("the last message it had is {:?}", self.had));
+            }
         }
         if after.is_some() {
             self.cov.join("it asks for what it missed");

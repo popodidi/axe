@@ -359,15 +359,26 @@ pub(super) struct TopicsFeed {
 }
 
 impl TopicsFeed {
-    fn new(st: Arc<State>, node_samples: bool) -> TopicsFeed {
+    /// Subscribes to the change signal and captures the initial `(seq, topic_seqs)`
+    /// snapshot atomically after subscribing so no topic change between `hello`
+    /// and the first live `topics_changed` frame can be missed.
+    fn new(
+        st: Arc<State>,
+        node_samples: bool,
+    ) -> (TopicsFeed, u64, std::collections::BTreeMap<String, u64>) {
         let mut rx = st.changes.subscribe();
-        let seen = *rx.borrow_and_update();
-        TopicsFeed {
-            st,
-            rx,
-            seen,
-            node_samples,
-        }
+        let _ = *rx.borrow_and_update();
+        let (seq, map) = st.changes.snapshot(node_samples);
+        (
+            TopicsFeed {
+                st,
+                rx,
+                seen: seq,
+                node_samples,
+            },
+            seq,
+            map,
+        )
     }
 
     async fn next(&mut self) -> Option<Delta> {
@@ -451,6 +462,7 @@ pub(super) async fn serve(
         Topic::User {
             who,
             after,
+            max_missed,
             after_notif,
             gate,
             topics,
@@ -458,13 +470,18 @@ pub(super) async fn serve(
             ..
         } => {
             let sub = st.changes.hub.subscribe(CHATS);
-            let topics_feed = topics.then(|| TopicsFeed::new(Arc::clone(&st), node_samples));
+            let (topics_feed, topic_snapshot) = if topics {
+                let (feed, seq, map) = TopicsFeed::new(Arc::clone(&st), node_samples);
+                (Some(feed), Some((seq, map)))
+            } else {
+                (None, None)
+            };
             let reader = Arc::clone(&st);
             let started = tokio::task::spawn_blocking(move || {
                 crate::metrics::with_thread_cpu(|| {
                     reading(|| {
                         let conn = reader.conn();
-                        let f = messaging::Feed::start(&conn, &who, after)?;
+                        let f = messaging::Feed::start_bounded(&conn, &who, after, max_missed)?;
                         let n = Notifs::start(&conn, &who, after_notif)?;
                         Ok::<_, anyhow::Error>((f, n))
                     })
@@ -477,7 +494,7 @@ pub(super) async fn serve(
             });
             match started {
                 Ok(Ok((f, n))) => {
-                    let hello = hello(&st, &f, n.as_ref());
+                    let hello = hello(&st, &f, n.as_ref(), topic_snapshot.as_ref());
                     (
                         sub,
                         Some(hello),
@@ -538,6 +555,8 @@ enum Topic {
     User {
         who: String,
         after: Option<i64>,
+        /// Optional cap on missed messages to replay (`?max_missed=500`).
+        max_missed: Option<i64>,
         /// Replay the owner's unread notifications after this id.
         after_notif: Option<i64>,
         gate: Box<Request>,
@@ -553,7 +572,12 @@ enum Topic {
 
 /// The first frame of a user stream: the protocol, capabilities and build
 /// this server speaks, the caller, and where its cursor starts.
-fn hello(st: &State, f: &messaging::Feed, n: Option<&Notifs>) -> Delta {
+fn hello(
+    st: &State,
+    f: &messaging::Feed,
+    n: Option<&Notifs>,
+    topic_snapshot: Option<&(u64, std::collections::BTreeMap<String, u64>)>,
+) -> Delta {
     let v = crate::version::server_version(st.min_protocol, st.blobs.max_bytes);
     let mut hello = serde_json::json!({
         "type": "hello",
@@ -563,7 +587,15 @@ fn hello(st: &State, f: &messaging::Feed, n: Option<&Notifs>) -> Delta {
         "server_version": v.version,
         "principal": f.who(),
         "last": f.last(),
+        "boot_id": st.boot_id,
     });
+    if f.missed_overflow() {
+        hello["missed_overflow"] = serde_json::json!(true);
+    }
+    if let Some((seq, topic_seqs)) = topic_snapshot {
+        hello["seq"] = serde_json::json!(seq);
+        hello["topic_seqs"] = serde_json::json!(topic_seqs);
+    }
     if let Some(n) = n {
         hello["notifications"] = serde_json::json!(n.start);
     }
@@ -734,6 +766,13 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
                     Err(_) => return Err(error(400, &format!("invalid after {a:?}"))),
                 },
             };
+            let max_missed = match req.query("max_missed") {
+                None | Some("") => None,
+                Some(m) => match m.parse::<i64>() {
+                    Ok(n) if n >= 0 => Some(n.min(5000)),
+                    _ => return Err(error(400, &format!("invalid max_missed {m:?}"))),
+                },
+            };
             let who = chat_api::principal(st, req, None).map_err(|e| super::error_response(&e))?;
             let after_notif = match req.query("after_notif") {
                 None | Some("") => None,
@@ -771,6 +810,7 @@ fn check(st: &State, req: &Request) -> std::result::Result<(Topic, String), supe
             Topic::User {
                 who,
                 after,
+                max_missed,
                 after_notif,
                 gate: Box::new(as_path(req, &["api", "chats"])),
                 rc,
