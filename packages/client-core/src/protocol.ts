@@ -35,6 +35,8 @@ export const CAP = {
   chatFind: "chat_find",
   /** Owner's grouped Inbox (`GET /api/inbox`, `POST /api/inbox/read`, topic `inbox`). */
   inbox: "inbox",
+  /** Incremental socket catch-up: `boot_id`, per-topic `topic_seqs`, and `?max_missed=`. */
+  sync: "chat_ws_sync",
 } as const;
 
 export type Compat =

@@ -89,3 +89,29 @@ export function viewsOf(changed: readonly string[]): Set<ViewSpec["kind"]> {
   const kinds = Object.entries(VIEW_TOPICS) as [ViewSpec["kind"], readonly HubTopic[]][];
   return new Set(kinds.filter(([, topics]) => (all ? topics.length > 0 : topics.some((t) => names.has(t)))).map(([kind]) => kind));
 }
+
+/**
+ * Latest server change number relevant to `kind`, given the server's per-topic
+ * `topic_seqs` map from `hello`. Returns `0` when no relevant topic has changed
+ * since server boot.
+ */
+export function serverSeqForKind(kind: ViewSpec["kind"], topicSeqs: Readonly<Record<string, number>>): number {
+  const wildcard = topicSeqs["*"] ?? 0;
+  if (kind === "chats.summary" || kind === "chat.messages" || kind === "chat.threads") {
+    return Math.max(wildcard, topicSeqs.chats ?? 0);
+  }
+  const topics = VIEW_TOPICS[kind];
+  if (!topics || topics.length === 0) return wildcard;
+  let max = wildcard;
+  for (const t of topics) {
+    if (t === "bot") {
+      for (const [k, v] of Object.entries(topicSeqs)) {
+        if (k.startsWith("bot:") && v > max) max = v;
+      }
+    } else {
+      const v = topicSeqs[t] ?? 0;
+      if (v > max) max = v;
+    }
+  }
+  return max;
+}

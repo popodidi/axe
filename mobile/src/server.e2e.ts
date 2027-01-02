@@ -266,8 +266,16 @@ class Network {
     this.hears();
     await until("the phone is told all of it", () => this.told.length >= this.want.length);
     await sleep(100);
-    // Notifications have no model.
-    const chats = (all: Frame[]) => all.map(({ notifications: _, ...f }) => plain(f));
+    // Notifications and incremental sync metadata (`boot_id`, `seq`, `topic_seqs`) have no model.
+    const chats = (all: Frame[]) =>
+      all.map((frame) => {
+        const { notifications: _, ...f } = frame;
+        if (f.type === "hello") {
+          const { boot_id: _b, seq: _s, topic_seqs: _t, ...rest } = f;
+          return plain(rest);
+        }
+        return plain(f);
+      });
     expect(chats(this.told)).toEqual(chats(this.want));
     if (this.said.size) expect([...this.said]).toEqual([JSON.stringify(Object.values(this.servers.ours))]);
     const told = this.told.map((f) => {

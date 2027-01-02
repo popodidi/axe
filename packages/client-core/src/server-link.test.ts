@@ -110,3 +110,151 @@ test("a thread starts with its first message, once per key, and names the messag
   expect(again).toBe(first);
   expect(JSON.parse(plain!)).not.toHaveProperty("reply_to");
 });
+
+test("saved server facts open the socket in one round trip and fall back to full handshake on failure", async () => {
+  const asked: string[] = [];
+  const sockets: { url: string; tell: (ev: string, ...a: unknown[]) => void }[] = [];
+  const link = new ServerLink(
+    {
+      serverUrl: "http://example",
+      bearerToken: "key",
+      savedFacts: {
+        principal: "owner",
+        capabilities: ["chat_ws_user", "chat_ws_topics", "node_samples_topic", "chat_ws_sync"],
+        serverVersion: "0.20.0",
+        messageAt: 42,
+      },
+    },
+    {
+      client: "test",
+      fetch: async (url) => {
+        asked.push(url);
+        if (url.endsWith("/healthz")) return { ok: true, status: 200, text: async () => "ok" };
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ version: "0.20.0", protocol: 2, min_protocol: 0, capabilities: ["chat_ws_user", "chat_ws_topics", "chat_ws_sync"] }),
+        };
+      },
+      openWs: (url) => {
+        const on: Record<string, ((...a: unknown[]) => void)[]> = {};
+        const s = { url, tell: (ev: string, ...a: unknown[]) => on[ev]?.forEach((cb) => cb(...a)) };
+        sockets.push(s);
+        return {
+          on: (ev: string, cb: (...a: unknown[]) => void) => void (on[ev] ??= []).push(cb),
+          close: () => {},
+          terminate: () => {},
+        } as unknown as import("./server-link").LinkSocket;
+      },
+    },
+  );
+  const events: unknown[] = [];
+  link.onEvent((e) => events.push(e));
+
+  // Fast path: 0 HTTP requests (/healthz and /api/version skipped), WS opened immediately with after=42&max_missed=500.
+  await link.start();
+  expect(asked).toEqual([]);
+  expect(sockets).toHaveLength(1);
+  expect(sockets[0]!.url).toContain("after=42");
+  expect(sockets[0]!.url).toContain("max_missed=500");
+  expect(sockets[0]!.url).toContain("topics=1");
+
+  // If the fast-path socket closes before hello, fall back to full handshake (/healthz -> /api/version -> WS).
+  sockets[0]!.tell("close", 1006, "");
+  await new Promise((r) => setTimeout(r, 0));
+  expect(asked).toEqual(["http://example/healthz", "http://example/api/version"]);
+  expect(sockets).toHaveLength(2);
+
+  // Hello with boot_id + topic_seqs emits sync_hello.
+  sockets[1]!.tell(
+    "message",
+    JSON.stringify({
+      type: "hello",
+      protocol: 2,
+      min_protocol: 0,
+      capabilities: ["chat_ws_user", "chat_ws_topics", "chat_ws_sync"],
+      server_version: "0.20.0",
+      principal: "owner",
+      last: 42,
+      boot_id: "b-1",
+      seq: 9,
+      topic_seqs: { bots: 4 },
+    }),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({ type: "sync_hello", bootId: "b-1", seq: 9, topicSeqs: { bots: 4 }, missedOverflow: false }),
+  );
+  link.stop();
+});
+
+test("resets message cursor when hello.last is below saved messageAt so new messages are not dropped", async () => {
+  const sockets: { url: string; tell: (ev: string, ...a: unknown[]) => void }[] = [];
+  const link = new ServerLink(
+    {
+      serverUrl: "http://example",
+      bearerToken: "k",
+      savedFacts: {
+        principal: "owner",
+        serverVersion: "0.20.0",
+        capabilities: ["chat_ws_user", "chat_ws_topics"],
+        messageAt: 210,
+      },
+    },
+    {
+      client: "test",
+      fetch: async () => ({ ok: true, status: 200, text: async () => "ok" }),
+      openWs: (url) => {
+        const on: Record<string, ((...a: unknown[]) => void)[]> = {};
+        const s = { url, tell: (ev: string, ...a: unknown[]) => on[ev]?.forEach((cb) => cb(...a)) };
+        sockets.push(s);
+        return {
+          on: (ev: string, cb: (...a: unknown[]) => void) => void (on[ev] ??= []).push(cb),
+          close: () => {},
+          terminate: () => {},
+        } as unknown as import("./server-link").LinkSocket;
+      },
+    },
+  );
+  const events: unknown[] = [];
+  link.onEvent((e) => events.push(e));
+
+  await link.start();
+  expect(sockets[0]!.url).toContain("after=210");
+
+  // Server restarted with lower highest message id (208 < 210).
+  sockets[0]!.tell(
+    "message",
+    JSON.stringify({
+      type: "hello",
+      protocol: 2,
+      min_protocol: 0,
+      capabilities: ["chat_ws_user", "chat_ws_topics"],
+      server_version: "0.20.0",
+      principal: "owner",
+      last: 208,
+    }),
+  );
+  expect(link.lastMessageId).toBe(208);
+  expect(events).toContainEqual({ type: "resync", gap: true, messageAt: 208 });
+
+  // Messages 209 and 210 from the reset server must be delivered, not dropped.
+  sockets[0]!.tell(
+    "message",
+    JSON.stringify({
+      type: "message",
+      chat_id: 1,
+      message: { id: 209, chat_id: 1, sender: "owner", kind: "text", text: "one", at: "2026-01-01T00:00:00Z" },
+    }),
+  );
+  sockets[0]!.tell(
+    "message",
+    JSON.stringify({
+      type: "message",
+      chat_id: 1,
+      message: { id: 210, chat_id: 1, sender: "bot:ledger", kind: "text", text: "two", at: "2026-01-01T00:00:01Z" },
+    }),
+  );
+  const delivered = events.filter((e): e is { type: "message"; message: { id: number } } => (e as { type: string }).type === "message");
+  expect(delivered.map((e) => e.message.id)).toEqual([209, 210]);
+  link.stop();
+});

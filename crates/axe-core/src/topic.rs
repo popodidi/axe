@@ -9,7 +9,7 @@
 //! async hub delivers it. A write that names none touches everything
 //! ([`Topics::all`]), so an unclassified write costs a wasted wake, never a
 //! stale board; a missed topic is bounded by the waiter's own resync.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -223,6 +223,27 @@ impl Seqs {
         }
         t
     }
+    /// Current counter and the last change counter of every topic that has
+    /// changed so far (plus `"*"` when an unclassified write occurred).
+    /// When `node_samples` is false, [`Topic::NodeSamples`] folds into `"node"`.
+    pub fn snapshot(&self, node_samples: bool) -> (u64, BTreeMap<String, u64>) {
+        let mut out = BTreeMap::new();
+        if self.all_at > 0 {
+            out.insert("*".to_string(), self.all_at);
+        }
+        for (topic, &at) in &self.at {
+            let key = if !node_samples && *topic == Topic::NodeSamples {
+                "node".to_string()
+            } else {
+                topic.to_string()
+            };
+            let entry = out.entry(key).or_insert(0);
+            if at > *entry {
+                *entry = at;
+            }
+        }
+        (self.seq, out)
+    }
 }
 
 /// [`Seqs`] behind a lock, with waiters on a `Condvar`: the server's change
@@ -237,6 +258,10 @@ pub struct Notifier {
 impl Notifier {
     pub fn current(&self) -> u64 {
         self.lock().seq
+    }
+    /// Current counter and per-topic last change counters ([`Seqs::snapshot`]).
+    pub fn snapshot(&self, node_samples: bool) -> (u64, BTreeMap<String, u64>) {
+        self.lock().snapshot(node_samples)
     }
     /// Records a committed change on `topics` and wakes the waiters;
     /// returns the new counter.
@@ -371,5 +396,28 @@ mod tests {
             .wire_names(),
             vec!["blobs", "bots", "chats", "docs", "forms", "services", "tunnels"]
         );
+    }
+
+    #[test]
+    fn snapshot_returns_per_topic_seqs_and_folds_node_samples() {
+        let mut s = Seqs::default();
+        assert_eq!(s.snapshot(true), (0, BTreeMap::new()));
+        let s1 = s.bump(&Topics::of([Topic::Tasks]));
+        let s2 = s.bump(&Topics::of([Topic::NodeSamples]));
+        let s3 = s.bump(&Topics::of([Topic::Bot(4), Topic::Bots]));
+        let (seq, with_samples) = s.snapshot(true);
+        assert_eq!(seq, s3);
+        assert_eq!(with_samples.get("tasks"), Some(&s1));
+        assert_eq!(with_samples.get("node_samples"), Some(&s2));
+        assert_eq!(with_samples.get("node"), None);
+        assert_eq!(with_samples.get("bot:4"), Some(&s3));
+        assert_eq!(with_samples.get("bots"), Some(&s3));
+        let (_, folded) = s.snapshot(false);
+        assert_eq!(folded.get("node_samples"), None);
+        assert_eq!(folded.get("node"), Some(&s2));
+        let s4 = s.bump(&Topics::all());
+        let (seq, after_all) = s.snapshot(true);
+        assert_eq!(seq, s4);
+        assert_eq!(after_all.get("*"), Some(&s4));
     }
 }

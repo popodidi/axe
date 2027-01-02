@@ -56,11 +56,19 @@ import { CHANGED, changedParts, MANAGE_SCOPES, SAVES, type ManageAction, type Ma
 import { routineRuns, routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
-import { TOPIC_PACE_MS, viewsOf } from "./topics";
+import { TOPIC_PACE_MS, serverSeqForKind, viewsOf } from "./topics";
 import { SyncTracker } from "./sync";
+import {
+  DEFAULT_PREFETCH_DELAY_MS,
+  PREFETCH_CHAT_MESSAGES_LIMIT,
+  PREFETCH_MAX_FILE_BYTES,
+  extractPrefetchTargets,
+  recentChatsForPrefetch,
+} from "./prefetch";
 import {
   isNeverStoredView,
   statsFallbackMatcher,
+  STORE_MAX_TEXT_BYTES,
   STORE_VIEW_WRITE_COALESCE_MS,
   utf8Bytes,
   type HubStore,
@@ -161,6 +169,7 @@ const realClock: HubClock = {
 
 const HUB_EVENTS = new Set<string>([
   "resync",
+  "sync_hello",
   "topics_changed",
   "message",
   "message_updated",
@@ -177,6 +186,8 @@ type SliceFreshness = {
   lastLoadedAt?: number;
   /** The last refresh failed while keeping previously loaded data. */
   failedRefresh?: boolean;
+  /** Server topic change number from BEFORE this slice was requested (Rule 2). */
+  seen?: number | null;
 };
 
 type ThreadCounts = NonNullable<Chat["thread_summary"]>;
@@ -663,6 +674,15 @@ export class AxeDataHub {
   private refControllers = new Set<AbortController>();
   private pruneTimer: unknown = null;
   private disposed = false;
+  // Sync 3: server boot id, current topic sequence, and Wi-Fi prefetch state.
+  private currentBootId: string | null = null;
+  private currentTopicSeq: number | null = null;
+  private metered: boolean;
+  private readonly prefetchFile?: HubOptions["prefetchFile"];
+  private readonly prefetchDelayMs: number;
+  private prefetchTimer: unknown = null;
+  private prefetchAbort: AbortController | null = null;
+  private prefetchRunning = false;
 
   constructor(opts: HubOptions) {
     const transport = opts.transport ?? opts.link;
@@ -682,6 +702,9 @@ export class AxeDataHub {
     this.maxUnobservedRefs = opts.maxUnobservedRefs ?? 500;
     this.maxUnobservedForms = opts.maxUnobservedForms ?? 50;
     this.maxUnobservedNodeStt = opts.maxUnobservedNodeStt ?? 10;
+    this.metered = opts.metered ?? true;
+    this.prefetchFile = opts.prefetchFile;
+    this.prefetchDelayMs = opts.prefetchDelayMs ?? DEFAULT_PREFETCH_DELAY_MS;
     this.sync = new SyncTracker(this.clock, this.connected, (next) => {
       for (const cb of this.syncListeners) cb(next);
       const offline = next.phase === "offline";
@@ -692,6 +715,7 @@ export class AxeDataHub {
     });
     if (opts.store) {
       this.store = opts.store;
+      this.currentBootId = opts.store.getMeta()?.bootId ?? null;
       this.seedSyncFromStore(opts.store);
     }
     if (this.link) {
@@ -706,17 +730,20 @@ export class AxeDataHub {
   /** Attaches or detaches the local device store (e.g. on sign-in, server switch, or disconnect). */
   setStore(store: HubStore | null): void {
     if (this.store === store) return;
+    this.stopPrefetch();
     if (this.store) this.flushStore();
     this.clearStoreTimers();
     this.pendingViewWrites.clear();
     this.lastViewWriteAt.clear();
     this.store = store;
+    this.currentBootId = store ? (store.getMeta()?.bootId ?? null) : null;
     if (store) {
       this.seedSyncFromStore(store);
       for (const sub of this.subs.values()) {
         if (!sub.paused) this.hydrateSpec(sub.spec);
       }
       this.notifyAll();
+      this.schedulePrefetch();
     }
   }
 
@@ -879,8 +906,14 @@ export class AxeDataHub {
     if (this.disposed) return;
     const prev = this.inFront;
     this.inFront = inFront;
-    if (!inFront) this.flushStore();
-    if (!this.link) return;
+    if (!inFront) {
+      this.stopPrefetch();
+      this.flushStore();
+    }
+    if (!this.link) {
+      if (inFront) this.schedulePrefetch();
+      return;
+    }
     if (!inFront) {
       if (this.pauseInBackground && !this.pausedByBackground) {
         this.pausedByBackground = true;
@@ -898,6 +931,7 @@ export class AxeDataHub {
         if (changed) this.link.networkChanged();
         else void this.link.start();
       }
+      this.schedulePrefetch();
       return;
     }
     if (this.link.state.status !== "unauthorized") {
@@ -908,16 +942,42 @@ export class AxeDataHub {
         this.link.wake();
       }
     }
+    this.schedulePrefetch();
+  }
+
+  /** Updates whether the current network is metered (cellular). Wi-Fi prefetch stops immediately when metered. */
+  setMetered(metered: boolean): void {
+    if (this.disposed) return;
+    this.metered = metered;
+    if (metered) {
+      this.stopPrefetch();
+    } else {
+      this.schedulePrefetch();
+    }
+  }
+
+  /** Whether the hub currently considers the network metered (cellular). */
+  isMetered(): boolean {
+    return this.metered;
   }
 
   /** Tells the hub the device's network changed (e.g. Wi-Fi to mobile data): reconnects at once. */
-  networkChanged(): void {
-    if (this.disposed || !this.link || this.sync.isBlocked) return;
+  networkChanged(opts?: { metered?: boolean }): void {
+    if (this.disposed) return;
+    if (opts && typeof opts.metered === "boolean") {
+      this.metered = opts.metered;
+      if (this.metered) this.stopPrefetch();
+    }
+    if (!this.link || this.sync.isBlocked) {
+      if (!this.metered) this.schedulePrefetch();
+      return;
+    }
     if (this.pausedByBackground) {
       this.pendingNetworkChange = true;
       return;
     }
     this.link.networkChanged();
+    if (!this.metered) this.schedulePrefetch();
   }
 
   /** Retries the server connection immediately (user's "Try now" / "Retry"). */
@@ -936,6 +996,7 @@ export class AxeDataHub {
   }
 
   private beginFetch(): () => void {
+    this.stopPrefetch();
     this.activeFetches++;
     this.sync.onRefreshing(this.activeFetches);
     let done = false;
@@ -944,7 +1005,13 @@ export class AxeDataHub {
       done = true;
       this.activeFetches = Math.max(0, this.activeFetches - 1);
       this.sync.onRefreshing(this.activeFetches);
+      if (this.activeFetches === 0) this.schedulePrefetch();
     };
+  }
+
+  /** Rule 2: captures the server's current topic change number before a read is issued. */
+  private captureSeen(): number | null {
+    return this.currentBootId !== null ? this.currentTopicSeq : null;
   }
 
   private recordLoaded(slice: SliceFreshness & { updatedAt: number }, at: number): void {
@@ -1077,7 +1144,9 @@ export class AxeDataHub {
     if (connected && !was) {
       this.rereadFailed();
       this.refreshSubscribed(false);
+      this.schedulePrefetch();
     } else if (!connected && was) {
+      this.stopPrefetch();
       this.notifyAll();
     }
   }
@@ -1088,8 +1157,11 @@ export class AxeDataHub {
    * notifies all active subscriptions with fresh empty/idle snapshots.
    */
   reset(): void {
+    this.stopPrefetch();
     this.epoch++;
     this.lastTopicSeq = 0;
+    this.currentBootId = this.store ? (this.store.getMeta()?.bootId ?? null) : null;
+    this.currentTopicSeq = null;
     this.abortAllInFlight();
     this.clearTimers();
     this.clearStoreTimers();
@@ -1338,6 +1410,7 @@ export class AxeDataHub {
 
   /** Stops all timers and aborts in-flight requests. */
   dispose(): void {
+    this.stopPrefetch();
     this.flushStore();
     this.disposed = true;
     this.epoch++;
@@ -1783,9 +1856,17 @@ export class AxeDataHub {
       case "resync": {
         this.epoch++;
         this.lastTopicSeq = 0;
+        this.currentTopicSeq = null;
         this.countedReplies.clear();
         this.abortAllInFlight();
         this.rereadFailed();
+        if (e.messageAt !== undefined) {
+          try {
+            this.store?.setMeta({ messageAt: e.messageAt });
+          } catch {
+            // Non-fatal.
+          }
+        }
         if (e.gap) {
           for (const s of this.messagesByChat.values()) {
             s.joins = s.apart.size === 0;
@@ -1798,10 +1879,17 @@ export class AxeDataHub {
         this.markUnobservedStale();
         return;
       }
+      case "sync_hello": {
+        this.handleSyncHello(e);
+        return;
+      }
       case "topics_changed": {
         if (!this.connected) return;
         if (e.seq <= this.lastTopicSeq) return;
         this.lastTopicSeq = e.seq;
+        if (this.currentBootId !== null) {
+          this.currentTopicSeq = Math.max(this.currentTopicSeq ?? 0, e.seq);
+        }
         for (const kind of viewsOf(e.topics)) this.follow(kind);
         return;
       }
@@ -1817,7 +1905,7 @@ export class AxeDataHub {
       case "message_deleted": {
         const seq = ++this.liveSeq;
         this.upsertMessage(e.message, seq);
-        this.storePutMessages(e.chat_id, [e.message], e.message.id);
+        this.storePutMessages(e.chat_id, [e.message]);
         this.sync.onDataUpdated(this.clock.now());
         this.notifyMessages(e.chat_id);
         // A bot that waited to answer it no longer does, and nothing else tells.
@@ -1940,7 +2028,9 @@ export class AxeDataHub {
     const prevMsg = this.messages.get(m.id)?.data;
     this.upsertMessage(m, seq, asked);
     if (!prevMsg || !sameJson(prevMsg, m)) {
-      this.storePutMessages(m.chat_id, [m], m.id);
+      this.storePutMessages(m.chat_id, [m], asked === undefined ? m.id : undefined);
+    } else if (asked === undefined) {
+      this.storePutMessages(m.chat_id, [], m.id);
     }
     // Told live, and so is all that follows it.
     if (asked === undefined && this.connected) slice?.apart.delete(m.id);
@@ -2447,6 +2537,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -2526,10 +2617,11 @@ export class AxeDataHub {
       slice.error = null;
       const loadedAt = this.clock.now();
       slice.updatedAt = loadedAt;
+      slice.seen = seenBefore;
       this.recordLoaded(slice, loadedAt);
       if (this.store) {
         this.storePutChats(changedChats, loadedAt);
-        this.writeStoreView("chats.summary", "chats.summary", { archived }, loadedAt, null);
+        this.writeStoreView("chats.summary", "chats.summary", { archived }, loadedAt, seenBefore);
       }
       slice.rev++;
       this.notifyChatsAndSearches();
@@ -2561,6 +2653,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     if (!slice.loadingOlder) slice.replied.clear();
     const controller = new AbortController();
 
@@ -2648,11 +2741,14 @@ export class AxeDataHub {
       slice.error = null;
       const loadedAt = this.clock.now();
       slice.updatedAt = again ? STALE : loadedAt;
+      slice.seen = again ? null : seenBefore;
       this.recordLoaded(slice, loadedAt);
       if (this.store) {
-        const lastId = res.value.at(-1)?.id;
-        this.storePutMessages(chatId, res.value, lastId);
+        // Only the global WS stream advances `meta.message_at` (all-chats cursor);
+        // a single chat's REST history must not skip unseen messages in other chats.
+        this.storePutMessages(chatId, res.value);
         this.storeTouchChatOpened(chatId, loadedAt);
+        this.writeStoreView(`chat.messages:${chatId}`, "chat.messages", { ok: 1 }, loadedAt, again ? null : seenBefore);
       }
       slice.rev++;
       this.notifyMessages(chatId);
@@ -3020,6 +3116,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -3095,8 +3192,9 @@ export class AxeDataHub {
       slice.error = null;
       slice.refused = false;
       slice.updatedAt = loadedAt;
+      slice.seen = seenBefore;
       this.recordLoaded(slice, loadedAt);
-      this.writeStoreView("bots.list", "bots.list", this.getBots(), loadedAt, null);
+      this.writeStoreView("bots.list", "bots.list", this.getBots(), loadedAt, seenBefore);
       slice.rev++;
       this.notifyBots();
     })();
@@ -3117,6 +3215,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -3175,8 +3274,9 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      slice.seen = seenBefore;
       this.recordLoaded(slice, loadedAt);
-      this.writeStoreView("nodes.list", "nodes.list", this.getNodes(), loadedAt, null);
+      this.writeStoreView("nodes.list", "nodes.list", this.getNodes(), loadedAt, seenBefore);
       slice.rev++;
       this.notifyNodes();
     })();
@@ -3197,6 +3297,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -3242,8 +3343,9 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      slice.seen = seenBefore;
       this.recordLoaded(slice, loadedAt);
-      this.writeStoreView("runtimes.list", "runtimes.list", res.value, loadedAt, null);
+      this.writeStoreView("runtimes.list", "runtimes.list", res.value, loadedAt, seenBefore);
       slice.rev++;
       this.notifyRuntimes();
     })();
@@ -3319,6 +3421,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -3362,8 +3465,9 @@ export class AxeDataHub {
       slice.status = "ready";
       slice.error = null;
       slice.updatedAt = loadedAt;
+      slice.seen = seenBefore;
       this.recordLoaded(slice, loadedAt);
-      this.writeStoreView(`node.stt:${node}`, "node.stt", res.value, loadedAt, null);
+      this.writeStoreView(`node.stt:${node}`, "node.stt", res.value, loadedAt, seenBefore);
       slice.rev++;
       this.notifyNodeStt(node);
     })();
@@ -3678,6 +3782,7 @@ export class AxeDataHub {
 
     const reqEpoch = this.epoch;
     const startSeq = this.liveSeq;
+    const seenBefore = this.captureSeen();
     const controller = new AbortController();
 
     if (slice.status === "idle") {
@@ -3743,10 +3848,11 @@ export class AxeDataHub {
       slice.error = null;
       const loadedAt = this.clock.now();
       slice.updatedAt = again ? STALE : loadedAt;
+      slice.seen = again ? null : seenBefore;
       this.recordLoaded(slice, loadedAt);
       if (this.store && !q.trim()) {
         this.storePutChats(changedChats, loadedAt);
-        this.writeStoreView(key, "chat.threads", { ids: nextIds, next: res.value.next }, loadedAt, null);
+        this.writeStoreView(key, "chat.threads", { ids: nextIds, next: res.value.next }, loadedAt, again ? null : seenBefore);
       }
       slice.rev++;
       this.notifyThreads(key);
@@ -4116,6 +4222,7 @@ export class AxeDataHub {
         slice.status = "ready";
         slice.error = null;
         slice.lastLoadedAt = stored.readAt;
+        slice.seen = stored.seen;
         slice.updatedAt = STALE;
         slice.rev++;
         this.sync.onDataUpdated(stored.readAt);
@@ -4148,6 +4255,7 @@ export class AxeDataHub {
           this.chatsList.status = "ready";
           this.chatsList.error = null;
           this.chatsList.lastLoadedAt = readAt;
+          this.chatsList.seen = marker?.seen ?? null;
           this.chatsList.updatedAt = STALE;
           this.chatsList.rev++;
           this.sync.onDataUpdated(readAt);
@@ -4166,7 +4274,8 @@ export class AxeDataHub {
             }
             ids.push(m.id);
           }
-          const marker = store.getView("chats.summary");
+          const msgMarker = store.getView(`chat.messages:${spec.chatId}`);
+          const marker = msgMarker ?? store.getView("chats.summary");
           const readAt = marker?.readAt ?? now;
           slice.ids = ids;
           slice.apart = new Set(ids);
@@ -4175,6 +4284,7 @@ export class AxeDataHub {
           slice.status = "ready";
           slice.error = null;
           slice.lastLoadedAt = readAt;
+          slice.seen = msgMarker?.seen ?? null;
           slice.updatedAt = STALE;
           slice.rev++;
           return;
@@ -4199,6 +4309,7 @@ export class AxeDataHub {
           slice.status = "ready";
           slice.error = null;
           slice.lastLoadedAt = stored.readAt;
+          slice.seen = stored.seen;
           slice.updatedAt = STALE;
           slice.rev++;
           return;
@@ -4218,6 +4329,7 @@ export class AxeDataHub {
           this.botsList.status = "ready";
           this.botsList.error = null;
           this.botsList.lastLoadedAt = stored.readAt;
+          this.botsList.seen = stored.seen;
           this.botsList.updatedAt = STALE;
           this.botsList.rev++;
           return;
@@ -4237,6 +4349,7 @@ export class AxeDataHub {
           this.nodesList.status = "ready";
           this.nodesList.error = null;
           this.nodesList.lastLoadedAt = stored.readAt;
+          this.nodesList.seen = stored.seen;
           this.nodesList.updatedAt = STALE;
           this.nodesList.rev++;
           return;
@@ -4250,6 +4363,7 @@ export class AxeDataHub {
           this.runtimesSlice.status = "ready";
           this.runtimesSlice.error = null;
           this.runtimesSlice.lastLoadedAt = stored.readAt;
+          this.runtimesSlice.seen = stored.seen;
           this.runtimesSlice.updatedAt = STALE;
           this.runtimesSlice.rev++;
           return;
@@ -4265,6 +4379,7 @@ export class AxeDataHub {
           slice.status = "ready";
           slice.error = null;
           slice.lastLoadedAt = stored.readAt;
+          slice.seen = stored.seen;
           slice.updatedAt = STALE;
           slice.rev++;
           return;
@@ -5963,8 +6078,294 @@ export class AxeDataHub {
       ...this.resourceSearches.values(),
       ...this.canvasViews.values(),
     ];
-    for (const slice of slices) if (slice.refCount === 0) this.markStale(slice);
+    for (const slice of slices) {
+      if (slice.refCount === 0) {
+        this.markStale(slice);
+        slice.seen = null;
+      }
+    }
     for (const rec of this.refs.values()) if (rec.refCount === 0 && rec.updatedAt > 0) rec.updatedAt = STALE;
+  }
+
+  /**
+   * Doc section 3 catch-up: compares each view's saved `seen` counter against
+   * the server's per-topic `topicSeqs`. Reloads only visible views whose topic
+   * changed, marks changed hidden views old, and falls back to reloading all
+   * visible views (keeping saved data on screen) on a server restart (`bootId`
+   * change) or > 500 missed messages (`missedOverflow`).
+   */
+  private handleSyncHello(e: Extract<HubEvent, { type: "sync_hello" }>): void {
+    const storedMeta = this.store?.getMeta();
+    const prevBootId = this.currentBootId ?? storedMeta?.bootId ?? null;
+    const bootChanged = prevBootId !== null && prevBootId !== e.bootId;
+    const messageAtReset = storedMeta != null && e.last < storedMeta.messageAt;
+    this.currentBootId = e.bootId;
+    this.currentTopicSeq = e.seq;
+    this.lastTopicSeq = e.seq;
+    try {
+      this.store?.setMeta(
+        messageAtReset || e.missedOverflow
+          ? { bootId: e.bootId, messageAt: e.last }
+          : { bootId: e.bootId },
+      );
+    } catch {
+      // Non-fatal.
+    }
+
+    if (bootChanged || e.missedOverflow || messageAtReset) {
+      this.epoch++;
+      this.countedReplies.clear();
+      this.abortAllInFlight();
+      this.rereadFailed();
+      const allSlices: (SliceFreshness & { updatedAt: number; refCount: number })[] = [
+        this.chatsList,
+        this.botsList,
+        this.nodesList,
+        this.runtimesSlice,
+        ...this.forms.values(),
+        ...this.nodeSttMap.values(),
+        ...this.messagesByChat.values(),
+        ...this.chatSearches.values(),
+        ...this.chatThreads.values(),
+        ...this.resourceSearches.values(),
+        ...this.canvasViews.values(),
+      ];
+      for (const slice of allSlices) {
+        slice.seen = null;
+        if (slice.updatedAt > 0) slice.updatedAt = STALE;
+      }
+      if (e.missedOverflow || messageAtReset) {
+        for (const s of this.messagesByChat.values()) {
+          s.joins = s.apart.size === 0;
+          s.apart = new Set(s.ids);
+        }
+      }
+      if (this.connected) {
+        this.refreshSubscribed(true);
+      }
+      this.markUnobservedStale();
+      return;
+    }
+
+    const now = this.clock.now();
+    const visibleReloads: (() => void)[] = [];
+
+    const check = (
+      slice: SliceFreshness & { status: ViewStatus; updatedAt: number; refCount: number },
+      kind: ViewSpec["kind"],
+      reload: () => void,
+      onFresh?: () => void,
+    ) => {
+      const serverSeq = serverSeqForKind(kind, e.topicSeqs);
+      const upToDate = slice.status === "ready" && slice.seen !== null && slice.seen !== undefined && slice.seen >= serverSeq;
+      if (upToDate) {
+        slice.seen = e.seq;
+        slice.updatedAt = now;
+        slice.failedRefresh = false;
+        onFresh?.();
+      } else {
+        slice.seen = null;
+        if (slice.updatedAt > 0 || slice.status === "ready") slice.updatedAt = STALE;
+        if (slice.refCount > 0 && this.connected) visibleReloads.push(reload);
+      }
+    };
+
+    check(this.chatsList, "chats.summary", () => void this.fetchChatsList(true));
+    check(this.botsList, "bots.list", () => void this.fetchBotsList(true));
+    check(this.nodesList, "nodes.list", () => void this.fetchNodesList(true));
+    check(this.runtimesSlice, "runtimes.list", () => void this.fetchRuntimes(true));
+    for (const [node, slice] of this.nodeSttMap) {
+      check(slice, "node.stt", () => void this.fetchNodeStt(node, true));
+    }
+    for (const [chatId, slice] of this.messagesByChat) {
+      check(
+        slice,
+        "chat.messages",
+        () => void this.fetchMessages(chatId, slice.limit, true),
+        () => {
+          slice.apart.clear();
+          slice.joins = false;
+        },
+      );
+    }
+    for (const slice of this.chatThreads.values()) {
+      check(slice, "chat.threads", () => void this.fetchThreads(slice.parentChatId, slice.q, slice.archived, slice.limit, true));
+    }
+    for (const slice of this.canvasViews.values()) {
+      check(slice, slice.spec.kind, () => void this.fetchCanvasView(slice.spec, true));
+    }
+    for (const [formId, rec] of this.forms) {
+      check(rec, "form.detail", () => void this.fetchForm(formId, true));
+    }
+
+    if (e.resumed) {
+      for (const slice of this.chatSearches.values()) {
+        if (slice.refCount > 0 && this.connected) {
+          visibleReloads.push(() => void this.fetchSearch(slice.q, slice.limit, true, slice.chatKind));
+        } else {
+          this.markStale(slice);
+        }
+      }
+      for (const slice of this.resourceSearches.values()) {
+        if (slice.refCount > 0 && this.connected) {
+          visibleReloads.push(
+            () => void this.fetchResourceSearch({ q: slice.q, kinds: slice.kinds, scope: slice.scope, limit: slice.limit }, true),
+          );
+        } else {
+          this.markStale(slice);
+        }
+      }
+    }
+
+    // Reload only visible views whose topic actually changed; hidden views stay marked old.
+    for (const run of visibleReloads) run();
+    this.sync.onDataUpdated(now);
+    this.schedulePrefetch();
+  }
+
+  /** Cancels any scheduled or in-flight Wi-Fi prefetch immediately. */
+  private stopPrefetch(): void {
+    if (this.prefetchTimer !== null) {
+      this.clock.clearTimeout(this.prefetchTimer);
+      this.prefetchTimer = null;
+    }
+    if (this.prefetchAbort) {
+      this.prefetchAbort.abort();
+      this.prefetchAbort = null;
+    }
+    this.prefetchRunning = false;
+  }
+
+  /**
+   * Schedules Wi-Fi prefetch after on-screen fetches settle. Does nothing on
+   * metered (cellular) networks, in the background, when offline, or without a store.
+   */
+  private schedulePrefetch(): void {
+    if (
+      this.disposed ||
+      !this.connected ||
+      !this.inFront ||
+      this.metered ||
+      !this.store ||
+      this.activeFetches > 0 ||
+      this.prefetchRunning
+    ) {
+      return;
+    }
+    if (this.prefetchTimer !== null) {
+      this.clock.clearTimeout(this.prefetchTimer);
+    }
+    this.prefetchTimer = this.clock.setTimeout(() => {
+      this.prefetchTimer = null;
+      void this.runPrefetch();
+    }, this.prefetchDelayMs);
+  }
+
+  /**
+   * Fetches ahead on Wi-Fi: newest messages of recent chats, and docs and files
+   * up to 5 MB referenced in them. Yields immediately if the app leaves the
+   * front, the network becomes metered, or an on-screen fetch starts.
+   */
+  private async runPrefetch(): Promise<void> {
+    const canContinue = (ac: AbortController) =>
+      !this.disposed &&
+      this.connected &&
+      this.inFront &&
+      !this.metered &&
+      this.store !== null &&
+      this.activeFetches === 0 &&
+      !ac.signal.aborted;
+
+    if (this.prefetchRunning) return;
+    const ac = new AbortController();
+    if (!canContinue(ac)) return;
+
+    this.prefetchRunning = true;
+    this.prefetchAbort = ac;
+    try {
+      const store = this.store!;
+      const chats = this.getChats().length > 0 ? this.getChats() : store.listChats();
+      const recent = recentChatsForPrefetch(chats);
+      const collectedMessages: ChatMessage[] = [];
+
+      // 1. Newest messages of recent chats.
+      for (const chat of recent) {
+        if (!canContinue(ac)) return;
+        if (store.usage().textBytes >= STORE_MAX_TEXT_BYTES * 0.9) break;
+        const storedMsgs = store.listMessages(chat.id, { limit: PREFETCH_CHAT_MESSAGES_LIMIT });
+        const latestStoredId = storedMsgs.at(-1)?.id ?? 0;
+        const latestKnownId = chat.last_message ?? 0;
+        const hasFreshMarker = Boolean(store.getView(`chat.messages:${chat.id}`)) && (latestKnownId === 0 || latestStoredId >= latestKnownId);
+        if (hasFreshMarker && storedMsgs.length > 0) {
+          collectedMessages.push(...storedMsgs);
+          continue;
+        }
+        const seenBefore = this.captureSeen();
+        let res: Result<ChatMessage[]>;
+        try {
+          res = await this.transport.listMessages(chat.id, { limit: PREFETCH_CHAT_MESSAGES_LIMIT }, ac.signal);
+        } catch {
+          return;
+        }
+        if (!canContinue(ac)) return;
+        if (res.ok) {
+          const now = this.clock.now();
+          try {
+            store.putMessages(chat.id, res.value);
+            this.writeStoreView(`chat.messages:${chat.id}`, "chat.messages", { ok: 1 }, now, seenBefore);
+          } catch {
+            // Non-fatal.
+          }
+          collectedMessages.push(...res.value);
+        }
+      }
+
+      if (!canContinue(ac) || collectedMessages.length === 0) return;
+      const targets = extractPrefetchTargets(collectedMessages, PREFETCH_MAX_FILE_BYTES);
+
+      // 2. Docs referenced in recent chats.
+      if (this.transport.getDoc) {
+        for (const path of targets.docs) {
+          if (!canContinue(ac)) return;
+          if (store.usage().textBytes >= STORE_MAX_TEXT_BYTES * 0.9) break;
+          const key = `doc.detail:${path}:`;
+          const existing = store.getView(key);
+          if (existing && (this.currentTopicSeq === null || (existing.seen !== null && existing.seen >= this.currentTopicSeq))) {
+            continue;
+          }
+          const seenBefore = this.captureSeen();
+          let res: Result<unknown>;
+          try {
+            res = await this.transport.getDoc(path, undefined, ac.signal);
+          } catch {
+            return;
+          }
+          if (!canContinue(ac)) return;
+          if (res.ok) {
+            this.writeStoreView(key, "doc.detail", res.value, this.clock.now(), seenBefore);
+          }
+        }
+      }
+
+      // 3. Files/blobs up to 5 MB referenced in recent chats.
+      if (this.prefetchFile) {
+        for (const file of targets.files) {
+          if (!canContinue(ac)) return;
+          if (file.size !== undefined && file.size > PREFETCH_MAX_FILE_BYTES) continue;
+          if (store.getFile(file.sha256)) continue;
+          try {
+            await this.prefetchFile(file.sha256, file.name, file.size, ac.signal);
+          } catch {
+            if (ac.signal.aborted) return;
+          }
+        }
+      }
+    } finally {
+      if (this.prefetchAbort === ac) {
+        this.prefetchAbort = null;
+        this.prefetchRunning = false;
+      }
+    }
   }
 
   /** The slices paused views hold: never evicted, so their data is there on resume. */
@@ -6160,8 +6561,7 @@ export class AxeDataHub {
     const epoch = this.epoch;
     const startSeq = this.liveSeq;
     // Rule 2: capture the topic change number from BEFORE the request was made.
-    // Server topic change numbers arrive in step 3; until then leave `seen` null.
-    const seenBefore: number | null = null;
+    const seenBefore = this.captureSeen();
     const promise = (async () => {
       const endFetch = this.beginFetch();
       let res: Result<unknown>;
@@ -6179,6 +6579,7 @@ export class AxeDataHub {
         slice.error = null;
         slice.refused = false;
         slice.updatedAt = loadedAt;
+        slice.seen = seenBefore;
         this.recordLoaded(slice, loadedAt);
         this.writeStoreView(slice.key, spec.kind, res.value, loadedAt, seenBefore);
         slice.rev++;

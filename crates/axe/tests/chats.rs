@@ -3440,6 +3440,118 @@ fn chat_ws_topics_enforces_stats_read_authorization() {
     assert_eq!(err.0, 403, "expected 403 without stats.read, got {err:?}");
 }
 
+/// Sync 3: `hello` sends `boot_id`, and (only when `?topics=1` is authorized)
+/// `seq` + `topic_seqs`. `?max_missed=N` replays up to N messages and sets
+/// `missed_overflow: true` without replaying when more than N were missed.
+/// Large chat replies are gzipped for Bearer-only requests and stay plain for
+/// browser cookie requests.
+#[test]
+fn chat_ws_sync_hello_topic_seqs_max_missed_and_bearer_gzip() {
+    let next_json = |ws: &mut Ws| match frame(ws) {
+        Frame::Json(v) => v,
+        other => panic!("expected JSON frame, got {other:?}"),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    let tok = srv.token().unwrap();
+    add_bot(&srv, dir.path(), "syncbot");
+    let chat: serde_json::Value = ureq::post(&format!("{}/api/chats/pair", srv.url))
+        .set("Authorization", &format!("Bearer {tok}"))
+        .set("X-Axe-Protocol", "2")
+        .send_json(serde_json::json!({ "with": "syncbot" }))
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let chat_id = chat["id"].as_i64().unwrap();
+
+    // 1. Without ?topics=1: hello has boot_id, but NO seq / topic_seqs.
+    let mut plain_ws = chat_socket(&srv, "").unwrap();
+    let plain_hello = next_json(&mut plain_ws);
+    assert_eq!(plain_hello["type"], "hello");
+    let boot_id = plain_hello["boot_id"]
+        .as_str()
+        .expect("boot_id string")
+        .to_string();
+    assert!(!boot_id.is_empty());
+    assert!(
+        plain_hello.get("topic_seqs").is_none(),
+        "no topic_seqs without ?topics=1"
+    );
+    assert!(plain_hello.get("seq").is_none(), "no seq without ?topics=1");
+    let _ = plain_ws.close(None);
+
+    // 2. With ?topics=1: hello has same boot_id plus seq and topic_seqs including "bots".
+    let mut topics_ws = chat_socket(&srv, "topics=1").unwrap();
+    let topics_hello = next_json(&mut topics_ws);
+    assert_eq!(topics_hello["type"], "hello");
+    assert_eq!(topics_hello["boot_id"].as_str(), Some(boot_id.as_str()));
+    assert!(topics_hello["seq"].as_u64().unwrap_or(0) >= 1);
+    let tseqs = topics_hello["topic_seqs"]
+        .as_object()
+        .expect("topic_seqs map");
+    assert!(tseqs.get("bots").and_then(|v| v.as_u64()).unwrap_or(0) >= 1);
+    let _ = topics_ws.close(None);
+
+    // 3. Post 8 messages and test ?after=0&max_missed=10 (replays all 8) vs
+    // ?after=0&max_missed=5 (overflow: skips replay, sets missed_overflow: true).
+    let long_text = "sync three compression check ".repeat(40);
+    for i in 0..8 {
+        ureq::post(&format!("{}/api/chats/{chat_id}/messages", srv.url))
+            .set("Authorization", &format!("Bearer {tok}"))
+            .set("X-Axe-Protocol", "2")
+            .send_json(serde_json::json!({
+                "text": format!("msg {i}: {long_text}"),
+                "client": "headless_cli",
+            }))
+            .unwrap();
+    }
+
+    let mut within_ws = chat_socket(&srv, "topics=1&after=0&max_missed=10").unwrap();
+    let within_hello = next_json(&mut within_ws);
+    assert!(within_hello.get("missed_overflow").is_none());
+    let mut replayed = 0;
+    loop {
+        let f = next_json(&mut within_ws);
+        if f["type"] == "ready" {
+            break;
+        }
+        if f["type"] == "message" {
+            replayed += 1;
+        }
+    }
+    assert_eq!(replayed, 8);
+    let _ = within_ws.close(None);
+
+    let mut over_ws = chat_socket(&srv, "topics=1&after=0&max_missed=5").unwrap();
+    let over_hello = next_json(&mut over_ws);
+    assert_eq!(over_hello["missed_overflow"], true);
+    let next_frame = next_json(&mut over_ws);
+    assert_eq!(
+        next_frame["type"], "ready",
+        "overflow must jump straight to ready without replaying"
+    );
+    let _ = over_ws.close(None);
+
+    // 4. Compression: Bearer-only GET /api/chats/{id}/messages with Accept-Encoding: gzip
+    // returns Content-Encoding: gzip; with a Cookie header it stays plain.
+    let gz_resp = ureq::get(&format!("{}/api/chats/{chat_id}/messages", srv.url))
+        .set("Authorization", &format!("Bearer {tok}"))
+        .set("X-Axe-Protocol", "2")
+        .set("Accept-Encoding", "gzip")
+        .call()
+        .unwrap();
+    assert_eq!(gz_resp.header("content-encoding"), Some("gzip"));
+
+    let cookie_resp = ureq::get(&format!("{}/api/chats/{chat_id}/messages", srv.url))
+        .set("Authorization", &format!("Bearer {tok}"))
+        .set("Cookie", "axe_session=dummy")
+        .set("X-Axe-Protocol", "2")
+        .set("Accept-Encoding", "gzip")
+        .call()
+        .unwrap();
+    assert_eq!(cookie_resp.header("content-encoding"), None);
+}
+
 #[test]
 fn chat_page_parent_chat_id_and_thread_summary_rollup() {
     let (_d, mut c) = rig();

@@ -241,8 +241,8 @@ fn given(wakes: &Value) -> Vec<Given> {
 fn frame(v: &Value) -> Option<Json> {
     match v["type"].as_str().unwrap() {
         "notification" | "notification_read" => None,
-        // The owner's notifications are left out too.
-        "hello" => Some(raw(v).without("notifications")),
+        // The owner's notifications and per-process boot_id are left out too.
+        "hello" => Some(raw(v).without("notifications").without("boot_id")),
         _ => Some(raw(v)),
     }
 }

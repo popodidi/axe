@@ -35,9 +35,11 @@ pub const PROTOCOL: u32 = 6;
 /// server-side `kind` filtering on `GET /api/chats` (`chat_kind_filter`),
 /// node samples on their own topic (`node_samples_topic`,
 /// `?topics=1&node_samples=1`; without it they arrive as `node`), find in
-/// one chat's messages (`chat_find`, `GET /api/chats/{id}/find`), and the
-/// owner's Inbox with its `inbox` topic (`inbox`, `GET /api/inbox`).
-pub const CAPABILITIES: [&str; 11] = [
+/// one chat's messages (`chat_find`, `GET /api/chats/{id}/find`), the
+/// owner's Inbox with its `inbox` topic (`inbox`, `GET /api/inbox`), and
+/// incremental socket catch-up (`chat_ws_sync`: `boot_id`, per-topic `topic_seqs`,
+/// and `?max_missed=` cap on `/api/chat/ws`).
+pub const CAPABILITIES: [&str; 12] = [
     "chat_ws_user",
     "chat_ws_topics",
     "chat_threads",
@@ -49,6 +51,7 @@ pub const CAPABILITIES: [&str; 11] = [
     "node_samples_topic",
     "chat_find",
     "inbox",
+    "chat_ws_sync",
 ];
 
 /// The oldest protocol level the server still serves a client (the CLI, Axe

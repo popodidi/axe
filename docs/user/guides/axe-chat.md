@@ -204,6 +204,13 @@ to 50 MB each), widgets, bots and nodes you opened, plus pinned items, so it
 opens with your data even in airplane mode. Anything never opened says **Not
 saved on this device**.
 
+Returning to the app opens the chat socket straight away with the saved server
+facts and downloads only what changed since last time. On Wi-Fi, while the app
+is in front and after what is on screen has loaded, it also fetches ahead the
+newest messages of recent chats and the docs and files up to 5 MB in them;
+fetching ahead never runs on mobile data and stops immediately when the app
+leaves the front or the network becomes metered.
+
 Text is kept in the app's own folder (out of phone backups) up to 200 MB, and
 files in the system's cache folder up to 1 GB (never over 10% of free space),
 oldest use removed first. API keys, sealed form contents, run logs and search

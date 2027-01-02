@@ -13,10 +13,10 @@ import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { Alert, AppState, type AppStateStatus } from "react-native";
 import { speech } from "../modules/dictation";
-import { watchNetwork } from "../modules/network";
+import { isMeteredNetwork, watchNetwork, type NetworkEvent } from "../modules/network";
 import { version } from "../package.json";
 import { Dictation } from "./dictation";
-import { dropKeptFile, forgetFiles, setFileStore, sweepTempFiles } from "./files-kept";
+import { dropKeptFile, forgetFiles, keptFile, setFileStore, sweepTempFiles } from "./files-kept";
 import { SqliteHubStore } from "./hub-store";
 import { leftOver } from "./pick";
 import { Pins } from "./pins";
@@ -108,7 +108,15 @@ export class Session {
         clientVersion: version,
       },
     );
-    this.hub = new AxeDataHub({ link: this.link, pauseInBackground: true, connected: false });
+    this.hub = new AxeDataHub({
+      link: this.link,
+      pauseInBackground: true,
+      connected: false,
+      metered: isMeteredNetwork(),
+      prefetchFile: async (sha256, name, size, signal) => {
+        await keptFile(sha256, name, () => this.file(sha256, signal), size);
+      },
+    });
     this.attachments = new Attachments(store, this.upload, () => this.link.state.maxBlobBytes);
     this.writing = new Writing(
       store,
@@ -204,8 +212,10 @@ export class Session {
     if (server) this.use(server);
     this.set({ ready: true, server });
     AppState.addEventListener("change", (s) => this.onAppState(s));
-    watchNetwork(() => {
-      if (this.snapshot.server) this.hub.networkChanged();
+    this.hub.setMetered(isMeteredNetwork());
+    watchNetwork((ev) => {
+      this.hub.setMetered(ev.metered);
+      if (this.snapshot.server) this.hub.networkChanged(ev);
     });
   }
 
@@ -247,6 +257,9 @@ export class Session {
       const json = JSON.stringify({
         capabilities: conn.capabilities,
         serverVersion: conn.serverVersion,
+        serverProtocol: conn.serverProtocol,
+        minProtocol: conn.minProtocol,
+        maxBlobBytes: conn.maxBlobBytes,
       });
       const now = Date.now();
       this.hubStore.putView({
@@ -267,8 +280,17 @@ export class Session {
     if (!this.hubStore) return undefined;
     try {
       const v = this.hubStore.getView("server.facts");
-      if (!v) return undefined;
-      return JSON.parse(v.json) as { capabilities?: string[]; serverVersion?: string };
+      const messageAt = this.hubStore.getMeta()?.messageAt ?? 0;
+      if (!v) return messageAt > 0 ? { messageAt } : undefined;
+      const parsed = JSON.parse(v.json) as {
+        principal?: string;
+        capabilities?: string[];
+        serverVersion?: string;
+        serverProtocol?: number;
+        minProtocol?: number;
+        maxBlobBytes?: number | null;
+      };
+      return { ...parsed, messageAt };
     } catch {
       return undefined;
     }
@@ -285,9 +307,16 @@ export class Session {
 
   async connect(server: Server) {
     const prev = this.snapshot.server;
-    if (prev && prev.url === server.url && prev.key !== server.key) {
-      // Different key for the same server may have different permissions: drop old cached data.
+    if (!prev || prev.url !== server.url || prev.key !== server.key) {
+      // Signing into a different server or with a different key: drop any prior
+      // cached store (including any leftover store for the target URL from a
+      // previous key) so permissions and cursors never mix across keys.
       this.destroyStore();
+      try {
+        for (const sha of SqliteHubStore.open(server.url).destroy()) dropKeptFile(sha);
+      } catch {
+        // Non-fatal.
+      }
       forgetFiles();
     }
     await SecureStore.setItemAsync(STORE, JSON.stringify(server), KEEP);
@@ -379,8 +408,9 @@ export class Session {
 
   retry = () => this.hub.retry();
 
-  networkChanged = () => {
-    if (this.snapshot.server) this.hub.networkChanged();
+  networkChanged = (ev?: NetworkEvent) => {
+    if (ev) this.hub.setMetered(ev.metered);
+    if (this.snapshot.server) this.hub.networkChanged(ev);
   };
 
   onAppState(s: AppStateStatus) {

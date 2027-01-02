@@ -40,7 +40,7 @@ appId: io.axeos.mobile.edge
 - launchApp
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
 - assertVisible: { text: "Offline.*", optional: true }
-- extendedWaitUntil: { visible: "Offline.*", timeout: 15000 }
+- extendedWaitUntil: { visible: "Offline.*", timeout: 30000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 66-store-cold-offline-${MODE}
 # Inbox also opens immediately from the local store while offline.
@@ -51,8 +51,13 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "tab-bots" }
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }
 # An item never opened while online says "Not saved on this device".
-- scrollUntilVisible: { element: { id: "chat-c3" }, centerElement: true, timeout: 20000 }
-- tapOn: { id: "chat-c3" }
+# Threads are not prefetched on Wi-Fi, so "Calendar sync bug" stays unsaved.
+- scrollUntilVisible: { element: { id: "chat-c2" }, centerElement: true, timeout: 20000 }
+- runFlow:
+    when: { visible: "Show threads of harbor" }
+    commands: [{ tapOn: "Show threads of harbor" }]
+- scrollUntilVisible: { element: { text: "Calendar sync bug.*" }, centerElement: true, timeout: 20000 }
+- tapOn: "Calendar sync bug.*"
 - extendedWaitUntil: { visible: "Not saved on this device", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 67-store-not-saved-${MODE}

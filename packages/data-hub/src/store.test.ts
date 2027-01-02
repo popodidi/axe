@@ -116,10 +116,11 @@ describe("HubStore & AxeDataHub offline persistence", () => {
     await new Promise((r) => setTimeout(r, 0));
     online.dispose();
 
-    // Rule 2: seen is null until server topic change numbers arrive in step 3.
+    // Rule 2: seen is null until server topic change numbers arrive via sync_hello.
     expect(store.getView("doc.detail:notes/plan.md:")?.seen).toBeNull();
     expect(store.getView("task.detail:42")?.seen).toBeNull();
-    expect(store.getMeta()?.messageAt).toBe(11);
+    // Single-chat REST history must not advance global meta.messageAt (only WS stream does).
+    expect(store.getMeta()?.messageAt).toBe(0);
 
     // Cold start completely offline: zero network calls, immediate synchronous snapshots!
     const offlineTransport = makeTransport();

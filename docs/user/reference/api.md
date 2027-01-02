@@ -618,6 +618,11 @@ of every chat the caller sees, protocol 2
 (capability `chat_ws_topics`, requiring the same `stats.read` access as
 `GET /api/stream`) multiplexes `{"type":"topics_changed","seq":N,"topics":[...]}`
 frames onto that socket without changing frames for clients that do not opt in.
+With capability `chat_ws_sync`, `hello` also includes a per-process `boot_id`,
+and (when `?topics=1` is authorized) the current change counter `seq` and
+per-topic last change numbers `topic_seqs`; passing `?max_missed=<n>` alongside
+`?after=<msg_id>` caps missed-message replay at `n` messages and sets
+`"missed_overflow":true` in `hello` when more were missed.
 
 Node reports change a topic only when they
 change something a reader sees: `node` for a node's connection, admission,
@@ -1260,11 +1265,14 @@ up) of some reads gzipped, with `Content-Encoding: gzip`; browsers, Axe
 no `ETag` and are `no-store`, so none is ever a 304.
 
 Which reads is a fixed list, `COMPRESSED` in
-`crates/axe-service/src/catalog.rs`: tasks, goals, routines, runs, docs, the
-blob list, stats and the like; the node's run catalog
-(`POST /api/dispatcher/log-catalog`) is compressed too. All else stays plain, because the length of a
-compressed reply tells something about its content: tokens, sealed forms,
-runtime logins, chats, logs, services and tunnel lists. So do errors, files,
+`crates/axe-service/src/catalog.rs`: tasks, goals, routines, runs, docs, bots,
+nodes, pins, refs, the blob list, stats and the like; the node's run catalog
+(`POST /api/dispatcher/log-catalog`) is compressed too. Chat reads (`chat.list`,
+`chat.log`, `chat.thread`) are compressed only for explicit Bearer-token
+requests with no `Cookie` header (never for browser cookie sessions, so
+ambient-credential BREACH does not apply). All else stays plain, because the
+length of a compressed reply tells something about its content: tokens, sealed
+forms, runtime logins, logs, services and tunnel lists. So do errors, files,
 blobs, ranges, streams and what a tunnel carries. The CLI and the node refuse
 a JSON reply over 256 MiB, counted after decompression.
 
@@ -1306,7 +1314,7 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level, `min_protocol` and `min_node_protocol`, the oldest CLI
 (or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
-`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
+`chat_ws_topics`, `chat_ws_sync`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
 `chat_kind_filter`, `chat_find` and `inbox` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports

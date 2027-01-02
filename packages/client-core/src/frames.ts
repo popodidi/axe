@@ -17,6 +17,14 @@ export type Frame =
       server_version: string;
       principal: string;
       last: number;
+      /** Server process boot id; a change voids cached topic `seen` numbers. */
+      boot_id?: string;
+      /** Current server topic change counter (present when `?topics=1` is authorized). */
+      seq?: number;
+      /** Last change counter per topic (present when `?topics=1` is authorized). */
+      topic_seqs?: Record<string, number>;
+      /** True when `?max_missed=` was exceeded and missed messages were skipped. */
+      missed_overflow?: boolean;
       /** The owner's notification log (a server with notifications). */
       notifications?: NotifCursor;
     }
@@ -56,7 +64,17 @@ export type BridgeEvent =
       | { type: "rc_unwatch" }
       | { type: "rc_error" }
     >
-  | { type: "resync"; gap?: boolean }
+  | { type: "resync"; gap?: boolean; messageAt?: number }
+  | {
+      type: "sync_hello";
+      bootId: string;
+      seq: number;
+      topicSeqs: Record<string, number>;
+      missedOverflow: boolean;
+      resumed: boolean;
+      gap: boolean;
+      last: number;
+    }
   | { type: "notifications_sync"; cursor: NotifCursor };
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -109,19 +127,30 @@ export function parseFrame(text: string): Frame | null {
   if (!obj(v) || !str(v.type)) return null;
   const tagged = num(v.chat_id);
   switch (v.type) {
-    case "hello":
-      return num(v.protocol) && str(v.principal)
-        ? {
-            type: "hello",
-            protocol: v.protocol,
-            min_protocol: num(v.min_protocol) ? v.min_protocol : 0,
-            capabilities: Array.isArray(v.capabilities) ? v.capabilities.filter(str) : [],
-            server_version: str(v.server_version) ? v.server_version : "",
-            principal: v.principal,
-            last: num(v.last) ? v.last : 0,
-            notifications: cursorOf(v.notifications),
-          }
-        : null;
+    case "hello": {
+      if (!num(v.protocol) || !str(v.principal)) return null;
+      let topic_seqs: Record<string, number> | undefined;
+      if (obj(v.topic_seqs)) {
+        topic_seqs = {};
+        for (const [k, val] of Object.entries(v.topic_seqs)) {
+          if (num(val)) topic_seqs[k] = val;
+        }
+      }
+      return {
+        type: "hello",
+        protocol: v.protocol,
+        min_protocol: num(v.min_protocol) ? v.min_protocol : 0,
+        capabilities: Array.isArray(v.capabilities) ? v.capabilities.filter(str) : [],
+        server_version: str(v.server_version) ? v.server_version : "",
+        principal: v.principal,
+        last: num(v.last) ? v.last : 0,
+        boot_id: str(v.boot_id) && v.boot_id.length > 0 ? v.boot_id : undefined,
+        seq: num(v.seq) ? v.seq : undefined,
+        topic_seqs,
+        missed_overflow: v.missed_overflow === true ? true : undefined,
+        notifications: cursorOf(v.notifications),
+      };
+    }
     case "ready":
       return num(v.last) ? { type: "ready", last: v.last } : null;
     case "message":

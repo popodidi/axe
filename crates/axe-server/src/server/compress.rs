@@ -37,6 +37,34 @@ pub(super) fn reply(req: &Request, resp: &mut Response) -> &'static str {
     }
 }
 
+/// Chat read operations that may be compressed ONLY for non-cookie Bearer
+/// token clients (`Authorization: Bearer ...` with no `Cookie` header).
+///
+/// Why this leaks no secret: BREACH requires an attacker-controlled web page
+/// to trigger authenticated cross-origin requests using ambient browser
+/// credentials (`Cookie`) and observe compressed ciphertext sizes. Requests
+/// authenticated solely with an explicit `Authorization: Bearer` header carry
+/// no ambient browser authority — a cross-origin page cannot trigger them
+/// without already possessing the Bearer token — and replies remain
+/// `Cache-Control: no-store` with `Vary: Accept-Encoding`. Browser cookie
+/// sessions never receive compressed chat bodies.
+const COMPRESSED_BEARER_ONLY: &[&str] = &["chat.list", "chat.log", "chat.thread"];
+
+/// Whether `req` is authenticated with an explicit Bearer token and carries
+/// no browser `Cookie` header (no ambient browser credential).
+fn is_bearer_only(req: &Request) -> bool {
+    if req
+        .headers
+        .get("cookie")
+        .is_some_and(|c| !c.trim().is_empty())
+    {
+        return false;
+    }
+    req.headers
+        .get("authorization")
+        .is_some_and(|a| a.len() > 7 && a[..7].eq_ignore_ascii_case("bearer "))
+}
+
 /// Whether the reply to `req` is one that may be compressed.
 fn listed(req: &Request) -> bool {
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
@@ -44,8 +72,10 @@ fn listed(req: &Request) -> bool {
     if req.method == "POST" && path == ["api", "dispatcher", "log-catalog"] {
         return true;
     }
-    axe_service::route(&req.method, &path)
-        .is_some_and(|(op, _)| axe_service::catalog::COMPRESSED.contains(&op.id))
+    axe_service::route(&req.method, &path).is_some_and(|(op, _)| {
+        axe_service::catalog::COMPRESSED.contains(&op.id)
+            || (COMPRESSED_BEARER_ONLY.contains(&op.id) && is_bearer_only(req))
+    })
 }
 
 /// Whether an `Accept-Encoding` value takes gzip: named, or by `*`, with a
@@ -118,5 +148,49 @@ mod tests {
         let mut noise = vec![0u8; 4096];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut noise);
         assert!(gzip(&noise).is_none());
+    }
+
+    #[test]
+    fn chat_compression_requires_bearer_without_cookie() {
+        let mk = |path: &[&str], auth: Option<&str>, cookie: Option<&str>| {
+            let mut headers = std::collections::HashMap::new();
+            headers.insert("accept-encoding".into(), "gzip".into());
+            if let Some(a) = auth {
+                headers.insert("authorization".into(), a.into());
+            }
+            if let Some(c) = cookie {
+                headers.insert("cookie".into(), c.into());
+            }
+            Request {
+                method: "GET".into(),
+                target: format!("/{}", path.join("/")),
+                path: path.iter().map(|s| (*s).to_string()).collect(),
+                query: Default::default(),
+                headers,
+                raw_headers: Vec::new(),
+                body: Vec::new(),
+                streamed: None,
+                auth: Default::default(),
+            }
+        };
+        let chat_log = &["api", "chats", "1", "messages"];
+        let chat_list = &["api", "chats"];
+        assert!(listed(&mk(chat_log, Some("Bearer tok123"), None)));
+        assert!(listed(&mk(chat_list, Some("Bearer tok123"), None)));
+        // Cookie present (even alongside Authorization) -> never compressed (BREACH defense).
+        assert!(!listed(&mk(
+            chat_log,
+            Some("Bearer tok123"),
+            Some("axe_session=abc")
+        )));
+        // Cookie-only browser session -> never compressed.
+        assert!(!listed(&mk(chat_log, None, Some("axe_session=abc"))));
+        assert!(!listed(&mk(chat_log, None, None)));
+        // Never-compressed secret ops stay plain even with Bearer.
+        assert!(!listed(&mk(
+            &["api", "forms", "abc"],
+            Some("Bearer tok123"),
+            None
+        )));
     }
 }

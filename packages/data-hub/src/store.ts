@@ -397,8 +397,12 @@ export class MemoryHubStore implements HubStore {
 
   setMeta(patch: Partial<Pick<StoreMeta, "bootId" | "messageAt">>): void {
     if (!this.meta) return;
+    const bootChanged = patch.bootId !== undefined && this.meta.bootId !== patch.bootId;
     if (patch.bootId !== undefined) this.meta.bootId = patch.bootId;
     if (patch.messageAt !== undefined) this.meta.messageAt = patch.messageAt;
+    if (bootChanged) {
+      for (const v of this.views.values()) v.seen = null;
+    }
   }
 
   listChats(): Chat[] {
@@ -455,16 +459,13 @@ export class MemoryHubStore implements HubStore {
     // Stage into a snapshot so an exception leaves neither messages nor messageAt partially written.
     const prevMap = this.messages.get(chatId);
     const nextMap = new Map(prevMap);
-    let maxId = this.meta?.messageAt ?? 0;
     for (const m of messages) {
       const json = JSON.stringify(m);
       nextMap.set(m.id, { chatId, id: m.id, json, bytes: utf8Bytes(json) });
-      if (m.id > maxId) maxId = m.id;
     }
-    if (messageAt !== undefined && messageAt > maxId) maxId = messageAt;
     this.messages.set(chatId, nextMap);
-    if (this.meta && maxId > this.meta.messageAt) {
-      this.meta.messageAt = maxId;
+    if (this.meta && messageAt !== undefined && messageAt > this.meta.messageAt) {
+      this.meta.messageAt = messageAt;
     }
   }
 

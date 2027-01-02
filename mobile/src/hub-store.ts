@@ -162,6 +162,10 @@ type SqlOp = { sql: string; params: (string | number | null)[] };
 function batchToOps(b: PendingBatch): SqlOp[] {
   const ops: SqlOp[] = [];
   if (b.bootId !== undefined) {
+    ops.push({
+      sql: "UPDATE views SET seen = NULL WHERE EXISTS (SELECT 1 FROM meta WHERE boot_id IS NOT ?)",
+      params: [b.bootId],
+    });
     ops.push({ sql: "UPDATE meta SET boot_id = ?", params: [b.bootId] });
   }
   if (b.metaMessageAt !== undefined) {
@@ -383,9 +387,15 @@ export class SqliteHubStore implements HubStore {
 
   setMeta(patch: Partial<Pick<StoreMeta, "bootId" | "messageAt">>): void {
     this.conn();
-    if (patch.bootId !== undefined) this.pending.bootId = patch.bootId;
+    if (patch.bootId !== undefined) {
+      if (this.pending.bootId !== patch.bootId) {
+        for (const v of this.pending.views.values()) v.seen = null;
+      }
+      this.pending.bootId = patch.bootId;
+    }
     if (patch.messageAt !== undefined) {
       this.pending.metaMessageAt = patch.messageAt;
+      this.pending.maxMessageAt = 0;
       this.lastMessageAt = patch.messageAt;
     }
     this.scheduleFlush();
@@ -475,10 +485,8 @@ export class SqliteHubStore implements HubStore {
 
   putMessages(chatId: number, messages: readonly ChatMessage[], messageAt?: number): void {
     if ((messages.length === 0 && messageAt === undefined) || !this.db) return;
-    let maxId = messageAt ?? 0;
     let queued = false;
     for (const m of messages) {
-      if (m.id > maxId) maxId = m.id;
       const key = `${chatId}:${m.id}`;
       const json = JSON.stringify(m);
       if (this.msgJsonByKey.get(key) === json && !this.pending.deletedMessages.has(key)) continue;
@@ -487,9 +495,11 @@ export class SqliteHubStore implements HubStore {
       this.pending.messages.set(key, { chatId, id: m.id, json });
       queued = true;
     }
-    if (maxId > this.lastMessageAt && maxId > this.pending.maxMessageAt) {
-      this.pending.maxMessageAt = maxId;
-      this.lastMessageAt = maxId;
+    // Rule 1: only advance meta.message_at when the caller explicitly passes
+    // the global stream cursor `messageAt` (never from single-chat REST reads).
+    if (messageAt !== undefined && messageAt > 0 && messageAt > this.lastMessageAt && messageAt > this.pending.maxMessageAt) {
+      this.pending.maxMessageAt = messageAt;
+      this.lastMessageAt = messageAt;
       queued = true;
     }
     if (queued) this.scheduleFlush();

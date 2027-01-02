@@ -7,11 +7,12 @@
  */
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { ChatMessage } from "@axe-os/api-types";
+import type { BotSummary, Chat, ChatMessage, DocBody, NodeSummary } from "@axe-os/api-types";
 import {
   applyViewPatch,
   AxeDataHub,
   computePatch,
+  MemoryHubStore,
   type AxeTransport,
   type HubClock,
   type ViewSnapshot,
@@ -346,6 +347,357 @@ describe("AxeDataHub (MBT)", () => {
     expect(faultsHit.has("stale_topic_seq")).toBe(true);
     console.log(
       `MBT data-hub primitives: seed=${SEEDS.join("+")} cases=${CASES} steps=${totalSteps} ops=${opsHit.size}/12 faults=${[...faultsHit].sort().join(",")} invariantChecks=${invariantChecks}`,
+    );
+  });
+
+  it("store + sync MBT: random drops, crashes between writes, server restarts, >500 overflow, and old servers converge with no lost or double message", async () => {
+    type SyncOp =
+      | { op: "postMessage"; chatId: number }
+      | { op: "burstOverflow"; chatId: number }
+      | { op: "mutateBots" }
+      | { op: "mutateNodes" }
+      | { op: "mutateDoc" }
+      | { op: "dropAndReconnect" }
+      | { op: "crashBetweenWrites"; dropPendingViewWrite: boolean }
+      | { op: "serverRestart" }
+      | { op: "toggleOldServer" }
+      | { op: "toggleHiddenNodes" }
+      | { op: "advanceTime"; ms: number };
+
+    const syncOpArb: fc.Arbitrary<SyncOp> = fc.oneof(
+      fc.record({ op: fc.constant("postMessage" as const), chatId: fc.constantFrom(1, 2) }),
+      fc.record({ op: fc.constant("burstOverflow" as const), chatId: fc.constantFrom(1, 2) }),
+      fc.constant({ op: "mutateBots" as const }),
+      fc.constant({ op: "mutateNodes" as const }),
+      fc.constant({ op: "mutateDoc" as const }),
+      fc.constant({ op: "dropAndReconnect" as const }),
+      fc.record({ op: fc.constant("crashBetweenWrites" as const), dropPendingViewWrite: fc.boolean() }),
+      fc.constant({ op: "serverRestart" as const }),
+      fc.constant({ op: "toggleOldServer" as const }),
+      fc.constant({ op: "toggleHiddenNodes" as const }),
+      fc.record({ op: fc.constant("advanceTime" as const), ms: fc.constantFrom(500, 6_000) }),
+    );
+
+    const opsHit = new Set<string>();
+    const faultsHit = new Set<string>();
+    let invariantChecks = 0;
+    let totalSteps = 0;
+
+    for (const seed of SEEDS) await fc.assert(
+      fc.asyncProperty(fc.array(syncOpArb, { minLength: 10, maxLength: 24 }), async (steps) => {
+        const clock = new VirtualClock();
+        const store = new MemoryHubStore("https://mbt.example");
+
+        // Authoritative server model.
+        let bootNum = 1;
+        let bootId = `boot-${bootNum}`;
+        let oldServer = false;
+        let seq = 0;
+        let topicSeqs: Record<string, number> = {};
+        let nextMsgId = 1;
+        let botVer = 1;
+        let nodeVer = 1;
+        let docVer = 1;
+        const serverMessages = new Map<number, ChatMessage[]>([
+          [1, []],
+          [2, []],
+        ]);
+        const serverChats = (): Chat[] =>
+          [1, 2].map((id) => {
+            const list = serverMessages.get(id)!;
+            const last = list.at(-1);
+            return {
+              id,
+              kind: "direct",
+              title: `chat-${id}`,
+              members: [{ principal: "owner", role: "owner", joined_at: "2027-01-01T00:00:00Z", left_at: null, read_seq: 0 }],
+              created_by: "owner",
+              created_at: "2027-01-01T00:00:00Z",
+              policy: { bot_wake: "all" },
+              status: "active",
+              last_message: last?.id ?? null,
+              updated_at: last?.at ?? "2027-01-01T00:00:00Z",
+              unread: 0,
+              archived_at: null,
+            };
+          });
+        const bumpTopic = (topic: string) => {
+          seq++;
+          topicSeqs[topic] = seq;
+          return seq;
+        };
+        const appendServerMsg = (chatId: number, text: string): ChatMessage => {
+          const id = nextMsgId++;
+          const m = makeMsg(id, chatId, 1, text, "owner");
+          serverMessages.get(chatId)!.push(m);
+          bumpTopic("chats");
+          return m;
+        };
+
+        // Seed 2 initial messages per chat.
+        appendServerMsg(1, "init-1");
+        appendServerMsg(2, "init-2");
+        bumpTopic("bots");
+        bumpTopic("node");
+        bumpTopic("docs");
+
+        let lastDeliveredToClient = 0;
+        let disconnected = false;
+
+        const transport: AxeTransport = {
+          listChats: async () => ({ ok: true, value: serverChats() }),
+          pageChats: async () => ({ ok: true, value: { chats: serverChats(), next: null } }),
+          listMessages: async (chatId, opts) => {
+            const all = serverMessages.get(chatId) ?? [];
+            const lim = opts?.limit ?? 100;
+            return { ok: true, value: all.slice(-lim) };
+          },
+          resolveRefs: async () => ({ ok: true, value: [] }),
+          sendMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+          editMessage: async () => ({ ok: false, status: 500, error: "unused" }),
+          pressButton: async () => ({ ok: false, status: 500, error: "unused" }),
+          openThread: async () => ({ ok: false, status: 500, error: "unused" }),
+          pairChat: async () => ({ ok: false, status: 500, error: "unused" }),
+          markRead: async () => ({ ok: true, value: null }),
+          listBots: async () => ({
+            ok: true,
+            value: [{ name: `bot-v${botVer}`, agent: "a", state: "active", archived: false, live_run: null } as BotSummary],
+          }),
+          listNodes: async () => ({
+            ok: true,
+            value: [{ name: `node-v${nodeVer}`, state: "active", connected: true } as NodeSummary],
+          }),
+          getDoc: async (path) => ({
+            ok: true,
+            value: { path, version: `v${docVer}`, content: `doc-v${docVer}`, kind: "markdown" } as DocBody,
+          }),
+        };
+
+        let hub!: AxeDataHub;
+        let subs: { unsubscribe(): void }[] = [];
+        let nodesVisible = true;
+        let nodesSub: { unsubscribe(): void } | null = null;
+
+        const flush = async () => {
+          for (let i = 0; i < 6; i++) await Promise.resolve();
+        };
+
+        const deliverHello = async (resumed: boolean) => {
+          const allAfter = [...serverMessages.get(1)!, ...serverMessages.get(2)!]
+            .filter((m) => m.id > lastDeliveredToClient)
+            .sort((a, b) => a.id - b.id);
+          const overflow = allAfter.length > 500;
+          const newest = Math.max(0, nextMsgId - 1);
+
+          if (!oldServer) {
+            hub.applyEvent({
+              type: "sync_hello",
+              bootId,
+              seq,
+              topicSeqs: { ...topicSeqs },
+              missedOverflow: overflow,
+              resumed,
+              gap: lastDeliveredToClient === 0,
+              last: overflow ? newest : lastDeliveredToClient,
+            });
+            hub.setConnected(true);
+            if (!overflow) {
+              for (const m of allAfter) {
+                hub.applyEvent({ type: "message", chat_id: m.chat_id, message: m });
+              }
+            }
+            lastDeliveredToClient = newest;
+          } else {
+            hub.setConnected(true);
+            if (!overflow) {
+              for (const m of allAfter) {
+                hub.applyEvent({ type: "message", chat_id: m.chat_id, message: m });
+              }
+            }
+            lastDeliveredToClient = newest;
+            if (resumed) hub.applyEvent({ type: "resync", gap: overflow || lastDeliveredToClient === 0 });
+          }
+          await flush();
+        };
+
+        const mountHub = async (resumed: boolean) => {
+          hub = new AxeDataHub({ transport, store, clock, connected: false, metered: true, coalesceMs: 0 });
+          subs = [
+            hub.subscribe({ kind: "chats.summary" }, () => {}),
+            hub.subscribe({ kind: "chat.messages", chatId: 1, limit: 100 }, () => {}),
+            hub.subscribe({ kind: "chat.messages", chatId: 2, limit: 100 }, () => {}),
+            hub.subscribe({ kind: "bots.list" }, () => {}),
+            hub.subscribe({ kind: "doc.detail", path: "plan.md" }, () => {}),
+          ];
+          if (nodesVisible) {
+            nodesSub = hub.subscribe({ kind: "nodes.list" }, () => {});
+          }
+          lastDeliveredToClient = store.getMeta()?.messageAt ?? 0;
+          await deliverHello(resumed);
+        };
+
+        await mountHub(false);
+
+        for (const step of steps) {
+          opsHit.add(step.op);
+          totalSteps++;
+          switch (step.op) {
+            case "postMessage": {
+              const m = appendServerMsg(step.chatId, `m-${nextMsgId}`);
+              if (!disconnected) {
+                hub.applyEvent({ type: "message", chat_id: m.chat_id, message: m });
+                lastDeliveredToClient = m.id;
+              }
+              break;
+            }
+            case "burstOverflow": {
+              faultsHit.add("missed_overflow");
+              disconnected = true;
+              hub.setConnected(false);
+              // Append 505 messages while offline to exceed the 500-message cap.
+              for (let i = 0; i < 505; i++) {
+                appendServerMsg(step.chatId, `burst-${i}`);
+              }
+              disconnected = false;
+              await deliverHello(true);
+              break;
+            }
+            case "mutateBots": {
+              botVer++;
+              const s = bumpTopic("bots");
+              if (!disconnected) {
+                hub.applyEvent({ type: "topics_changed", seq: s, topics: ["bots"] });
+                clock.advance(1_100);
+                await flush();
+              }
+              break;
+            }
+            case "mutateNodes": {
+              nodeVer++;
+              const s = bumpTopic("node");
+              if (!disconnected) {
+                hub.applyEvent({ type: "topics_changed", seq: s, topics: ["node"] });
+                clock.advance(1_100);
+                await flush();
+              }
+              break;
+            }
+            case "mutateDoc": {
+              docVer++;
+              const s = bumpTopic("docs");
+              if (!disconnected) {
+                hub.applyEvent({ type: "topics_changed", seq: s, topics: ["docs"] });
+                clock.advance(1_100);
+                await flush();
+              }
+              break;
+            }
+            case "dropAndReconnect": {
+              faultsHit.add("drop");
+              disconnected = true;
+              hub.setConnected(false);
+              disconnected = false;
+              await deliverHello(true);
+              break;
+            }
+            case "crashBetweenWrites": {
+              faultsHit.add("crash_between_writes");
+              // Simulate a crash before coalesced view writes flush (without calling dispose/flushStore!).
+              if (step.dropPendingViewWrite) {
+                // Also simulate a lost view write (leaving an older view or missing view on disk):
+                // Rule 2 guarantees the row is only older than it could be and is read again.
+                store.deleteView("bots.list");
+              }
+              for (const s of subs) s.unsubscribe();
+              nodesSub?.unsubscribe();
+              nodesSub = null;
+              // Re-instantiate hub cold from the persisted store!
+              disconnected = false;
+              await mountHub(false);
+              break;
+            }
+            case "serverRestart": {
+              faultsHit.add("server_restart");
+              bootNum++;
+              bootId = `boot-${bootNum}`;
+              seq = 0;
+              topicSeqs = {};
+              botVer++;
+              nodeVer++;
+              docVer++;
+              disconnected = false;
+              await deliverHello(true);
+              break;
+            }
+            case "toggleOldServer": {
+              faultsHit.add("old_server");
+              oldServer = !oldServer;
+              botVer++;
+              bumpTopic("bots");
+              disconnected = false;
+              await deliverHello(true);
+              break;
+            }
+            case "toggleHiddenNodes": {
+              if (nodesVisible) {
+                nodesSub?.unsubscribe();
+                nodesSub = null;
+                nodesVisible = false;
+              } else {
+                faultsHit.add("hidden_stale_reload");
+                nodesSub = hub.subscribe({ kind: "nodes.list" }, () => {});
+                nodesVisible = true;
+                await flush();
+              }
+              break;
+            }
+            case "advanceTime": {
+              clock.advance(step.ms);
+              await flush();
+              break;
+            }
+          }
+        }
+
+        // Re-open hidden nodes view and settle any paced topic refreshes before final equality check.
+        if (!nodesVisible) {
+          nodesSub = hub.subscribe({ kind: "nodes.list" }, () => {});
+          nodesVisible = true;
+        }
+        clock.advance(1_500);
+        await flush();
+
+        // Invariants: hub equals server for every visible chat & view, with NO lost or duplicate messages!
+        for (const chatId of [1, 2]) {
+          const got = hub.getMessages(chatId);
+          const gotIds = got.map((m) => m.id);
+          // Zero duplicates
+          expect(new Set(gotIds).size).toBe(gotIds.length);
+          // Strictly sorted
+          for (let i = 1; i < gotIds.length; i++) expect(gotIds[i]!).toBeGreaterThan(gotIds[i - 1]!);
+          // Latest 100 messages match server's latest 100 messages identically (no lost messages!)
+          const wantTail = serverMessages.get(chatId)!.slice(-100).map((m) => m.id);
+          expect(gotIds.slice(-wantTail.length)).toEqual(wantTail);
+        }
+        expect(hub.getBots()[0]?.name).toBe(`bot-v${botVer}`);
+        expect(hub.getNodes()[0]?.name).toBe(`node-v${nodeVer}`);
+        const docSnap = hub.snapshot({ kind: "doc.detail", path: "plan.md" }) as { doc?: { version: string } };
+        expect(docSnap.doc?.version).toBe(`v${docVer}`);
+        invariantChecks += 6;
+
+        for (const s of subs) s.unsubscribe();
+        nodesSub?.unsubscribe();
+        hub.dispose();
+      }),
+      { seed, numRuns: CASES },
+    );
+
+    expect(opsHit.size).toBe(11);
+    for (const f of ["drop", "crash_between_writes", "server_restart", "old_server", "missed_overflow", "hidden_stale_reload"]) {
+      expect(faultsHit.has(f), `missing fault ${f}`).toBe(true);
+    }
+    console.log(
+      `MBT data-hub store+sync: seed=${SEEDS.join("+")} cases=${CASES} steps=${totalSteps} ops=${opsHit.size}/11 faults=${[...faultsHit].sort().join(",")} invariantChecks=${invariantChecks}`,
     );
   });
 });

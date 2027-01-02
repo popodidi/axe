@@ -90,6 +90,8 @@ pub(super) struct Phone {
     press_keys: BTreeMap<Id, String>,
     /// Every key it ever used.
     keys: BTreeSet<String>,
+    /// Last message id persisted in the phone's local store across `Kill`.
+    pub(super) saved_had: Option<Id>,
 }
 
 /// How far a try to say something is.
@@ -555,6 +557,7 @@ impl App {
         self.ghost = None;
         self.acts.clear();
         self.anew();
+        self.phone.saved_had = self.phone.saved_had.max(self.had);
         self.forgets(self.at);
         for w in self.phone.written.values_mut() {
             w.starting = None;

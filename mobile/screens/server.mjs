@@ -510,7 +510,7 @@ const http = createServer(async (req, res) => {
   res.writeHead(r.status, { "content-type": "application/json" });
   res.end(today(await r.text()));
 });
-new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
+new WebSocketServer({ server: http, verifyClient: ({ req }) => fake.up && !oldApp && req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
   const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)), close: () => ws.terminate() };
   ws.on("close", () => (peer.readyState = 3));
   fake.sockets.push({ url: req.url, headers: req.headers, ws: peer });
