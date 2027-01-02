@@ -1,0 +1,65 @@
+# The Inbox tab walk: folded list, stacks of 2, 3 and 40, opening task/service/routine/notice,
+# live new event, and empty state. Leaves Inbox reset for the next walk.
+appId: io.axeos.mobile.edge
+---
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 15000 }
+- extendedWaitUntil: { visible: { id: "inbox-row-service:payments" }, timeout: 10000 }
+- assertVisible: "Earlier"
+- takeScreenshot: 70-inbox-${MODE}
+# Unfold stack of 3 via pill, and stack of 2 via icon tile.
+- tapOn: { id: "inbox-stack-pill-service:payments" }
+- extendedWaitUntil: { visible: { id: "inbox-event-888" }, timeout: 10000 }
+- takeScreenshot: 71-inbox-unfolded-${MODE}
+- tapOn: { id: "inbox-stack-toggle-chat:20" }
+- extendedWaitUntil: { visible: { id: "inbox-event-879" }, timeout: 10000 }
+- tapOn: { id: "inbox-stack-toggle-chat:20" }
+# Open a specific event in the service stack: ServiceView with highlighted event and logs.
+- tapOn: { id: "inbox-event-888" }
+- extendedWaitUntil: { visible: { id: "service-view" }, timeout: 10000 }
+- extendedWaitUntil: { visible: ".*The card provider did not answer.*", timeout: 10000 }
+- takeScreenshot: 72-inbox-service-${MODE}
+- tapOn: "Close"
+- tapOn: { id: "inbox-stack-pill-service:payments" }
+# Open escalated task: question on top and link to bot chat.
+- tapOn: { id: "inbox-row-task:419" }
+- extendedWaitUntil: { visible: ".*Should schools that already booked keep the old price.*", timeout: 10000 }
+- assertVisible: { id: "task-open-bot" }
+- takeScreenshot: 73-inbox-task-${MODE}
+- tapOn: "Close"
+# Open routine and server notice from Earlier.
+- scrollUntilVisible: { element: { id: "inbox-row-routine:5" }, direction: DOWN, centerElement: true, timeout: 20000 }
+- tapOn: { id: "inbox-row-routine:5" }
+- extendedWaitUntil: { visible: { id: "routine-view" }, timeout: 10000 }
+- takeScreenshot: 74-inbox-routine-${MODE}
+- tapOn: "Close"
+- scrollUntilVisible: { element: { id: "inbox-row-server" }, direction: DOWN, visibilityPercentage: 50, timeout: 20000 }
+- tapOn: { id: "inbox-row-server" }
+- extendedWaitUntil: { visible: { id: "notice-view" }, timeout: 10000 }
+- extendedWaitUntil: { visible: ".*Backup finished cleanly.*", timeout: 10000 }
+- takeScreenshot: 75-inbox-notice-${MODE}
+- tapOn: "Close"
+# Stack of 40: newest 5, then "35 more" -> "15 more".
+- runScript: { file: scene.js, env: { SCENE: "inbox-40" } }
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-stack-pill-service:mail" }, timeout: 15000 }
+- tapOn: { id: "inbox-stack-pill-service:mail" }
+- extendedWaitUntil: { visible: { id: "inbox-stack-more-service:mail" }, timeout: 10000 }
+- assertVisible: "35 more"
+- takeScreenshot: 76-inbox-40-${MODE}
+- tapOn: { id: "inbox-stack-more-service:mail" }
+- scrollUntilVisible: { element: { id: "inbox-stack-more-service:mail" }, direction: DOWN, visibilityPercentage: 50, timeout: 20000 }
+- assertVisible: "15 more"
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-stack-pill-service:mail" }, timeout: 10000 }
+- tapOn: { id: "inbox-stack-pill-service:mail" }
+# Live new event while Inbox is open.
+- runScript: { file: scene.js, env: { SCENE: "inbox-live" } }
+- extendedWaitUntil: { visible: { id: "inbox-row-service:search" }, timeout: 15000 }
+# Empty state.
+- runScript: { file: scene.js, env: { SCENE: "inbox-empty" } }
+- extendedWaitUntil: { visible: "Nothing new", timeout: 15000 }
+- takeScreenshot: 77-inbox-empty-${MODE}
+# Restore default Inbox for subsequent walks.
+- runScript: { file: scene.js, env: { SCENE: "inbox-reset" } }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 15000 }

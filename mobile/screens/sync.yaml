@@ -39,9 +39,17 @@ appId: io.axeos.mobile.edge
 - stopApp
 - launchApp
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
+- assertVisible: { text: "Offline.*", optional: true }
 - extendedWaitUntil: { visible: "Offline.*", timeout: 15000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 66-store-cold-offline-${MODE}
+# Inbox also opens immediately from the local store while offline.
+- tapOn: { id: "tab-inbox" }
+- extendedWaitUntil: { visible: { id: "inbox-row-task:419" }, timeout: 15000 }
+- extendedWaitUntil: { visible: "Offline.*", timeout: 10000 }
+- takeScreenshot: 79-inbox-offline-${MODE}
+- tapOn: { id: "tab-bots" }
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }
 # An item never opened while online says "Not saved on this device".
 - scrollUntilVisible: { element: { id: "chat-c3" }, centerElement: true, timeout: 20000 }
 - tapOn: { id: "chat-c3" }

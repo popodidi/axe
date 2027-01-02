@@ -5,6 +5,7 @@ import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { pictureKind } from "../src/photo.ts";
 import { NOW, Server } from "../src/test/server.ts";
+import { at as atMinutes } from "../src/test/things.ts";
 import { picture } from "./photos.mjs";
 import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
@@ -134,7 +135,228 @@ fake.runtimes = [
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
 
-fake.services = [{ name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } }];
+fake.services = [
+  { name: "payments", bot: "harbor", enabled: true, node: "office-mini", kind: "daemon", labels: ["billing"], status: { state: "crash-looping", restarts: 3, failures: 3, last_exit: "exit code 1", last_error: "The card provider did not answer" } },
+  { name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } },
+];
+fake.serviceLogs["payments"] = [
+  "2026-12-28T09:35:00Z ERROR The card provider did not answer",
+  "2026-12-28T09:22:00Z ERROR Connection timed out after 30s",
+  "2026-12-28T09:10:00Z ERROR Stopped with code 1 during a refund",
+  "2026-12-28T09:05:00Z INFO Listening on :8080",
+].join("\n");
+fake.routineTasks[5] = [
+  { id: 1, task_id: 418, title: "Speed up the booking calendar", state: "done", created_at: atMinutes(900), scheduled_at: null },
+];
+fake.events.push({
+  id: 3,
+  task_id: 419,
+  at: atMinutes(4),
+  actor: "agent",
+  kind: "note",
+  body: "blocked: Should schools that already booked keep the old price?",
+});
+
+const mkEv = (id, partial) => ({
+  id,
+  principal: "owner",
+  origin_channel: "",
+  source_ref: "",
+  severity: "normal",
+  data: {},
+  read_at: null,
+  archived_at: null,
+  ...partial,
+});
+
+function defaultInbox() {
+  return [
+    {
+      group: "task:419",
+      kind: "task",
+      name: "Group bookings",
+      state: "escalated",
+      waiting: true,
+      new: 1,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(901, {
+          kind: "task.escalated",
+          source_ref: "task:419",
+          title: "Group bookings",
+          body: "Should schools that already booked keep the old price?",
+          data: { question: "Should schools that already booked keep the old price?" },
+          created_at: atMinutes(4),
+        }),
+      ],
+    },
+    {
+      group: "service:payments",
+      kind: "service",
+      name: "payments",
+      state: "failed",
+      waiting: false,
+      new: 3,
+      failures: 3,
+      more: false,
+      events: [
+        mkEv(890, { kind: "service.failed", source_ref: "service:payments", title: "Failed", body: "The card provider did not answer", created_at: atMinutes(6) }),
+        mkEv(889, { kind: "service.failed", source_ref: "service:payments", title: "Failed", body: "Connection timed out after 30s", created_at: atMinutes(19) }),
+        mkEv(888, { kind: "service.stopped", source_ref: "service:payments", title: "Stopped", body: "Stopped with code 1 during a refund", created_at: atMinutes(31) }),
+      ],
+    },
+    {
+      group: "chat:20",
+      kind: "thread",
+      name: "Calendar sync bug",
+      state: null,
+      waiting: false,
+      new: 2,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(880, {
+          kind: "chat.message",
+          source_ref: "chat:20",
+          title: "Calendar sync bug",
+          body: "I can fix it before the evening check. Shall I?",
+          data: { chat_id: 20, parent_chat_id: 2, message_id: 91, sender: "bot:harbor" },
+          created_at: atMinutes(12),
+        }),
+        mkEv(879, {
+          kind: "chat.message",
+          source_ref: "chat:20",
+          title: "Calendar sync bug",
+          body: "Found it: the feed ends at midnight.",
+          data: { chat_id: 20, parent_chat_id: 2, message_id: 90, sender: "bot:harbor" },
+          created_at: atMinutes(18),
+        }),
+      ],
+    },
+    {
+      group: "chat:1",
+      kind: "chat",
+      name: "ledger",
+      state: null,
+      waiting: false,
+      new: 1,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(870, {
+          kind: "chat.message",
+          source_ref: "chat:1",
+          title: "ledger",
+          body: "November is matched. One printer invoice still needs an account.",
+          data: { chat_id: 1, message_id: 1, sender: "bot:ledger" },
+          created_at: atMinutes(46),
+        }),
+      ],
+    },
+    {
+      group: "runtime:office-mini:codex-1",
+      kind: "runtime",
+      name: "codex-1",
+      state: "needs_login",
+      waiting: true,
+      new: 1,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(860, {
+          kind: "server.runtime",
+          source_ref: "runtime:office-mini:codex-1",
+          title: "codex-1 needs a login",
+          body: "harbor and scout wait for it",
+          created_at: atMinutes(60),
+        }),
+      ],
+    },
+    {
+      group: "task:418",
+      kind: "task",
+      name: "Speed up the booking calendar",
+      state: "done",
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(850, {
+          kind: "task.done",
+          source_ref: "task:418",
+          title: "Speed up the booking calendar",
+          body: "The calendar opens in 0.3 s",
+          created_at: atMinutes(120),
+          read_at: atMinutes(90),
+        }),
+      ],
+    },
+    {
+      group: "routine:5",
+      kind: "routine",
+      name: "evening-check",
+      state: null,
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(840, {
+          kind: "routine.failed",
+          source_ref: "routine:5",
+          title: "evening-check",
+          body: "The stock sheet was locked",
+          data: { task_id: 418, bot: "harbor" },
+          created_at: atMinutes(900),
+          read_at: atMinutes(800),
+        }),
+      ],
+    },
+    {
+      group: "node:office-mini",
+      kind: "node",
+      name: "office-mini",
+      state: null,
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(830, {
+          kind: "server.node",
+          source_ref: "node:office-mini",
+          title: "office-mini is back online",
+          body: "It was away for 14 minutes",
+          created_at: atMinutes(1440),
+          read_at: atMinutes(1400),
+        }),
+      ],
+    },
+    {
+      group: "server",
+      kind: "server",
+      name: "Server",
+      state: null,
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        mkEv(820, {
+          kind: "server.notice",
+          source_ref: "server",
+          title: "Maintenance window",
+          body: "Backup finished cleanly. See task:418 for details.",
+          created_at: atMinutes(1500),
+          read_at: atMinutes(1490),
+        }),
+      ],
+    },
+  ];
+}
+fake.inbox = defaultInbox();
 
 fake.about.harbor.allowed_nodes = ["office-mini"];
 fake.about.ledger = { agent: "claude-1", allowed_nodes: ["office-mini"] };
@@ -203,6 +425,46 @@ const SCENES = {
     fake.up = true;
     fake.drop();
   },
+  "inbox-reset": () => fake.setInbox(defaultInbox()),
+  "inbox-empty": () => fake.setInbox([]),
+  "inbox-live": () =>
+    fake.setInbox([
+      {
+        group: "service:search",
+        kind: "service",
+        name: "search",
+        state: "failed",
+        waiting: false,
+        new: 1,
+        failures: 1,
+        more: false,
+        events: [mkEv(999, { kind: "service.failed", source_ref: "service:search", title: "Failed", body: "Index disk full", created_at: atMinutes(1) })],
+      },
+      ...defaultInbox(),
+    ]),
+  "inbox-40": () =>
+    fake.setInbox([
+      {
+        group: "service:mail",
+        kind: "service",
+        name: "mail",
+        state: "failed",
+        waiting: false,
+        new: 40,
+        failures: 40,
+        more: true,
+        events: Array.from({ length: 40 }, (_, i) =>
+          mkEv(2000 - i, {
+            kind: "service.failed",
+            source_ref: "service:mail",
+            title: "Failed",
+            body: i === 4 ? "The mail server did not answer" : "The mail server refused the login",
+            created_at: atMinutes(5 + i * 4),
+          }),
+        ),
+      },
+      ...defaultInbox(),
+    ]),
 };
 
 /** What was uploaded, and whether it says where it was taken: the camera's note with its list of the place, or Adobe's with a latitude. */

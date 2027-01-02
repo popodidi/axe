@@ -96,6 +96,14 @@ axe inbox unarchive chat:4        # bring it back
 | `node:<id>`, `runtime:<node>:<name>` | a node, a runtime on it | [server notices](#server-notices) |
 | `server` | the server itself | every other server notice |
 
+- **Reading, once for every surface.** Desktop and the phone app share the
+  same Inbox list, order, count and unfolding stacks: opening an item marks it
+  read on the server, and opening a chat or thread jumps to the first new
+  message (or the chosen event in a stack). On the phone, the Inbox tab keeps
+  its copy in the local store so it shows at once on opening and without a
+  connection; on an older server without the `inbox` capability, the tab says
+  the server needs an update.
+
 - **Order.** What is new and what waits for you, newest first (at most 200),
   then 50 earlier groups at a time. `count` is the number of things with news,
   not of events.

@@ -13,6 +13,9 @@ export type OverviewId = "axe.cost" | "axe.attention" | "axe.goals";
 /** What the sheet shows. `other` is what this version cannot. */
 export type Item =
   | { kind: "task"; id: number }
+  | { kind: "service"; name: string }
+  | { kind: "routine"; id: number }
+  | { kind: "notice"; eventId?: number }
   | { kind: "run"; source: "task" | "bot"; runId: number }
   | { kind: "doc"; path: string; version?: string }
   | { kind: "blob"; sha256: string; name?: string }
@@ -50,8 +53,8 @@ export function leads(target: string): boolean {
 /** The widgets not made of blocks, each by what the sheet shows for it; a chat has a screen of its own. One without a line here does not compile. */
 const CUSTOM: CustomWidgets<((b: Values) => Item) | "screen"> = {
   "axe.task": (b) => ({ kind: "task", id: Number(b.taskId) }),
-  "axe.service": "desktop-only",
-  "axe.routine": "desktop-only",
+  "axe.service": (b) => ({ kind: "service", name: String(b.name) }),
+  "axe.routine": (b) => ({ kind: "routine", id: Number(b.routineId) }),
   "axe.run": (b) => ({ kind: "run", source: b.source === "bot" ? "bot" : "task", runId: Number(b.runId) }),
   "axe.doc": (b) => ({ kind: "doc", path: String(b.path), version: b.version as string | undefined }),
   "axe.blob": (b) => ({ kind: "blob", sha256: String(b.sha256), name: b.name as string | undefined }),
@@ -69,6 +72,12 @@ export const shows = (id: WidgetId): boolean => !widgetOf(id)?.custom || CUSTOM[
 
 /** The item a target names; null for a chat, a web page and what may not open. */
 export function itemOf(target: string): Item | null {
+  if (target === "inbox:server") return { kind: "notice" };
+  if (target.startsWith("inbox:server:")) {
+    const id = Number(target.slice("inbox:server:".length));
+    return { kind: "notice", eventId: Number.isSafeInteger(id) && id > 0 ? id : undefined };
+  }
+  if (target === "page:nodes" || target === "page:runtimes") return { kind: "widget", id: "axe.fleet" };
   target = overviewRef(target) ?? target;
   const named = widgetOf(target);
   if (named && !named.custom) return { kind: "widget", id: target as DescribedWidgetId };
@@ -81,8 +90,6 @@ export function itemOf(target: string): Item | null {
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
   if (l.kind === "widget") return STORE_WIDGETS ? { kind: "store", id: l.id } : { kind: "other", ref: `widget:${l.id}` };
   if (l.kind !== "preset") return null;
-  if (l.widgetId === "axe.service") return { kind: "other", ref: `service:${String(l.bindings.name)}` };
-  if (l.widgetId === "axe.routine") return { kind: "other", ref: `routine:${String(l.bindings.routineId)}` };
   if (l.widgetId === "axe.browser") return { kind: "other", ref: `tunnel:${String(l.bindings.tunnelId)}` };
   const show = CUSTOM[l.widgetId];
   return typeof show === "function" ? show(l.bindings) : null;
@@ -107,11 +114,26 @@ export const docTarget = (path: string, version?: string) => `/d/${segments(path
 export const blobTarget = (sha256: string, name?: string) => `/b/${sha256}${name ? `/${encodeURIComponent(name)}` : ""}`;
 
 /** The item's page on the server; what has none is copied as its reference, as on Desktop. An overview has neither. */
-export function copyOf(item: Exclude<Item, { kind: "widget" | "overview" | "pulse" }>): { label: "Copy link" | "Copy reference"; text: string };
+export function copyOf(item: Exclude<Item, { kind: "widget" | "overview" | "pulse" | "notice" }>): { label: "Copy link" | "Copy reference"; text: string };
 export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } | null;
 export function copyOf(item: Item) {
-  if (item.kind === "widget" || item.kind === "overview" || item.kind === "pulse") return null;
-  const ref = item.kind === "other" ? item.ref : item.kind === "store" ? `widget:${item.id}` : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
+  if (item.kind === "widget" || item.kind === "overview" || item.kind === "pulse" || item.kind === "notice") return null;
+  const ref =
+    item.kind === "other"
+      ? item.ref
+      : item.kind === "store"
+        ? `widget:${item.id}`
+        : item.kind === "blob"
+          ? `blob:${item.sha256}`
+          : item.kind === "run"
+            ? `run:${item.source}/${item.runId}`
+            : item.kind === "task"
+              ? `task:${item.id}`
+              : item.kind === "service"
+                ? `service:${item.name}`
+                : item.kind === "routine"
+                  ? `routine:${item.id}`
+                  : `doc:${item.path}`;
   const path = item.kind === "doc" ? docTarget(item.path, item.version) : portalPath(ref);
   const server = session.getState().server?.url;
   return path && server ? { label: "Copy link", text: server + path } : { label: "Copy reference", text: ref };
@@ -148,7 +170,7 @@ const KEYBOARD_MS = 600;
  * still goes down is laid out for the room between them and stays that way:
  * its header ends up under the status bar, out of reach. So the keyboard goes first.
  */
-async function openSheet(to: string) {
+export async function openSheet(to: string, view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> }) {
   if (Platform.OS === "android" && Keyboard.isVisible()) {
     await new Promise<void>((done) => {
       const gone = Keyboard.addListener("keyboardDidHide", () => finish());
@@ -161,7 +183,7 @@ async function openSheet(to: string) {
       Keyboard.dismiss();
     });
   }
-  router.push({ pathname: "/open", params: { to } });
+  router.push({ pathname: "/open", params: view ? { to, view: JSON.stringify(view) } : { to } });
 }
 
 /** Two quick taps open one sheet. */

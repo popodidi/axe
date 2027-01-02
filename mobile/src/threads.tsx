@@ -17,7 +17,15 @@ export const GAP = 12;
 /** The most the words of a list of chats grow: at an iPhone's largest text a row still holds its name, state and time. */
 export const MOST = 1.55;
 
-export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
+export const openChat = (id: number, parent?: number | null, at?: number | null) =>
+  router.push({
+    pathname: "/chat/[id]",
+    params: {
+      id,
+      ...(parent ? { parent } : {}),
+      ...(at ? { at: String(at), jump: String(Date.now()) } : {}),
+    },
+  });
 
 /** In the title of a thread, switching threads replaces it on the phone stack. */
 export function useOpenThread(parent: number, replace = false) {

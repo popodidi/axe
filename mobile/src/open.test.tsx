@@ -192,13 +192,18 @@ test("a web address opens in the system's browser sheet, a chat in the app", asy
   await waitFor(() => expect(path()).toBe("/chat/1"));
 });
 
-test("what this version cannot show says so, with its link", async () => {
+test("service opens in ServiceView with its link, and what this version cannot show says so", async () => {
+  server.refs["tunnel:dev-tunnel"] = { name: "dev-tunnel", status: "active" };
   await chat("Backup.", refs(["service", "nightly-backup"]));
   await tap(/nightly-backup/, "button");
-  expect(await screen.findByText("This version of Axe can’t show services yet.")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Open on/ })).toBeNull();
-  await fireEvent.press(screen.getByRole("button", { name: "Copy link" }));
+  expect(await screen.findByTestId("service-view")).toBeTruthy();
+  await tap("More", "button");
+  await tap("Copy link", "menuitem");
   expect(Clipboard.setStringAsync).toHaveBeenCalledWith("https://axe.example.com/services/nightly-backup");
+  await tap("Close", "button");
+  await chat("Tunnel.", refs(["tunnel", "dev-tunnel"]));
+  await tap(/dev-tunnel/, "button");
+  expect(await screen.findByText(/This version of Axe can’t show tunnels yet\./)).toBeTruthy();
 });
 
 test("missing, refused and offline say so in Desktop's words, and a retry loads it", async () => {
