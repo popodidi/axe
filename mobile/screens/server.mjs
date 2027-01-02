@@ -1,8 +1,11 @@
 /** The tests' made-up server (src/test/server.ts) on a real port, for the app on an emulator or simulator. */
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
+import { pictureKind } from "../src/photo.ts";
 import { NOW, Server } from "../src/test/server.ts";
+import { picture } from "./photos.mjs";
 import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
 
@@ -17,6 +20,11 @@ function past(s) {
   for (const bot of ["ledger", "harbor", "scout"]) s.makes("owner", bot);
   s.makes("bot:harbor", "scout");
   for (const bot of ["quill", "mason"]) s.makes("owner", bot);
+  for (const [id, chat, title] of [[7, 5, "Winter newsletter"], [8, 6, "New door signs"]]) {
+    s.thread(chat, s.says("owner", chat, title).id, id);
+    s.says("owner", id, "Ready for print.");
+    s.archive(id);
+  }
   s.at(1500);
   s.says("bot:mason", 6, "The door of room 3 closes again.");
   ["Spring newsletter", "Notes for new teachers", "The page about prices"].forEach((title, i) => {
@@ -37,7 +45,14 @@ function past(s) {
   s.at(20);
   s.says("owner", 2, "Why was checkout slow?", { id: 200 });
   s.run("harbor", 2);
-  s.says("bot:harbor", 2, "Checkout is back to **0.3 s**. One question was missing an index.");
+  s.says("bot:harbor", 2, "Checkout is back to **0.3 s**. One question was missing an index.", {
+    refs: [
+      { kind: "doc", id: "ops/slow-checkout.md" },
+      { kind: "task", id: "420" },
+      { kind: "task", id: "418" },
+      { kind: "task", id: "419" },
+    ],
+  });
   s.at(17);
   s.says("bot:harbor", 2, "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] });
   s.reads(2);
@@ -57,6 +72,17 @@ function past(s) {
     1,
     "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
   );
+  s.at(3);
+  s.says("bot:ledger", 1, "Follow-up tracked in task:421 and linked below:", {
+    refs: [
+      { kind: "doc", id: "ops/slow-checkout.md" },
+      { kind: "task", id: "420" },
+      { kind: "task", id: "418" },
+      { kind: "task", id: "422" },
+      { kind: "task", id: "419" },
+      { kind: "task", id: "421" },
+    ],
+  });
 }
 
 // The sample data has one fixed moment as its present: move every time to now.
@@ -65,6 +91,10 @@ const fake = new Server(past, () => NOW + Date.now() - started);
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 fake.origin = `http://localhost:${PORT}`;
 fake.bots.push("quill", "mason");
+fake.refs["task:419"] = { title: "Group bookings rate check", state: "escalated" };
+fake.refs["task:420"] = { title: "Add bookings date index", state: "done" };
+fake.refs["task:421"] = { title: "Send Monday invoice reminders", state: "pending" };
+fake.refs["task:422"] = { title: "Wait for school invoice reply", state: "blocked" };
 
 // Where the break-out widget tries to get to, as this phone reaches it, and
 // what each copy says of its attempts (breakout.yaml): held.mjs asks for both.
@@ -93,9 +123,18 @@ fake.loads["office-mini"] = {
   node_version: "0.18.0",
 };
 fake.runtimes = [
-  { name: "claude-1", harness: "claude-code", state: "ok", healthy: true },
+  {
+    name: "claude-1", harness: "claude-code", state: "ok", healthy: true,
+    quota: { window: "seven_day", utilization: 0.42 },
+    model_limits: [
+      { model: "Opus", utilization: 1, held: true, resets_at: Math.floor(started / 1000) + 7200 },
+      { model: "Sonnet", utilization: 0.32, held: false },
+    ],
+  },
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
+
+fake.services = [{ name: "booking-calendar", bot: "harbor", enabled: true, node: "office-mini", status: { state: "running", restarts: 0, failures: 0 } }];
 
 fake.about.harbor.allowed_nodes = ["office-mini"];
 fake.about.ledger = { agent: "claude-1", allowed_nodes: ["office-mini"] };
@@ -108,8 +147,33 @@ const PINS = [
 fake.pins = PINS;
 
 /** What a walk changes on the server while the app looks on (scene.js). */
+const uploads = (answer) => (fake.wait = (url) => (url.endsWith("/api/blobs") ? answer() : undefined));
+let go = () => {};
+let oldApp = false;
 const SCENES = {
+  // Uploads stand still, then all of them fail, then they arrive again.
+  "uploads-wait": () => uploads(() => new Promise((_, no) => (go = no))),
+  "uploads-fail": () => {
+    uploads(() => Promise.reject(new Error("held")));
+    go(new Error("held"));
+  },
+  "uploads-work": () => (fake.wait = undefined),
+  "bot-photo": () => {
+    const img = picture([[120, 180, 220], [250, 225, 190], [255, 244, 210], [126, 160, 140], [84, 126, 104], [48, 88, 72]]);
+    const imgSha = createHash("sha256").update(img).digest("hex");
+    const csv = Buffer.from("Week,Bookings\n1,412\n2,530\n");
+    const csvSha = createHash("sha256").update(csv).digest("hex");
+    fake.blobs[imgSha] = img;
+    fake.blobs[csvSha] = csv;
+    fake.post("bot:ledger", 1, "Here is the morning view and the full sheet.", {
+      attachments: [
+        { sha256: imgSha, name: "morning-view.png", mime: "image/png", size: img.length },
+        { sha256: csvSha, name: "december-bookings-summary-2026.csv", mime: "text/csv", size: csv.length },
+      ],
+    });
+  },
   pins: () => fake.setPins(PINS),
+  "empty-pins": () => fake.setPins([]),
   overviews: () => fake.setPins([
     { item: "widget:axe.cost", size: "wide" },
     { item: "widget:axe.goals", size: "small" },
@@ -125,7 +189,25 @@ const SCENES = {
     doc.content = doc.content.replace('"percent":72', '"percent":81');
     fake.touch("docs");
   },
+  "sync-drop": () => {
+    oldApp = false;
+    fake.up = false;
+    fake.drop();
+  },
+  "sync-up": () => {
+    oldApp = false;
+    fake.up = true;
+  },
+  "sync-old-app": () => {
+    oldApp = true;
+    fake.up = true;
+    fake.drop();
+  },
 };
+
+/** What was uploaded, and whether it says where it was taken: the camera's note with its list of the place, or Adobe's with a latitude. */
+const arrived = [];
+const PLACE = /\x88\x25\0\x04\0\0\0\x01|\x25\x88\x04\0\x01\0\0\0|GPSLatitude/;
 
 for (const r of fake.routines) r.next_at += (started - NOW) / 1000;
 
@@ -136,9 +218,12 @@ const http = createServer(async (req, res) => {
     await (await fetch(`http://${at}:${OUT}/seen`)).text();
     return void res.end(JSON.stringify({ heard, hears: outside.heard.includes("GET /seen") }));
   }
+  if (req.url === "/arrived") return void res.end(JSON.stringify(arrived));
   if (req.url === "/said") return void res.end(JSON.stringify(said));
-  let body = "";
-  for await (const chunk of req) body += chunk;
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const bytes = Buffer.concat(chunks);
+  const body = req.url === "/api/blobs" ? bytes : bytes.toString();
   if (req.url.startsWith("/scene/")) {
     SCENES[req.url.slice("/scene/".length)]();
     return void res.end();
@@ -149,7 +234,13 @@ const http = createServer(async (req, res) => {
     said[req.url.slice("/said/".length)] = all;
     return void res.end();
   }
-  const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
+  if (oldApp && req.url === "/api/version") {
+    res.writeHead(426, { "content-type": "application/json" });
+    return void res.end(JSON.stringify({ code: "upgrade_required", error: "This server requires a newer Axe. Update the app.", min_protocol: 99 }));
+  }
+  const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body }).catch(() => null);
+  if (!r) return void req.socket.destroy();
+  if (body === bytes && r.status === 201) arrived.push({ kind: pictureKind(bytes) ?? "file", size: bytes.length, place: PLACE.test(bytes.toString("latin1")) });
   if (r.body) {
     const { value } = await r.body.getReader().read();
     return void res.writeHead(r.status, { "content-type": "application/octet-stream" }).end(value);
@@ -158,7 +249,7 @@ const http = createServer(async (req, res) => {
   res.end(today(await r.text()));
 });
 new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
-  const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)) };
+  const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)), close: () => ws.terminate() };
   ws.on("close", () => (peer.readyState = 3));
   fake.sockets.push({ url: req.url, headers: req.headers, ws: peer });
   fake.greet(req.url);

@@ -1,6 +1,6 @@
-//! The thin part of a bot and a service: what each needs to hold work and to
-//! let it go. Their other states and rules are for models of their own, as
-//! the task's are ([`crate::task`]).
+//! The thin part of a bot: what it needs to hold work and to let it go. Its
+//! other states and rules are for a model of its own, as the task's
+//! ([`crate::task`]) and the service's ([`crate::service`]) are.
 use crate::holder::Policy;
 use crate::{Node, Secs};
 
@@ -136,24 +136,4 @@ impl Bot {
     pub fn ready(&self) -> bool {
         self.woken && self.open.is_none() && self.failed < 3
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Service {
-    pub on: bool,
-    /// The node its owner put it on; `None`: that node is gone.
-    pub on_node: Option<Node>,
-    /// What the server last took from a node: running (which process) or
-    /// stopping.
-    pub seen: Option<Seen>,
-    /// The node that holds a key for it.
-    pub key: Option<Node>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Seen {
-    pub node: Node,
-    /// `None`: it is stopped there.
-    pub process: Option<u64>,
-    pub stopping: bool,
 }

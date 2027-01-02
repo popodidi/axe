@@ -145,6 +145,28 @@ describe("AxeDataHub", () => {
     view.unsubscribe();
   });
 
+  it("opening the archive during a list read gets the wider list, only while needed", async () => {
+    const first = deferred<Result<Chat[]>>();
+    const old = makeChat(2, { archived_at: "2026-12-18T10:00:00Z" });
+    const listChats = vi.fn(async (_signal?: AbortSignal, archived?: boolean): Promise<Result<Chat[]>> =>
+      archived ? { ok: true, value: [old] } : first.promise,
+    );
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats }) });
+    hub.setConnected(true);
+    const home = hub.subscribe({ kind: "chats.summary" }, () => {});
+    const spec = { kind: "chats.summary", archived: true } as const;
+    const archive = hub.subscribe(spec, () => {});
+    expect(archive.snapshot.status).toBe("loading");
+    first.resolve({ ok: true, value: [] });
+    await vi.waitFor(() => expect(hub.snapshot(spec).chats).toEqual([old]));
+    expect(hub.snapshot({ kind: "chats.summary" }).chats).toEqual([old]);
+    archive.unsubscribe();
+    hub.touch("chats", { force: true, immediate: true });
+    await vi.waitFor(() => expect(hub.snapshot({ kind: "chats.summary" }).chats).toEqual([]));
+    expect(listChats.mock.calls.map(([, archived]) => archived)).toEqual([false, true, false]);
+    home.unsubscribe();
+  });
+
   it("shares normalized chats across chats.summary and chats.search atomically", async () => {
     const c1 = makeChat(1, { status: "idle", unread: 0 });
     const transport = makeTransport({

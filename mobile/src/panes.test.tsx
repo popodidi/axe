@@ -165,6 +165,7 @@ test("the first choice starts beside the list, even when it is a thread", async 
 test("in two panes the title menu opens a thread beside the same chat", async () => {
   await resize(640);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-c2"));
   await findBox("Message harbor");
   const messages = screen.getByTestId("messages");
@@ -181,6 +182,7 @@ test("in two panes the title menu opens a thread beside the same chat", async ()
 
 test("unfolding a pushed thread does not put its chat on the stack twice", async () => {
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-c2"));
   await fireEvent.press(await screen.findByText("1 reply"));
   await screen.findByText("Is it safe?");
@@ -194,6 +196,7 @@ test("unfolding a pushed thread does not put its chat on the stack twice", async
 test.each([390, 800, 1200])("the first message to a bot keeps its box at %i points", async (width) => {
   await resize(width);
   await renderRouter("./src/app");
+  if (width < 1000) await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-bfront-desk", undefined, { timeout: 4000 }));
   const input = await findBox("Message front-desk");
   await fireEvent.changeText(input, "Who has the keys?");
@@ -250,6 +253,7 @@ test("one Search follows the status items and Threads opens the parent chat's th
   server.says("bot:harbor", 21, "Still working.");
   await resize(820);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await screen.findByTestId("chat-c2");
   const report = (statusEnd: number) => act(() => screen.getByTestId("fold").props.onFold({
     nativeEvent: { x: 0, y: 0, width: 0, height: 0, windowWidth: 820, statusEnd },
@@ -272,4 +276,52 @@ test("one Search follows the status items and Threads opens the parent chat's th
   await report(original.height);
   expect(screen.queryByLabelText("Threads")).toBeNull();
   expect(screen.getByLabelText("Search")).toBeTruthy();
+});
+
+const item = async (name: string) => fireEvent.press(await screen.findByRole("menuitem", { name }));
+
+test("an archived thread opens beside its chat, and a new name or unarchiving shows in every pane", async () => {
+  server.archive(21);
+  await resize(1200);
+  await renderRouter("./src/app");
+  await screen.findByTestId("chat-c2");
+  await fireEvent.press(screen.getByRole("button", { name: "Archived" }));
+  await fireEvent.press(await screen.findByLabelText(/^Slow checkout, harbor,/));
+  await screen.findByText("This thread is archived and cannot receive messages.");
+  expect(await findBox("Message harbor")).toBeTruthy();
+  expect(screen.getAllByTestId("messages")).toHaveLength(2);
+  await fireEvent.press(screen.getByRole("button", { name: "Slow checkout, harbor" }));
+  await item("Rename");
+  await fireEvent.changeText(await findBox("Title"), "Checkout speed");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Checkout speed, harbor" }));
+  await item("Unarchive");
+  expect(await findBox("Reply in thread")).toBeTruthy();
+  expect(screen.getAllByTestId("messages")).toHaveLength(2);
+  if (!screen.queryByTestId("thread-21")) await fireEvent.press(screen.getByTestId("expand-c2"));
+  expect((await screen.findByTestId("thread-21")).props.accessibilityLabel).toMatch(/^Checkout speed, /);
+});
+
+test("Archived stays in reach while Search is beside the status items", async () => {
+  mockRight = 56;
+  server.archive(21);
+  await resize(820);
+  await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
+  await screen.findByTestId("chat-c2");
+  const report = (statusEnd: number) => act(() => screen.getByTestId("fold").props.onFold({
+    nativeEvent: { x: 0, y: 0, width: 0, height: 0, windowWidth: 820, statusEnd },
+  }));
+  expect(screen.getAllByLabelText("Archived")).toHaveLength(1);
+  await report(180);
+  expect(screen.queryByRole("search")).toBeNull();
+  expect(screen.getAllByLabelText("Archived")).toHaveLength(1);
+  await fireEvent.press(screen.getByTestId("chat-c2"));
+  await fireEvent.press(await screen.findByLabelText("Threads"));
+  await fireEvent(await screen.findByLabelText("Include archived"), "valueChange", true);
+  await fireEvent(await screen.findByTestId("thread-21"), "longPress", { nativeEvent: { pageY: 300 } });
+  await item("Unarchive");
+  await waitFor(() => expect(screen.queryByLabelText(/^Slow checkout, Archived/)).toBeNull());
+  await fireEvent.press(screen.getByTestId("thread-21"));
+  expect(await findBox("Reply in thread")).toBeTruthy();
 });

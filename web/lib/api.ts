@@ -1317,7 +1317,13 @@ max_blob_bytes?: number,
  * absent from a `sha-<commit>` build and from servers before it, which
  * a client reads as unbounded.
  */
-desktop_compat?: DesktopCompat, };
+desktop_compat?: DesktopCompat, 
+/**
+ * The Axe Mobile releases this server works with ([`mobile_compat`]);
+ * absent from a `sha-<commit>` build and from servers before it, which
+ * a client reads as unbounded.
+ */
+mobile_compat?: DesktopCompat, };
 
 export type ServerBuild = { 
 /**

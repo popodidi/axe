@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatOf, MockApi } from "../test/mock-api";
 import { composerValue, eventually, mountApp, settle } from "../test/render";
 import { App } from "./app";
-import { LONG_PASTE_THRESHOLD } from "./components/long-paste";
+import { LONG_PASTE_THRESHOLD } from "@axe-os/client-core";
 import { createHud } from "./hud-store";
 import { createWorkspaceStore } from "./workspace-store";
 
@@ -375,6 +375,31 @@ describe("draft attachment preservation (task 3998)", () => {
     await eventually(() => expect(primaryChips()).toHaveLength(0));
     expect(revoked).toEqual(["blob:draft-preview-0"]);
     expect(api.calls.filter((c) => c.method === "sendMessage")).toHaveLength(1);
+    view.unmount();
+  });
+
+  it("keeps the newly viewed chat's draft when an earlier chat's send finishes late", async () => {
+    const api = new MockApi();
+    api.setDraft(2, "keep me");
+    const view = mountApp(api);
+    const box = () => document.querySelector<HTMLElement>('[data-composer="primary"]');
+    await eventually(() => expect(box()).toBeTruthy());
+
+    // Start a held send in chat 1, then switch to chat 2 before it resolves.
+    api.holding.add("sendMessage");
+    await view.user.type(box()!, "late message");
+    fireEvent.keyDown(box()!, { key: "Enter" });
+    await eventually(() => expect(api.calls.filter((c) => c.method === "sendMessage")).toHaveLength(1));
+
+    act(() => view.hud.getState().setChat(2));
+    await eventually(() => expect(composerValue(box())).toBe("keep me"));
+
+    // Late reply for chat 1 resolves: chat 1's draft is cleared, chat 2's stays intact.
+    api.holding.delete("sendMessage");
+    await act(async () => api.release());
+    await eventually(() => expect(api.disk.get("this-mac\u0000owner\u00001") ?? "").toBe(""));
+    expect(composerValue(box())).toBe("keep me");
+    expect(api.disk.get("this-mac\u0000owner\u00002")).toBe("keep me");
     view.unmount();
   });
 });

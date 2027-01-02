@@ -64,6 +64,18 @@ const TASK_TONE: Record<string, RefTone> = {
 /** The tone of a task's state, the one its dot has everywhere. */
 export const taskTone = (state: string): RefTone => TASK_TONE[state] ?? "muted";
 
+const STATEFUL_REF_KINDS = new Set(["task", "bot", "service", "tunnel", "goal", "routine"]);
+
+/** Kinds whose chip shows a colored state dot instead of a kind glyph when resolved. */
+export const isStatefulRefKind = (kind: string): boolean => STATEFUL_REF_KINDS.has(kind);
+
+/** Whether a resolved ref view shows a colored status dot. */
+export const hasRefDot = (v: RefView): boolean => v.status === "found" && v.tone !== null && isStatefulRefKind(v.kind);
+
+/** The icon key from `@axe-os/tokens` `refIcons` for a ref view. */
+export const refGlyphName = (v: RefView): string =>
+  v.status === "missing" ? (v.kind === "chat" ? "lock" : "missing") : v.kind === "doc" && v.meta[0] === "Folder" ? "folder" : v.kind;
+
 /** A few common schedules in words; any other cron stays as written. */
 export function schedule(cron: string): string {
   const c = cron.trim().split(/\s+/).join(" ");

@@ -57,10 +57,10 @@
 import { createContext, useContext } from "react";
 import type { RunSource } from "@axe-os/data-hub";
 import type { ChatMessage } from "../shared/api-types";
-import type { SEARCH_FILTERS } from "@axe-os/client-core";
+import type { NoticeInput, SEARCH_FILTERS } from "@axe-os/client-core";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
-import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
+import { INBOX_RAIL_WIDTH, RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 import type { Tour } from "./tour";
 
 type SearchFilter = (typeof SEARCH_FILTERS)[number];
@@ -72,6 +72,9 @@ export type PaneView = { config?: Record<string, unknown>; uiState?: Record<stri
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; view?: PaneView; target: string }
+  | { kind: "service"; name: string; view?: PaneView; target: string }
+  | { kind: "routine"; routineId: number; target: string }
+  | { kind: "notice"; title?: string; notices: readonly NoticeInput[] }
   | { kind: "run"; source: RunSource; runId: number; view?: PaneView; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }
@@ -89,10 +92,16 @@ export type CmdkPlacementIntent = {
 export const FULL_RAIL_MIN_WIDTH = 760;
 export const narrowFull = () => innerWidth < FULL_RAIL_MIN_WIDTH;
 
+export type RailTab = "bots" | "inbox";
+
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
   const hi = Math.max(RAIL_WIDTH.min, Math.min(RAIL_WIDTH.max, Math.round(max)));
   return Math.round(Math.min(hi, Math.max(RAIL_WIDTH.min, w)));
+};
+export const clampInboxRailWidth = (w: number, max: number = INBOX_RAIL_WIDTH.max) => {
+  const hi = Math.max(INBOX_RAIL_WIDTH.min, Math.min(INBOX_RAIL_WIDTH.max, Math.round(max)));
+  return Math.round(Math.min(hi, Math.max(INBOX_RAIL_WIDTH.min, w)));
 };
 
 /** The Full chat list's open thread page and its filter (see `railPage` above). */
@@ -115,6 +124,22 @@ export type HudState = {
   resizing: boolean;
   /** Full-area left sidebar width (px), persisted per profile. */
   railWidth: number;
+  /** Full-area left sidebar width while Inbox is open (px), persisted per profile. */
+  inboxRailWidth: number;
+  /** Which list the Full-area left sidebar shows (`bots` or `inbox`). */
+  railTab: RailTab;
+  /** Highlighted group key in the Inbox list. */
+  inboxSelectedGroup: string | null;
+  /** Group key currently opened from the Inbox (for E archive-and-next & U mark-unread-and-close). */
+  inboxOpenedGroup: string | null;
+  /** Whether the Inbox panel is showing the Archived list. */
+  inboxArchivedView: boolean;
+  /** Group keys currently unfolded as inline stacks in the Inbox list. */
+  inboxUnfoldedGroups: ReadonlySet<string>;
+  /** Chat id whose automatic markRead is temporarily suppressed after marking it unread (when no other chat can take its place). */
+  suppressAutoReadChatId: number | null;
+  /** Remembered scrollTop of the Inbox list while switching tabs. */
+  inboxScrollTop: number;
   /** Full-area left sidebar is being dragged: no transition, pointer-exact. */
   railResizing: boolean;
   chatId: number | null;
@@ -174,6 +199,15 @@ export type HudState = {
   setWidth(width: number): void;
   setResizing(on: boolean): void;
   setRailWidth(width: number): void;
+  setInboxRailWidth(width: number): void;
+  setRailTab(tab: RailTab): void;
+  setInboxSelectedGroup(group: string | null): void;
+  setInboxOpenedGroup(group: string | null): void;
+  setInboxArchivedView(on: boolean): void;
+  toggleInboxUnfolded(group: string): void;
+  setInboxUnfolded(group: string, open: boolean): void;
+  setSuppressAutoReadChatId(chatId: number | null): void;
+  setInboxScrollTop(top: number): void;
   setRailResizing(on: boolean): void;
   /** ⌘.: ends an agent's control of the window. Remote control is not
    * built yet, so there is nothing to end: false. The seam for it. */
@@ -220,7 +254,7 @@ export type HudState = {
   escape(): Layer | null;
 };
 
-export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "chatId" | "threadId">, never>> & {
+export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth" | "inboxRailWidth" | "railTab" | "chatId" | "threadId">, never>> & {
   form?: Form;
   lastExpanded?: ExpandedForm;
 };
@@ -241,6 +275,14 @@ export function createHud(init: HudInit = {}) {
     width: init.width !== undefined ? clampWidth(init.width) : SIDE_WIDTH.default,
     resizing: false,
     railWidth: init.railWidth !== undefined ? clampRailWidth(init.railWidth) : RAIL_WIDTH.default,
+    inboxRailWidth: init.inboxRailWidth !== undefined ? clampInboxRailWidth(init.inboxRailWidth) : INBOX_RAIL_WIDTH.default,
+    railTab: init.railTab ?? "bots",
+    inboxSelectedGroup: null,
+    inboxOpenedGroup: null,
+    inboxArchivedView: false,
+    inboxUnfoldedGroups: new Set<string>(),
+    suppressAutoReadChatId: null,
+    inboxScrollTop: 0,
     railResizing: false,
     chatId: init.chatId ?? null,
     threadId: init.threadId ?? null,
@@ -301,9 +343,32 @@ export function createHud(init: HudInit = {}) {
     setWidth: (width) => set({ width: clampWidth(width) }),
     setResizing: (resizing) => set({ resizing }),
     setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
+    setInboxRailWidth: (inboxRailWidth) => set({ inboxRailWidth: clampInboxRailWidth(inboxRailWidth) }),
+    setRailTab: (railTab) =>
+      set(railTab === "bots" ? { railTab, inboxOpenedGroup: null, inboxArchivedView: false } : { railTab }),
+    setInboxSelectedGroup: (inboxSelectedGroup) => set({ inboxSelectedGroup }),
+    setInboxOpenedGroup: (inboxOpenedGroup) => set({ inboxOpenedGroup }),
+    setInboxArchivedView: (inboxArchivedView) => set({ inboxArchivedView, inboxUnfoldedGroups: new Set<string>() }),
+    toggleInboxUnfolded: (group) =>
+      set((s) => {
+        const next = new Set(s.inboxUnfoldedGroups);
+        if (next.has(group)) next.delete(group);
+        else next.add(group);
+        return { inboxUnfoldedGroups: next };
+      }),
+    setInboxUnfolded: (group, open) =>
+      set((s) => {
+        if (s.inboxUnfoldedGroups.has(group) === open) return {};
+        const next = new Set(s.inboxUnfoldedGroups);
+        if (open) next.add(group);
+        else next.delete(group);
+        return { inboxUnfoldedGroups: next };
+      }),
+    setSuppressAutoReadChatId: (suppressAutoReadChatId) => set({ suppressAutoReadChatId }),
+    setInboxScrollTop: (inboxScrollTop) => set({ inboxScrollTop }),
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
-    setChat: (id) => set((s) => (s.chatId === id ? {} : otherChat(id))),
+    setChat: (id) => set((s) => (s.chatId === id ? {} : { ...otherChat(id), suppressAutoReadChatId: null })),
     openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
     showChat: (chat, thread) => {
       const s = get();
@@ -348,7 +413,7 @@ export function createHud(init: HudInit = {}) {
     setRailPage: (railPage) => set({ railPage }),
     patchRailPage: (patch) => set((s) => (s.railPage ? { railPage: { ...s.railPage, ...patch } } : {})),
     setTitlePopoverOpen: (titlePopoverOpen) => set({ titlePopoverOpen }),
-    setPreview: (preview) => set({ preview }),
+    setPreview: (preview) => set((s) => ({ preview, ...(preview === null && s.inboxOpenedGroup ? { inboxOpenedGroup: null } : {}) })),
     setRecording: (recording) => set({ recording }),
     replyTo: (chat, message) => {
       if (message) set({ reply: { chat, message }, composerFocus: chat });
@@ -358,7 +423,7 @@ export function createHud(init: HudInit = {}) {
     pointAt: (p) => set((s) => ({ pointer: p && { ...p, n: (s.pointer?.n ?? 0) + 1 } })),
     escape: () => {
       const s = get();
-      if (s.preview) return set({ preview: null }), "preview";
+      if (s.preview) return set({ preview: null, inboxOpenedGroup: null }), "preview";
       if (s.cmdk) return set({ cmdk: false, cmdkIntent: null, cmdkNewTab: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";

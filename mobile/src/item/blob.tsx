@@ -6,7 +6,7 @@ import * as Sharing from "expo-sharing";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Image, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { keptFile } from "../files-kept";
-import { useView } from "../hooks";
+import { useSession, useView } from "../hooks";
 import { blobTarget, Follow, itemOf, type Item } from "../links";
 import { session } from "../session";
 import { GUTTER, useTheme } from "../theme";
@@ -144,6 +144,8 @@ export const pictureOf = (dataUrl: string) => `<body style="margin:0"><img alt="
 
 export function BlobView({ item }: { item: Extract<Item, { kind: "blob" }> }) {
   const theme = useTheme();
+  const { conn, sync } = useSession();
+  const offline = conn.status === "offline" || sync.phase === "offline";
   const { shown } = useSheet();
   const { sha256 } = item;
   const short = sha256.slice(0, 12);
@@ -164,7 +166,15 @@ export function BlobView({ item }: { item: Extract<Item, { kind: "blob" }> }) {
   let body;
   if (missing) body = missing;
   else if (!previews) body = <T color="textSecondary" style={s.words}>{kind === "download" ? `Binary file (${meta!.size === undefined ? "—" : formatBytes(meta!.size)}). Share it to open it in another app.` : "Too large to show here. Share it to open it in another app."}</T>;
-  else if (got.error || broken) body = <Problem text={broken ? `Preview unavailable for ${name}.` : `Preview unavailable: ${got.error}`} onRetry={broken ? undefined : got.again} />;
+  else if (got.error || broken)
+    body =
+      !broken && offline && got.error !== "Not found" && !got.error?.includes("sign-in") ? (
+        <T color="textSecondary" testID="not-saved" style={s.words}>
+          Not saved on this device
+        </T>
+      ) : (
+        <Problem text={broken ? `Preview unavailable for ${name}.` : `Preview unavailable: ${got.error}`} onRetry={broken ? undefined : got.again} />
+      );
   else if (!got.file) body = <Loading label="Loading preview…" />;
   else if (kind === "html" || (kind === "image" && svg)) body = <Page file={got.file} name={name} svg={kind === "image"} />;
   else if (kind === "image")

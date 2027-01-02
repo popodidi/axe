@@ -256,6 +256,88 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
 }
+.tabSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2px);
+  padding: var(--space-2px);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+.tabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  height: var(--space-3);
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - var(--space-2px));
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.tabBtn:hover:not([aria-selected="true"]) {
+  color: var(--text-primary);
+}
+.tabBtn[aria-selected="true"] {
+  border: var(--pill-selected-border);
+  background: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  color: var(--text-primary);
+  font-weight: var(--weight-semibold);
+}
+.tabBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--unread-size);
+  height: var(--space-2);
+  padding: 0 var(--space-4px);
+  border-radius: var(--radius-pill);
+  background: var(--accent-blue-bg);
+  color: var(--accent-blue);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.markAllRead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.markAllRead:hover,
+.markAllRead[data-active] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.markAllRead svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .headerRight {
   display: inline-flex;
   align-items: center;

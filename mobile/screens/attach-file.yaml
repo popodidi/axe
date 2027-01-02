@@ -1,0 +1,13 @@
+# Chooses the file NAME in the iPhone's file picker, which opens where it was left.
+appId: io.axeos.mobile.edge
+---
+# Its own process draws it: on a busy Mac that took over a minute to start.
+- extendedWaitUntil: { visible: "Browse", timeout: 240000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { text: "Browse", index: 0 }
+- extendedWaitUntil: { visible: "On My iPhone|${NAME}.*", timeout: 240000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- runFlow: { when: { notVisible: "${NAME}.*" }, commands: [{ tapOn: "On My iPhone" }] }
+- extendedWaitUntil: { visible: "${NAME}.*", timeout: 30000 }
+- tapOn: { text: "${NAME}.*", index: 0 }
+- runFlow: { when: { visible: "Open" }, commands: [{ tapOn: "Open" }] }

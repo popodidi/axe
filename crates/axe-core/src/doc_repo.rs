@@ -16,6 +16,12 @@ use git2::{
 /// The mode of a doc in a tree.
 pub const FILE: u32 = 0o100_644;
 
+/// Most bytes of commits and folder lists libgit2 keeps in memory, all open
+/// repositories together. Its own limit is 256 MiB: one read of a long
+/// history filled tens of MiB, and the allocator kept them afterwards (task
+/// 7154). The history is as fast to read with this.
+const OBJECT_CACHE_BYTES: isize = 2 * 1024 * 1024;
+
 /// Opened for each operation: it sees what `git` packed or another process
 /// wrote since, and keeps no memory between them.
 pub struct Repo(Repository);
@@ -41,6 +47,7 @@ fn setup() {
         // and every use of it goes through here first.
         unsafe {
             let _ = opts::set_verify_owner_validation(false);
+            let _ = opts::set_cache_max_size(OBJECT_CACHE_BYTES);
             for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
                 let _ = opts::set_search_path(level, "");
             }
@@ -470,5 +477,19 @@ impl Files<'_> {
             Err(e) if e.code() != ErrorCode::NotFound => Err(e.into()),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libgit2_keeps_little_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        Repo::init(dir.path()).unwrap();
+        // SAFETY: it only reads libgit2's counters.
+        let (_, most) = unsafe { git2::opts::get_cached_memory() }.unwrap();
+        assert_eq!(most, OBJECT_CACHE_BYTES);
     }
 }

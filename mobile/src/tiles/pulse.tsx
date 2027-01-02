@@ -1,10 +1,11 @@
 /** Pulse on the phone, as a tile and in full: its rules are client-core's, shared with Desktop. */
-import { pulseGraph, pulseLists, pulseOf, pulseReads, pulseStats, plural, PULSE_DONE, tileParts, TILE_ROOM, type Action, type Pulse, type PulseData, type PulseEnd } from "@axe-os/client-core";
+import { pulseFilter, pulseGraph, pulseLists, pulseOf, pulsePageReads, pulseReads, pulseStats, plural, PULSE_DONE, syncAgo, tileParts, TILE_ROOM, type Action, type Pulse, type PulseData, type PulseEnd } from "@axe-os/client-core";
+import { pulseRuntimes, pulseSchedules } from "@axe-os/client-core/pulse-lists";
 import type { PinSize } from "@axe-os/api-types";
 import type { TasksListSnapshot } from "@axe-os/data-hub";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
-import { useAttended, useNow, useView } from "../hooks";
+import { useAttended, useNow, useSession, useView } from "../hooks";
 import { rowsOf, type BlockContext } from "../item/blocks";
 import { Problem, Rows, Top, useSheet, type Row } from "../item/sheet";
 import { useWidgetData } from "../item/widget";
@@ -13,12 +14,14 @@ import { session } from "../session";
 import { GUTTER } from "../theme";
 import { Mark } from "../ui/glyphs";
 import { T } from "../ui/text";
+import { Activity } from "./activity";
 import { Graph, type End } from "./graph";
 import { MOST } from "./layout";
 import { Parts, Title, useTileScale, WORDS } from "./parts";
 
 const NONE = {};
-const reads = { reads: (_: unknown, d: unknown) => pulseReads(d as PulseData) } as Parameters<typeof useWidgetData>[0];
+const reads = { reads: (_: unknown, d: unknown) => pulseReads(d as PulseData) };
+const page = { reads: (_: unknown, d: unknown) => pulsePageReads(d as PulseData) };
 
 const shared = (inside: number, count: number, i: number) => ((i + 0.5) / count) * inside;
 
@@ -37,13 +40,17 @@ const says = (p: Pulse) => ({
 
 /** `moving`: the tile itself is on the screen, not scrolled away. */
 export function PulseTile({ size, width, inSight, moving, label }: { size: PinSize; width: number; inSight: boolean; moving: boolean; label: (words: string) => void }) {
+  const { conn, sync } = useSession();
+  const offline = sync.phase === "offline";
+  const connected = !offline && conn.status === "connected";
   const d = useWidgetData(reads, NONE, inSight) as PulseData;
   const now = useNow(inSight ? 60_000 : null);
   const scale = useTileScale();
   const p = useMemo(() => pulseOf(d), [d]);
   const { escalated, queued } = says(p);
-  const live = p.runs === null ? "–" : `${plural(p.runs, "run")} live`;
-  const words = p.state === "loading" ? "Loading…" : p.state === "error" ? "Couldn’t load" : [p.runs === null ? "" : live, escalated, queued].filter(Boolean).join(", ");
+  const live = p.runs === null ? "–" : connected ? `${plural(p.runs, "run")} live` : plural(p.runs, "run");
+  const age = offline && sync.updatedAt ? syncAgo(sync.updatedAt, now) : "";
+  const words = p.state === "loading" ? "Loading…" : p.state === "error" ? "Couldn’t load" : [p.runs === null ? "" : live, escalated, queued, age].filter(Boolean).join(", ");
   useEffect(() => label(words), [label, words]);
   const parts = useMemo(() => {
     if (size !== "large") return [];
@@ -76,13 +83,18 @@ export function PulseTile({ size, width, inSight, moving, label }: { size: PinSi
           <View style={s.name}>
             <Mark size={12.5} />
             <Title text="Pulse" />
+            {!!age && (
+              <T size="small" color="textTertiary" numberOfLines={1} maxFontSizeMultiplier={MOST}>
+                {age}
+              </T>
+            )}
           </View>
           <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} color={p.runs ? "textPrimary" : "textTertiary"} style={s.number}>
-            {size === "small" ? (p.runs === null ? "–" : `${p.runs} live`) : live}
+            {size === "small" && connected ? (p.runs === null ? "–" : `${p.runs} live`) : live}
           </T>
           {under}
         </View>
-        {wide > 0 && p.state === "ready" && <SmallGraph d={d} p={p} width={wide} height={room} moving={moving} />}
+        {wide > 0 && p.state === "ready" && !offline && <SmallGraph d={d} p={p} width={wide} height={room} moving={moving && connected} />}
       </View>
       {parts.length > 0 && (
         <View style={{ marginTop: 8 }}>
@@ -98,17 +110,20 @@ const DONE_AGAIN = 60_000;
 const DONE_LATEST = 600_000;
 
 /** The finished tasks, read when the view opens and again once a task has left the open ones. */
-function useDone(active: TasksListSnapshot | undefined, inSight: boolean): TasksListSnapshot | undefined {
+function useDone(active: TasksListSnapshot | undefined, inSight: boolean) {
   const [ask, setAsk] = useState(true);
   const view = useView(PULSE_DONE, inSight && ask) ?? undefined;
+  // The history also covers every task. Let both reads finish before pausing them.
+  const history = useView({ kind: "stats.history" }, inSight && ask);
   const at = useRef(0);
   const open = useRef<Set<number>>(undefined);
   const [left, setLeft] = useState(0);
   useEffect(() => {
     if (view?.status !== "ready" && view?.status !== "error") return;
+    if (history?.status !== "ready" && history?.status !== "error") return;
     at.current = Date.now();
     setAsk(false);
-  }, [view]);
+  }, [view, history]);
   useEffect(() => {
     if (active?.status !== "ready") return;
     const now = new Set(active.tasks.map((t) => t.id));
@@ -123,7 +138,7 @@ function useDone(active: TasksListSnapshot | undefined, inSight: boolean): Tasks
   useEffect(() => {
     if (ask && left) setLeft(0);
   }, [ask, left]);
-  return view;
+  return { done: view, history };
 }
 
 function EndWords({ end, side, width }: { end: PulseEnd; side: "left" | "right"; width: number }) {
@@ -179,26 +194,34 @@ export function PulseView() {
   const { shown } = useSheet();
   const inSight = useAttended() && shown;
   const follow = useContext(Follow);
-  const read = useWidgetData(reads, NONE, inSight) as PulseData;
-  const done = useDone(read.active, inSight);
+  const connected = useSession().conn.status === "connected";
+  const [bot, setBot] = useState("");
+  const [visible, setVisible] = useState(true);
+  const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { key: string }[] }) => {
+    setVisible(viewableItems.some((v) => v.key === "graph"));
+  }, []);
+  const read = useWidgetData(page, NONE, inSight) as PulseData;
+  const { done, history } = useDone(read.active, inSight);
   const d = useMemo<PulseData>(() => ({ ...read, done }), [read, done]);
-  const p = useMemo(() => pulseOf(d), [d]);
+  const p = useMemo(() => pulseOf(d, bot), [d, bot]);
   const beat = useNow(inSight ? 30_000 : null);
   const now = useMemo(() => Math.max(beat, Date.now()), [beat, d]);
-  const act = useCallback((a: Action) => ("reload" in a ? session.hub.touch(a.reload, { force: true }) : "open" in a ? follow(a.open) : undefined), [follow]);
+  const act = useCallback((a: Action) => ("reload" in a ? session.hub.touch(a.reload, { force: true }) : "open" in a ? follow(a.open) : setBot(a.set.bot ?? "")), [follow]);
   const ctx = useMemo<BlockContext>(() => ({ typed: NONE, act, type: () => {} }), [act]);
   const rows = useMemo<Row[]>(
     () => [
-      ...rowsOf([pulseStats(p)], ctx, "top-"),
-      ...(p.state === "ready" ? [{ key: "graph", el: () => <FullGraph d={d} p={p} moving={inSight} /> }] : []),
-      ...rowsOf(pulseLists(d, p, now), ctx),
+      ...rowsOf([pulseFilter(d, bot), pulseStats(p, connected)], ctx, "top-"),
+      ...(p.state === "ready" ? [{ key: "graph", el: () => <FullGraph d={d} p={p} moving={inSight && connected && visible} /> }] : []),
+      ...rowsOf([...pulseLists(d, p, now), pulseRuntimes(d, now)], ctx),
+      { key: "activity", el: () => <Activity d={d} history={history} bot={bot} now={now} inSight={inSight} /> },
+      ...rowsOf(pulseSchedules(d, bot, now), ctx, "auto-"),
     ],
-    [d, p, now, ctx, inSight],
+    [d, p, now, ctx, inSight, visible, connected, bot, history],
   );
   return (
     <>
-      <Top item={{ kind: "pulse" }} icon={<Mark size={19} />} title="Pulse" subtitle={p.line} />
-      {p.state === "error" ? <Problem text={`Couldn’t load Pulse: ${p.error ?? "unknown error"}`} onRetry={() => (session.hub.touch("tasks", { force: true }), session.hub.touch("nodes", { force: true }))} /> : <Rows testID="pulse" rows={rows} windowSize={9} />}
+      <Top item={{ kind: "pulse" }} icon={<Mark size={19} />} title="Pulse" subtitle={connected ? p.line : "Last known work"} />
+      {p.state === "error" ? <Problem text={`Couldn’t load Pulse: ${p.error ?? "unknown error"}`} onRetry={() => (session.hub.touch("tasks", { force: true }), session.hub.touch("nodes", { force: true }))} /> : <Rows testID="pulse" onViewableItemsChanged={onViewableItemsChanged} rows={rows} windowSize={9} />}
     </>
   );
 }

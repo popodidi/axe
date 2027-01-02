@@ -157,14 +157,14 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     };
 
     // A plain click previews the signed-in page; asking for a place puts it on the canvas.
-    expect(await dispatchAppLink("routine:9", ctx)).toMatchObject({ ok: true, action: "preview" });
-    expect(hud.getState().preview).toMatchObject({ kind: "browser", url: "http://127.0.0.1:8790/routines/9" });
+    expect(await dispatchAppLink("goal:launch", ctx)).toMatchObject({ ok: true, action: "preview" });
+    expect(hud.getState().preview).toMatchObject({ kind: "browser", url: "http://127.0.0.1:8790/goals/launch" });
     expect(Object.keys(workspace.getState().panes)).toHaveLength(0);
 
-    const res = await dispatchAppLink("routine:9", ctx, { pane: true });
+    const res = await dispatchAppLink("goal:launch", ctx, { pane: true });
     expect(res.ok).toBe(true);
     expect(Object.values(workspace.getState().panes)[0]?.bindings).toEqual({
-      url: "http://127.0.0.1:8790/routines/9",
+      url: "http://127.0.0.1:8790/goals/launch",
     });
 
     const extSpy = vi.spyOn(api, "openExternal");

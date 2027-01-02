@@ -1,17 +1,19 @@
 /** One chat message: the words of Desktop's message-view.tsx, as native views. */
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
-import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, who, type Decision, type RefView } from "@axe-os/client-core";
+import { byteSize, decisionOn, hasRefDot, hasReplies, inlineRefs, pluralReplies, quoteOf, refGlyphName, refView, snippetOf, splitAttachments, who, type Decision, type RefTone, type RefView } from "@axe-os/client-core";
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { uriOf } from "../attachments";
 import { usePress } from "../hooks";
 import { blobTarget, Follow, Hold, leads } from "../links";
 import { session } from "../session";
-import { useTheme } from "../theme";
+import { useTheme, type Theme } from "../theme";
 import type { Unsent } from "../writing";
-import { Dot, Glyph, Mark } from "./glyphs";
+import { Dot, Glyph, Mark, useScale } from "./glyphs";
 import { Markdown } from "./markdown";
-import { T } from "./text";
+import { Pictures } from "./pictures";
+import { MONO, T } from "./text";
 
 export function clock(at: string, now = new Date()): string {
   const d = new Date(at);
@@ -21,9 +23,11 @@ export function clock(at: string, now = new Date()): string {
 }
 
 /** A thing under a message: a tap opens it. */
-function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: string; note?: string; to: string | null }) {
+function Row({ icon, id, name, note, to, file = false }: { icon: Icon; id?: string; name: string; note?: string; to: string | null; file?: boolean }) {
   const follow = useContext(Follow);
   const hold = useContext(Hold);
+  // Beside a large name the note would leave it no room.
+  const under = useWindowDimensions().fontScale >= 1.6;
   return (
     <Pressable
       accessibilityRole={to ? "button" : "text"}
@@ -40,24 +44,164 @@ function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: stri
           {id}
         </T>
       )}
-      <T size="body" numberOfLines={2} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
-        {name}
-      </T>
-      {!!note && (
-        <T size="small" color="textTertiary">
-          {note}
+      <View style={under ? s.under : s.beside}>
+        <T size="body" numberOfLines={file ? 1 : 2} ellipsizeMode={file ? "middle" : "tail"} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
+          {name}
         </T>
-      )}
+        {!!note && (
+          <T size="small" color="textTertiary">
+            {note}
+          </T>
+        )}
+      </View>
     </Pressable>
   );
 }
 
 const fileNote = (a: Attachment) => byteSize(a.size ?? null);
 
+const TONE_COLOR: Record<RefTone, keyof Theme> = {
+  info: "statusInfo",
+  success: "statusSuccess",
+  warning: "statusWarning",
+  danger: "statusDanger",
+  muted: "idle",
+};
+
+const statusOf = (v: RefView) => (v.kind === "task" ? v.note || v.description : v.note);
+
+const pillLabel = (v: RefView) => {
+  if (v.status === "loading") return v.ref;
+  if (v.status === "missing") return [v.ref, v.note].filter(Boolean).join(", ");
+  return [v.idText, v.title, statusOf(v)].filter(Boolean).join(", ");
+};
+
+const PILL_HIT = { top: 8, bottom: 8 } as const;
+const MAX_PILLS = 4;
+
+/** A compact single-line ref pill under a message, matching Desktop's RefChip. */
+function RefPill({ v }: { v: RefView }) {
+  const theme = useTheme();
+  const scale = useScale();
+  const follow = useContext(Follow);
+  const hold = useContext(Hold);
+  const missing = v.status === "missing";
+  const loading = v.status === "loading";
+  const to = !missing && leads(v.ref) ? v.ref : null;
+  const noteColor: keyof Theme = v.tone && v.tone !== "muted" ? TONE_COLOR[v.tone] : "textTertiary";
+  const glyph = (refIcons as Record<string, Icon>)[refGlyphName(v)] ?? refIcons.blob;
+  const minHeight = Math.round(28 * scale);
+  return (
+    <Pressable
+      testID={`ref-pill-${v.ref}`}
+      accessibilityRole={to ? "button" : "text"}
+      accessibilityLabel={pillLabel(v)}
+      accessibilityState={to ? undefined : { disabled: true }}
+      hitSlop={PILL_HIT}
+      onPress={to ? () => follow(to) : undefined}
+      delayLongPress={350}
+      onLongPress={hold}
+      style={({ pressed }) => [
+        s.pill,
+        { minHeight, backgroundColor: pressed && to ? theme.surface3 : theme.surface2, borderColor: theme.borderColor },
+        missing && s.pillDashed,
+        pressed && to && s.pressed,
+      ]}
+    >
+      {hasRefDot(v) ? (
+        <Dot testID={`ref-dot-${v.ref}`} color={TONE_COLOR[v.tone!]} size={8} />
+      ) : loading ? (
+        <Dot testID={`ref-dot-${v.ref}`} color="idle" size={8} />
+      ) : (
+        <Glyph icon={glyph} size={14} color="textSecondary" />
+      )}
+      {loading || missing ? (
+        <>
+          <T size="small" color="textSecondary" numberOfLines={1} ellipsizeMode="middle" style={[s.shrink, loading && s.mono]}>
+            {v.ref}
+          </T>
+          {missing && !!v.note && (
+            <T size="small" color="textTertiary" numberOfLines={1} style={s.noShrink}>
+              {v.note}
+            </T>
+          )}
+        </>
+      ) : (
+        <>
+          {!!v.idText && (
+            <T size="small" color="textTertiary" numberOfLines={1} style={[s.mono, s.noShrink]}>
+              {v.idText}
+            </T>
+          )}
+          <T size="sub" color="textPrimary" numberOfLines={1} ellipsizeMode="tail" style={s.shrink}>
+            {v.title}
+          </T>
+          {!!v.note && (
+            <T size="small" color={noteColor} numberOfLines={1} style={s.noShrink}>
+              {v.note}
+            </T>
+          )}
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+/** A wrapping dock of compact ref pills, collapsing past 5 with "+N more" / "Show less". */
+function RefDock({ views, own }: { views: RefView[]; own: boolean }) {
+  const theme = useTheme();
+  const scale = useScale();
+  const [all, setAll] = useState(false);
+  if (!views.length) return null;
+  // "+1 more" would take a pill's place: show it instead.
+  const overflow = views.length > MAX_PILLS + 1;
+  const shown = overflow && !all ? views.slice(0, MAX_PILLS) : views;
+  const minHeight = Math.round(28 * scale);
+  return (
+    <View style={[s.pills, own && s.pillsOwn]}>
+      {shown.map((v) => (
+        <RefPill key={v.ref} v={v} />
+      ))}
+      {overflow && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: all }}
+          hitSlop={PILL_HIT}
+          onPress={() => setAll((x) => !x)}
+          style={({ pressed }) => [
+            s.pill,
+            s.pillDashed,
+            { minHeight, borderColor: theme.borderColor, backgroundColor: pressed ? theme.surface2 : "transparent" },
+            pressed && s.pressed,
+          ]}
+        >
+          <T size="small" color="textSecondary" numberOfLines={1}>
+            {all ? "Show less" : `+${views.length - MAX_PILLS} more`}
+          </T>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 const inText = (v: RefView) => (v.status === "found" ? [v.kind === "task" || v.kind === "run" ? v.idText : "", v.title].filter(Boolean).join(" ") : v.ref);
 
-function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
-  const known = useMemo(() => ({ refs: new Set(views.keys()), title: (ref: string) => inText(views.get(ref)!) }), [views]);
+function Body({ m, views, own }: { m: ChatMessage; views: Map<string, RefView>; own: boolean }) {
+  const known = useMemo(
+    () => ({
+      refs: new Set(views.keys()),
+      title: (ref: string) => inText(views.get(ref)!),
+      dot: (ref: string) => {
+        const v = views.get(ref);
+        return v && hasRefDot(v) ? TONE_COLOR[v.tone!] : null;
+      },
+      status: (ref: string) => {
+        const v = views.get(ref);
+        return v && hasRefDot(v) ? statusOf(v) : "";
+      },
+    }),
+    [views],
+  );
   const f = flagsOf(m);
   if (f.deleted)
     return (
@@ -79,18 +223,20 @@ function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
       </T>
     );
   const atts = attachmentsOf(m);
-  const voice = atts.some(isVoice);
+  const { images, files } = splitAttachments(atts);
+  const voice = files.some(isVoice);
   const heard = f.transcript;
   return (
     <>
       {!!m.text.trim() && <Markdown text={m.text} known={known} selectable={false} />}
+      {images.length > 0 && <Pictures own={own} items={images.map((a, i) => ({ key: `${a.sha256} ${i}`, name: a.name, sha256: a.sha256 }))} />}
       {voice && (
         <T color={heard?.text?.trim() ? "textPrimary" : "textTertiary"}>
           {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
         </T>
       )}
-      {atts.map((a) => (
-        <Row key={a.sha256} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} />
+      {files.map((a, i) => (
+        <Row key={`${a.sha256} ${i}`} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} file={!isVoice(a)} />
       ))}
     </>
   );
@@ -225,27 +371,15 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
             </T>
           </View>
         )}
-        <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
-          <Body m={m} views={views} />
+        <View accessible={own && !attachmentsOf(m).length} accessibilityLabel={own && !attachmentsOf(m).length ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
+          <Body m={m} views={views} own={own} />
         </View>
         {own && f.edited_at && !f.deleted && (
           <T size="small" color="textTertiary">
             edited
           </T>
         )}
-        {!f.deleted &&
-          [...views.values()]
-            .filter((v) => !inline.has(v.ref))
-            .map((v) => (
-              <Row
-                key={v.ref}
-                icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob}
-                id={v.kind === "task" && v.status === "found" ? v.idText : undefined}
-                name={v.title}
-                note={[v.kind === "task" ? "" : v.idText, v.note].filter(Boolean).join(" · ")}
-                to={v.status !== "missing" && leads(v.ref) ? v.ref : null}
-              />
-            ))}
+        {!f.deleted && <RefDock views={[...views.values()].filter((v) => !inline.has(v.ref))} own={own} />}
         {!f.deleted && <Buttons m={m} locked={locked} last={last} />}
         {counts.size > 0 && !f.deleted && (
           <View style={s.reactions}>
@@ -318,11 +452,14 @@ export const Pending = memo(function Pending({ u, me, onRetry, onEdit }: { u: Un
       </T>
     </Pressable>
   );
+  const { images, files } = splitAttachments(u.files ?? []);
   return (
     <View testID="pending" style={[s.message, s.own]}>
       {u.reply && <Quote name={who(u.reply.sender, me)} text={u.reply.text} own />}
-      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${u.text}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
-        <Markdown text={u.text} />
+      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${[u.text.trim(), ...(u.files ?? []).map((f) => f.name)].filter(Boolean).join(", ")}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
+        {!!u.text.trim() && <Markdown text={u.text} />}
+        {images.length > 0 && <Pictures own items={images.map((f) => ({ key: f.id, name: f.name, uri: uriOf(f) }))} />}
+        {files.map((f) => <Row key={f.id} icon={kindIcons.blob} name={f.name} note={byteSize(f.size) ?? undefined} to={null} file />)}
       </View>
       {failed ? (
         <View style={s.failed}>
@@ -361,9 +498,17 @@ const s = StyleSheet.create({
   problem: { flexBasis: "100%" },
   reactions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   reaction: { borderRadius: 16, minHeight: 30, minWidth: controlHeight.touch, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  beside: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1, minWidth: 0 },
+  under: { flexShrink: 1, minWidth: 0 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch, maxWidth: "100%" },
+  pills: { flexDirection: "row", flexWrap: "wrap", gap: 6, maxWidth: "100%", justifyContent: "flex-start" },
+  pillsOwn: { justifyContent: "flex-end" },
+  pill: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "100%", alignSelf: "flex-start", borderRadius: radius.pill, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 4 },
+  pillDashed: { borderStyle: "dashed" },
+  mono: { fontFamily: MONO },
+  noShrink: { flexShrink: 0 },
   thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
-  shrink: { flexShrink: 1 },
+  shrink: { flexShrink: 1, minWidth: 0 },
   italic: { fontStyle: "italic" },
   pressed: { opacity: 0.6 },
 });

@@ -140,7 +140,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "preview"; kind: "doc" | "task" | "run" | "blob" | "browser" | "widget" }
+  | { ok: true; action: "preview"; kind: "doc" | "task" | "service" | "routine" | "run" | "blob" | "browser" | "widget" }
   | { ok: true; action: "chat"; chatId: number; threadId?: number }
   | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
@@ -387,6 +387,8 @@ export type OpenControlPlaneOptions = {
   ref?: string;
   /** A `path` that is one item too: it previews as a `ref` does. */
   preview?: boolean;
+  /** Optional text/line highlight passed to the Control Plane item view (e.g. a service log line). */
+  highlight?: string;
   pane?: boolean;
   originPaneId?: string | null;
   splitPlacement?: SplitPlacementOverride;
@@ -412,7 +414,11 @@ export async function openControlPlane(
   if (!origin) return { ok: false, reason: "open_failed", message: "Not connected to a server" };
 
   const rawPath = opts.path ?? refPath ?? "/";
-  const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.startsWith("/\\") ? rawPath : "/";
+  const basePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.startsWith("/\\") ? rawPath : "/";
+  const highlight = opts.highlight?.trim();
+  const safePath = highlight
+    ? `${basePath}${basePath.includes("?") ? "&" : "?"}highlight=${encodeURIComponent(highlight)}`
+    : basePath;
   const targetUrl = `${origin}${safePath}`;
   const explicitTarget = Boolean(opts.path || opts.ref);
 
@@ -522,7 +528,11 @@ export async function dispatchAppLink(
           ? `doc:${String(parsed.bindings.path)}`
           : parsed.widgetId === "axe.task"
             ? `task:${String(parsed.bindings.taskId)}`
-            : parsed.widgetId === "axe.run"
+            : parsed.widgetId === "axe.service"
+              ? `service:${String(parsed.bindings.name)}`
+              : parsed.widgetId === "axe.routine"
+                ? `routine:${String(parsed.bindings.routineId)}`
+                : parsed.widgetId === "axe.run"
               ? `run:${String(parsed.bindings.source)}/${String(parsed.bindings.runId)}`
             : parsed.widgetId === "axe.blob"
               ? `blob:${String(parsed.bindings.sha256)}`
@@ -621,6 +631,23 @@ export async function dispatchAppLink(
         });
         return { ok: true, action: "preview", kind: "task" };
       }
+      if (parsed.widgetId === "axe.service") {
+        ctx.hud.getState().setPreview({
+          kind: "service",
+          name: String(bindings.name),
+          ...(opts.view ? { view: opts.view } : {}),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "service" };
+      }
+      if (parsed.widgetId === "axe.routine") {
+        ctx.hud.getState().setPreview({
+          kind: "routine",
+          routineId: Number(bindings.routineId),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "routine" };
+      }
       if (parsed.widgetId === "axe.run") {
         ctx.hud.getState().setPreview({
           kind: "run",
@@ -658,7 +685,7 @@ export async function dispatchAppLink(
     const opened = openPaneWithPlacement(ctx.workspace, {
       widgetId: parsed.widgetId,
       bindings,
-      view: parsed.widgetId === "axe.task" || parsed.widgetId === "axe.run" ? opts.view : undefined,
+      view: parsed.widgetId === "axe.task" || parsed.widgetId === "axe.run" || parsed.widgetId === "axe.service" ? opts.view : undefined,
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
       newTab: opts.newTab,
@@ -671,8 +698,10 @@ export async function dispatchAppLink(
   }
 
   if (parsed.kind === "portal_ref") {
+    const highlight = typeof opts.view?.config?.highlight === "string" ? opts.view.config.highlight : undefined;
     return openControlPlane(ctx, {
       ref: parsed.ref,
+      ...(highlight ? { highlight } : {}),
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
       pane: opts.pane,

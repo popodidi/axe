@@ -125,6 +125,18 @@ none yet. For one of those, `src/app/chat/[id].tsx` shows an empty chat and asks
 the server for the real one with the first message; the server gives the chat it
 has, so no second one is made.
 
+## Rename and unarchive
+
+Hold a thread in the list or tap its title when it is open to rename or archive
+it. The archive button beside Search opens **Archived**, with chats and threads
+from all bots. Hold a row there or tap the title after opening it to unarchive
+it. A single chat's **All threads** still has **Include archived**.
+
+While Archived is open, the phone asks for archived conversations in the same
+live list as the rest (`chats.summary` with `archived: true`). The hub's
+`updateChat` changes the lists and open chat together. If the server refuses,
+the old title or state stays and the phone shows the error.
+
 ## A thread from the message box
 
 The button at the left of the message box makes its text the first message of a
@@ -133,6 +145,24 @@ the thread and wakes the bot only there, in one step. Until that has worked the
 text stays in the box with one key, so trying again never makes a second thread
 (`src/writing.ts`). Where a thread can start, and the command, are Desktop's
 rules, in `packages/client-core/src/commands.ts`.
+
+## Photos, files and pastes
+
+**+** in the message box opens the systems' own pickers (`src/pick.ts`): they run
+outside the app and hand over what was chosen, so Axe never asks for the photo
+library. The first thing they show is the newest photos; a row of them in the app's
+own sheet would need that permission. `modules/attach/` takes pictures and long
+texts pasted into the field, which React Native's text field does not.
+
+`src/attachments.ts` copies each file into the app's own folder and uploads it from
+there, so it can go again, also after a restart. The copy is deleted once its
+message is sent or it is taken out. `src/photo.ts` takes the place and all else a
+camera notes out of a JPEG, PNG or WebP without touching the picture; other photos
+are drawn anew as JPEG. The limits and what holds a message back are Desktop's
+(`packages/client-core/src/attachments.ts`).
+
+The tests' made-up server keeps what is uploaded, and `screens.sh` fails when a
+picture that reached it still says where it was taken.
 
 ## Hardware keyboard
 
@@ -202,6 +232,16 @@ budget and cost rules in `packages/client-core` (`overviews.ts`, `cost.ts`).
 Opening a goal reads its ten latest progress entries. A link such as
 `[Spend](widget:axe.cost)` opens the built-in view even on a phone that does
 not run widgets from the store.
+
+## Pulse
+
+The page adds to the tile’s live work a bot filter, each node’s runtimes and
+quota windows, 14 days of activity, services and routines. Tap a day for its
+numbers, a task to open it or a routine for its latest task. The phone and
+Desktop read daily and hourly totals with the same code in
+`packages/client-core/src/pulse-stats.ts`. Only the page reads history.
+The dots stop when the graph leaves the screen, when the connection drops or
+when Reduce Motion is on.
 
 ## Widgets bots make
 

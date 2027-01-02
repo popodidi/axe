@@ -1,0 +1,109 @@
+# Photos, a file and a pasted picture in the message box, as a person adds them,
+# in the app as flow.yaml leaves it. screens.sh puts the pictures on the phone
+# and looks at what arrived. It leaves an empty box behind.
+appId: io.axeos.mobile.edge
+---
+- launchApp
+- extendedWaitUntil: { visible: "Search", timeout: 240000 }
+- tapOn: { id: "tab-bots" }
+- scrollUntilVisible: { element: { id: "chat-c1" }, centerElement: true, timeout: 40000 }
+- tapOn: { id: "chat-c1" }
+- extendedWaitUntil: { visible: { id: "attach-button" }, timeout: 10000 }
+# What a walk that stopped halfway left in the draft.
+- repeat:
+    while: { visible: "Remove .*" }
+    commands: [{ tapOn: { text: "Remove .*", index: 0 } }]
+- takeScreenshot: 45-box-${MODE}
+- tapOn: { id: "attach-button" }
+- extendedWaitUntil: { visible: { id: "attach-sheet" }, timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 46-attach-sheet-${MODE}
+- tapOn: { id: "attach-photos" }
+- runFlow: { file: attach-pick.yaml, env: { WHICH: "0" } }
+- extendedWaitUntil: { visible: { id: "file-ready" }, timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 47-attached-one-${MODE}
+# A second one that stands still on its way, then fails.
+- runScript: { file: scene.js, env: { SCENE: "uploads-wait" } }
+- tapOn: { id: "attach-button" }
+- tapOn: { id: "attach-photos" }
+- runFlow: { file: attach-pick.yaml, env: { WHICH: "1" } }
+- extendedWaitUntil: { visible: { id: "file-uploading" }, timeout: 30000 }
+- tapOn: "Send"
+- extendedWaitUntil: { visible: { id: "file-note" }, timeout: 10000 }
+- takeScreenshot: 48-uploading-${MODE}
+- tapOn: "Cancel"
+- runScript: { file: scene.js, env: { SCENE: "uploads-fail" } }
+- extendedWaitUntil: { visible: { id: "file-failed" }, timeout: 30000 }
+- takeScreenshot: 49-failed-${MODE}
+- runScript: { file: scene.js, env: { SCENE: "uploads-work" } }
+- tapOn: { text: "Retry", childOf: { id: "files" } }
+- extendedWaitUntil: { notVisible: { id: "file-failed" }, timeout: 30000 }
+# A file from the phone's own file picker. A simulator can take minutes to start
+# it, so an iPhone opens it in one walk only.
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - tapOn: { id: "attach-button" }
+      - tapOn: { id: "attach-files" }
+      - extendedWaitUntil: { visible: "Show roots", timeout: 20000 }
+      - tapOn: "Show roots"
+      - tapOn: "Downloads"
+      - tapOn: "bookings.csv"
+      - extendedWaitUntil: { visible: "bookings.csv.*", timeout: 30000 }
+- runFlow:
+    when: { platform: iOS, true: "${MODE == 'light'}" }
+    commands:
+      - tapOn: { id: "attach-button" }
+      - tapOn: { id: "attach-files" }
+      - runFlow: { file: attach-file.yaml, env: { NAME: "bookings" } }
+      - extendedWaitUntil: { visible: "bookings.csv.*", timeout: 30000 }
+# The picture screens.sh copied. An emulator's clipboard takes no picture from outside.
+- runFlow:
+    when: { platform: iOS }
+    commands:
+      - tapOn: "Message .*"
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - longPressOn: "Message .*"
+      - tapOn: "Paste"
+      # The box shows its last ones: at the largest text not all.
+      - extendedWaitUntil: { visible: "Remove photo.*", timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 50-attached-several-${MODE}
+- tapOn: "Message .*"
+- waitForAnimationToEnd: { timeout: 5000 }
+- inputText: "The two signs for the school, and the bookings of the last weeks beside them"
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 51-several-lines-${MODE}
+- tapOn: "Send"
+- extendedWaitUntil: { notVisible: { id: "files" }, timeout: 20000 }
+# Dismiss the keyboard so the sent pictures and text have the full screen, including at largest text.
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - hideKeyboard
+- runFlow:
+    when: { platform: iOS }
+    commands:
+      - swipe: { start: "50%,20%", end: "50%,35%", duration: 400 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- extendedWaitUntil: { visible: ".*The two signs for the school.*", timeout: 10000 }
+# An emulator can lose the server for a moment: then the message is sent again, as a person would.
+- runFlow:
+    when: { visible: "Not sent.*" }
+    commands:
+      - extendedWaitUntil: { notVisible: "Can't reach .*", timeout: 60000 }
+      - tapOn: { text: "Retry", childOf: { id: "pending" } }
+- extendedWaitUntil: { notVisible: { id: "pending" }, timeout: 30000 }
+- extendedWaitUntil: { notVisible: { id: "picture-loading" }, timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 52-sent-files-${MODE}
+# A bot replies with one picture and a long-named file.
+- runScript: { file: scene.js, env: { SCENE: "bot-photo" } }
+- extendedWaitUntil: { visible: ".*Here is the morning view.*", timeout: 15000 }
+- extendedWaitUntil: { visible: "morning-view.png, open image", timeout: 15000 }
+- extendedWaitUntil: { notVisible: { id: "picture-loading" }, timeout: 30000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 53-bot-photo-${MODE}
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "Search", timeout: 10000 }

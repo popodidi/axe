@@ -40,6 +40,15 @@ function rig() {
   return { net, tick, link, sockets, asked, events, hello, message, waiting: () => timers.size };
 }
 
+test("a client can include archived conversations in its list without changing search", async () => {
+  for (const include of [undefined, true]) {
+    const { link, asked } = rig();
+    await link.listChats(undefined, include);
+    await link.pageChats({ q: "guide" });
+    expect(asked.map((r) => new URL(r.url).searchParams.has("archived"))).toEqual([!!include, false]);
+  }
+});
+
 test("a pause closes the socket, and the next start catches up like after a drop", async () => {
   const r = rig();
   await r.link.start();

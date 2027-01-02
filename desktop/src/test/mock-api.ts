@@ -177,6 +177,8 @@ export class MockApi implements AxeApi {
   private updateCbs = new Set<(s: UpdateState) => void>();
   private profileCbs = new Set<(s: ProfilesState) => void>();
   private stateCbs = new Set<(s: ConnState) => void>();
+  private syncState: import("../shared/ipc").SyncState = { phase: "live", updatedAt: null, waiting: 0, nextTryAt: null };
+  private syncCbs = new Set<(s: import("../shared/ipc").SyncState) => void>();
   private windowStateCbs = new Set<(s: WindowState) => void>();
   /** Native window chrome state (macOS windowed default: inset traffic lights). */
   windowState: WindowState = { fullscreen: false, trafficLightsInset: true };
@@ -282,6 +284,8 @@ export class MockApi implements AxeApi {
   goals: import("@axe-os/api-types").Goal[] = [];
   /** `GET /api/routines` rows (the full routine, as the server sends it). */
   routines: Record<string, unknown>[] = [];
+  /** `GET /api/routines/:id/tasks` rows by routine id. */
+  routineTasks = new Map<number, Record<string, unknown>[]>();
   /** `GET /api/stats/<metric>` replies by `<metric>:<since>` (or `<metric>`). */
   stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
@@ -297,6 +301,13 @@ export class MockApi implements AxeApi {
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
   /** The pins for the phone; null: a server without the list. */
   pins: import("@axe-os/api-types").Pin[] | null = null;
+  inbox: import("@axe-os/api-types").InboxList | null = null;
+  inboxArchived: import("@axe-os/api-types").InboxList | null = null;
+  inboxEventsByGroup = new Map<string, import("@axe-os/api-types").InboxNotification[]>();
+  inboxReadError: { status: number; error: string } | null = null;
+  inboxArchiveError: { status: number; error: string } | null = null;
+  inboxUnarchiveError: { status: number; error: string } | null = null;
+  inboxUnreadError: { status: number; error: string } | null = null;
   /** What the server answers to every change of the pins. */
   pinRefusal: { ok: false; status: number; error: string } | null = null;
   workspaces = new Map<string, unknown>();
@@ -470,6 +481,13 @@ export class MockApi implements AxeApi {
           this.resourceReads.set("routines.list", (this.resourceReads.get("routines.list") ?? 0) + 1);
           return { ok: true, value: structuredClone(this.routines.filter((r) => !q?.owner || r.owner === q.owner)) };
         },
+        listRoutineTasks: async (routineId) => {
+          const key = `routine.tasks:${routineId}`;
+          this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          const f = this.failing.get(key) ?? this.failing.get("routine.tasks");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          return { ok: true, value: structuredClone(this.routineTasks.get(routineId) ?? []) };
+        },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
@@ -511,6 +529,99 @@ export class MockApi implements AxeApi {
           if (this.pinRefusal) return this.pinRefusal;
           this.pins = (this.pins ?? []).filter((p) => p.item !== item);
           return { ok: true, value: { pins: this.pins } };
+        },
+        listInbox: async (opts) => {
+          if (opts?.archived) {
+            const list = this.inboxArchived ?? (this.inbox ? { count: this.inbox.count, groups: [], next: null } : null);
+            return list ? { ok: true, value: structuredClone(list) } : { ok: false, status: 404, error: "not found" };
+          }
+          return this.inbox ? { ok: true, value: structuredClone(this.inbox) } : { ok: false, status: 404, error: "not found" };
+        },
+        listInboxEvents: async (group, opts) => {
+          const custom = this.inboxEventsByGroup.get(opts?.archived ? `archived:${group}` : group);
+          const source = custom ?? (opts?.archived ? this.inboxArchived : this.inbox)?.groups.find((g) => g.group === group)?.events;
+          if (!source) return { ok: false, status: 404, error: "not found" };
+          const filtered = opts?.before !== undefined ? source.filter((e) => e.id < opts.before!) : source;
+          const page = filtered.slice(0, 20);
+          const next = filtered.length > 20 ? (page[page.length - 1]?.id ?? null) : null;
+          return { ok: true, value: { group, events: structuredClone(page), next } };
+        },
+        readInbox: async (body) => {
+          if (this.inboxReadError) return { ok: false, ...this.inboxReadError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          let read = 0;
+          const now = new Date().toISOString();
+          for (const g of this.inbox.groups) {
+            const match = "all" in body ? body.all : g.group === body.group;
+            if (!match) continue;
+            for (const e of g.events) {
+              if (e.id <= body.upto && !e.read_at) {
+                e.read_at = now;
+                read++;
+              }
+            }
+            const newestId = g.events[0]?.id ?? 0;
+            g.new = newestId <= body.upto ? 0 : g.events.filter((e) => !e.read_at).length;
+          }
+          this.inbox.count = this.inbox.groups.filter((g) => g.new > 0).length;
+          return { ok: true, value: { read } };
+        },
+        archiveInbox: async (body) => {
+          if (this.inboxArchiveError) return { ok: false, ...this.inboxArchiveError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const idx = this.inbox.groups.findIndex((g) => g.group === body.group);
+          if (idx < 0) return { ok: false, status: 404, error: "not found" };
+          const g = this.inbox.groups[idx]!;
+          const now = new Date().toISOString();
+          const archivedEvents = g.events.filter((e) => e.id <= body.upto);
+          const remainingEvents = g.events.filter((e) => e.id > body.upto);
+          const readIds = archivedEvents.filter((e) => !e.read_at).map((e) => e.id);
+          const archivedIds = archivedEvents.map((e) => e.id);
+          if (remainingEvents.length === 0) {
+            this.inbox.groups.splice(idx, 1);
+          } else {
+            g.events = remainingEvents;
+            g.new = remainingEvents.filter((e) => !e.read_at).length;
+          }
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          const archList = this.inboxArchived ?? { count: this.inbox.count, groups: [], next: null };
+          const archivedCopy = structuredClone({
+            ...g,
+            new: 0,
+            events: archivedEvents.map((e) => ({ ...e, read_at: e.read_at ?? now, archived_at: now })),
+          });
+          archList.groups = [archivedCopy, ...archList.groups.filter((x) => x.group !== body.group)];
+          archList.count = this.inbox.count;
+          this.inboxArchived = archList;
+          return { ok: true, value: { group: body.group, archived: archivedIds, read: readIds } };
+        },
+        unarchiveInbox: async (body) => {
+          if (this.inboxUnarchiveError) return { ok: false, ...this.inboxUnarchiveError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const archList = this.inboxArchived;
+          const idx = archList?.groups.findIndex((g) => g.group === body.group) ?? -1;
+          if (!archList || idx < 0) return { ok: true, value: { unarchived: [] } };
+          const g = archList.groups.splice(idx, 1)[0]!;
+          const readSet = new Set(body.read ?? []);
+          const restored = structuredClone({
+            ...g,
+            events: g.events.map((e) => ({ ...e, archived_at: null, ...(readSet.has(e.id) ? { read_at: null } : {}) })),
+            new: readSet.size > 0 ? readSet.size : 0,
+          });
+          this.inbox.groups = [restored, ...this.inbox.groups.filter((x) => x.group !== body.group)];
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          archList.count = this.inbox.count;
+          return { ok: true, value: { unarchived: restored.events.map((e) => e.id) } };
+        },
+        unreadInbox: async (body) => {
+          if (this.inboxUnreadError) return { ok: false, ...this.inboxUnreadError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const g = this.inbox.groups.find((x) => x.group === body.group);
+          if (!g || !g.events[0]) return { ok: false, status: 404, error: "not found" };
+          g.events[0].read_at = null;
+          g.new = Math.max(1, g.new);
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          return { ok: true, value: { unread: [g.events[0].id] } };
         },
         listTunnels: async () => {
           const key = "tunnels.list";
@@ -609,6 +720,11 @@ export class MockApi implements AxeApi {
     this.hub.setPrincipal(this.state.principal);
     this.hub.setConnected(this.state.status === "connected" || this.state.status === "reconnecting");
     for (const cb of this.stateCbs) cb(this.state);
+  }
+
+  setSync(patch: Partial<import("../shared/ipc").SyncState>) {
+    this.syncState = { ...this.syncState, ...patch };
+    for (const cb of this.syncCbs) cb(this.syncState);
   }
 
   setWindowState(patch: Partial<WindowState>) {
@@ -732,6 +848,14 @@ export class MockApi implements AxeApi {
     this.stateCbs.add(cb);
     return () => void this.stateCbs.delete(cb);
   }
+  async getSyncState() {
+    return this.syncState;
+  }
+  onSyncState(cb: (s: import("../shared/ipc").SyncState) => void) {
+    this.syncCbs.add(cb);
+    return () => void this.syncCbs.delete(cb);
+  }
+  networkChanged() {}
   async getWindowState() {
     return { ...this.windowState };
   }
@@ -1888,6 +2012,7 @@ export class MockApi implements AxeApi {
       if (patch.companionSide) v.client = { ...v.client, companionSide: patch.companionSide };
       if (patch.sideWidth) v.client = { ...v.client, sideWidth: patch.sideWidth };
       if (patch.railWidth) v.client = { ...v.client, railWidth: patch.railWidth };
+      if (patch.inboxRailWidth) v.client = { ...v.client, inboxRailWidth: patch.inboxRailWidth };
       this.setProfiles({ profiles: this.profiles.profiles.map((x) => (x.id === id ? v : x)) });
       return { ok: true as const, value: v };
     });

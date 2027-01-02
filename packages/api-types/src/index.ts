@@ -816,6 +816,18 @@ export type RoutineSummary = {
   created_at: string;
   updated_at: string;
 };
+/** One firing of a routine (`GET /api/routines/:id/tasks`), without the task snapshot. */
+export type RoutineRun = {
+  id: number;
+  task_id: number;
+  /** Scheduled epoch seconds, if any. */
+  scheduled_at: number | null;
+  created_at: string;
+  /** State of the task created by this firing (`done`, `escalated`, `in_progress`, ...). */
+  state: string;
+  /** Title of the task created by this firing. */
+  title: string;
+};
 /** A node's telemetry series (`GET /api/node/metrics`). */
 export type NodeSeries = WireNodeSeries;
 /** One node sample: CPU, memory, disk, load and the runs on it. */
@@ -1011,3 +1023,82 @@ export type StatsQuery = {
 };
 
 export type StatsData = Record<string, unknown>;
+
+/** One notification event inside an Inbox group (`GET /api/inbox` / `GET /api/inbox/events`). */
+export type InboxNotification = {
+  id: number;
+  principal: string;
+  kind: string;
+  origin_channel: string;
+  source_ref: string;
+  title: string;
+  body: string;
+  severity: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  read_at?: string | null;
+  read_seq?: number | null;
+  archived_at?: string | null;
+};
+
+/** One thing with news for the owner (`GET /api/inbox`). */
+export type InboxGroup = {
+  group: string;
+  kind: string;
+  name: string;
+  new: number;
+  failures?: number | null;
+  state?: string | null;
+  waiting: boolean;
+  events: InboxNotification[];
+  more: boolean;
+};
+
+/** The owner's Inbox (`GET /api/inbox`). */
+export type InboxList = {
+  count: number;
+  groups: InboxGroup[];
+  next: number | null;
+};
+
+/** One page of events for an Inbox group (`GET /api/inbox/events`). */
+export type InboxEvents = {
+  group: string;
+  events: InboxNotification[];
+  next: number | null;
+};
+
+/** Body for `POST /api/inbox/read`. */
+export type InboxReadBody = { group: string; upto: number } | { all: true; upto: number };
+
+/** Answer from `POST /api/inbox/read`. */
+export type InboxReadResult = {
+  read: number | number[];
+};
+
+/** Body for `POST /api/inbox/archive`. */
+export type InboxArchiveBody = { group: string; upto: number };
+
+/** How far archiving a chat moved the owner's read mark (`inbox::Mark`). */
+export type InboxMarkMove = { from: number; to: number };
+
+/** Answer from `POST /api/inbox/archive`, and body for `POST /api/inbox/unarchive`. */
+export type InboxArchived = {
+  group: string;
+  archived?: number[] | null;
+  read?: number[];
+  mark?: InboxMarkMove | null;
+};
+
+/** Answer from `POST /api/inbox/unarchive`. */
+export type InboxUnarchiveResult = {
+  unarchived: number[];
+};
+
+/** Body for `POST /api/inbox/unread`. */
+export type InboxUnreadBody = { group: string };
+
+/** Answer from `POST /api/inbox/unread`. */
+export type InboxUnreadResult = {
+  unread: number[];
+};

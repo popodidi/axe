@@ -17,12 +17,17 @@ import type {
   ViewSnapshot,
   ViewSpec,
 } from "./types";
-import { goalsListKey, nodeMetricsKey, routinesListKey, serviceLogsKey, servicesListKey } from "./ops-lists";
+import { goalsListKey, nodeMetricsKey, routinesListKey, routineTasksKey, serviceLogsKey, servicesListKey } from "./ops-lists";
 import { asksListKey, runsListKey } from "./runs-list";
 import { tasksListFetchKey } from "./tasks-list";
 
 /** Past this many changed + removed entities, emit a full snapshot instead of a diff. */
 export const DIFF_THRESHOLD = 32;
+
+const fresh = (s: { updatedAt?: number | null; stale?: boolean }) => ({
+  ...(s.updatedAt !== undefined ? { updatedAt: s.updatedAt } : {}),
+  ...(s.stale !== undefined ? { stale: s.stale } : {}),
+});
 
 /** Canonical deduplication key for a ViewSpec. */
 export function viewKey(spec: ViewSpec): string {
@@ -97,12 +102,16 @@ export function viewKey(spec: ViewSpec): string {
       return goalsListKey(spec);
     case "routines.list":
       return routinesListKey(spec);
+    case "routine.tasks":
+      return routineTasksKey(spec);
     case "tunnels.list":
       return "tunnels.list";
     case "tunnels.detail":
       return `tunnels.detail:${spec.tunnelId}`;
     case "pins.list":
       return "pins.list";
+    case "inbox.list":
+      return spec.archived ? "inbox.list:archived" : "inbox.list";
     case "stats.cost":
       return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}:${spec.stepDays ?? ""}`;
     case "stats.history":
@@ -183,6 +192,7 @@ export function computePatch(
           kind: "chats.summary",
           status: next.status,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
           order: next.chats.map((c) => c.id),
@@ -211,6 +221,7 @@ export function computePatch(
           next: next.next,
           loadingMore: next.loadingMore,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
           order: next.chats.map((c) => c.id),
@@ -240,6 +251,7 @@ export function computePatch(
           next: next.next,
           loadingMore: next.loadingMore,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
           order: next.chats.map((c) => c.id),
@@ -267,6 +279,7 @@ export function computePatch(
           hasMore: next.hasMore,
           loadingOlder: next.loadingOlder,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
         },
@@ -301,6 +314,7 @@ export function computePatch(
           kind: "refs.batch",
           status: next.status,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
         },
@@ -321,6 +335,7 @@ export function computePatch(
           kind: "bots.list",
           status: next.status,
           error: next.error,
+          ...fresh(next),
           ...(next.refused ? { refused: true } : {}),
           upsert,
           remove,
@@ -343,6 +358,7 @@ export function computePatch(
           kind: "nodes.list",
           status: next.status,
           error: next.error,
+          ...fresh(next),
           upsert,
           remove,
           order: next.nodes.map((n) => n.name),
@@ -386,9 +402,11 @@ export function computePatch(
     case "node.metrics":
     case "goals.list":
     case "routines.list":
+    case "routine.tasks":
     case "tunnels.list":
     case "tunnels.detail":
     case "pins.list":
+    case "inbox.list":
     case "stats.cost":
     case "stats.history":
     case "stats.attention":
@@ -416,7 +434,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         const c = byId.get(id);
         if (c) chats.push(c);
       }
-      return { kind: "chats.summary", status: d.status, chats, error: d.error };
+      return { kind: "chats.summary", status: d.status, chats, error: d.error, ...fresh(d) };
     }
     case "chats.search": {
       const cur = current as ChatsSearchSnapshot;
@@ -438,6 +456,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         next: d.next,
         loadingMore: d.loadingMore,
         error: d.error,
+        ...fresh(d),
       };
     }
     case "chat.threads": {
@@ -461,6 +480,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         next: d.next,
         loadingMore: d.loadingMore,
         error: d.error,
+        ...fresh(d),
       };
     }
     case "chat.messages": {
@@ -478,6 +498,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         hasMore: d.hasMore,
         loadingOlder: d.loadingOlder,
         error: d.error,
+        ...fresh(d),
       };
     }
     case "refs.batch": {
@@ -485,7 +506,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
       const refs: Record<string, ResolvedRef | null | undefined> = { ...cur.refs };
       for (const k of d.remove) delete refs[k];
       for (const [k, v] of Object.entries(d.upsert)) refs[k] = v;
-      return { kind: "refs.batch", status: d.status, refs, error: d.error };
+      return { kind: "refs.batch", status: d.status, refs, error: d.error, ...fresh(d) };
     }
     case "bots.list": {
       const cur = current as BotsListSnapshot;
@@ -498,7 +519,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         const b = byName.get(name);
         if (b) bots.push(b);
       }
-      return { kind: "bots.list", status: d.status, bots, error: d.error, ...(d.refused ? { refused: true } : {}) };
+      return { kind: "bots.list", status: d.status, bots, error: d.error, ...fresh(d), ...(d.refused ? { refused: true } : {}) };
     }
     case "nodes.list": {
       const cur = current as NodesListSnapshot;
@@ -511,7 +532,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         const n = byName.get(name);
         if (n) nodes.push(n);
       }
-      return { kind: "nodes.list", status: d.status, nodes, error: d.error };
+      return { kind: "nodes.list", status: d.status, nodes, error: d.error, ...fresh(d) };
     }
     case "run.log": {
       const cur = current as RunLogSnapshot;

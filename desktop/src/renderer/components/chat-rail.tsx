@@ -21,19 +21,22 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE, railBot, withBots } from "@axe-os/client-core";
+import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, type InboxEventModel, type InboxRowModel, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE, railBot, withBots } from "@axe-os/client-core";
+import type { InboxEvents, InboxGroup, Result } from "@axe-os/api-types";
 import { actionIcons, kindIcons } from "@axe-os/tokens";
 import { ActionMenu, IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
+import { useSyncState } from "../use-connection";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
-import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
+import { overlayLayerOpen, useHudStore, type HudStore, type RailPage, type RailTab } from "../hud-store";
 import { chatOwnsKey } from "../key-scope";
 import { menuItems, type BotActions } from "./bot-actions";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
+import { InboxRail, type WorkingBotStripItem } from "./inbox-rail";
 import styles from "./chat-rail.module.css";
 
 const NEAR_END_PX = 120;
@@ -1512,6 +1515,40 @@ function restoredPageState(store: HudStore, profileId: string | undefined): Page
   return { profileId, target: { parentChatId, parentTitle, total, q, includeArchived }, phase: "open", autoFocus: false };
 }
 
+export type ChatRailInboxProps = {
+  enabled: boolean;
+  tab: RailTab;
+  count: number;
+  groups: readonly InboxGroup[] | null;
+  isPending: boolean;
+  isError: boolean;
+  error: string | null;
+  selectedGroup: string | null;
+  openedGroup: string | null;
+  archivedView: boolean;
+  unfoldedGroups: ReadonlySet<string>;
+  scrollTop: number;
+  keysActive: boolean;
+  previewKeysActive: boolean;
+  onTabChange: (tab: RailTab) => void;
+  onSelectGroup: (group: string | null) => void;
+  onToggleUnfolded: (group: string) => void;
+  onSetUnfolded: (group: string, open: boolean) => void;
+  onScrollTop: (top: number) => void;
+  onOpenRow: (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onOpenEvent: (row: InboxRowModel, ev: InboxEventModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onLoadMoreEvents: (group: string, before: number, archived: boolean) => Promise<Result<InboxEvents>>;
+  onArchiveRow: (row: InboxRowModel, nextRow: InboxRowModel | null) => void;
+  onUnarchiveRow: (row: InboxRowModel) => void;
+  onReadRow: (row: InboxRowModel) => void;
+  onUnreadRow: (row: InboxRowModel) => void;
+  onUndoArchive: () => void;
+  onToggleArchivedView: () => void;
+  onExitArchivedView: () => void;
+  onMarkAllRead: () => void;
+  onRetry: () => void;
+};
+
 export function ChatRail({
   chats,
   fresh,
@@ -1527,6 +1564,7 @@ export function ChatRail({
   botActions,
   onNewBot,
   onClose,
+  inbox,
 }: {
   chats: Chat[];
   fresh: BotSummary[];
@@ -1545,7 +1583,10 @@ export function ChatRail({
   /** Opens the page that makes a bot. */
   onNewBot?: () => void;
   onClose?: () => void;
+  /** Optional Inbox tab state and callbacks (omitted when server lacks `inbox` ability). */
+  inbox?: ChatRailInboxProps;
 }) {
+  const sync = useSyncState();
   const [retainedUnread, setRetainedUnread] = useState<RetainedUnreadThread | null>(() =>
     nextRetainedUnreadThread(null, { profileId, activeThread, chats }),
   );
@@ -1870,8 +1911,10 @@ export function ChatRail({
     const hasThreads = itemHasThreads(item);
     const isExpanded = itemExpanded(item);
     const totalUnread = item.unread + (isExpanded ? 0 : item.threadUnread);
+    const offline = sync.phase === "offline";
     const working = item.state === "working" || item.threadWorking > 0;
-    const subtitle = chatSubtitle(item);
+    const liveWorking = working && !offline;
+    const subtitle = chatSubtitle(item, offline);
     const menu = about && botActions ? botActions.items(about, "menu") : [];
 
     return (
@@ -1899,14 +1942,14 @@ export function ChatRail({
             title={item.label}
             onClick={() => actions.open?.()}
           >
-            <BotMonogram name={item.label} size="rail" working={working} selected={selected || activeAncestor} />
+            <BotMonogram name={item.label} size="rail" working={liveWorking} selected={selected || activeAncestor} />
             <span className={styles.textCol}>
               <span className={styles.label}>{item.label}</span>
               <span className={styles.subtitle}>{subtitle}</span>
             </span>
             <span className={styles.trailCol}>
               <span className={styles.trailTop}>
-                {working && (
+                {liveWorking && (
                   <span className={styles.working} aria-label="Working">
                     <WorkingGlyph />
                   </span>
@@ -1962,14 +2005,25 @@ export function ChatRail({
     );
   };
 
+  const showInboxTab = Boolean(inbox?.enabled);
+  const activeTab: RailTab = showInboxTab && inbox?.tab === "inbox" ? "inbox" : "bots";
+  const workingBots: WorkingBotStripItem[] = useMemo(
+    () =>
+      writable
+        .filter((item) => item.chatId !== null && (item.state === "working" || item.threadWorking > 0))
+        .map((item) => ({ chatId: item.chatId!, name: item.label })),
+    [writable],
+  );
+
   const rail = (
     <nav data-command="chat.open"
       ref={navRef}
       className={styles.rail}
       data-overlay={overlay || undefined}
+      data-rail-tab={activeTab}
       data-testid="chat-rail"
-      aria-label="Bots"
-      onKeyDown={onListKeyDown}
+      aria-label={activeTab === "inbox" ? "Inbox" : "Bots"}
+      onKeyDown={activeTab === "bots" ? onListKeyDown : undefined}
     >
       <div className={styles.viewport}>
         <div
@@ -1980,15 +2034,91 @@ export function ChatRail({
           inert={isPageActive}
         >
           <div className={styles.header}>
-            <span className={styles.title}>Bots</span>
-            <span className={styles.headerRight}>
-              <span className={styles.count}>{writable.length}</span>
-              {onNewBot && (
-                <button data-command="bot.view" data-control="sidebar-new-bot" type="button" className={styles.plus} aria-label="New bot" title="New bot" onClick={onNewBot}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M8 3.25v9.5M3.25 8h9.5" />
-                  </svg>
+            {showInboxTab && inbox ? (
+              <div className={styles.tabSwitch} role="tablist" aria-label="Sidebar view" data-testid="rail-tab-switch">
+                <button
+                  data-command="chat.expand"
+                  type="button"
+                  role="tab"
+                  className={styles.tabBtn}
+                  aria-selected={activeTab === "bots"}
+                  aria-label="Bots"
+                  data-testid="rail-tab-bots"
+                  onClick={() => inbox.onTabChange("bots")}
+                >
+                  Bots
                 </button>
+                <button
+                  data-command="chat.expand"
+                  type="button"
+                  role="tab"
+                  className={styles.tabBtn}
+                  aria-selected={activeTab === "inbox"}
+                  aria-label={inbox.count > 0 ? `Inbox, ${inbox.count} new` : "Inbox"}
+                  data-testid="rail-tab-inbox"
+                  onClick={() => inbox.onTabChange("inbox")}
+                >
+                  <span>Inbox</span>
+                  {inbox.count > 0 && (
+                    <span className={styles.tabBadge} data-testid="rail-inbox-count" aria-hidden="true">
+                      {inbox.count}
+                    </span>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <span className={styles.title}>Bots</span>
+            )}
+            <span className={styles.headerRight}>
+              {activeTab === "bots" ? (
+                <>
+                  {!showInboxTab && <span className={styles.count}>{writable.length}</span>}
+                  {onNewBot && (
+                    <button data-command="bot.view" data-control="sidebar-new-bot" type="button" className={styles.plus} aria-label="New bot" title="New bot" onClick={onNewBot}>
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M8 3.25v9.5M3.25 8h9.5" />
+                      </svg>
+                    </button>
+                  )}
+                </>
+              ) : (
+                inbox && (
+                  <>
+                    {!inbox.archivedView && inbox.count > 0 && (
+                      <button
+                        data-command="chat.expand"
+                        type="button"
+                        className={styles.markAllRead}
+                        aria-label="Mark all read"
+                        title="Mark all read"
+                        data-testid="inbox-mark-all-read"
+                        onClick={inbox.onMarkAllRead}
+                      >
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                          <path d="M1.5 8.5 4.6 11.6 10.6 4.8" />
+                          <path d="M7.6 11.6 14.2 4.8" />
+                        </svg>
+                      </button>
+                    )}
+                    <button
+                      data-command="chat.expand"
+                      type="button"
+                      className={styles.markAllRead}
+                      data-active={inbox.archivedView || undefined}
+                      aria-label={inbox.archivedView ? "Back to Inbox" : "Archived"}
+                      aria-pressed={inbox.archivedView}
+                      title={inbox.archivedView ? "Back to Inbox" : "Archived"}
+                      data-testid="inbox-archived-toggle"
+                      onClick={inbox.onToggleArchivedView}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <rect x="2.2" y="2.8" width="11.6" height="2.8" rx="0.8" />
+                        <path d="M3.4 5.6v6.8a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.6" />
+                        <path d="M6.4 8.8h3.2" />
+                      </svg>
+                    </button>
+                  </>
+                )
               )}
               {overlay && onClose && (
                 <button data-command="sidebar.toggle" data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
@@ -1997,21 +2127,57 @@ export function ChatRail({
               )}
             </span>
           </div>
-          <div ref={rootScrollRef} className={styles.scroll} data-testid="chat-rail-scroll">
-            <div ref={stageRef} className={styles.listStage} data-testid="chat-rail-stage">
-              <div ref={pillRef} className={styles.selectionSurface} data-testid="sidebar-selection-pill" aria-hidden="true" />
-              <ul ref={writableListRef} className={styles.list}>{writable.map(renderItem)}</ul>
-              {readOnly.length > 0 && (
-                <div ref={trailRef} className={styles.trail}>
-                  <div className={styles.section}>
-                    <span>Read-only</span>
-                    <span className={styles.count}>{readOnly.length}</span>
+          {activeTab === "inbox" && inbox ? (
+            <InboxRail
+              groups={inbox.groups}
+              isPending={inbox.isPending}
+              isError={inbox.isError}
+              error={inbox.error}
+              offline={sync.phase === "offline"}
+              selectedGroup={inbox.selectedGroup}
+              openedGroup={inbox.openedGroup}
+              archivedView={inbox.archivedView}
+              unfoldedGroups={inbox.unfoldedGroups}
+              scrollTop={inbox.scrollTop}
+              workingBots={workingBots}
+              keysActive={inbox.keysActive && !isPageActive}
+              previewKeysActive={inbox.previewKeysActive && !isPageActive}
+              onSelectGroup={inbox.onSelectGroup}
+              onToggleUnfolded={inbox.onToggleUnfolded}
+              onSetUnfolded={inbox.onSetUnfolded}
+              onScrollTop={inbox.onScrollTop}
+              onOpenRow={inbox.onOpenRow}
+              onOpenEvent={inbox.onOpenEvent}
+              onLoadMoreEvents={inbox.onLoadMoreEvents}
+              onArchiveRow={inbox.onArchiveRow}
+              onUnarchiveRow={inbox.onUnarchiveRow}
+              onReadRow={inbox.onReadRow}
+              onUnreadRow={inbox.onUnreadRow}
+              onUndoArchive={inbox.onUndoArchive}
+              onExitArchived={inbox.onExitArchivedView}
+              onRetry={inbox.onRetry}
+              onEscape={() => (overlay && onClose ? onClose() : inbox.onTabChange("bots"))}
+              onOpenWorkingBot={(chatId) => {
+                onSelectChat(chatId, false);
+              }}
+            />
+          ) : (
+            <div ref={rootScrollRef} className={styles.scroll} data-testid="chat-rail-scroll">
+              <div ref={stageRef} className={styles.listStage} data-testid="chat-rail-stage">
+                <div ref={pillRef} className={styles.selectionSurface} data-testid="sidebar-selection-pill" aria-hidden="true" />
+                <ul ref={writableListRef} className={styles.list}>{writable.map(renderItem)}</ul>
+                {readOnly.length > 0 && (
+                  <div ref={trailRef} className={styles.trail}>
+                    <div className={styles.section}>
+                      <span>Read-only</span>
+                      <span className={styles.count}>{readOnly.length}</span>
+                    </div>
+                    <ul ref={readOnlyListRef} className={styles.list}>{readOnly.map(renderItem)}</ul>
                   </div>
-                  <ul ref={readOnlyListRef} className={styles.list}>{readOnly.map(renderItem)}</ul>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
         {pageTarget && pagePhase && onSelectThread && (
           <SidebarThreadsPage

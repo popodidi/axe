@@ -91,7 +91,7 @@ test("holding a link or a row opens the message's actions, not the item", async 
 test("the words of a message name its references, as on Desktop", async () => {
   await chat("I work on task:418, see doc:ops/slow-checkout.md. Not `task:418`.", refs(["task", 418], ["doc", "ops/slow-checkout.md"]));
   const said = within(screen.getByTestId("message-230"));
-  expect(await said.findByRole("link", { name: "#418 Speed up the booking calendar" })).toBeTruthy();
+  expect(await said.findByRole("link", { name: "#418 Speed up the booking calendar, in progress" })).toBeTruthy();
   expect(said.getByRole("link", { name: "Saturday’s slow checkout" })).toBeTruthy();
   expect(said.queryByRole("button")).toBeNull();
   await tap("Saturday’s slow checkout");
@@ -124,7 +124,7 @@ test("Back and close return to the same chat, its place and its draft", async ()
 
 test("a live run shows its steps as they come, and stops", async () => {
   await chat("Building.", refs(["run", "bot/90"]));
-  await tap(/harbor, run #90/, "button");
+  await tap(/run #90, harbor/, "button");
   expect(await screen.findByText("I build the index on staging.")).toBeTruthy();
   expect(screen.getByText("Start the index build")).toBeTruthy();
   expect(screen.getByText("Working…")).toBeTruthy();
@@ -213,9 +213,9 @@ test("missing, refused and offline say so in Desktop's words, and a retry loads 
   await act(async () => server.drop());
   await tap("late");
   await act(async () => jest.advanceTimersByTime(30_000));
-  expect(await screen.findByText("Can't reach axe.example.com")).toBeTruthy();
+  expect(await screen.findByText(/Offline/)).toBeTruthy();
   server.up = true;
-  await fireEvent.press(screen.getAllByRole("button", { name: "Retry" })[0]);
+  await act(async () => session.retry());
   expect(await screen.findByText("Outcome")).toBeTruthy();
 });
 

@@ -248,7 +248,20 @@ export abstract class Things {
     if (path === "/api/goals") return reply(200, this.goals.filter((g) => !q.get("bot") || g.bots.includes(q.get("bot")!)));
     if (path === "/api/routines") return reply(200, this.routines.filter((r) => !q.get("owner") || r.owner === q.get("owner")));
     if (path === "/api/tunnels") return reply(200, []);
+    if (path === "/api/stats/history") return reply(200, { events: [], runs: this.taskRuns });
+    if (path === "/api/stats/attention") {
+      const buckets = Array.from({ length: 14 }, (_, i) => ({ interactions: q.get("bot") ? i % 3 : i % 5, asks: i % 2 }));
+      return reply(200, { series: { buckets } });
+    }
     if (path === "/api/stats/cost") {
+      const start = Date.parse(q.get("since") ?? "") / 1000;
+      if (Number.isFinite(start)) {
+        const buckets = Array.from({ length: 14 }, (_, i) => {
+          const cost = [2, 3, 1, 5, 4, 2, 1.5][i % 7]!;
+          return { start: start + i * 86400, cost, runs: 4, splits: { owner: { harbor: cost / 2, ledger: cost / 2 }, model: { Sonnet: cost } } };
+        });
+        return reply(200, { total: { cost: 37, runs: 56 }, series: { buckets } });
+      }
       const part = { "24h": 0.2, "7d": 1, "30d": 4 }[q.get("since") ?? "7d"] ?? 1;
       const rows = Object.entries(this.costs).map(([key, cost]) => ({ key, cost: cost * part, runs: Math.round(9 * part) }));
       const total = { cost: rows.reduce((n, r) => n + r.cost, 0), runs: rows.reduce((n, r) => n + r.runs, 0) };

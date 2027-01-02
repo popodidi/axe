@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "@axe-os/client-core";
-import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type FoundInView, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
+import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type FoundInView, type NewTabCommand, type SelectTabCommand, type SettingsSection, type SyncState, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
@@ -27,6 +27,9 @@ const api: AxeApi = {
   onTerminal: (cb) => listen(CH.terminalEvent, cb),
   getState: () => ipcRenderer.invoke(CH.getState),
   onState: (cb) => listen<ConnState>(CH.state, cb),
+  getSyncState: () => ipcRenderer.invoke(CH.getSyncState),
+  onSyncState: (cb) => listen<SyncState>(CH.syncState, cb),
+  networkChanged: () => ipcRenderer.send(CH.networkChanged),
   getWindowState: () => ipcRenderer.invoke(CH.getWindowState),
   onWindowState: (cb) => listen<WindowState>(CH.windowState, cb),
   onChatEvent: (cb) => listen<BridgeEvent>(CH.event, cb),

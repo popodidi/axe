@@ -23,7 +23,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Ref
 import { AccessibilityInfo, Alert, Platform, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ClosedWebView, sha256, type Closed, type ClosedWebViewRef } from "../../modules/closed-web-view";
-import { bytesOf } from "../files-kept";
+import { bytesOf, existingKeptFile, keptFile } from "../files-kept";
 import { useAttended, useView } from "../hooks";
 import { Follow, type Item } from "../links";
 import { session } from "../session";
@@ -56,20 +56,37 @@ const MOST_STEPS = 12;
 /** What each widget keeps between two times it is open (`setState`), while the app runs. */
 const kept = new Map<string, Record<string, unknown>>();
 
-/** The bundle a manifest names, whole and unchanged. */
+/** The bundle a manifest names, whole and unchanged. Cached on disk only after integrity check passes. */
 async function loadBundle(manifest: WidgetManifest, signal: AbortSignal) {
   if (manifest.entry.kind !== "blob") return { ok: false as const, error: "It has no bundle" };
-  return checkWidgetBundle(
+  let fetched: { sha: string; bytes: Uint8Array } | null = null;
+  const checked = await checkWidgetBundle(
     manifest.entry.ref,
     async (sha) => {
+      const name = `${sha}.js`;
+      const saved = existingKeptFile(sha, name);
+      if (saved) {
+        try {
+          const all = await saved.bytes();
+          if (all.byteLength <= MAX_WIDGET_BUNDLE_BYTES) return { ok: true, value: all };
+        } catch {
+          // Fall through to fetch if cached file could not be read.
+        }
+      }
       const r = await session.file(sha, signal);
       if (!r.ok || !r.body) return { ok: false, status: r.status, error: r.status === 404 ? "Its bundle is not on the server any more" : `The server answered ${r.status}` };
       const all = await bytesOf(r, MAX_WIDGET_BUNDLE_BYTES);
       if (!all) return { ok: false, status: 413, error: "Its bundle is too large" };
+      fetched = { sha, bytes: all };
       return { ok: true, value: all };
     },
     { maxBytes: MAX_WIDGET_BUNDLE_BYTES, sha256, decode: (bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes) },
   );
+  if (checked.ok && fetched) {
+    const { sha, bytes } = fetched as { sha: string; bytes: Uint8Array };
+    void keptFile(sha, `${sha}.js`, async () => new Response(new Blob([bytes as unknown as BlobPart]), { status: 200 }), bytes.byteLength).catch(() => {});
+  }
+  return checked;
 }
 
 const CLOSED: Record<Closed, string> = {

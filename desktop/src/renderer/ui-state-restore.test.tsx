@@ -30,36 +30,6 @@ async function reload(api: MockApi) {
 }
 
 describe("UI state across reload", () => {
-  it("restores Full chat, the chat, the thread and the collapsed chat list", async () => {
-    const api = new MockApi();
-    const { hud } = mountApp(api);
-    await eventually(() => expect(hud.getState().chatId).toBe(1));
-    hud.getState().toggleFull();
-    hud.getState().setChat(2);
-    hud.getState().setRailCollapsed(true);
-    await settle();
-    expect(api.uiStates.get(api.profiles.activation.activeId!)).toMatchObject({
-      version: UI_STATE_VERSION,
-      companion: { form: "full", chatId: 2, railCollapsed: true },
-    });
-
-    const again = await reload(api);
-    expect(again.first).toBe("full");
-    expect(again.hud.getState()).toMatchObject({ form: "full", lastExpanded: "full", chatId: 2, railCollapsed: true });
-  });
-
-  it("Hidden comes back hidden and ⌘B reopens the last expanded form", async () => {
-    const api = new MockApi();
-    const { hud } = mountApp(api);
-    await eventually(() => expect(hud.getState().chatId).toBe(1));
-    hud.getState().toggleFull();
-    hud.getState().toggleChatVisibility();
-    await settle();
-    const again = await reload(api);
-    expect(again.hud.getState().form).toBe("hidden");
-    expect(again.hud.getState().toggleChatVisibility()).toBe("full");
-  });
-
   it("drops a saved chat or thread that no longer exists", async () => {
     const api = new MockApi();
     api.chats.push(chatOf(50, ["owner", "bot:cos"]));

@@ -27,7 +27,7 @@ import { TaskDot } from "@axe-os/ui";
 import { useFindFold } from "../../find/folds";
 import { loadOf, type PulseData } from "./pulse-data";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
-import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
+import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "@axe-os/client-core/pulse-stats";
 import { requestRuntimes } from "../../settings-request";
 import styles from "./pulse-preset.module.css";
 

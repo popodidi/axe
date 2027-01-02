@@ -4,9 +4,9 @@
  * from pulse.ts, as on Desktop.
  */
 import type { BotSummary, NodeSummary, TaskSummary } from "@axe-os/api-types";
-import type { BotsListSnapshot, NodeMetricsSnapshot, NodesListSnapshot, TasksListSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { BotsListSnapshot, NodeMetricsSnapshot, NodesListSnapshot, RoutinesListSnapshot, RuntimesListSnapshot, ServicesListSnapshot, TasksListSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { Block, Row, Tone } from "./blocks";
-import { nodeStatus, nodeTitle, pctText } from "./nodes";
+import { nodeStatus, nodeTitle, pctText, runtimeNodes } from "./nodes";
 import { buildFlow, DONE_MS, groupTasks, nameStrands, ownerKey, plural, runCount, since, type Flow, type Strand, type TaskGroups } from "./pulse";
 import { formatTaskStateLabel } from "./text";
 import { waiting } from "./widget";
@@ -17,6 +17,9 @@ export type PulseData = {
   bots?: BotsListSnapshot;
   /** The finished tasks, for how many were done of late. */
   done?: TasksListSnapshot;
+  services?: ServicesListSnapshot;
+  routines?: RoutinesListSnapshot;
+  [runtimes: `runtimes:${string}`]: RuntimesListSnapshot | undefined;
   [metrics: `metrics:${string}`]: NodeMetricsSnapshot | undefined;
 };
 
@@ -27,6 +30,18 @@ export const pulseReads = (d: PulseData): Record<string, ViewSpec> => ({
   bots: { kind: "bots.list" },
   ...Object.fromEntries((d.nodes?.nodes ?? []).map((n) => [`metrics:${n.name}`, { kind: "node.metrics", node: n.name, range: "1h" }])),
 });
+
+/** Only the open page needs schedules and the runtimes of each node. */
+export function pulsePageReads(d: PulseData): Record<string, ViewSpec> {
+  const nodes = runtimeNodes(d.nodes?.nodes ?? [], d.nodes?.status === "ready" || d.nodes?.status === "error");
+  return {
+    ...pulseReads(d),
+    services: { kind: "services.list" },
+    routines: { kind: "routines.list" },
+    ...Object.fromEntries(nodes.map((node) => [`runtimes:${node}`, { kind: "runtimes.list", ...(node ? { node } : {}) }])),
+  };
+}
+
 export const PULSE_DONE = { kind: "tasks.list", state: "done", sort: "updated" } as const satisfies ViewSpec;
 
 export type Pulse = {
@@ -40,6 +55,7 @@ export type Pulse = {
   nodesOn: string | null;
   /** `Live · 2 of 8 bots awake`. */
   line: string;
+  bot: string;
   nodes: readonly NodeSummary[];
   tasks: TaskGroups;
   flow: Flow;
@@ -52,15 +68,15 @@ const NO_TASKS: readonly TaskSummary[] = [];
 
 const cpuOf = (d: PulseData, node: string) => d[`metrics:${node}`]?.series?.current?.cpu_percent ?? null;
 
-export function pulseOf(d: PulseData): Pulse {
+export function pulseOf(d: PulseData, bot = ""): Pulse {
   const nodes = d.nodes?.nodes ?? NO_NODES;
-  const bots = (d.bots?.bots ?? NO_BOTS).filter((b) => !b.archived);
+  const bots = (d.bots?.bots ?? NO_BOTS).filter((b) => !b.archived && (!bot || b.name === bot));
   const tasks = d.active?.tasks ?? NO_TASKS;
   const nodesKnown = d.nodes?.status === "ready" || nodes.length > 0;
   const tasksKnown = d.active?.status === "ready" || tasks.length > 0;
   const samples = Object.fromEntries(nodes.map((n) => [n.name, d[`metrics:${n.name}`]?.series?.current]));
-  const flow = buildFlow({ nodes, nodesReady: d.nodes?.status === "ready", samples, bots, tasks, done: [] });
-  const groups = groupTasks(tasks);
+  const flow = buildFlow({ nodes, nodesReady: d.nodes?.status === "ready", samples, bots, tasks, done: [], only: bot });
+  const groups = groupTasks(tasks, bot);
   // Runs are counted by the nodes' samples: known once each has answered.
   const sampled = nodesKnown && nodes.every((n) => !waiting(d[`metrics:${n.name}`], samples[n.name] ? 1 : 0));
   const runs = sampled ? runCount(flow.edges) : null;
@@ -73,11 +89,12 @@ export function pulseOf(d: PulseData): Pulse {
     escalated: tasksKnown ? groups.escalated.length : null,
     queued: tasksKnown ? groups.queued.length : null,
     nodesOn: nodesKnown ? `${nodes.filter((n) => n.connected).length}/${nodes.length}` : null,
-    line: [runs === null ? "" : runs > 0 ? "Live" : "Idle", bots.length > 0 ? `${awake} of ${bots.length} bots awake` : ""].filter(Boolean).join(" · "),
+    line: [runs === null ? "" : runs > 0 ? "Live" : "Idle", bots.length > 0 ? `${awake} of ${plural(bots.length, "bot")} awake` : ""].filter(Boolean).join(" · "),
+    bot,
     nodes,
     tasks: groups,
     flow,
-    strands: nameStrands(flow, { nodes, bots, tasks, services: [] }),
+    strands: nameStrands(flow, { nodes, bots, tasks, services: d.services?.services ?? [] }),
   };
 }
 
@@ -126,14 +143,14 @@ const taskRow = (t: TaskSummary, now: number): Row => ({
 const QUEUED_ROWS = 10;
 
 /** The four numbers, before the graph. */
-export const pulseStats = (p: Pulse): Block => {
+export const pulseStats = (p: Pulse, live = true): Block => {
   const stat = (label: string, value: number | string | null, tone: Tone) => ({ label, value, mark: { tone: value === 0 ? "idle" : tone } as const });
-  return { type: "stats", label: "Pulse", items: [stat("Runs live", p.runs, "ok"), stat("Escalated", p.escalated, "failed"), stat("Queued", p.queued, "idle"), stat("Nodes", p.nodesOn, "ok")] };
+  return { type: "stats", label: "Pulse", items: [stat(live ? "Runs live" : "Last known runs", p.runs, "ok"), stat("Escalated", p.escalated, "failed"), stat("Queued", p.queued, "idle"), stat("Nodes", p.nodesOn, "ok")] };
 };
 
 /** The lists after the graph: what goes on now, and the nodes. */
 export function pulseLists(d: PulseData, p: Pulse, now: number): Block[] {
-  const done = d.done?.status === "ready" || d.done?.tasks.length ? d.done!.tasks.filter((t) => Date.parse(t.updated_at) >= now - DONE_MS).length : null;
+  const done = d.done?.status === "ready" || d.done?.tasks.length ? d.done!.tasks.filter((t) => (!p.bot || ownerKey(t.owner) === p.bot) && Date.parse(t.updated_at) >= now - DONE_MS).length : null;
   const { escalated, running, queued, blocked } = p.tasks;
   const rest = [...queued, ...blocked];
   const rows = [...escalated, ...running, ...rest.slice(0, QUEUED_ROWS)];
@@ -174,4 +191,11 @@ export function pulseLists(d: PulseData, p: Pulse, now: number): Block[] {
     { type: "section", key: "now", title: "Now", ...(done === null ? {} : { aside: `${done} done in the last 3 h` }), blocks: tasks },
     { type: "section", key: "nodes", title: "Nodes", ...(off > 0 ? { aside: `${off} offline` } : {}), blocks: nodes },
   ];
+}
+
+export function pulseFilter(d: PulseData, bot: string): Block {
+  const names = new Set((d.bots?.bots ?? []).filter((b) => !b.archived).map((b) => b.name));
+  if (bot) names.add(bot);
+  const options = [{ value: "", label: "All bots" }, ...[...names].sort().map((value) => ({ value, label: value }))];
+  return { type: "filters", items: [{ kind: "select", key: "bot", label: "Bot", value: bot, options }] };
 }

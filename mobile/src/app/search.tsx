@@ -20,7 +20,7 @@ import { GUTTER, useTheme } from "../theme";
 import { openChat, openNewChat, Tile, Unread } from "../threads";
 import { arrowIcon, chevronIcon, Glyph, Mark, pinIcon, useScale } from "../ui/glyphs";
 import { Menu, MenuItem } from "../ui/menu";
-import { ConnNote, Fade, Round, Soft } from "../ui/parts";
+import { ConnNote, Fade, Round, Soft, SyncLine } from "../ui/parts";
 import { T } from "../ui/text";
 
 const ANDROID = Platform.OS === "android";
@@ -234,6 +234,9 @@ export default function SearchScreen() {
           {filters}
         </View>
       )}
+      <View style={{ paddingHorizontal: GUTTER }}>
+        <SyncLine align="left" />
+      </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       <View style={s.fill}>
         <FlatList

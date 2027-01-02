@@ -2,7 +2,6 @@ import { botsOf, chatWith, flagsOf, isReadOnly, isThread, refsOf, type Chat, typ
 import {
   ACTION_WORDS,
   botState,
-  canManageThread,
   chatNotOpened,
   chatTitle,
   DELETE_QUESTION,
@@ -36,7 +35,7 @@ import { follow, openBot } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
 import { openSearch } from "../../search";
-import { AllThreadsRow, archive, MOST, ThreadRow, useOpenThread } from "../../threads";
+import { AllThreadsRow, MOST, ThreadActions, ThreadRow, useOpenThread } from "../../threads";
 import { notIn, type Box, type Unsent } from "../../writing";
 import { Composer, Editor } from "../../ui/composer";
 import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
@@ -64,34 +63,38 @@ const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: a
 
 /** What the bot does now; a tap opens that run, or the last one. What it does here can be stopped. `named`: the header has the bot's name, and the line no room for it. */
 function StatusLine({ chat, named }: { chat: Chat; named: boolean }) {
+  const { sync } = useSession();
+  const offline = sync.phase === "offline";
   const rights = useRights();
   const b = useBots()?.find((x) => x.name === botsOf(chat)[0]);
   const state = botState(chat.status);
   const working = state === "working";
+  const liveWorking = working && !offline;
+  const label = working && offline ? "Was working" : STATE_LABEL[state];
   const bot = botsOf(chat)[0];
   const run = useView(bot ? { kind: "runs.list", source: "bot", bot, context: `axe_chat:${chat.id}`, limit: 1 } : null)?.runs[0];
   if (!bot) return null;
   // The chat's status can come before its new run: the last one is not what the bot does now.
   const opens = !!run && run.live === working;
-  const stop = opens && working && b && !rights.gone.has("stopBot");
+  const stop = opens && liveWorking && b && !rights.gone.has("stopBot");
   return (
     <View style={s.statusLine}>
       <Pressable
         accessible
         accessibilityRole={opens ? "button" : undefined}
-        accessibilityLabel={`${bot} ${STATE_LABEL[state]}${opens ? `, open ${working ? "this run" : "the last run"}` : ""}`}
+        accessibilityLabel={`${bot} ${label}${opens ? `, open ${working ? "this run" : "the last run"}` : ""}`}
         disabled={!opens}
         onPress={() => run && void follow(`run:bot/${run.id}`)}
         style={({ pressed }) => [s.status, pressed && s.pressed]}
       >
-        <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
+        <Mark working={liveWorking} color={liveWorking ? "textPrimary" : "textTertiary"} size={15} />
         {!named && (
-          <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={working ? "textPrimary" : "textSecondary"} style={s.name}>
+          <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} weight="500" color={liveWorking ? "textPrimary" : "textSecondary"} style={s.name}>
             {bot}
           </T>
         )}
         <T size="sub" numberOfLines={1} maxFontSizeMultiplier={MOST} color="textTertiary">
-          {STATE_LABEL[state]}
+          {label}
         </T>
         {opens && <Glyph icon={chevronIcon} size={12} />}
       </Pressable>
@@ -128,7 +131,7 @@ function useRoot(rootId: number | null, parentId: number | null): { root: ChatMe
 }
 
 /** What the title opens: the chat's threads, its bot's runs and page, and what can be done with the open thread. */
-function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; onArchive?: () => void; onClose: () => void }) {
+function TitleMenu({ chat, known, thread, at, editable, onProblem, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; editable?: Chat; onProblem: (problem: string) => void; onClose: () => void }) {
   const open = useOpenThread(chat.id, !!thread);
   const threads = useInlineThreads(chat.id, known);
   const count = Math.max(chat.thread_summary?.total ?? 0, threads.length);
@@ -153,7 +156,7 @@ function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat
       {count > 0 && <View style={s.gap} />}
       <MenuItem icon={kindIcons.runs} label="Runs" onPress={() => router.push({ pathname: "/runs/[id]", params: { id: chat.id } })} />
       {botsOf(chat).length === 1 && <MenuItem icon={botIcons.settings} label="Settings" onPress={() => openBot(botsOf(chat)[0]!)} />}
-      {onArchive && <MenuItem icon={actionIcons.archive} label={ACTION_WORDS.archive} onPress={onArchive} />}
+      {editable && <ThreadActions chat={editable} onProblem={onProblem} />}
     </Menu>
   );
 }
@@ -215,7 +218,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const newBot = params.bot ?? null;
   const id = newBot !== null ? 0 : Number(params.id);
   const draftRoot = params.root ? Number(params.root) : null;
-  const { conn } = useSession();
+  const { conn, sync } = useSession();
   const me = conn.principal;
   const summary = useView({ kind: "chats.summary" });
   const chats = summary?.chats ?? noChats;
@@ -310,7 +313,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const own = newBot === null ? null : (chatWith(chats, newBot, me)?.id ?? null);
   useEffect(() => {
     if (own === null || newBot === null || creating) return;
-    if (session.writing.draft(boxWith(newBot))) session.writing.move(boxWith(newBot), own);
+    if (session.writing.has(boxWith(newBot))) session.writing.move(boxWith(newBot), own);
     setProblem("");
     goTo(own);
   }, [own, newBot, creating, goTo]);
@@ -433,6 +436,9 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             contentContainerStyle={s.list}
+            windowSize={5}
+            initialNumToRender={12}
+            maxToRenderPerBatch={6}
             maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
             onEndReached={older}
             onEndReachedThreshold={0.6}
@@ -477,7 +483,22 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
           <Fade bottom />
         </View>
       ) : (
-        <Notice title={view?.error ? "Couldn't load this chat" : loaded ? (readOnly || thread ? "No messages yet" : startWith(title)) : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
+        <Notice
+          title={
+            view?.error
+              ? "Couldn't load this chat"
+              : loaded
+                ? readOnly || thread
+                  ? "No messages yet"
+                  : startWith(title)
+                : conn.status === "offline" || sync.phase === "offline"
+                  ? "Not saved on this device"
+                  : conn.status === "connected"
+                    ? "Loading…"
+                    : ""
+          }
+          detail={view?.error ?? undefined}
+        />
       )}
       <View style={{ flexShrink: 1, paddingBottom: keyboard ? 0 : insets.bottom }}>
         {!!problem && (
@@ -490,7 +511,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
           !readOnly &&
           (chat?.archived_at ? (
             <T size="sub" color="textTertiary" style={s.problem}>
-              This thread is archived and cannot receive messages.
+              {thread ? "This thread is archived and cannot receive messages." : "This chat is archived and cannot receive messages."}
             </T>
           ) : editing ? (
             <Editor key={editing.id} m={editing} busy={saving} onSave={(text) => void save(text)} onClose={() => setEditing(null)} />
@@ -504,7 +525,8 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
           known={chats}
           thread={thread ? (chat ?? null) : null}
           at={insets.top + header}
-          onArchive={thread && draftRoot === null && chat && canManageThread(chat, me) ? () => void archive(chat).then(setProblem) : undefined}
+          editable={!readOnly && draftRoot === null && chat && (thread || chat.archived_at) && !isReadOnly(chat, me) ? chat : undefined}
+          onProblem={setProblem}
           onClose={() => setMenu(false)}
         />
       )}

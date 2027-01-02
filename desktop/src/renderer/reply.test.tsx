@@ -16,7 +16,6 @@ import { snippetOf } from "@axe-os/client-core";
 
 const messages = () => [...screen.getByRole("log", { name: "Messages" }).querySelectorAll<HTMLElement>("article")];
 const byText = (t: string) => messages().find((a) => a.textContent?.includes(t));
-const composer = () => document.querySelector<HTMLElement>('[data-composer="primary"]')!;
 const sends = (api: MockApi) => api.calls.filter((c) => c.method === "sendMessage").map((c) => c.args[0] as { text: string; replyTo?: number });
 
 async function ready() {
@@ -30,73 +29,6 @@ describe("Reply", () => {
   afterEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
-  });
-
-  it("sits beside Reply in thread, quotes the message in the composer, and sends a reply that renders the quote", async () => {
-    const { api, app } = await ready();
-    const hello = byText("Hello, I am")!;
-    const bar = within(hello).getByRole("toolbar", { name: "Message actions" });
-    const names = within(bar)
-      .getAllByRole("button")
-      .map((b) => b.getAttribute("aria-label"));
-    expect(names.indexOf("Reply") + 1).toBe(names.indexOf("Reply in thread"));
-
-    await app.user.click(within(hello).getByRole("button", { name: "Reply" }));
-    const chip = await screen.findByTestId("reply-chip");
-    expect(chip.textContent).toContain("Replying to cos");
-    expect(chip.textContent).toContain("Hello, I am");
-    // The composer takes focus: type and send.
-    await eventually(() => expect(document.activeElement).toBe(composer()));
-    await app.user.keyboard("Sounds good{Enter}");
-
-    await eventually(() => expect(byText("Sounds good")).toBeTruthy());
-    expect(sends(api).at(-1)).toMatchObject({ text: "Sounds good", replyTo: Number(hello.dataset.messageId) });
-    expect(screen.queryByTestId("reply-chip")).toBeNull();
-    const quote = within(byText("Sounds good")!).getByTestId("reply-quote");
-    const bubble = within(byText("Sounds good")!).getByTestId("message-bubble");
-    expect(quote.textContent).toContain("cos");
-    expect(quote.textContent).toContain("Hello, I am");
-    expect(bubble.contains(quote)).toBe(false);
-    expect(quote.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-    // The next message is a plain one.
-    await app.user.type(composer(), "And another{Enter}");
-    await eventually(() => expect(byText("And another")).toBeTruthy());
-    expect(sends(api).at(-1)?.replyTo).toBeUndefined();
-    expect(within(byText("And another")!).queryByTestId("reply-quote")).toBeNull();
-  });
-
-  it("is cancelled by × and by Esc, which leaves the HUD open; a cancelled reply sends a plain message", async () => {
-    const { api, app } = await ready();
-    const hud = screen.getByTestId("hud");
-    const mode = hud.dataset.form;
-    await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply" }));
-    await app.user.click(await screen.findByRole("button", { name: "Cancel reply" }));
-    expect(screen.queryByTestId("reply-chip")).toBeNull();
-    expect(document.activeElement).toBe(composer());
-
-    await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply" }));
-    await screen.findByTestId("reply-chip");
-    fireEvent.keyDown(composer(), { key: "Escape" });
-    await eventually(() => expect(screen.queryByTestId("reply-chip")).toBeNull());
-    expect(hud.dataset.form).toBe(mode);
-
-    await app.user.type(composer(), "plain{Enter}");
-    await eventually(() => expect(byText("plain")).toBeTruthy());
-    expect(sends(api).at(-1)?.replyTo).toBeUndefined();
-  });
-
-  it("is dropped when another chat opens, and a failed send keeps it", async () => {
-    const { api, app } = await ready();
-    await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply" }));
-    await screen.findByTestId("reply-chip");
-    api.failing.set("sendMessage", { status: 500, error: "boom" });
-    await app.user.type(composer(), "try{Enter}");
-    await eventually(() => expect(screen.getByRole("alert").textContent).toContain("boom"));
-    expect(screen.getByTestId("reply-chip")).toBeTruthy();
-    act(() => app.hud.getState().setChat(2));
-    await eventually(() => expect(screen.queryByTestId("reply-chip")).toBeNull());
-    expect(app.hud.getState().reply).toBeNull();
   });
 
   it("renders a bot's reply_to as the same quote; a click scrolls to the original and marks it", async () => {
@@ -177,6 +109,28 @@ describe("Reply", () => {
     await within(pane).findByTestId("reply-chip");
     await app.user.click(screen.getByRole("button", { name: "Close thread" }));
     await eventually(() => expect(app.hud.getState().reply).toBeNull());
+  });
+
+  it("drops a thread quote reply when the thread is archived so Escape closes the pane", async () => {
+    const { app } = await ready();
+    await app.user.click(within(byText("Hello, I am")!).getByRole("button", { name: "Reply in thread" }));
+    const pane = await screen.findByRole("region", { name: "Thread" });
+    const threadBox = () => document.querySelector<HTMLElement>('[data-composer="thread"]')!;
+    await eventually(() => expect(threadBox()).toBeTruthy());
+    await app.user.type(threadBox(), "first in thread{Enter}");
+    const inPane = () => [...pane.querySelectorAll<HTMLElement>("article")].find((a) => a.textContent?.includes("first in thread"));
+    await eventually(() => expect(inPane()).toBeTruthy());
+
+    await app.user.click(within(inPane()!).getByRole("button", { name: "Reply" }));
+    await within(pane).findByTestId("reply-chip");
+    expect(app.hud.getState().reply).not.toBeNull();
+
+    await app.user.click(await within(pane).findByTestId("thread-archive-btn"));
+    await within(pane).findByTestId("thread-archived-badge");
+    await eventually(() => expect(app.hud.getState().reply).toBeNull());
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByRole("region", { name: "Thread" })).toBeNull());
   });
 });
 

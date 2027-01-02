@@ -35,7 +35,7 @@ import axeDark from "../../build/app-icons/axe-dark.png?asset";
 import axeLight from "../../build/app-icons/axe-light.png?asset";
 import edgeDark from "../../build/app-icons/edge-dark.png?asset";
 import edgeLight from "../../build/app-icons/edge-light.png?asset";
-import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
+import { AxeDataHub } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, HTML_FRAME_SCHEME, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import type { ShortcutName } from "../shared/telemetry-note";
@@ -484,7 +484,7 @@ function createWindow() {
     widgetViews?.destroyAll();
   });
   // Back at the window: a chat socket that died meanwhile is found now.
-  win.on("focus", () => bridge.wake());
+  win.on("focus", () => hub?.setForeground(true));
   resumeMain = hubBridge.attachWindow(contents.id, win);
   browserViews?.attachWindow(cards.host);
   widgetViews?.attachWindow(cards.host);
@@ -492,14 +492,15 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   // After a sleep or a lock the chat socket may be half-open: probe it.
-  powerMonitor.on("resume", () => bridge.wake());
-  powerMonitor.on("unlock-screen", () => bridge.wake());
+  powerMonitor.on("resume", () => hub?.setForeground(true));
+  powerMonitor.on("unlock-screen", () => hub?.setForeground(true));
   const userData = app.getPath("userData");
   drafts = new DraftStore(join(userData, "drafts.json"));
   workspaces = new ProfileStateStore(join(userData, "workspaces.json"));
   uiStates = new ProfileStateStore(join(userData, "ui-state.json"), MAX_UI_STATE_BYTES);
   layouts = new ProfileStateStore(join(userData, "layouts.json"));
-  hub = new AxeDataHub({ transport: bridgeTransport(bridge), connected: false });
+  hub = new AxeDataHub({ transport: bridgeTransport(bridge), link: bridge, pauseInBackground: false, connected: false });
+  hub.subscribeSync((s) => send(CH.syncState, s));
   hubBridge = new HubIpcBridge({
     hub,
     trace,
@@ -1112,6 +1113,9 @@ app.whenReady().then(async () => {
     widgetWindows,
     bridge,
     windowState: () => windowChrome?.getState() ?? computeWindowState(process.platform, false),
+    syncState: () => hub.getSyncState(),
+    networkChanged: () => hub.networkChanged(),
+    retry: () => hub.retry(),
     hub: hubBridge,
     browserViews,
     widgetViews,
@@ -1227,27 +1231,11 @@ app.whenReady().then(async () => {
     const pid = currentProfileId();
     if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
     if (s.status === "unauthorized") widgetWindows?.switchProfile(null);
-    hub.setPrincipal(s.principal);
-    hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     send(CH.state, s);
     updateTray();
     checkSkew();
   });
   bridge.onEvent((e) => {
-    if (
-      e.type === "resync" ||
-      e.type === "topics_changed" ||
-      e.type === "message" ||
-      e.type === "message_updated" ||
-      e.type === "message_deleted" ||
-      e.type === "chat_changed" ||
-      e.type === "chat_removed" ||
-      e.type === "thread_created" ||
-      e.type === "read_cursor_updated" ||
-      e.type === "context_state_changed"
-    ) {
-      hub.applyEvent(e as HubEvent);
-    }
     send(CH.event, e);
     center.onEvent(e);
   });

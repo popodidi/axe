@@ -33,6 +33,10 @@ export function useOpenTargets(profileId: string | null, closeSettings: () => vo
     closeSettings();
     hud.getState().setCmdk(false);
     if (r.value.kind === "chat") return showInMainChat(hud, r.value.chatId, r.value.threadId);
+    if (r.value.kind === "notice") {
+      hud.getState().setPreview({ kind: "notice", notices: [r.value.notice] });
+      return;
+    }
     const { ref } = r.value;
     if (ref === "page:runtimes") return requestRuntimes();
     if (ref === "page:nodes") return requestNodes();

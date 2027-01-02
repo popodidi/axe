@@ -396,6 +396,96 @@ fn run_lost_to_a_restart_redelivers_once_and_ride_alongs_do_not_force_a_run() {
     );
 }
 
+const CHAT: &str = "telegram:42";
+
+fn wake_in(c: &mut Connection, context: &str) {
+    let (who, now) = (who(), epoch());
+    bot::add_wake_in(c, &who, "b", now, "ping", None, None, Some(context), now).unwrap();
+}
+
+#[test]
+fn ride_alongs_wait_through_a_chat_run_for_the_next_background_run() {
+    let (_d, _p, mut c) = rig();
+    subscribe_default(&mut c);
+    let id = add(&mut c, "a", &who());
+    wake_in(&mut c, CHAT);
+    let chat = claim(&mut c, epoch() + 1).expect("chat run");
+    assert_eq!(chat.context.as_deref(), Some(CHAT));
+    assert!(!bodies(&chat).contains("Task events since"));
+    assert!(!ready(&c, 3600), "the digest must not wait as a wake");
+    assert!(claim(&mut c, epoch() + 3600).is_none(), "no run of its own");
+    done(&c, chat.run);
+    assert!(!ready(&c, 3600));
+
+    let digest = format!("new 1 (#{id})");
+    wake_in(&mut c, "background");
+    let run = claim(&mut c, epoch() + 1).expect("background run");
+    assert_eq!(bodies(&run).matches(&digest).count(), 1);
+    // A crash hands the events back, to wait again.
+    bot::reconcile(&c, "d", "restart").unwrap();
+    let again = claim(&mut c, epoch() + 1).expect("redelivered");
+    assert_eq!(bodies(&again).matches(&digest).count(), 1);
+    done(&c, again.run);
+    assert!(!ready(&c, 3600));
+}
+
+/// A server from before the fix left the digest of a chat run `run` queued in
+/// `background`.
+fn strand_digest(c: &Connection, run: i64) {
+    c.execute(
+        "UPDATE bot_feed SET run_id=?1 WHERE mode='ride' AND run_id IS NULL",
+        [run],
+    )
+    .unwrap();
+    c.execute(
+        "INSERT INTO bot_wakes (bot_id, kind, key, body, due_at, created_at, actor, context_id)
+         SELECT bot_id, 'wake', 'ride:' || ?1, 'Task events since your last run: old ' || ?1,
+           started_at, started_at, 'axe',
+           (SELECT id FROM bot_contexts WHERE context_key='background')
+         FROM bot_runs WHERE id=?1",
+        [run],
+    )
+    .unwrap();
+}
+
+#[test]
+fn digests_an_older_server_left_queued_cause_at_most_one_run() {
+    let (_d, _p, mut c) = rig();
+    subscribe_default(&mut c);
+    let mut ids = vec![];
+    for _ in 0..2 {
+        ids.push(add(&mut c, "a", &who()));
+        wake_in(&mut c, CHAT);
+        let chat = claim(&mut c, epoch() + 1).expect("chat run");
+        strand_digest(&c, chat.run);
+        done(&c, chat.run);
+    }
+    // Live over the upgrade, then lost: its digest goes back with it.
+    ids.push(add(&mut c, "a", &who()));
+    wake_in(&mut c, CHAT);
+    let live = claim(&mut c, epoch() + 1).expect("chat run");
+    strand_digest(&c, live.run);
+    bot::finish(&c, live.run, Some(1), "exit", None, None, epoch()).unwrap();
+    let chat = claim(&mut c, epoch() + 1).expect("one context");
+    let (chat, run) = if chat.context.as_deref() == Some(CHAT) {
+        (chat, claim(&mut c, epoch() + 1).expect("the one run"))
+    } else {
+        (claim(&mut c, epoch() + 1).expect("chat retry"), chat)
+    };
+    done(&c, chat.run);
+    let body = bodies(&run);
+    assert_eq!(body.matches(": old ").count(), 2, "{body}");
+    assert!(body.contains(&format!("new 1 (#{})", ids[2])), "{body}");
+
+    // That run fails: no second one, and no event is lost.
+    bot::finish(&c, run.run, Some(1), "exit", None, None, epoch()).unwrap();
+    assert!(!ready(&c, 3600));
+    wake_in(&mut c, "background");
+    let body = bodies(&claim(&mut c, epoch() + 1).expect("run"));
+    let all = format!("new 3 (#{} #{} #{})", ids[0], ids[1], ids[2]);
+    assert!(body.contains(&all), "{body}");
+}
+
 #[test]
 fn a_bots_own_actions_do_not_reach_it() {
     let (_d, _p, mut c) = rig();

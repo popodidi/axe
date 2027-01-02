@@ -7,11 +7,12 @@
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, ROLE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
-import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { BotExpect, HubAction, HubActionResult, RunKey, SyncState, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+export type { SyncState };
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { DocCommentWrite, DocCommentResult } from "@axe-os/client-core/doc-comments";
 import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
-import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, type WidgetManifest } from "@axe-os/client-core";
+import { type BridgeEvent, type ConnState, type ConnStatus, type NoticeInput, PIN_SIZES, pinSizes, tooLarge, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -45,8 +46,11 @@ export type PlacementOf = { bot: string; /** Its runs on one channel only. */ ch
 
 /** A chat to open in the window: a thread opens over its parent. */
 export type ChatTarget = { chatId: number; threadId: number | null };
-/** What a clicked notification opens: a chat in the main chat, or any other ref by the click rule. */
-export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
+/** What a clicked notification opens: a chat in the main chat, a server notice, or any other ref by the click rule. */
+export type OpenTarget =
+  | ({ kind: "chat" } & ChatTarget)
+  | { kind: "ref"; ref: string }
+  | { kind: "notice"; notice: NoticeInput };
 
 /** What to find in a native view: `step` 0 starts anew, 1 and -1 go to the next and the previous match. */
 export type FindInView = { text: string; step: 0 | 1 | -1 };
@@ -66,6 +70,9 @@ export type AxeApi = {
   onTerminal?(cb: (event: TerminalEvent) => void): () => void;
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
+  getSyncState?(): Promise<SyncState>;
+  onSyncState?(cb: (s: SyncState) => void): () => void;
+  networkChanged?(): void;
   getWindowState?(): Promise<WindowState>;
   onWindowState?(cb: (s: WindowState) => void): () => void;
   onChatEvent(cb: (e: BridgeEvent) => void): () => void;
@@ -379,6 +386,9 @@ export const CH = {
   terminalEvent: "axe:terminal-event",
   getState: "axe:get-state",
   state: "axe:state",
+  getSyncState: "axe:get-sync-state",
+  syncState: "axe:sync-state",
+  networkChanged: "axe:network-changed",
   getWindowState: "axe:get-window-state",
   windowState: "axe:window-state",
   event: "axe:event",
@@ -566,7 +576,7 @@ export type MenuLink = {
   at?: [x: number, y: number];
 };
 /** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "edit", "delete", "close"] as const;
+export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "markRead", "markUnread", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "unarchive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
@@ -683,6 +693,8 @@ const opsViewSpec = (r: Record<string, unknown>): ViewSpec | null => {
       return { kind: "goals.list", ...optText(r, ["state", "bot", "label"], 128) };
     case "routines.list":
       return { kind: "routines.list", ...optText(r, ["owner", "label"], 128) };
+    case "routine.tasks":
+      return { kind: "routine.tasks", routineId: id(r.routineId, "routineId") };
     default:
       return null;
   }
@@ -997,7 +1009,8 @@ export const validate = {
   uploadBlob(f: unknown, maxBytes: number) {
     const r = record(f, "file");
     if (!(r.bytes instanceof Uint8Array)) throw new InvalidPayload("bytes: a Uint8Array");
-    if (r.bytes.byteLength > maxBytes) throw new InvalidPayload(`file is over the ${maxBytes} byte limit`);
+    const over = tooLarge(typeof r.name === "string" ? r.name : "The file", r.bytes.byteLength, maxBytes);
+    if (over) throw new InvalidPayload(over);
     const mime = typeof r.mime === "string" && MIME.test(r.mime) ? r.mime : "application/octet-stream";
     const name = text(r.name, "name", 255).replace(/[/\\\u0000-\u001f]/g, "_") || "file";
     return [{ name, mime, bytes: r.bytes }] as const;
@@ -1328,11 +1341,14 @@ export const validate = {
       case "node.metrics":
       case "goals.list":
       case "routines.list":
+      case "routine.tasks":
         return [opsViewSpec(r)!] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
       case "pins.list":
         return [{ kind: "pins.list" }] as const;
+      case "inbox.list":
+        return [{ kind: "inbox.list", ...(r.archived === true ? { archived: true } : {}) }] as const;
       case "tunnels.detail": {
         const tunnelId = text(r.tunnelId, "tunnelId", 128);
         if (!tunnelId) throw new InvalidPayload("tunnelId: required");
@@ -1901,6 +1917,72 @@ const hubActionValidators: HubActionValidators = {
   },
   removePin(r) {
     return { type: "removePin", item: pinItem(r.item) };
+  },
+  readInbox(r) {
+    const upto = id(r.upto, "upto");
+    if (r.all === true) return { type: "readInbox", all: true, upto };
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required unless all is true");
+    return { type: "readInbox", group, upto };
+  },
+  archiveInbox(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    const upto = id(r.upto, "upto");
+    return { type: "archiveInbox", group, upto };
+  },
+  unarchiveInbox(r) {
+    const raw = record(r.body, "body");
+    const group = text(raw.group, "body.group", 256);
+    if (!group) throw new InvalidPayload("body.group: required");
+    let archived: number[] | undefined;
+    if (raw.archived !== undefined && raw.archived !== null) {
+      if (!Array.isArray(raw.archived) || raw.archived.length > 5000) throw new InvalidPayload("body.archived: array of ids");
+      archived = raw.archived.map((n, i) => id(n, `body.archived[${i}]`));
+    }
+    let read: number[] | undefined;
+    if (raw.read !== undefined) {
+      if (!Array.isArray(raw.read) || raw.read.length > 5000) throw new InvalidPayload("body.read: array of ids");
+      read = raw.read.map((n, i) => id(n, `body.read[${i}]`));
+    }
+    let mark: { from: number; to: number } | undefined;
+    if (raw.mark !== undefined && raw.mark !== null) {
+      const m = record(raw.mark, "body.mark");
+      const from = typeof m.from === "number" && Number.isSafeInteger(m.from) && m.from >= 0 ? m.from : -1;
+      if (from < 0) throw new InvalidPayload("body.mark.from: non-negative integer");
+      const to = id(m.to, "body.mark.to");
+      mark = { from, to };
+    }
+    return {
+      type: "unarchiveInbox",
+      body: {
+        group,
+        ...(archived !== undefined ? { archived } : {}),
+        ...(read !== undefined ? { read } : {}),
+        ...(mark !== undefined ? { mark } : {}),
+      },
+    };
+  },
+  unreadInbox(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    return { type: "unreadInbox", group };
+  },
+  listInboxEvents(r) {
+    const group = text(r.group, "group", 256);
+    if (!group) throw new InvalidPayload("group: required");
+    const before = r.before !== undefined ? id(r.before, "before") : undefined;
+    let archived: boolean | undefined;
+    if (r.archived !== undefined) {
+      if (typeof r.archived !== "boolean") throw new InvalidPayload("archived: boolean");
+      archived = r.archived;
+    }
+    return {
+      type: "listInboxEvents",
+      group,
+      ...(before !== undefined ? { before } : {}),
+      ...(archived !== undefined ? { archived } : {}),
+    };
   },
   editBot(r) {
     return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };

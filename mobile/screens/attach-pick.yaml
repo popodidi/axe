@@ -1,0 +1,18 @@
+# Chooses photo number WHICH in the system's photo picker.
+appId: io.axeos.mobile.edge
+---
+- runFlow:
+    when: { platform: Android }
+    commands:
+      - extendedWaitUntil: { visible: "Photo taken.*", timeout: 30000 }
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - tapOn: { text: "Photo taken.*", index: "${WHICH}" }
+      - tapOn: "Add.*"
+- runFlow:
+    when: { platform: iOS }
+    commands:
+      # Its own process draws it: on a busy Mac that took over two minutes to start.
+      - extendedWaitUntil: { visible: "Photo, .*", timeout: 240000 }
+      - waitForAnimationToEnd: { timeout: 5000 }
+      - tapOn: { text: "Photo, .*", index: "${WHICH}" }
+      - tapOn: "Done|Add"

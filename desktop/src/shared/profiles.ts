@@ -21,8 +21,10 @@ export const SIDE_WIDTH = { default: 380, min: 320, max: 560 } as const;
 /** Full-area mode's left chat sidebar drag range and default (desktop-tokens.css
  * `--chat-rail-width`, `--chat-rail-min`, `--chat-rail-max` mirror it). */
 export const RAIL_WIDTH = { default: 248, min: 200, max: 420 } as const;
-/** Per-profile client settings: the companion's side, docked width, and full-area sidebar width. */
-export type ClientSettings = { companionSide?: CompanionSide; sideWidth?: number; railWidth?: number };
+/** Full-area mode's left sidebar width while the Inbox tab is open (per profile). */
+export const INBOX_RAIL_WIDTH = { default: 380, min: 260, max: 520 } as const;
+/** Per-profile client settings: the companion's side, docked width, and full-area sidebar widths. */
+export type ClientSettings = { companionSide?: CompanionSide; sideWidth?: number; railWidth?: number; inboxRailWidth?: number };
 export type Theme = "system" | "dark" | "light";
 /** The Dock icon; `auto` follows macOS's own appearance, whatever `theme` is. */
 export type AppIcon = "light" | "dark" | "auto";
@@ -205,6 +207,7 @@ export type ProfilePatch = {
   companionSide?: CompanionSide;
   sideWidth?: number;
   railWidth?: number;
+  inboxRailWidth?: number;
 };
 
 /** An `axe-desktop://connect?server=…&pair=…` link (`axe token pair`, the
@@ -379,7 +382,7 @@ export const validateProfile = {
   },
   update(id: unknown, v: unknown) {
     const r = record(v, "patch");
-    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey", "removeNode", "companionSide", "sideWidth", "railWidth"]);
+    only(r, "patch", ["name", "url", "apiKey", "listen", "nodeEnabled", "nodeKey", "removeNode", "companionSide", "sideWidth", "railWidth", "inboxRailWidth"]);
     const p: ProfilePatch = {};
     if (r.name !== undefined) p.name = name(r.name);
     if (r.url !== undefined) p.url = serverUrl(r.url);
@@ -410,6 +413,12 @@ export const validateProfile = {
       if (typeof w !== "number" || !Number.isInteger(w) || w < RAIL_WIDTH.min || w > RAIL_WIDTH.max)
         throw new InvalidPayload(`railWidth: an integer from ${RAIL_WIDTH.min} to ${RAIL_WIDTH.max}`);
       p.railWidth = w;
+    }
+    if (r.inboxRailWidth !== undefined) {
+      const w = r.inboxRailWidth;
+      if (typeof w !== "number" || !Number.isInteger(w) || w < INBOX_RAIL_WIDTH.min || w > INBOX_RAIL_WIDTH.max)
+        throw new InvalidPayload(`inboxRailWidth: an integer from ${INBOX_RAIL_WIDTH.min} to ${INBOX_RAIL_WIDTH.max}`);
+      p.inboxRailWidth = w;
     }
     return [profileId(id), p] as const;
   },

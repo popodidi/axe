@@ -101,7 +101,8 @@ impl Version {
                     ("max", max.as_str().into()),
                     ("recommended", best.as_str().into()),
                 ];
-                v.with("desktop_compat", map(range))
+                v.with("desktop_compat", map(range.clone()))
+                    .with("mobile_compat", map(range))
             }
         }
     }

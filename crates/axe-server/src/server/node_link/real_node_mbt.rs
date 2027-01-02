@@ -44,8 +44,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axe_model::coverage::Coverage;
+use axe_model::coverage::{Coverage, Declared};
 use axe_model::explore::{explore, Config, Subject};
+use axe_model::kept::{self, PACE};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, Work};
 use axe_model::system::{
@@ -61,12 +62,13 @@ use tokio_tungstenite::WebSocketStream;
 
 use super::super::{Request, Response};
 use super::server_beside::{
-    call, keep_leases, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE,
+    alert, call, keep_leases, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE,
 };
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
 const SEED: u64 = 2000;
+const SERVICE_SEED: u64 = 42098;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
@@ -148,7 +150,7 @@ service=
 case "$1" in s0|s1) service=$1;; esac
 [ "$service" = s1 ] && trap '' TERM
 mkfifo "$AXE_TEST_PROCS/$$.in"
-echo "$AXE_TASK|$AXE_BOT_RUN|$service" > "$AXE_TEST_PROCS/$$.new"
+echo "$AXE_TASK|$AXE_BOT_RUN|$service|$V" > "$AXE_TEST_PROCS/$$.new"
 mv "$AXE_TEST_PROCS/$$.new" "$AXE_TEST_PROCS/$$.up"
 read -r how < "$AXE_TEST_PROCS/$$.in"
 eval "$how"
@@ -328,8 +330,12 @@ impl Machine {
 
 impl Rig {
     fn new(clock: Shared) -> Rig {
+        Rig::of(Whole::new(), clock)
+    }
+
+    fn of(model: Whole, clock: Shared) -> Rig {
         clock.reset(BEGIN);
-        let b = Beside::new(Whole::new());
+        let b = Beside::new(model);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -374,6 +380,7 @@ impl Rig {
     fn keyless(&mut self, s: usize) {
         self.b.model.keyless.insert(s);
         let sql = "UPDATE services SET api_token=0 WHERE name=?1";
+        self.b.keyless.insert(s);
         let done = self.b.write(|c| Ok(c.execute(sql, [SERVICE[s]])?));
         assert_eq!(done.unwrap(), 1);
     }
@@ -410,7 +417,7 @@ stop_grace_seconds = {STOP_AFTER}
 stop_warn_seconds = 0
 restart_delay_seconds = 1
 restart_max_seconds = {PAUSE}
-crash_loop_restarts = 1
+{loops}
 [agents.agent]
 harness = "claude-code"
 cmd = ["sh", {agent:?}, "{{prompt}}"]
@@ -419,6 +426,13 @@ bot_args = ["--bot"]
             work = d.join("work"),
             logs = d.join("logs"),
             agent = self.path("agent.sh"),
+            loops = match self.b.model.only_services {
+                true => format!(
+                    "crash_loop_restarts = {}\nstable_seconds = {}\nescalate_after_seconds = {}",
+                    PACE.quick, PACE.stable, PACE.patience
+                ),
+                false => "crash_loop_restarts = 1".into(),
+            },
         );
         std::fs::write(d.join("config.toml"), config).unwrap();
         std::fs::write(
@@ -564,6 +578,11 @@ impl Rig {
         self.b.model.nodes[n].link.silent
     }
 
+    /// The program of node `n` is not told to go.
+    fn stays(&self, n: Node) -> bool {
+        self.b.model.at[n].life == Life::On
+    }
+
     /// The model's work and run behind the server's number of a run.
     fn run(&self, task: bool, v: &Value) -> Result<(Work, Run), String> {
         let id = v["run"].as_i64().unwrap_or_default();
@@ -582,23 +601,19 @@ impl Rig {
         match path[..] {
             ["api", "dispatcher", "register"] => return Ok(Heard::Register),
             ["api", "dispatcher", "connect"] => return Ok(Heard::Connect),
-            ["api", "dispatcher", "log-catalog" | "adopt-logs"] => return Ok(Heard::Quiet),
+            ["api", "dispatcher", "admission" | "log-catalog" | "adopt-logs"] => {
+                return Ok(Heard::Quiet)
+            }
             ["api", "dispatcher", "service-token"] => {
                 let w = service(&v["service"])?;
                 return Ok(Heard::Ask(w, v["fence"].as_i64(), None, Ask::Key));
             }
             ["api", "dispatcher", "service-notice"] => {
-                // One that does not count spoils the notice.
                 let mut about = None;
                 for name in v["services"].as_array().into_iter().flatten() {
                     let w = service(name)?;
                     let number = v["fences"][name.as_str().unwrap()].as_i64();
-                    let h = &self.b.model.hold[&w];
-                    let n = NODE.iter().position(|n| v["id"] == **n).unwrap();
-                    let counts = number.is_none_or(|f| h.counts(n, f));
-                    if about.is_none() || !counts {
-                        about = Some(Heard::Ask(w, number, None, Ask::Notice));
-                    }
+                    about.get_or_insert(Heard::Ask(w, number, None, Ask::Notice));
                 }
                 return about.ok_or("a notice about nothing".into());
             }
@@ -730,8 +745,9 @@ impl Rig {
             let said = std::fs::read_to_string(&file).unwrap();
             std::fs::remove_file(&file).unwrap();
             let parts: Vec<&str> = said.trim_end().split('|').collect();
+            let mut version = None;
             let (work, run) = match parts[..] {
-                [task, "", ""] => {
+                [task, "", "", _] => {
                     let id: i64 = task.parse().unwrap();
                     let i = self.b.tasks.iter().position(|t| *t == id).unwrap();
                     let w = Work(Kind::Task, i);
@@ -739,12 +755,13 @@ impl Rig {
                     let run = runs.find(|(_, m)| m.work == w && m.pid.is_none() && !m.over);
                     (w, run.map(|(r, _)| *r))
                 }
-                ["", run, ""] => {
+                ["", run, "", _] => {
                     let id: i64 = run.parse().unwrap();
                     let (w, run) = self.run(false, &json!({ "run": id }))?;
                     (w, Some(run))
                 }
-                [_, _, s] => {
+                [_, _, s, v] => {
+                    version = v.parse::<u32>().ok();
                     let i = SERVICE.iter().position(|n| *n == s).unwrap();
                     (Work(Kind::Service, i), None)
                 }
@@ -755,6 +772,9 @@ impl Rig {
             }
             self.at[n].procs.push(pid);
             self.b.model.saw(n, Saw::Up(work, run, pid))?;
+            if let Some(v) = version {
+                self.b.model.service_up(n, work.1, pid, v)?;
+            }
         }
         Ok(())
     }
@@ -801,6 +821,21 @@ impl Rig {
             }
             let what = match self.understand(r)? {
                 Heard::Ask(work, number, run, ask) => {
+                    let also: Vec<(Work, Option<i64>)> = if ask == Ask::Notice {
+                        v["services"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .skip(1)
+                            .map(|name| {
+                                let s = name.as_str().unwrap();
+                                let i = SERVICE.iter().position(|n| *n == s).unwrap();
+                                (Work(Kind::Service, i), v["fences"][s].as_i64())
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let name = match ask {
                         Ask::Notice => v["key"].as_str(),
                         _ => v["operation_id"].as_str(),
@@ -827,12 +862,21 @@ impl Rig {
                                 ask,
                             };
                             let id = self.b.model.saw(n, s)?.expect("its number");
+                            let stops = v["kind"] == "stopping" && !self.stays(n);
+                            if ask == Ask::Notice && self.b.model.only_services && !stops {
+                                let of = name.and_then(alert).filter(|a| a.0 == work.1);
+                                let (_, a) = of.ok_or(format!("an unexpected notice: {v}"))?;
+                                self.b.model.service_alert(n, id, a)?;
+                            }
                             if let Some(k) = name {
                                 self.at[n].made.insert(k.to_string(), (id, v));
                             }
                             id
                         }
                     };
+                    if ask == Ask::Notice {
+                        self.b.model.notice_also(n, id, also);
+                    }
                     What::Known(id)
                 }
                 Heard::Loop(noted) => {
@@ -893,6 +937,7 @@ impl Rig {
             "service_status" => {
                 let mut r = Report {
                     seq: f["seq"].as_u64().unwrap(),
+                    doing: self.b.say(&f["statuses"]),
                     ..Default::default()
                 };
                 for (name, s) in f["statuses"].as_object().unwrap() {
@@ -901,7 +946,7 @@ impl Rig {
                     let state = s["state"].as_str().unwrap();
                     let pid = s["pid"].as_u64();
                     match (pid, state) {
-                        (None, "stopped" | "backoff" | "exited") => {
+                        (None, "stopped" | "backoff" | "exited" | "scheduled") => {
                             r.stopped.insert(i, number);
                         }
                         _ => {
@@ -1324,7 +1369,13 @@ impl Rig {
             }
         }
         for (s, known) in seen.known.iter_mut().enumerate() {
-            *known = self.b.service(&self.b.st().conn(), s).1;
+            *known = match self.b.model.services[s].there {
+                true => self.b.service(&self.b.st().conn(), s).1,
+                false => self.b.model.services[s].seen,
+            };
+        }
+        if self.b.model.sys.only_services {
+            seen.words = Some(self.b.heard(&self.b.st().conn())?);
         }
         self.b.model.passed(&seen)
     }
@@ -1434,6 +1485,11 @@ impl Rig {
             Do::Fail(n, s) => {
                 self.b.model.did(d);
                 self.tell(n, Work(Kind::Service, s), "exit 1");
+                self.nothing_new()
+            }
+            Do::EndsWell(n, s) => {
+                self.b.model.did(d);
+                self.tell(n, Work(Kind::Service, s), "exit 0");
                 self.nothing_new()
             }
             Do::Break(n) => {
@@ -1721,6 +1777,8 @@ fn number(var: &str) -> Option<u64> {
 /// Set for a process that runs a share of the suite: `<seed> <cases>`, or
 /// the name of one of [`STORIES`].
 const SHARE: &str = "AXE_TEST_NODE_SHARE";
+/// After that, of one with services only.
+const SERVICES_ONLY: &str = " services";
 /// Where it writes what it reached.
 const REACHED: &str = "AXE_TEST_NODE_REACHED";
 
@@ -1744,15 +1802,27 @@ fn a_share_of_the_suite() {
     let clock = Shared::create(&dir.path().join("clock"), BEGIN);
     let mut all = Coverage::default();
     let story = STORIES.iter().find(|(name, _)| *name == share);
-    let failed = match (story, share.split_once(' ')) {
-        (Some((_, story)), _) => {
+    let svc_story = SERVICE_STORIES.iter().find(|(name, _)| *name == share);
+    let failed = match (story, svc_story, share.split_once(' ')) {
+        (Some((_, story)), _, _) => {
             let mut rig = Rig::new(clock);
             let r = story(&mut rig).map_err(|e| rig.explain(e));
             let r = r.and_then(|()| rig.end());
             all.merge(&rig.b.model.cov);
             r.err()
         }
-        (_, Some((seed, cases))) => {
+        (_, Some((_, story)), _) => {
+            let mut rig = Rig::of(Whole::of_services(), clock);
+            let r = story(&mut rig).map_err(|e| rig.explain(e));
+            let r = r.and_then(|()| rig.end());
+            all.merge(&rig.b.model.cov);
+            r.err()
+        }
+        (_, _, Some((seed, cases))) => {
+            let (cases, services) = match cases.strip_suffix(SERVICES_ONLY) {
+                Some(cases) => (cases, true),
+                None => (cases, false),
+            };
             let seed: u64 = seed.parse().unwrap();
             let config = Config {
                 seed,
@@ -1764,7 +1834,18 @@ fn a_share_of_the_suite() {
             // The processes begin at different goals, and go round.
             let from = seed % PROCESSES * GOALS.len() as u64 / PROCESSES;
             let mut goals = GOALS.into_iter().cycle().skip(from as usize);
+            let mut stories = (seed % PROCESSES..).step_by(PROCESSES as usize);
             let new = || {
+                if services {
+                    let mut rig = Rig::of(Whole::of_services(), clock.clone());
+                    rig.b.model.goal = goals.next();
+                    rig.b.model.story = stories.next().unwrap_or(0) as usize;
+                    (0..SERVICES).for_each(|s| rig.keyless(s));
+                    if rig.b.model.begins_alone() {
+                        rig.alone_on(0);
+                    }
+                    return rig;
+                }
                 let mut rig = Rig::new(clock.clone());
                 rig.b.model.goal = goals.next();
                 // One of the services, by the process.
@@ -2040,6 +2121,32 @@ fn run(shares: &[String]) -> Coverage {
 /// The sequences are shared out: each process begins with its own seed.
 const PROCESSES: u64 = 4;
 
+/// Services only, and all that can be done to them: nearly as many.
+fn of_services(seed: u64) -> Coverage {
+    let cases = number("AXE_MBT_CASES").unwrap_or(600);
+    let each = 6 + cases / 30;
+    let share = |i| format!("{} {each}{SERVICES_ONLY}", seed.wrapping_add(i));
+    let shares: Vec<String> = (0..PROCESSES).map(share).collect();
+    let reached = run(&shares);
+    let title = format!("Service, with the real node (seed {seed})");
+    told(
+        &reached,
+        &title,
+        &format!("real-service-{seed}.md"),
+        &kept::declared(),
+    );
+    reached
+}
+
+fn told(reached: &Coverage, title: &str, file: &str, declared: &Declared) {
+    let report = reached.report(title, declared);
+    if let Some(dir) = std::env::var_os("AXE_MBT_REPORT").map(PathBuf::from) {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(file), &report).unwrap();
+    }
+    println!("{report}");
+}
+
 fn sequences(seed: u64) -> Coverage {
     let cases = number("AXE_MBT_CASES").unwrap_or(600);
     // One takes as long as many of the suite beside, whose count this is.
@@ -2050,12 +2157,12 @@ fn sequences(seed: u64) -> Coverage {
         .collect();
     let reached = run(&shares);
     let title = format!("Holder and Link, with the real node (seed {seed})");
-    let report = reached.report(&title, &node::declared());
-    if let Some(dir) = std::env::var_os("AXE_MBT_REPORT").map(PathBuf::from) {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("real-node-{seed}.md")), &report).unwrap();
-    }
-    println!("{report}");
+    told(
+        &reached,
+        &title,
+        &format!("real-node-{seed}.md"),
+        &node::declared(),
+    );
     reached
 }
 
@@ -2065,6 +2172,23 @@ fn sequences(seed: u64) -> Coverage {
 fn real_nodes_and_the_server_agree_on_who_runs_what() {
     let missing = sequences(SEED).missing(&node::declared());
     assert!(missing.is_empty(), "never happened: {missing:#?}");
+}
+
+/// The pinned seed of the services alone: what their owner asked for is what
+/// real processes do, through every declared fault.
+#[test]
+fn real_nodes_keep_their_services_as_asked() {
+    let missing = of_services(SERVICE_SEED).missing(&kept::declared());
+    assert!(missing.is_empty(), "never happened: {missing:#?}");
+}
+
+/// Another seed whenever one is given: it only has to agree.
+#[test]
+fn real_nodes_keep_services_with_another_seed_too() {
+    let seed = number("AXE_MBT_SEED").or_else(|| number("PROPTEST_RNG_SEED"));
+    if let Some(seed) = seed.filter(|s| *s != SERVICE_SEED) {
+        of_services(seed);
+    }
 }
 
 /// Another seed whenever one is given: it only has to agree.
@@ -2187,9 +2311,18 @@ const STORIES: &[(&str, Story)] = &[
     ),
 ];
 
+const SERVICE_STORIES: &[(&str, Story)] = &[(
+    "told to stop after one of its services is deleted",
+    stopped_after_service_deleted,
+)];
+
 #[test]
 fn the_named_sequences_hold() {
-    let names: Vec<String> = STORIES.iter().map(|s| s.0.to_string()).collect();
+    let names: Vec<String> = STORIES
+        .iter()
+        .chain(SERVICE_STORIES)
+        .map(|s| s.0.to_string())
+        .collect();
     run(&names);
 }
 
@@ -3116,7 +3249,7 @@ fn told_while_it_waits(rig: &mut Rig, gone: bool) -> Result<(), String> {
     is!(rig.b.model.at[n].services[&0].number.is_none());
     rig.all(Step::Silent(n))?;
     rig.all(Step::Later(40))?;
-    is!(alive(pid));
+    is!(alive(pid) != gone);
     rig.all(Step::Later(6))?;
     is!(!alive(pid));
     rig.live(20)?;
@@ -3422,5 +3555,23 @@ fn update_and_protected(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Protect(0, false))?;
     rig.live(15)?;
     is!(!alive(kept));
+    Ok(())
+}
+
+/// A node running two services of one bot is told to stop after the owner
+/// deletes one of them, before the node hears of the deletion: its batched
+/// stopping notice names both services and is refused by the server.
+fn stopped_after_service_deleted(rig: &mut Rig) -> Result<(), String> {
+    let n = 0;
+    rig.alone_on(n);
+    rig.boot()?;
+    rig.all(Step::Declare(0, 0, n))?;
+    rig.all(Step::Declare(1, 0, n))?;
+    rig.live(20)?;
+    is!(rig.serves(n, 0) && rig.serves(n, 1));
+    rig.all(Step::Delete(1))?;
+    rig.step(&Do::Halt(n))?;
+    rig.live(10)?;
+    is!(rig.b.model.at[n].life == Life::Off);
     Ok(())
 }

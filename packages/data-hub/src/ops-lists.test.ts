@@ -9,6 +9,7 @@ import type {
   HubClock,
   NodeMetricsSnapshot,
   RoutinesListSnapshot,
+  RoutineTasksSnapshot,
   RuntimesListSnapshot,
   ServiceLogsSnapshot,
   ServicesListSnapshot,
@@ -190,7 +191,8 @@ describe("AxeDataHub operations views", () => {
     expect(late!.services).toEqual([]);
 
     refuse = true;
-    expect(await hub.readNow(spec)).toMatchObject({ status: "error", error: "down" });
+    // A failed refresh never removes data or replaces it with an error; it marks the view stale.
+    expect(await hub.readNow(spec)).toMatchObject({ status: "ready", services: [], error: null, stale: true });
     hub.setConnected(false);
     expect(await hub.readNow(spec)).toBeNull();
   });
@@ -276,7 +278,7 @@ describe("AxeDataHub operations views", () => {
     expect(getRuntimes.mock.calls.map(([q]) => q)).toEqual([{ node: "a" }, { node: "b" }, {}]);
     expect(Object.values(last).map((s) => s.view?.runtimes[0]?.name)).toEqual(["a", "b", "default"]);
     expect(last.a).toMatchObject({ kind: "runtimes.list", node: "a", status: "ready" });
-    expect(last.plain).toEqual({ kind: "runtimes.list", status: "ready", view: expect.anything(), error: null });
+    expect(last.plain).toMatchObject({ kind: "runtimes.list", status: "ready", view: expect.anything(), error: null, stale: false });
 
     // A change reads every node again; one that fails leaves the others.
     down.add("b");
@@ -284,7 +286,8 @@ describe("AxeDataHub operations views", () => {
     hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["runtimes"] });
     await flush();
     expect(getRuntimes).toHaveBeenCalledTimes(6);
-    expect([last.a!.status, last.b!.status, last.plain!.status]).toEqual(["ready", "error", "ready"]);
+    expect([last.a!.status, last.b!.status, last.plain!.status]).toEqual(["ready", "ready", "ready"]);
+    expect([last.a!.stale, last.b!.stale, last.plain!.stale]).toEqual([false, true, false]);
 
     // A retry asks for every node still watched.
     down.clear();
@@ -326,6 +329,31 @@ describe("AxeDataHub operations views", () => {
     hub.applyEvent({ type: "topics_changed", seq: 3, topics: ["docs"] });
     await flush();
     expect(listRoutines).toHaveBeenCalledTimes(3);
+  });
+
+  it("lists routine firings without their snapshot and handles missing fields from older servers", async () => {
+    const listRoutineTasks = vi.fn(async () => ({
+      ok: true as const,
+      value: [
+        { id: 10, task_id: 402, scheduled_at: 1767260000, created_at: "2027-01-01T09:00:00Z", state: "done", title: "Morning digest", snapshot: { detail: "secret spec" } },
+        { task_id: 401 },
+        { id: 8, title: "malformed without task_id" },
+      ] as unknown[],
+    }));
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listRoutineTasks }), clock, coalesceMs: 0 });
+    let snap: RoutineTasksSnapshot | null = null;
+    hub.subscribe({ kind: "routine.tasks", routineId: 7 }, (s) => (snap = s));
+    await flush();
+    expect(listRoutineTasks).toHaveBeenCalledWith(7, expect.anything());
+    expect(snap!.runs).toEqual([
+      { id: 10, task_id: 402, scheduled_at: 1767260000, created_at: "2027-01-01T09:00:00Z", state: "done", title: "Morning digest" },
+      { id: 401, task_id: 401, scheduled_at: null, created_at: "", state: "", title: "" },
+    ]);
+    expect(JSON.stringify(snap)).not.toContain("secret spec");
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["tasks"] });
+    await flush();
+    expect(listRoutineTasks).toHaveBeenCalledTimes(2);
   });
 
   it("errors a view the transport does not support", async () => {

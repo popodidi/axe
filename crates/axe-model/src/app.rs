@@ -1068,7 +1068,8 @@ impl App {
             Build::Newer => Some("client_too_old"),
             Build::Older => Some("server_too_old"),
             Build::Release => (self.program == Program::Edge).then_some("use_stable"),
-            Build::Strict => (self.program == Program::Release).then_some("server_too_old"),
+            Build::Strict => matches!(self.program, Program::Release | Program::Phone)
+                .then_some("server_too_old"),
         }
     }
 
@@ -3163,7 +3164,12 @@ impl App {
         a.done = true;
         let ok = e["ok"] == true.into();
         if a.ask.is_none() {
-            if ok && a.last.is_none() && matches!(a.goes_back, Some((_, true))) {
+            // When not connected, older messages already saved in the local store can be paged without an HTTP request.
+            if ok
+                && a.last.is_none()
+                && self.status == "connected"
+                && matches!(a.goes_back, Some((_, true)))
+            {
                 return Err("it loads nothing older, and there is more".into());
             }
             let further = std::mem::take(&mut a.further);
@@ -3559,6 +3565,7 @@ impl App {
         {
             (false, Some("ready")) => Ok(true),
             (true, Some("error")) => Ok(false),
+            (true, Some("ready")) if matches!(v["stale"], Json::Bool(true)) => Ok(false),
             (true, _) => Err(format!(
                 "it could not load {view}, and says {}",
                 v["status"]

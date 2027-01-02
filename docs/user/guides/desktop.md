@@ -323,7 +323,7 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 - Pasting long plain text (4,000 characters or more in the pasted payload)
   converts it into a compact UTF-8 `.txt` attachment card instead of flooding
   the composer, keeping your existing draft, selection, and other attachments
-  intact (`desktop/src/renderer/components/long-paste.ts`). The card shows a
+  intact (`packages/client-core/src/attachments.ts`). The card shows a
   short title from the first meaningful line, **×** to remove it, and **Show in
   text field** to move the exact original text back into the composer at the
   current caret or selection (removing the pending card without reconverting).
@@ -686,6 +686,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       next (paused and, under **All**, archived ones too); clicking one opens
       the task its latest firing created. The view never carries a
       routine's task spec or pre-check command.
+    - On iPhone and Android, open **Pulse** from a pin, a link or Search.
+      Pick a bot to see its work, activity over the last 14 days, services
+      and routines. Tap a day for its numbers, a task to open it or a routine
+      to see its latest task. Under **Runtimes** each model’s limit appears
+      below the account quota. While the phone reconnects it marks the last
+      known work and stops the dots. Reduce Motion keeps them still.
     - `axe.pulse` is the whole instance on one page. **Live work** draws a
       moving dot for every live run between its bot and its node, with one
       dot per task around them in the same state colors as in chat: queued

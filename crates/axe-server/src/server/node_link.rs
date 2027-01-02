@@ -809,6 +809,8 @@ fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 #[path = "node_link/holder_link_mbt.rs"]
 mod holder_link_mbt;
 
+#[cfg(test)]
+mod service_mbt;
 /// The tasks alone, on the same rig.
 #[cfg(all(test, target_os = "linux"))]
 mod task_mbt;

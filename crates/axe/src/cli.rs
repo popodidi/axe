@@ -6875,7 +6875,7 @@ enum BotCmd {
         /// label or --all subscription also takes). "" for none
         #[arg(long)]
         wake: Option<String>,
-        /// Events that only ride along on the next run; same names. "" for
+        /// Events that only ride along on the next `background` run; same names. "" for
         /// none. Task events only
         #[arg(long)]
         ride: Option<String>,
@@ -10777,14 +10777,24 @@ fn run_node(
     use crate::self_upgrade::check_start;
     // Runs, logins and probes find the node's own harness CLIs
     // first (task 2735); set before any thread starts.
-    crate::harness_cli::put_first_on_path(&cfg.cli_dir().join("bin"));
+    let cli_bin = cfg.cli_dir().join("bin");
+    crate::harness_cli::put_first_on_path(&cli_bin);
     // A node an app starts (Axe.app, Axe Edge.app) puts that app's own
     // `axe` before everything: its runs never call another install's.
+    let mut path_prefix = Vec::new();
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| crate::self_upgrade::app_bin_dir(&e))
     {
         crate::harness_cli::put_first_on_path(&dir);
+        path_prefix.push(dir);
+    }
+    path_prefix.push(cli_bin);
+    // Keep those bin dirs first even when a child spawns `zsh` (which
+    // unconditionally sources `~/.zshenv`, e.g. rustup's `. "$HOME/.cargo/env"`)
+    // or `bash` with `BASH_ENV`.
+    if let Err(e) = crate::shell_env::install(&cfg.cli_dir().join("shell"), &path_prefix) {
+        axe_core::warn!("axe node: shell env: {e:#}");
     }
     let path = exe.as_ref().map(|e| e.exe.clone());
     let handoff = exe.as_ref().and_then(|e| e.handoff.clone());

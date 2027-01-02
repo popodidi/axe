@@ -8,7 +8,7 @@
  * its task spec and pre-check command. A service log keeps its text only
  * (the reply's embedded service declaration, with its env, is dropped).
  */
-import type { Goal, RoutineSummary, Service, ServiceLog, ServiceSummary } from "@axe-os/api-types";
+import type { Goal, RoutineRun, RoutineSummary, Service, ServiceLog, ServiceSummary } from "@axe-os/api-types";
 import type { ViewSpec } from "./types";
 
 type Spec<K extends ViewSpec["kind"]> = Extract<ViewSpec, { kind: K }>;
@@ -125,6 +125,33 @@ export function routineSummaries(list: readonly unknown[]): RoutineSummary[] {
   return out.sort((a, b) => Number(a.archived) - Number(b.archived) || b.id - a.id);
 }
 
+/** One firing of a routine (`GET /api/routines/:id/tasks`), defensively shaped without its snapshot. */
+export function routineRun(v: unknown): RoutineRun | null {
+  if (!isObj(v)) return null;
+  const taskId = typeof v.task_id === "number" && Number.isSafeInteger(v.task_id) && v.task_id > 0 ? v.task_id : null;
+  if (taskId === null) return null;
+  const id = typeof v.id === "number" && Number.isSafeInteger(v.id) ? v.id : taskId;
+  const scheduledAt = typeof v.scheduled_at === "number" && Number.isFinite(v.scheduled_at) ? v.scheduled_at : null;
+  return {
+    id,
+    task_id: taskId,
+    scheduled_at: scheduledAt,
+    created_at: typeof v.created_at === "string" ? v.created_at : "",
+    state: typeof v.state === "string" ? v.state : "",
+    title: typeof v.title === "string" ? v.title : "",
+  };
+}
+
+/** Routine firings, newest first; malformed rows skipped. */
+export function routineRuns(list: readonly unknown[]): RoutineRun[] {
+  const out: RoutineRun[] = [];
+  for (const r of list) {
+    const parsed = routineRun(r);
+    if (parsed) out.push(parsed);
+  }
+  return out;
+}
+
 /** Goal states in the order a list reads them: open work first. */
 const GOAL_ORDER = ["active", "proposed", "paused", "done", "dropped"];
 
@@ -155,4 +182,8 @@ export function goalsListKey(spec: Spec<"goals.list">): string {
 
 export function routinesListKey(spec: Spec<"routines.list">): string {
   return `routines.list:${spec.owner ?? ""}:${spec.label ?? ""}`;
+}
+
+export function routineTasksKey(spec: Spec<"routine.tasks">): string {
+  return `routine.tasks:${spec.routineId}`;
 }

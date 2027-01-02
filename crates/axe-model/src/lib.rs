@@ -11,6 +11,10 @@
 //! - [`task`] and [`routine`]: what is to be done, what comes of it when a
 //!   run ends, and what makes tasks. [`tasks`] is the system of them alone,
 //!   with all that is done to a task.
+//! - [`service`]: what its owner asked for against what really runs, and how
+//!   a node keeps it running. [`services`] is the system of them alone, with
+//!   all that is done to a service.
+//!   `aims` and `stories` say what its sequences go for.
 //! - [`node`]: the node's program on top of that: what it runs, believes and
 //!   still has to say.
 //! - [`chat`]: who said what, who has read it, and which bot it wakes.
@@ -33,18 +37,23 @@
 //! Time is a number of seconds the caller passes in ([`chat`] counts in
 //! milliseconds).
 
+mod aims;
 pub mod app;
 pub mod chat;
 pub mod coverage;
 pub mod explore;
 pub mod holder;
 pub mod json;
+pub mod kept;
 pub mod link;
 pub mod node;
 pub mod parts;
 pub mod retry;
 pub mod routine;
+pub mod service;
+pub mod services;
 pub mod stage;
+mod stories;
 pub mod system;
 pub mod talk;
 pub mod task;

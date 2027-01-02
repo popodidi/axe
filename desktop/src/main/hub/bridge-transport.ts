@@ -7,7 +7,7 @@ import type { ClientBridge } from "../client/client-bridge";
 
 export function bridgeTransport(bridge: ClientBridge): AxeTransport {
   return {
-    listChats: (signal) => bridge.listChats(signal),
+    listChats: (signal, archived) => bridge.listChats(signal, archived),
     pageChats: (q, signal) => bridge.pageChats(q, signal),
     listMessages: (chatId, q, signal) => bridge.listMessages(chatId, q, signal),
     findMessages: (chatId, q) => bridge.findMessages(chatId, q),
@@ -61,12 +61,19 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     getNodeMetrics: (q, signal) => bridge.getNodeMetrics(q, signal),
     listGoals: (q, signal) => bridge.listGoals(q, signal),
     listRoutines: (q, signal) => bridge.listRoutines(q, signal),
+    listRoutineTasks: (routineId, signal) => bridge.listRoutineTasks(routineId, signal),
     listTunnels: (signal) => bridge.listTunnels(signal),
     getTunnel: (tunnelId, signal) => bridge.getTunnel(tunnelId, signal),
     listPins: (signal) => bridge.listPins(signal),
     addPin: (body) => bridge.addPin(body),
     setPin: (item, body) => bridge.setPin(item, body),
     removePin: (item) => bridge.removePin(item),
+    listInbox: (opts, signal) => bridge.listInbox(opts, signal),
+    listInboxEvents: (group, opts, signal) => bridge.listInboxEvents(group, opts, signal),
+    readInbox: (body) => bridge.readInbox(body),
+    archiveInbox: (body) => bridge.archiveInbox(body),
+    unarchiveInbox: (body) => bridge.unarchiveInbox(body),
+    unreadInbox: (body) => bridge.unreadInbox(body),
     getStats: (metric, q, signal) => bridge.getStats(metric, q, signal),
   };
 }

@@ -137,7 +137,7 @@ function nodeChoices(d: ServicesData, picked: string): Choice[] {
 }
 
 /** The tail of one service's log, read from its node while its row is open. */
-function logOf(name: string, snap: ServiceLogsSnapshot | undefined): Block[] {
+export function serviceLogBlocks(name: string, snap: ServiceLogsSnapshot | undefined): Block[] {
   if (waiting(snap, snap?.log ? 1 : 0)) return [{ type: "loading", label: "Loading its log…", rows: 3 }];
   const note = (said: string): Block[] => [{ type: "text", text: said, quiet: true }];
   if (snap?.status === "error") return note(`Unable to read its log: ${snap.error ?? "unknown error"}`);
@@ -245,7 +245,7 @@ export const services = described<ServicesData>()({
             where: x.node ? nodeLabel(d, x.node) : "",
             time: { text: serviceTime(x, now) },
             action: { set: { open: open === x.name ? undefined : x.name } },
-            inside: open === x.name ? logOf(x.name, d[`log:${x.name}`]) : null,
+            inside: open === x.name ? serviceLogBlocks(x.name, d[`log:${x.name}`]) : null,
           }),
         ),
       });

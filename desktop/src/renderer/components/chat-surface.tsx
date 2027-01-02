@@ -71,6 +71,7 @@ import { CHAT, FindContext, useChatFinds, useFind, useFindSource, type FindScope
 import { FindBar, useFindBar } from "../find/find-bar";
 import type { FindSource } from "../find/surface";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
+import { useHud, useHudStore } from "../hud-store";
 import { useHubMessages as useMessages } from "../hub-client";
 import { hubFindMessages, hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
@@ -527,10 +528,24 @@ const MessageList = memo(function MessageList({
     return () => ro.disconnect();
   }, []);
   const attended = useWindowAttended();
+  const hud = useHudStore();
+  const suppressAutoRead = useHud((s) => s.suppressAutoReadChatId === chat.id);
   useEffect(() => {
-    if (!attended || !last || readOnly || last.sender === me) return;
+    if (!attended || !last || readOnly || last.sender === me || suppressAutoRead) return;
     void api.hubAction({ type: "markRead", chatId: chat.id, seq: last.id });
-  }, [api, attended, chat.id, last, me, readOnly]);
+  }, [api, attended, chat.id, last, me, readOnly, suppressAutoRead]);
+  useEffect(() => {
+    if (!suppressAutoRead) return;
+    const el = box.current;
+    if (!el) return;
+    const clear = () => {
+      if (hud.getState().suppressAutoReadChatId === chat.id) {
+        hud.getState().setSuppressAutoReadChatId(null);
+      }
+    };
+    el.addEventListener("pointerdown", clear);
+    return () => el.removeEventListener("pointerdown", clear);
+  }, [chat.id, hud, suppressAutoRead]);
   // A jump: older pages may arrive first, and must not pull the list to its end.
   useEffect(() => {
     if (!goto) return;
@@ -1036,11 +1051,18 @@ export function ChatSurface({
   const threadError = threadErrorState.id === shownThreadId ? threadErrorState.message : "";
   const archivingThread = shownThreadId !== null && archivingThreadId === shownThreadId;
 
+  const hud = useHudStore();
   useEffect(() => {
     if (!editingTitle) return;
     titleInputRef.current?.focus();
     titleInputRef.current?.select();
   }, [editingTitle]);
+
+  useEffect(() => {
+    if (threadArchived && shownThreadId !== null && hud.getState().reply?.chat === shownThreadId) {
+      hud.getState().replyTo(shownThreadId, null);
+    }
+  }, [threadArchived, shownThreadId, hud]);
 
   const setThreadError = (message: string) => setThreadErrorState({ id: shownThreadId, message });
 

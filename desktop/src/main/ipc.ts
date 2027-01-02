@@ -87,6 +87,9 @@ export type IpcDeps = {
   bridge: ClientBridge;
   /** Current native window chrome/fullscreen state; absent defaults to windowed without inset. */
   windowState?: () => WindowState;
+  syncState?: () => import("../shared/ipc").SyncState;
+  networkChanged?: () => void;
+  retry?: () => void;
   /** Main-hosted data hub IPC bridge; absent: hub calls answer 404. */
   hub?: HubIpcBridge;
   drafts: DraftStore;
@@ -222,8 +225,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   const key = (chat: number) => draftKey(P.activator.state.activeId ?? "none", d.bridge.state.principal, chat);
   const b = d.bridge;
   handle(CH.getState, guard(() => b.state));
+  handle(CH.getSyncState, guard(() => d.syncState?.() ?? { phase: "live", updatedAt: null, waiting: 0, nextTryAt: null }));
+  on(CH.networkChanged, (e) => {
+    if (allowed(e, CH.networkChanged, []) && validSender(e.senderFrame, d.app)) d.networkChanged?.();
+  });
   handle(CH.getWindowState, guard(() => d.windowState?.() ?? { fullscreen: false, trafficLightsInset: false }));
-  handle(CH.retry, guard(async () => (await b.retry(), { ok: true, value: null })));
+  handle(CH.retry, guard(async () => (d.retry ? d.retry() : await b.retry(), { ok: true, value: null })));
   const noHub = () => refused(404, "Data hub is not available in this build");
   handle(CH.hubSubscribe, async (e, view) => {
     if (!validSender(e.senderFrame, d.app)) return refused(403, "not the app's renderer");

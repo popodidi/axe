@@ -16,7 +16,9 @@ import { DocPreset } from "./presets/doc-preset";
 import { GeneratedWidgetPane } from "./presets/generated-widget-pane";
 import { GoalsPreset } from "./presets/goals-preset";
 import { PulsePreset } from "./presets/pulse-preset";
+import { RoutinePreset } from "./presets/routine-preset";
 import { RunPreset } from "./presets/run-preset";
+import { ServicePreset } from "./presets/service-preset";
 import { TaskPreset } from "./presets/task-preset";
 import styles from "./canvas-workspace.module.css";
 
@@ -30,6 +32,8 @@ const CUSTOM: CustomWidgets<Preset> = {
   "axe.doc": DocPreset,
   "axe.blob": BlobPreset,
   "axe.task": TaskPreset,
+  "axe.service": ServicePreset,
+  "axe.routine": RoutinePreset,
   "axe.chat": ChatPreset,
   "axe.browser": BrowserPreset,
   "axe.cost": CostPreset,

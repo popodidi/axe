@@ -36,6 +36,7 @@ afterEach(async () => {
 
 async function open(id = "chat-c1", there = "318 bookings") {
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, { timeout: 4000 }));
   await fireEvent.press(await screen.findByTestId(id, undefined, { timeout: 4000 }));
   await screen.findByText(there);
 }

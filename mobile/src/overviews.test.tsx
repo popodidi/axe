@@ -245,11 +245,11 @@ test("offline the rows stay, and are new again when the server is back", async (
   await act(async () => void session.hub.touch("tasks", { force: true }));
   await act(async () => server.drop());
   await rest(8000);
-  expect(await screen.findByText(/Can't reach/)).toBeTruthy();
+  expect(await screen.findByTestId("sync-line")).toBeTruthy();
   expect(rows()).toHaveLength(5);
   server.tasks = server.tasks.filter((t) => t.id !== 409);
   server.up = true;
-  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  await act(async () => session.retry());
   await rest(3000);
   await waitFor(() => expect(rows()).toHaveLength(4));
 });

@@ -81,6 +81,15 @@
   white-space: pre;
 }
 
+.logLine {
+  display: block;
+}
+
+.logLine[data-highlighted="true"] {
+  background: var(--accent-blue-bg);
+  border-radius: var(--radius-xs);
+}
+
 @container bp-list-narrow {
   .optional {
     display: none;

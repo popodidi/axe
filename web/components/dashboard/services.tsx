@@ -370,11 +370,31 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
   // The log scrolls inside the pane and follows its tail while the reader
   // is at it; scrolling up holds the position across refreshes.
   const log = useRef<HTMLPreElement>(null);
+  const highlightEl = useRef<HTMLSpanElement>(null);
   const atTail = useRef(true);
+  const highlightNeedle =
+    typeof window !== "undefined" ? (new URLSearchParams(window.location.search).get("highlight")?.trim() ?? "") : "";
+  const lines = logs?.text ? logs.text.split("\n") : [];
+  let highlightIdx = -1;
+  if (highlightNeedle && lines.length > 0) {
+    const lower = highlightNeedle.toLowerCase();
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i]!.toLowerCase().includes(lower)) {
+        highlightIdx = i;
+        break;
+      }
+    }
+  }
   useLayoutEffect(() => {
     const el = log.current;
-    if (el && atTail.current) el.scrollTop = el.scrollHeight;
-  }, [logs?.text]);
+    if (!el) return;
+    if (highlightIdx >= 0 && highlightEl.current) {
+      atTail.current = false;
+      highlightEl.current.scrollIntoView?.({ block: "center" });
+      return;
+    }
+    if (atTail.current) el.scrollTop = el.scrollHeight;
+  }, [logs?.text, highlightIdx]);
   return (
     <PaneSection
       title="Recent logs"
@@ -403,7 +423,19 @@ function ServiceLogs({ base, s }: { base: string; s: Service }) {
               atTail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;
             }}
           >
-            {logs.text}
+            {highlightIdx >= 0
+              ? lines.map((line, i) => (
+                  <span
+                    key={i}
+                    ref={i === highlightIdx ? highlightEl : undefined}
+                    className={styles.logLine}
+                    data-highlighted={i === highlightIdx || undefined}
+                  >
+                    {line}
+                    {i < lines.length - 1 ? "\n" : ""}
+                  </span>
+                ))
+              : logs.text}
           </CodeBlock>
         ) : (
           <EmptyState>No output yet</EmptyState>

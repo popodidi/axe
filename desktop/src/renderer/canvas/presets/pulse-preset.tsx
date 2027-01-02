@@ -26,7 +26,7 @@ import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";
 import { Empty } from "./pulse-parts";
 import { NodeCard, RoutinesCard, RuntimesCard, ServerLine, ServicesCard, StatsSection, TasksCard } from "./pulse-sections";
-import type { Lens } from "./pulse-stats";
+import type { Lens } from "@axe-os/client-core/pulse-stats";
 import styles from "./pulse-preset.module.css";
 
 export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {

@@ -29,6 +29,23 @@ const KINDS: [string, AxeNotification, OpenTarget][] = [
   ["task", notif(1, "task.escalated", "task:12"), { kind: "ref", ref: "task:12" }],
   ["service", notif(1, "service.failed", "service:web"), { kind: "ref", ref: "service:web" }],
   ["routine", notif(1, "routine.fired", "routine:9"), { kind: "ref", ref: "routine:9" }],
+  [
+    "server notice",
+    notif(1, "server.notice", "server"),
+    {
+      kind: "notice",
+      notice: {
+        id: 1,
+        kind: "server.notice",
+        source_ref: "server",
+        title: "n1",
+        body: "body",
+        severity: "normal",
+        data: {},
+        created_at: "2026-12-17T00:00:00Z",
+      },
+    },
+  ],
   ["chat", notif(1, "chat.message", "chat:7:10", { chat_id: 7 }), { kind: "chat", chatId: 7, threadId: null }],
   ["thread", notif(1, "chat.message", "chat:9:10", { chat_id: 9, parent_chat_id: 7 }), { kind: "chat", chatId: 7, threadId: 9 }],
 ];
@@ -101,12 +118,12 @@ describe.each(["banner", "jump row"] as const)("a click on a %s", (from) => {
     r.s.connected = r.s.connectedThere = false;
     r.notify(n);
     r.click[from]();
-    // A chat shows its cached list at once; anything else needs the server.
-    expect(r.opened).toEqual(target.kind === "chat" ? [target] : []);
+    // A chat or inline server notice shows at once; refs need the server.
+    expect(r.opened).toEqual(target.kind === "chat" || target.kind === "notice" ? [target] : []);
     // Both sides must agree: Main connected, the window not told yet.
     r.s.connected = true;
     r.take();
-    expect(r.opened).toHaveLength(target.kind === "chat" ? 1 : 0);
+    expect(r.opened).toHaveLength(target.kind === "chat" || target.kind === "notice" ? 1 : 0);
     r.s.connectedThere = true;
     r.take();
     r.take();

@@ -18,6 +18,7 @@ import { notIn } from "./writing";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
+const sqliteMock = require("expo-sqlite") as { __reset?: () => void };
 
 /** What the test's own waiting uses. */
 const real = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout, now: Date.now, fetch: global.fetch, WebSocket: global.WebSocket };
@@ -36,6 +37,7 @@ class Phone extends App {
     super();
     kept.clear();
     saved.clear();
+    sqliteMock.__reset?.();
     const me = this;
     Object.assign(global, this.clock);
     Date.now = this.clock.now;

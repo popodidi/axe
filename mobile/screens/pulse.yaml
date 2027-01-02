@@ -1,0 +1,16 @@
+# The open Pulse page, from live work down to the last task a routine made.
+appId: io.axeos.mobile.edge
+---
+- tapOn: "Bot: All bots"
+- tapOn: "harbor"
+- extendedWaitUntil: { visible: "Bot: harbor", timeout: 10000 }
+- scrollUntilVisible: { element: ".*Sonnet.*", timeout: 30000, centerElement: true }
+- takeScreenshot: pulse-limits-${MODE}
+- scrollUntilVisible: { element: ".*18[.]50.*", timeout: 30000, centerElement: true }
+- takeScreenshot: pulse-activity-${MODE}
+# Clear of the bar of pins, which takes the tap at the largest text.
+- scrollUntilVisible: { element: { id: "row-routine-5" }, timeout: 30000, centerElement: true }
+- takeScreenshot: pulse-schedules-${MODE}
+- tapOn: { id: "row-routine-5" }
+- extendedWaitUntil: { visible: "#418", timeout: 15000 }
+- tapOn: "Close"

@@ -115,6 +115,31 @@ axe inbox unarchive chat:4        # bring it back
   Bringing a group back leaves it read. An app undoes an archive by sending its
   answer back: what was new is new again, and a chat's read cursor is where it
   was, unless you read on in the chat meanwhile.
+- **In Axe Desktop.** In full chat, the side panel switches between **Bots** and
+  **Inbox** with its count of new things (hidden when connected to an older server
+  without the `inbox` capability). The panel widens while Inbox is open (380 px by
+  default, draggable and remembered per profile) and yields first when the window
+  narrows; **Bots** keeps its own width. Clicking a row opens the chat, thread
+  beside its bot's chat, or native preview modal (tasks with the escalation's
+  question on top; services with state, what happened and the last 100 log lines;
+  routines with schedule, last runs and the task they are about; server notices
+  with their full text and clickable links — each linking to its bot's chat);
+  Cmd+click opens a canvas pane. Arrows, `J`/`K`, `Enter` and `Esc` navigate
+  the list whenever focus is not in a message box. Press `E` to archive and move
+  to the next item (opening it if an Inbox item is open, including while a
+  preview opened from Inbox has focus), `U` to mark unread and close the open
+  item, and `Cmd+Z` (`Ctrl+Z` on Linux/Windows) or the 5-second **Undo** toast
+  to undo step by step. Hover or focus a row for its read/unread and archive
+  buttons, right-click for the row menu, and use the **Archived** button in the
+  Inbox header to inspect archived items and move them back. A thing with several
+  events appears as a small stack: click the icon stack or its count pill (or
+  press `Right` / `Left`) to unfold and fold it in place without marking anything
+  read, showing the newest five events and loading 20 more at a time. Clicking
+  the row's words still opens the thing; clicking an event opens it at that
+  event (a chat jumps to and marks the message, loading older history if needed,
+  a task opens its **Events** tab, and a service highlights the matching log
+  line). Read and archive always act on the whole group. A quiet strip at
+  the bottom shows which bots are working.
 - **A muted chat** has no group while it is muted.
 - **A service's** row adds its failures up (`failures`): one event can report
   several. When it runs again, its news stays and its `state` says `running`. The

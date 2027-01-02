@@ -5,7 +5,7 @@ import type { ViewSpec } from "@axe-os/data-hub";
 import { type CanvasBoxHost, DONE_MS, type Finished } from "@axe-os/client-core";
 import { pulseAttention, pulseTask } from "../../../test/pulse-fixture";
 import { DoneTracker, MAX_CHECKS } from "./pulse-done";
-import { DAYS, digestAttention, digestCost, digestHistory, doneByDay, heatOf, modelName, OTHER, spendByDay, stackDays } from "./pulse-stats";
+import { DAYS, digestAttention, digestCost, digestHistory, doneByDay, heatOf, modelName, OTHER, spendByDay, stackDays } from "@axe-os/client-core/pulse-stats";
 
 const NOW = new Date(2026, 4, 20, 15).getTime();
 const at = (daysAgo: number, hour = 12) => new Date(2026, 4, 20 - daysAgo, hour).toISOString();

@@ -4,11 +4,23 @@
  * Zero React or Electron dependencies.
  */
 import type { ManageAction, ManageResult, ManageType } from "./manage";
+import type { HubStore } from "./store";
 import type {
   Ask,
   BotRun,
   Goal,
+  InboxArchiveBody,
+  InboxArchived,
+  InboxEvents,
+  InboxGroup,
+  InboxList,
+  InboxReadBody,
+  InboxReadResult,
+  InboxUnarchiveResult,
+  InboxUnreadBody,
+  InboxUnreadResult,
   NodeSeries,
+  RoutineRun,
   RoutineSummary,
   Service,
   ServiceLog,
@@ -71,9 +83,64 @@ export type HubClock = {
   clearTimeout(handle: unknown): void;
 };
 
+export type SyncPhase = "live" | "updating" | "offline" | "blocked";
+export type SyncReason = "signed_out" | "update_app" | "update_server";
+
+export type SyncState = {
+  phase: SyncPhase;
+  /** When what you see was last true (ms since epoch), or null if never loaded. */
+  updatedAt: number | null;
+  /** Unsent messages waiting to send. */
+  waiting: number;
+  /** Timestamp (ms since epoch) of the next scheduled reconnect attempt, or null. */
+  nextTryAt: number | null;
+  /** Why the connection is blocked (only when `phase === "blocked"`). */
+  reason?: SyncReason;
+};
+
+export type LinkStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "unauthorized"
+  | "client_too_old"
+  | "server_too_old"
+  | "use_stable";
+
+export type LinkState = {
+  status: LinkStatus;
+  host: string;
+  principal: string;
+  detail?: string;
+  nextTryAt?: number | null;
+  keyless?: boolean;
+};
+
+/** The server connection that `AxeDataHub` owns when passed via `HubOptions.link`. */
+export type HubLink = AxeTransport & {
+  readonly state: LinkState;
+  onState(cb: (s: LinkState) => void): () => void;
+  onEvent(cb: (e: { type: string; [k: string]: unknown }) => void): () => void;
+  start(): void | Promise<void>;
+  stop(): void;
+  pause(): void;
+  wake(): void;
+  retry(): void | Promise<void>;
+  networkChanged(): void;
+};
+
+/** Common freshness metadata on every view snapshot. */
+export type ViewFreshness = {
+  /** When this view's data was last updated from the server (ms since epoch), or null if never loaded. */
+  updatedAt?: number | null;
+  /** True when the view has data that may be out of date (offline or last refresh failed). */
+  stale?: boolean;
+};
+
 /** Injected transport that talks to the axe server (ClientBridge in Main, fetch in Web). */
 export type AxeTransport = {
-  listChats(signal?: AbortSignal): Promise<Result<Chat[]>>;
+  listChats(signal?: AbortSignal, archived?: boolean): Promise<Result<Chat[]>>;
   pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>>;
   /** The messages that show `q`, newest first (`CAP.chatFind`). */
@@ -153,6 +220,8 @@ export type AxeTransport = {
   listGoals?(q?: GoalsQuery, signal?: AbortSignal): Promise<Result<Goal[]>>;
   /** `GET /api/routines`: every routine with its schedule and next firing. */
   listRoutines?(q?: RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>>;
+  /** `GET /api/routines/:id/tasks`: a routine's recent firings (newest first). */
+  listRoutineTasks?(routineId: number, signal?: AbortSignal): Promise<Result<unknown[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
   /** The pinned widgets and docs; a server without a pin list answers 404. */
@@ -160,6 +229,18 @@ export type AxeTransport = {
   addPin?(body: PinAddBody): Promise<Result<PinList>>;
   setPin?(item: string, body: PinSetBody): Promise<Result<PinList>>;
   removePin?(item: string): Promise<Result<PinList>>;
+  /** The owner's Inbox (`GET /api/inbox`); a server without one answers 404. */
+  listInbox?(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxList>>;
+  /** One page of older events for an Inbox group (`GET /api/inbox/events`). */
+  listInboxEvents?(group: string, opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxEvents>>;
+  /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
+  readInbox?(body: InboxReadBody): Promise<Result<InboxReadResult>>;
+  /** Archives one Inbox group up to an event (`POST /api/inbox/archive`). */
+  archiveInbox?(body: InboxArchiveBody): Promise<Result<InboxArchived>>;
+  /** Brings an archived Inbox group back, or undoes an archive (`POST /api/inbox/unarchive`). */
+  unarchiveInbox?(body: InboxArchived): Promise<Result<InboxUnarchiveResult>>;
+  /** Marks one Inbox group unread (`POST /api/inbox/unread`). */
+  unreadInbox?(body: InboxUnreadBody): Promise<Result<InboxUnreadResult>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
 };
 
@@ -185,7 +266,7 @@ export type RunKey = { source: RunSource; runId: number };
 
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
-  | { kind: "chats.summary" }
+  | { kind: "chats.summary"; /** Also load archived conversations into the shared list. */ archived?: boolean }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit: number }
   | { kind: "chat.threads"; parentChatId: number; q?: string; archived?: boolean; limit: number }
   | { kind: "search.resources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
@@ -273,8 +354,10 @@ export type ViewSpec =
     }
   | { kind: "goals.list"; state?: string; bot?: string; label?: string }
   | { kind: "routines.list"; owner?: string; label?: string }
+  | { kind: "routine.tasks"; routineId: number }
   | { kind: "tunnels.list" }
   | { kind: "pins.list" }
+  | { kind: "inbox.list"; archived?: boolean }
   | { kind: "tunnels.detail"; tunnelId: string }
   | {
       kind: "stats.cost";
@@ -301,14 +384,14 @@ export type ViewSpec =
 
 export type ViewStatus = "idle" | "loading" | "ready" | "error";
 
-export type ChatsSummarySnapshot = {
+export type ChatsSummarySnapshot = ViewFreshness & {
   kind: "chats.summary";
   status: ViewStatus;
   chats: Chat[];
   error: string | null;
 };
 
-export type ChatsSearchSnapshot = {
+export type ChatsSearchSnapshot = ViewFreshness & {
   kind: "chats.search";
   q: string;
   chatKind: ChatSearchKind | null;
@@ -319,7 +402,7 @@ export type ChatsSearchSnapshot = {
   error: string | null;
 };
 
-export type ChatThreadsSnapshot = {
+export type ChatThreadsSnapshot = ViewFreshness & {
   kind: "chat.threads";
   parentChatId: number;
   q: string;
@@ -331,7 +414,7 @@ export type ChatThreadsSnapshot = {
   error: string | null;
 };
 
-export type ChatMessagesSnapshot = {
+export type ChatMessagesSnapshot = ViewFreshness & {
   kind: "chat.messages";
   chatId: number;
   status: ViewStatus;
@@ -341,7 +424,7 @@ export type ChatMessagesSnapshot = {
   error: string | null;
 };
 
-export type RefsBatchSnapshot = {
+export type RefsBatchSnapshot = ViewFreshness & {
   kind: "refs.batch";
   status: ViewStatus;
   /** `undefined` = still loading; `null` = lookup failed; `ResolvedRef` = resolved (found or not found). */
@@ -349,7 +432,7 @@ export type RefsBatchSnapshot = {
   error: string | null;
 };
 
-export type BotsListSnapshot = {
+export type BotsListSnapshot = ViewFreshness & {
   kind: "bots.list";
   status: ViewStatus;
   bots: BotSummary[];
@@ -358,14 +441,14 @@ export type BotsListSnapshot = {
   refused?: boolean;
 };
 
-export type NodesListSnapshot = {
+export type NodesListSnapshot = ViewFreshness & {
   kind: "nodes.list";
   status: ViewStatus;
   nodes: NodeSummary[];
   error: string | null;
 };
 
-export type RuntimesListSnapshot = {
+export type RuntimesListSnapshot = ViewFreshness & {
   kind: "runtimes.list";
   node?: string;
   status: ViewStatus;
@@ -373,7 +456,7 @@ export type RuntimesListSnapshot = {
   error: string | null;
 };
 
-export type FormDetailSnapshot = {
+export type FormDetailSnapshot = ViewFreshness & {
   kind: "form.detail";
   formId: string;
   status: ViewStatus;
@@ -382,7 +465,7 @@ export type FormDetailSnapshot = {
   error: string | null;
 };
 
-export type BotDetailSnapshot = {
+export type BotDetailSnapshot = ViewFreshness & {
   kind: "bot.detail";
   bot: string;
   status: ViewStatus;
@@ -390,7 +473,7 @@ export type BotDetailSnapshot = {
   error: string | null;
 };
 
-export type NodeDetailSnapshot = {
+export type NodeDetailSnapshot = ViewFreshness & {
   kind: "node.detail";
   node: string;
   status: ViewStatus;
@@ -398,7 +481,7 @@ export type NodeDetailSnapshot = {
   error: string | null;
 };
 
-export type NodeLogsSnapshot = {
+export type NodeLogsSnapshot = ViewFreshness & {
   kind: "node.logs";
   node: string;
   lines?: number;
@@ -407,14 +490,14 @@ export type NodeLogsSnapshot = {
   error: string | null;
 };
 
-export type RulesListSnapshot = {
+export type RulesListSnapshot = ViewFreshness & {
   kind: "rules.list";
   status: ViewStatus;
   rules: Rule[];
   error: string | null;
 };
 
-export type NodeSttSnapshot = {
+export type NodeSttSnapshot = ViewFreshness & {
   kind: "node.stt";
   node: string;
   status: ViewStatus;
@@ -422,7 +505,7 @@ export type NodeSttSnapshot = {
   error: string | null;
 };
 
-export type SearchResourcesSnapshot = {
+export type SearchResourcesSnapshot = ViewFreshness & {
   kind: "search.resources";
   status: ViewStatus;
   q: string;
@@ -433,7 +516,7 @@ export type SearchResourcesSnapshot = {
   error: string | null;
 };
 
-export type DocDetailSnapshot = {
+export type DocDetailSnapshot = ViewFreshness & {
   kind: "doc.detail";
   path: string;
   version?: string;
@@ -444,7 +527,7 @@ export type DocDetailSnapshot = {
   refused?: boolean;
 };
 
-export type DocLogSnapshot = {
+export type DocLogSnapshot = ViewFreshness & {
   kind: "doc.log";
   path: string;
   status: ViewStatus;
@@ -452,7 +535,7 @@ export type DocLogSnapshot = {
   error: string | null;
 };
 
-export type DocCommentsSnapshot = {
+export type DocCommentsSnapshot = ViewFreshness & {
   kind: "doc.comments";
   path: string;
   version?: string;
@@ -462,7 +545,7 @@ export type DocCommentsSnapshot = {
 };
 
 /** Docs under one path prefix (`GET /api/docs?prefix=`), refreshed on `Topic::Docs`. */
-export type DocsListSnapshot = {
+export type DocsListSnapshot = ViewFreshness & {
   kind: "docs.list";
   prefix: string;
   status: ViewStatus;
@@ -470,7 +553,7 @@ export type DocsListSnapshot = {
   error: string | null;
 };
 
-export type BlobMetaSnapshot = {
+export type BlobMetaSnapshot = ViewFreshness & {
   kind: "blob.meta";
   sha256: string;
   status: ViewStatus;
@@ -478,7 +561,7 @@ export type BlobMetaSnapshot = {
   error: string | null;
 };
 
-export type TaskDetailSnapshot = {
+export type TaskDetailSnapshot = ViewFreshness & {
   kind: "task.detail";
   taskId: number;
   status: ViewStatus;
@@ -486,7 +569,7 @@ export type TaskDetailSnapshot = {
   error: string | null;
 };
 
-export type TaskEventsSnapshot = {
+export type TaskEventsSnapshot = ViewFreshness & {
   kind: "task.events";
   taskId: number;
   status: ViewStatus;
@@ -494,7 +577,7 @@ export type TaskEventsSnapshot = {
   error: string | null;
 };
 
-export type TaskRunsSnapshot = {
+export type TaskRunsSnapshot = ViewFreshness & {
   kind: "task.runs";
   taskId: number;
   status: ViewStatus;
@@ -502,7 +585,7 @@ export type TaskRunsSnapshot = {
   error: string | null;
 };
 
-export type RunMetaSnapshot = {
+export type RunMetaSnapshot = ViewFreshness & {
   kind: "run.meta";
   source: RunSource;
   runId: number;
@@ -511,7 +594,7 @@ export type RunMetaSnapshot = {
   error: string | null;
 };
 
-export type RunLogSnapshot = {
+export type RunLogSnapshot = ViewFreshness & {
   kind: "run.log";
   source: RunSource;
   runId: number;
@@ -545,7 +628,7 @@ export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label
 /** One row of `runs.list`: a task run or a bot run, tagged by `source`. */
 export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: "bot" });
 
-export type RunsListSnapshot = {
+export type RunsListSnapshot = ViewFreshness & {
   kind: "runs.list";
   source?: "task" | "bot";
   bot?: string;
@@ -557,7 +640,7 @@ export type RunsListSnapshot = {
   error: string | null;
 };
 
-export type AsksListSnapshot = {
+export type AsksListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "asks.list";
   since?: string;
@@ -583,7 +666,7 @@ export type GoalsQuery = { state?: string; bot?: string; label?: string };
 export type RoutinesQuery = { owner?: string; label?: string };
 
 /** Services without their env, command or paths (`ServiceSummary`), by name. */
-export type ServicesListSnapshot = {
+export type ServicesListSnapshot = ViewFreshness & {
   kind: "services.list";
   owner?: string;
   label?: string;
@@ -592,7 +675,7 @@ export type ServicesListSnapshot = {
   error: string | null;
 };
 
-export type ServiceLogsSnapshot = {
+export type ServiceLogsSnapshot = ViewFreshness & {
   kind: "service.logs";
   name: string;
   lines?: number;
@@ -601,7 +684,7 @@ export type ServiceLogsSnapshot = {
   error: string | null;
 };
 
-export type NodeMetricsSnapshot = {
+export type NodeMetricsSnapshot = ViewFreshness & {
   kind: "node.metrics";
   node?: string;
   range?: NodeMetricsRange;
@@ -610,7 +693,7 @@ export type NodeMetricsSnapshot = {
   error: string | null;
 };
 
-export type GoalsListSnapshot = {
+export type GoalsListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "goals.list";
   state?: string;
@@ -622,7 +705,7 @@ export type GoalsListSnapshot = {
 };
 
 /** Routines without their task spec or pre-check (`RoutineSummary`), newest first. */
-export type RoutinesListSnapshot = {
+export type RoutinesListSnapshot = ViewFreshness & {
   kind: "routines.list";
   owner?: string;
   label?: string;
@@ -631,12 +714,21 @@ export type RoutinesListSnapshot = {
   error: string | null;
 };
 
+/** A routine's recent firings (`GET /api/routines/:id/tasks`), newest first. */
+export type RoutineTasksSnapshot = ViewFreshness & {
+  kind: "routine.tasks";
+  routineId: number;
+  status: ViewStatus;
+  runs: RoutineRun[];
+  error: string | null;
+};
+
 /** Server-side `tasks.list` filters (`GET /api/tasks`). */
 export type TasksListQuery = { state?: string; owner?: string; label?: string; node?: string; repo?: string };
 
 export type TasksListSort = "updated" | "created" | "id";
 
-export type TasksListSnapshot = {
+export type TasksListSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "tasks.list";
   state?: string;
@@ -654,14 +746,14 @@ export type TasksListSnapshot = {
   error: string | null;
 };
 
-export type TunnelsListSnapshot = {
+export type TunnelsListSnapshot = ViewFreshness & {
   kind: "tunnels.list";
   status: ViewStatus;
   tunnels: Tunnel[];
   error: string | null;
 };
 
-export type TunnelsDetailSnapshot = {
+export type TunnelsDetailSnapshot = ViewFreshness & {
   kind: "tunnels.detail";
   tunnelId: string;
   status: ViewStatus;
@@ -670,7 +762,7 @@ export type TunnelsDetailSnapshot = {
 };
 
 /** The pinned widgets and docs, in order. */
-export type PinsListSnapshot = {
+export type PinsListSnapshot = ViewFreshness & {
   kind: "pins.list";
   status: ViewStatus;
   /** Null until the server answered, and once `ready` on a server without a pin list. */
@@ -678,7 +770,20 @@ export type PinsListSnapshot = {
   error: string | null;
 };
 
-export type StatsCostSnapshot = {
+/** The owner's Inbox: new and waiting groups first, then earlier ones. */
+export type InboxListSnapshot = ViewFreshness & {
+  kind: "inbox.list";
+  status: ViewStatus;
+  /** Number of groups with news (what a badge shows). */
+  count: number;
+  /** Null until the server answered, and once `ready` on a server without `inbox`. */
+  groups: InboxGroup[] | null;
+  /** Cursor for the next page of earlier groups, or null. */
+  next: number | null;
+  error: string | null;
+};
+
+export type StatsCostSnapshot = ViewFreshness & {
   errorStatus?: number;
   kind: "stats.cost";
   since?: string;
@@ -690,7 +795,7 @@ export type StatsCostSnapshot = {
   error: string | null;
 };
 
-export type StatsHistorySnapshot = {
+export type StatsHistorySnapshot = ViewFreshness & {
   kind: "stats.history";
   since?: string;
   until?: string;
@@ -699,7 +804,7 @@ export type StatsHistorySnapshot = {
   error: string | null;
 };
 
-export type StatsAttentionSnapshot = {
+export type StatsAttentionSnapshot = ViewFreshness & {
   kind: "stats.attention";
   since?: string;
   until?: string;
@@ -712,7 +817,7 @@ export type StatsAttentionSnapshot = {
   error: string | null;
 };
 
-export type StatsFlowSnapshot = {
+export type StatsFlowSnapshot = ViewFreshness & {
   kind: "stats.flow";
   since?: string;
   until?: string;
@@ -755,9 +860,11 @@ export type ViewSnapshot =
   | NodeMetricsSnapshot
   | GoalsListSnapshot
   | RoutinesListSnapshot
+  | RoutineTasksSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
   | PinsListSnapshot
+  | InboxListSnapshot
   | StatsCostSnapshot
   | StatsHistorySnapshot
   | StatsAttentionSnapshot
@@ -822,6 +929,8 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                 ? GoalsListSnapshot
                                                 : S extends { kind: "routines.list" }
                                                   ? RoutinesListSnapshot
+                                                  : S extends { kind: "routine.tasks" }
+                                                    ? RoutineTasksSnapshot
                                     : S extends { kind: "tunnels.list" }
                                       ? TunnelsListSnapshot
                                       : S extends { kind: "tunnels.detail" }
@@ -836,7 +945,9 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                 ? StatsFlowSnapshot
                                                 : S extends { kind: "pins.list" }
                                                   ? PinsListSnapshot
-                                                  : S extends { kind: "bot.detail" }
+                                                  : S extends { kind: "inbox.list" }
+                                                    ? InboxListSnapshot
+                                                    : S extends { kind: "bot.detail" }
                                                   ? BotDetailSnapshot
                                                   : S extends { kind: "node.detail" }
                                                   ? NodeDetailSnapshot
@@ -846,7 +957,7 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                   ? RulesListSnapshot
                                                   : never;
 
-export type ChatsSummaryDiff = {
+export type ChatsSummaryDiff = ViewFreshness & {
   kind: "chats.summary";
   status: ViewStatus;
   error: string | null;
@@ -855,7 +966,7 @@ export type ChatsSummaryDiff = {
   order: number[];
 };
 
-export type ChatsSearchDiff = {
+export type ChatsSearchDiff = ViewFreshness & {
   kind: "chats.search";
   q: string;
   chatKind: ChatSearchKind | null;
@@ -868,7 +979,7 @@ export type ChatsSearchDiff = {
   order: number[];
 };
 
-export type ChatThreadsDiff = {
+export type ChatThreadsDiff = ViewFreshness & {
   kind: "chat.threads";
   parentChatId: number;
   q: string;
@@ -882,7 +993,7 @@ export type ChatThreadsDiff = {
   order: number[];
 };
 
-export type ChatMessagesDiff = {
+export type ChatMessagesDiff = ViewFreshness & {
   kind: "chat.messages";
   chatId: number;
   status: ViewStatus;
@@ -893,7 +1004,7 @@ export type ChatMessagesDiff = {
   remove: number[];
 };
 
-export type RefsBatchDiff = {
+export type RefsBatchDiff = ViewFreshness & {
   kind: "refs.batch";
   status: ViewStatus;
   error: string | null;
@@ -901,7 +1012,7 @@ export type RefsBatchDiff = {
   remove: string[];
 };
 
-export type BotsListDiff = {
+export type BotsListDiff = ViewFreshness & {
   kind: "bots.list";
   status: ViewStatus;
   error: string | null;
@@ -912,7 +1023,7 @@ export type BotsListDiff = {
   order: string[];
 };
 
-export type NodesListDiff = {
+export type NodesListDiff = ViewFreshness & {
   kind: "nodes.list";
   status: ViewStatus;
   error: string | null;
@@ -956,6 +1067,7 @@ export type TouchScope =
   | "routines"
   | "tunnels"
   | "pins"
+  | "inbox"
   | "stats"
   | { kind: "chat.messages"; chatId: number }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
@@ -1055,6 +1167,11 @@ export type HubAction =
   | ({ type: "addPin" } & PinAddBody)
   | ({ type: "setPin"; item: string } & PinSetBody)
   | { type: "removePin"; item: string }
+  | { type: "readInbox"; group?: string; all?: true; upto: number }
+  | { type: "archiveInbox"; group: string; upto: number }
+  | { type: "unarchiveInbox"; body: InboxArchived }
+  | { type: "unreadInbox"; group: string }
+  | { type: "listInboxEvents"; group: string; before?: number; archived?: boolean }
   | ManageAction;
 
 export type HubActionResult<A extends HubAction = HubAction> =
@@ -1106,12 +1223,29 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                   ? Result<null>
                                   : A extends { type: "addPin" | "setPin" | "removePin" }
                                     ? Result<PinList>
-                                    : A extends { type: infer K extends ManageType }
+                                    : A extends { type: "readInbox" }
+                                      ? Result<InboxReadResult>
+                                      : A extends { type: "archiveInbox" }
+                                        ? Result<InboxArchived>
+                                        : A extends { type: "unarchiveInbox" }
+                                          ? Result<InboxUnarchiveResult>
+                                          : A extends { type: "unreadInbox" }
+                                            ? Result<InboxUnreadResult>
+                                            : A extends { type: "listInboxEvents" }
+                                              ? Result<InboxEvents>
+                                              : A extends { type: infer K extends ManageType }
                                     ? Result<ManageResult<K>>
                                     : Result<unknown>;
 
 export type HubOptions = {
-  transport: AxeTransport;
+  /** Transport for server requests; defaults to `link` when `link` is given. */
+  transport?: AxeTransport;
+  /** Server connection owned by the hub (state, events, foreground/background, network change). */
+  link?: HubLink;
+  /** Local device store (memory in tests, SQLite on phone/Desktop). */
+  store?: HubStore | null;
+  /** Close the socket while the app is in the background (true on phone, false on Desktop). */
+  pauseInBackground?: boolean;
   clock?: HubClock;
   /** Whether the server connection is live initially (default: true). */
   connected?: boolean;
@@ -1133,6 +1267,7 @@ export type HubOptions = {
     tasks: number;
     tunnels: number;
     pins: number;
+    inbox: number;
     stats: number;
   }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */

@@ -24,17 +24,14 @@ import { cx } from "./cx";
 import { LayerHost } from "./dialog";
 import { IconShapes } from "./icon-shapes";
 import styles from "./ref-chip.module.css";
-import { taskTone, type RefView } from "@axe-os/client-core";
+import { hasRefDot, refGlyphName, taskTone, type RefView } from "@axe-os/client-core";
 
 /** The shared glyph per kind; a kind of a newer server has none. */
 const GLYPHS: Record<string, Icon | undefined> = refIcons;
 
-const glyphName = (v: RefView) =>
-  v.status === "missing" ? (v.kind === "chat" ? "lock" : "missing") : v.kind === "doc" && v.meta[0] === "Folder" ? "folder" : v.kind;
-
 /** The kind's glyph (decorative). */
 export function RefGlyph({ view, className }: { view: RefView; className?: string }) {
-  const g = GLYPHS[glyphName(view)];
+  const g = GLYPHS[refGlyphName(view)];
   if (!g) return null;
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={cx(styles.glyph, className)}>
@@ -54,8 +51,8 @@ export const refLabel = (v: RefView) =>
 
 function Lead({ view }: { view: RefView }) {
   // A state dot for what has a live state, else the kind's glyph.
-  if (view.status === "found" && view.tone && ["task", "bot", "service", "tunnel", "goal", "routine"].includes(view.kind))
-    return <span className={styles.dot} data-tone={view.tone} aria-hidden="true" />;
+  if (hasRefDot(view))
+    return <span className={styles.dot} data-tone={view.tone!} aria-hidden="true" />;
   if (view.status === "loading") return <span className={styles.dot} data-tone="muted" aria-hidden="true" />;
   return <RefGlyph view={view} />;
 }

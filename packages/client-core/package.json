@@ -16,6 +16,8 @@
     "./fleet-nodes": "./src/fleet-nodes.ts",
     "./node-manage": "./src/node-manage.ts",
     "./overviews": "./src/overviews.ts",
+    "./pulse-lists": "./src/pulse-lists.ts",
+    "./pulse-stats": "./src/pulse-stats.ts",
     "./routing": "./src/routing.ts",
     "./rules": "./src/rules.ts",
     "./runtime-rows": "./src/runtime-rows.ts",

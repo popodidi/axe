@@ -48,6 +48,7 @@ const tick = (ms = 600) => act(() => jest.advanceTimersByTimeAsync(ms));
 async function launch() {
   await renderRouter("./src/app");
   await waitFor(() => expect(session.getState().conn.status).toBe("connected"), LONG);
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, LONG));
   await screen.findByTestId("chat-c2", undefined, LONG);
   await tick();
 }

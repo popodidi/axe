@@ -268,13 +268,11 @@ test("a notification click opens its item in the app once, whatever the window i
       await page.keyboard.press("Escape");
       await expect(modal).toHaveCount(0);
 
-      // A service's menu bar row: its Control Plane page, signed in.
+      // A service's menu bar row: its native service preview (never a web portal page).
       await notify(app, { id: 200 + i, kind: "service.failed", source_ref: "service:status-page", title: "Service failed · status-page" });
       await jumpRow(app, 200 + i);
-      await expect(modal).toHaveAttribute("data-kind", "browser");
-      await expect
-        .poll(() => app.evaluate(() => (globalThis as unknown as Main).__axeDesktop.browserViews.inspect().views.map((v) => v.url)), { timeout: 15_000 })
-        .toEqual([`${axe.url}/services/status-page`]);
+      await expect(modal).toHaveAttribute("data-kind", "service");
+      await expect(modal).toContainText("status-page");
       await shot(page, `${theme}-7-service-notification`);
       await page.keyboard.press("Escape");
       await expect(modal).toHaveCount(0);

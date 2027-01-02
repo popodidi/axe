@@ -625,7 +625,9 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVICE_INBOX_OPS_RS = 198 [(name) = "axe-service/inbox_ops.rs"];
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TASK_MBT_RS = 199 [(name) = "axe-server/server/node_link/task_mbt.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_AGENT_RUN_RS = 200 [(name) = "axe-core/telemetry/agent_run.rs"];
-  SOURCE_FILE_AXE_CORE_TELEMETRY_SCALE_RS = 201 [(name) = "axe-core/telemetry/scale.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_SERVICE_MBT_RS = 201 [(name) = "axe-server/server/node_link/service_mbt.rs"];
+  SOURCE_FILE_AXE_NODE_SHELL_ENV_RS = 202 [(name) = "axe-node/shell_env.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SCALE_RS = 203 [(name) = "axe-core/telemetry/scale.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -797,6 +799,9 @@ enum Channel {
   CHANNEL_END_LIVE = 164 [(name) = "end-live"];
   CHANNEL_LIVE_TEXT = 165 [(name) = "live-text"];
   CHANNEL_WINDOW_CLOSED = 166 [(name) = "window-closed"];
+  CHANNEL_GET_SYNC_STATE = 167 [(name) = "get-sync-state"];
+  CHANNEL_SYNC_STATE = 168 [(name) = "sync-state"];
+  CHANNEL_NETWORK_CHANGED = 169 [(name) = "network-changed"];
 }
 
 // What you did to the data the window shows.
@@ -862,6 +867,11 @@ enum Action {
   ACTION_ADDRULE = 58 [(name) = "addRule"];
   ACTION_REMOVERULE = 59 [(name) = "removeRule"];
   ACTION_FINDMESSAGES = 60 [(name) = "findMessages"];
+  ACTION_READINBOX = 61 [(name) = "readInbox"];
+  ACTION_ARCHIVEINBOX = 62 [(name) = "archiveInbox"];
+  ACTION_UNARCHIVEINBOX = 63 [(name) = "unarchiveInbox"];
+  ACTION_UNREADINBOX = 64 [(name) = "unreadInbox"];
+  ACTION_LISTINBOXEVENTS = 65 [(name) = "listInboxEvents"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
@@ -1409,6 +1419,52 @@ enum Control {
   CONTROL_UPDATE_FAILURE = 540 [(name) = "update-failure"];
   CONTROL_UPDATE_MANUAL = 541 [(name) = "update-manual"];
   CONTROL_UPDATE_RETRY = 542 [(name) = "update-retry"];
+  CONTROL_INBOX_EARLIER_LIST = 543 [(name) = "inbox-earlier-list"];
+  CONTROL_INBOX_EMPTY = 544 [(name) = "inbox-empty"];
+  CONTROL_INBOX_ERROR = 545 [(name) = "inbox-error"];
+  CONTROL_INBOX_LOADING = 546 [(name) = "inbox-loading"];
+  CONTROL_INBOX_MARK_ALL_READ = 547 [(name) = "inbox-mark-all-read"];
+  CONTROL_INBOX_NEW_LIST = 548 [(name) = "inbox-new-list"];
+  CONTROL_INBOX_OFFLINE = 549 [(name) = "inbox-offline"];
+  CONTROL_INBOX_OFFLINE_BANNER = 550 [(name) = "inbox-offline-banner"];
+  CONTROL_INBOX_RAIL = 551 [(name) = "inbox-rail"];
+  CONTROL_INBOX_RAIL_SCROLL = 552 [(name) = "inbox-rail-scroll"];
+  CONTROL_INBOX_ROW = 553 [(name) = "inbox-row"];
+  CONTROL_INBOX_WORKING_STRIP = 554 [(name) = "inbox-working-strip"];
+  CONTROL_RAIL_INBOX_COUNT = 555 [(name) = "rail-inbox-count"];
+  CONTROL_RAIL_TAB_BOTS = 556 [(name) = "rail-tab-bots"];
+  CONTROL_RAIL_TAB_INBOX = 557 [(name) = "rail-tab-inbox"];
+  CONTROL_RAIL_TAB_SWITCH = 558 [(name) = "rail-tab-switch"];
+  CONTROL_TASK_ESCALATION = 559 [(name) = "task-escalation"];
+  CONTROL_INBOX_ARCHIVE = 560 [(name) = "inbox-archive"];
+  CONTROL_INBOX_ARCHIVED_BACK = 561 [(name) = "inbox-archived-back"];
+  CONTROL_INBOX_ARCHIVED_BAR = 562 [(name) = "inbox-archived-bar"];
+  CONTROL_INBOX_ARCHIVED_EMPTY = 563 [(name) = "inbox-archived-empty"];
+  CONTROL_INBOX_ARCHIVED_LIST = 564 [(name) = "inbox-archived-list"];
+  CONTROL_INBOX_ARCHIVED_TOGGLE = 565 [(name) = "inbox-archived-toggle"];
+  CONTROL_INBOX_TOGGLE_READ = 566 [(name) = "inbox-toggle-read"];
+  CONTROL_INBOX_UNARCHIVE = 567 [(name) = "inbox-unarchive"];
+  CONTROL_NOTICE_BOT_CHAT = 568 [(name) = "notice-bot-chat"];
+  CONTROL_NOTICE_ITEM = 569 [(name) = "notice-item"];
+  CONTROL_NOTICE_PREVIEW = 570 [(name) = "notice-preview"];
+  CONTROL_ROUTINE_ABOUT_TASK = 571 [(name) = "routine-about-task"];
+  CONTROL_ROUTINE_BOT_CHAT = 572 [(name) = "routine-bot-chat"];
+  CONTROL_ROUTINE_MISSING = 573 [(name) = "routine-missing"];
+  CONTROL_ROUTINE_PRESET = 574 [(name) = "routine-preset"];
+  CONTROL_ROUTINE_RUNS = 575 [(name) = "routine-runs"];
+  CONTROL_ROUTINE_RUNS_EMPTY = 576 [(name) = "routine-runs-empty"];
+  CONTROL_ROUTINE_RUNS_ERROR = 577 [(name) = "routine-runs-error"];
+  CONTROL_SERVICE_BOT_CHAT = 578 [(name) = "service-bot-chat"];
+  CONTROL_SERVICE_EVENTS = 579 [(name) = "service-events"];
+  CONTROL_SERVICE_LOG = 580 [(name) = "service-log"];
+  CONTROL_SERVICE_PRESET = 581 [(name) = "service-preset"];
+  CONTROL_SERVICE_WHAT_HAPPENED = 582 [(name) = "service-what-happened"];
+  CONTROL_INBOX_EVENT = 583 [(name) = "inbox-event"];
+  CONTROL_INBOX_STACK_DRAWER = 584 [(name) = "inbox-stack-drawer"];
+  CONTROL_INBOX_STACK_EVENTS = 585 [(name) = "inbox-stack-events"];
+  CONTROL_INBOX_STACK_MORE = 586 [(name) = "inbox-stack-more"];
+  CONTROL_INBOX_STACK_PILL = 587 [(name) = "inbox-stack-pill"];
+  CONTROL_INBOX_STACK_TOGGLE = 588 [(name) = "inbox-stack-toggle"];
 }
 
 // A key chord the app acts on. No other key is looked at.
@@ -1455,6 +1511,8 @@ enum Pane {
   PANE_CUSTOM = 15;
   PANE_RUN = 16;
   PANE_TERMINAL = 17;
+  PANE_SERVICE = 18;
+  PANE_ROUTINE = 19;
 }
 
 // An HTTP method.

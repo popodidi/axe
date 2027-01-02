@@ -8,18 +8,22 @@ import { ServerLink, type ConnState } from "@axe-os/client-core";
 import type { DocCommentWrite } from "@axe-os/client-core/doc-comments";
 import { botWrites } from "@axe-os/client-core/bot-manage";
 import { refusals } from "@axe-os/client-core/writes";
-import { AxeDataHub, type HubAction, type HubEvent } from "@axe-os/data-hub";
+import { AxeDataHub, type HubAction, type HubStore, type StoreUsage, type SyncState } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { Alert, AppState, type AppStateStatus } from "react-native";
 import { speech } from "../modules/dictation";
+import { watchNetwork } from "../modules/network";
 import { version } from "../package.json";
 import { Dictation } from "./dictation";
-import { forgetFiles } from "./files-kept";
+import { dropKeptFile, forgetFiles, setFileStore, sweepTempFiles } from "./files-kept";
+import { SqliteHubStore } from "./hub-store";
+import { leftOver } from "./pick";
 import { Pins } from "./pins";
 import { Presses } from "./presses";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
+import { Attachments, type Upload } from "./attachments";
 import { Writing } from "./writing";
 
 /** `url` has the scheme it answered with: `http:` only after the person allowed it, so HTTPS never falls back. */
@@ -30,6 +34,7 @@ export type SessionState = {
   ready: boolean;
   server: Server | null;
   conn: ConnState;
+  sync: SyncState;
 };
 
 const STORE = "axe.server";
@@ -46,19 +51,6 @@ export const SERVER = "server";
 
 /** How long a message may take over the socket after the server has it. */
 const SETTLE_MS = 2_000;
-
-const HUB_EVENTS = new Set<string>([
-  "resync",
-  "topics_changed",
-  "message",
-  "message_updated",
-  "message_deleted",
-  "chat_changed",
-  "chat_removed",
-  "thread_created",
-  "read_cursor_updated",
-  "context_state_changed",
-] satisfies HubEvent["type"][]);
 
 /** Android asks for the microphone without a reason. */
 const explain = () =>
@@ -93,6 +85,7 @@ export function readServer(text: string | null): Server | null {
 export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
+  readonly attachments: Attachments;
   readonly writing: Writing;
   readonly dictation: Dictation;
   readonly presses: Presses;
@@ -102,6 +95,7 @@ export class Session {
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
+  private hubStore: HubStore | null = null;
 
   constructor() {
     this.link = new ServerLink(
@@ -113,12 +107,14 @@ export class Session {
         clientVersion: version,
       },
     );
-    this.hub = new AxeDataHub({ transport: this.link, connected: false });
+    this.hub = new AxeDataHub({ link: this.link, pauseInBackground: true, connected: false });
+    this.attachments = new Attachments(store, this.upload, () => this.link.state.maxBlobBytes);
     this.writing = new Writing(
       store,
       () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
-      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
-      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments: [], idempotencyKey, replyTo }),
+      (chatId, text, attachments, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments, idempotencyKey, replyTo }),
+      (chatId, text, attachments, idempotencyKey, replyTo) => this.hub.action({ type: "startThread", chatId, text, attachments, idempotencyKey, replyTo }),
+      this.attachments,
     );
     this.dictation = new Dictation({ speech, writing: this.writing, store, explain, inFront });
     this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
@@ -130,16 +126,25 @@ export class Session {
       if (!r.ok) this.hub.touch("pins", { force: true });
       return r;
     });
-    this.snapshot = { ready: false, server: null, conn: this.link.state };
+    this.snapshot = { ready: false, server: null, conn: this.link.state, sync: this.hub.getSyncState() };
+    this.hub.subscribeSync((sync) => this.set({ sync }));
     this.link.onState((conn) => {
       // Connected again: another key, or a newer server.
-      if (conn.status === "connected" && this.snapshot.conn.status !== "connected") this.refused.forget(SERVER);
-      this.hub.setPrincipal(conn.principal);
-      this.hub.setConnected(conn.status === "connected" || conn.status === "reconnecting");
+      const back = conn.status === "connected" && this.snapshot.conn.status !== "connected";
+      if (back) {
+        this.refused.forget(SERVER);
+        this.saveServerFacts(conn);
+      }
+      if (conn.status === "unauthorized" && this.snapshot.conn.status !== "unauthorized") {
+        // Key was revoked: delete local store and cached files immediately.
+        this.destroyStore();
+        forgetFiles();
+        this.hub.reset();
+      }
       this.set({ conn });
+      if (back) this.catchUp();
     });
     this.link.onEvent((e) => {
-      if (HUB_EVENTS.has(e.type)) this.hub.applyEvent(e as HubEvent);
       if (e.type === "message" && flagsOf(e.message).idempotency_key) this.writing.arrived(e.chat_id, [e.message]);
     });
   }
@@ -176,11 +181,80 @@ export class Session {
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */
   async open() {
-    forgetFiles();
+    sweepTempFiles();
     const server = readServer(await SecureStore.getItemAsync(STORE, KEEP).catch(() => null));
-    this.set({ ready: true, server });
+    this.writing.sweep();
     if (server) this.use(server);
+    this.set({ ready: true, server });
     AppState.addEventListener("change", (s) => this.onAppState(s));
+    watchNetwork(() => {
+      if (this.snapshot.server) this.hub.networkChanged();
+    });
+  }
+
+  private openStore(server: Server) {
+    if (this.hubStore && this.hubStore.server === server.url) return;
+    if (this.hubStore) {
+      this.hub.setStore(null);
+      setFileStore(null);
+      this.hubStore.close?.();
+      this.hubStore = null;
+    }
+    try {
+      const next = SqliteHubStore.open(server.url);
+      this.hubStore = next;
+      setFileStore(next);
+      this.hub.setStore(next);
+    } catch {
+      // If SQLite cannot open (e.g. disk full), the app still runs in memory.
+    }
+  }
+
+  private destroyStore() {
+    const old = this.hubStore;
+    this.hubStore = null;
+    this.hub.setStore(null);
+    setFileStore(null);
+    if (old) {
+      try {
+        for (const sha of old.destroy()) dropKeptFile(sha);
+      } catch {
+        // Non-fatal.
+      }
+    }
+  }
+
+  private saveServerFacts(conn: ConnState) {
+    if (!this.hubStore) return;
+    try {
+      const json = JSON.stringify({
+        capabilities: conn.capabilities,
+        serverVersion: conn.serverVersion,
+      });
+      const now = Date.now();
+      this.hubStore.putView({
+        key: "server.facts",
+        kind: "server.facts",
+        seen: null,
+        readAt: now,
+        usedAt: now,
+        bytes: json.length,
+        json,
+      });
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private readServerFacts() {
+    if (!this.hubStore) return undefined;
+    try {
+      const v = this.hubStore.getView("server.facts");
+      if (!v) return undefined;
+      return JSON.parse(v.json) as { capabilities?: string[]; serverVersion?: string };
+    } catch {
+      return undefined;
+    }
   }
 
   private use(server: Server) {
@@ -188,19 +262,27 @@ export class Session {
     this.pins.forget();
     this.hub.setConnected(false);
     this.hub.reset();
-    void this.link.configure({ serverUrl: server.url, bearerToken: server.key });
+    this.openStore(server);
+    void this.link.configure({ serverUrl: server.url, bearerToken: server.key, savedFacts: this.readServerFacts() });
   }
 
   async connect(server: Server) {
+    const prev = this.snapshot.server;
+    if (prev && prev.url === server.url && prev.key !== server.key) {
+      // Different key for the same server may have different permissions: drop old cached data.
+      this.destroyStore();
+      forgetFiles();
+    }
     await SecureStore.setItemAsync(STORE, JSON.stringify(server), KEEP);
     this.set({ server });
     this.use(server);
   }
 
-  /** Forgets the server, its key, what was written for it and the files opened from it. */
+  /** Forgets the server, its key, what was written for it, the local store and the files opened from it. */
   async disconnect() {
     this.dictation.leave();
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
+    this.destroyStore();
     forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
     this.pins.forget();
@@ -208,6 +290,29 @@ export class Session {
     this.hub.setConnected(false);
     this.hub.reset();
     this.set({ server: null });
+  }
+
+  /** Bytes currently used by the local store (text + cached files). */
+  storageUsage(): StoreUsage {
+    try {
+      return this.hubStore?.usage() ?? { textBytes: 0, fileBytes: 0, totalBytes: 0 };
+    } catch {
+      return { textBytes: 0, fileBytes: 0, totalBytes: 0 };
+    }
+  }
+
+  /** Clears cached server data and files while keeping unsent messages and drafts. */
+  clearCache() {
+    this.hub.flushStore();
+    if (this.hubStore) {
+      try {
+        for (const sha of this.hubStore.clear()) dropKeptFile(sha);
+      } catch {
+        // Non-fatal.
+      }
+    }
+    forgetFiles();
+    this.hub.reset();
   }
 
   /** Changes a bot. Nothing is sent without the connection, or later; why it was refused is thrown in plain words (`Refusal`). */
@@ -219,6 +324,28 @@ export class Session {
     if (!server) return Promise.reject(new Error("Not connected"));
     return fetch(`${server.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${server.key}` }, redirect: "error", signal });
   }
+
+  /** The server is there again, or for the first time since the app started. */
+  private catchUp() {
+    this.writing.resume();
+    if (this.asked) return;
+    this.asked = true;
+    void leftOver(store).then((left) => left && this.writing.addFiles(left.box, left.picked));
+  }
+  private asked = false;
+
+  /** Sends a file from the phone's own storage: the system reads it, however large. */
+  private upload: Upload = async (file, mime, signal, onPart) => {
+    const { server } = this.snapshot;
+    if (!server) throw new Error("Not connected");
+    return file.upload(`${server.url}/api/blobs`, {
+      headers: { authorization: `Bearer ${server.key}`, "content-type": mime },
+      // The system's own background uploads would wait for a lost network without a word.
+      sessionType: "foreground",
+      signal,
+      onProgress: ({ bytesSent, totalBytes }) => onPart(totalBytes > 0 ? bytesSent / totalBytes : 0),
+    });
+  };
 
   async comment(write: Exclude<DocCommentWrite, { op: "ask" }>) {
     if (this.snapshot.conn.status !== "connected") return "Not connected";
@@ -233,7 +360,11 @@ export class Session {
   desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);
   openOnDesktop = (clientId: string, target: string) => this.link.openOnDesktop(clientId, target);
 
-  retry = () => void this.link.retry();
+  retry = () => this.hub.retry();
+
+  networkChanged = () => {
+    if (this.snapshot.server) this.hub.networkChanged();
+  };
 
   onAppState(s: AppStateStatus) {
     if (s === "background") this.dictation.leave();
@@ -241,10 +372,17 @@ export class Session {
     // `inactive` is a glance at the app switcher or a system prompt: the socket stays.
     if (s === "background" && !this.away) {
       this.away = true;
-      if (this.snapshot.server) this.link.pause();
+      if (this.snapshot.server) {
+        this.hub.setForeground(false);
+        try {
+          for (const sha of this.hubStore?.prune() ?? []) dropKeptFile(sha);
+        } catch {
+          // Non-fatal.
+        }
+      }
     } else if (s === "active" && this.away) {
       this.away = false;
-      if (this.snapshot.server && this.snapshot.conn.status !== "unauthorized") void this.link.start();
+      if (this.snapshot.server) this.hub.setForeground(true);
     }
   }
 }

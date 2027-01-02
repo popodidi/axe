@@ -206,9 +206,13 @@ row; patches never are.
 - **Where.** `cli_dir` (default `~/.local/state/axe/clis`; `$AXE_CLI_DIR`
   wins) holds `<harness>/<version>/` per installed version and
   `bin/<bin>`, a link to the current one, which `axe node` puts first on
-  its `PATH` at start. Every run, login and probe finds the node's own
-  copy first. The node keeps the current version and the one it replaced,
-  and removes older ones.
+  its `PATH` at start (after an app bundle's `Contents/Resources/bin`, if
+  bundled). Every run, login and probe finds the node's own copy first.
+  `axe node` also installs shell startup wrappers under `shell/` (setting
+  `ZDOTDIR` for `zsh`, and wrapping `BASH_ENV` when set) so subshells keep
+  those directories first on `PATH` even after sourcing the user's
+  `~/.zshenv` or other startup files. The node keeps the current version
+  and the one it replaced, and removes older ones.
 - **Which copy runs.** The first `bin` on the `PATH` (the node's copy first)
   runs when its `--version` is in the line. A hand install in the line is
   used as it is, and so is a program that prints no version (a wrapper or a

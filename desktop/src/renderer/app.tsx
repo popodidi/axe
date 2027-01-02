@@ -52,11 +52,11 @@ import { CardStack } from "./components/card-stack";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
-import { clampRailWidth, clampWidth, createHud, FULL_RAIL_MIN_WIDTH, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { clampInboxRailWidth, clampRailWidth, clampWidth, createHud, FULL_RAIL_MIN_WIDTH, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
 import { shortcutKeycap } from "../shared/shortcuts";
 import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
-import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
+import { INBOX_RAIL_WIDTH, RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { ProfilesContext, useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
@@ -237,9 +237,15 @@ function useClientSettings(p: ProfileView | undefined) {
   const side = p?.client.companionSide ?? "right";
   const width = p?.client.sideWidth ?? SIDE_WIDTH.default;
   const railWidth = p?.client.railWidth ?? RAIL_WIDTH.default;
+  const inboxRailWidth = p?.client.inboxRailWidth ?? INBOX_RAIL_WIDTH.default;
   useEffect(() => {
-    store.setState({ side, width: clampWidth(width), railWidth: clampRailWidth(railWidth) });
-  }, [store, side, width, railWidth]);
+    store.setState({
+      side,
+      width: clampWidth(width),
+      railWidth: clampRailWidth(railWidth),
+      inboxRailWidth: clampInboxRailWidth(inboxRailWidth),
+    });
+  }, [store, side, width, railWidth, inboxRailWidth]);
 }
 
 function ProfileLinks({ children }: { children: React.ReactNode }) {
@@ -387,7 +393,21 @@ function Shell() {
     if (before === activeId) return;
     lastActive.current = activeId;
     if (!before) return;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, tour: null, layouts: false, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
+    store.setState({
+      chatId: null,
+      threadId: null,
+      threadDraft: null,
+      threadFocus: false,
+      composerFocus: null,
+      reply: null,
+      titlePopoverOpen: false,
+      tour: null,
+      layouts: false,
+      cmdk: false,
+      cmdkIntent: null,
+      cmdkNewTab: false,
+      preview: null,
+    });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state and the
@@ -645,6 +665,7 @@ function Shell() {
           ownNode={active?.node.enrollment?.name ?? null}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
+          onInboxRailWidth={(w) => void api.updateProfile(activeId, { inboxRailWidth: w })}
           drive={drive}
           flashCompanion={flashTarget === "companion" && form === "side"}
           notice={!touring && <NotifyOffer profile={activeId} inline />}

@@ -336,8 +336,8 @@ describe("⌘K", () => {
 describe("a notification click", () => {
   it.each([
     ["task:412", { kind: "task", taskId: 412 }],
-    ["service:web", { kind: "browser", url: "http://127.0.0.1:8790/services/web" }],
-    ["routine:9", { kind: "browser", url: "http://127.0.0.1:8790/routines/9" }],
+    ["service:web", { kind: "service", name: "web" }],
+    ["routine:9", { kind: "routine", routineId: 9 }],
   ])("%s opens the Preview Modal over any layout, never a browser", async (ref, preview) => {
     const t = await mount(seeded(), "full");
     act(() => t.api.clickNotification({ kind: "ref", ref }));

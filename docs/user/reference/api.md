@@ -1310,12 +1310,13 @@ release a node fetches that build as: `v<tag>` for a release, else
 `chat_kind_filter`, `chat_find` and `inbox` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
-`desktop_compat`, the Axe Desktop versions it works with: `min` and `max`
-bound the half-open range `[M.(N-4).0, M.(N+1).0)` and `recommended` is the
-server's own version (`desktop_compat` in `crates/axe-core/src/version.rs`),
+`desktop_compat` and `mobile_compat`, the Axe Desktop and Mobile versions it
+works with: `min` and `max` bound the half-open range `[M.(N-4).0, M.(N+1).0)`
+and `recommended` is the server's own version (`desktop_compat` and
+`mobile_compat` in `crates/axe-core/src/version.rs`),
 for example `{"min": "0.14.0", "max": "0.19.0", "recommended": "0.18.0"}`.
-A `sha-<commit>` build and servers from before the field omit it; a client
-reads its absence as no bound. What each protocol
+A `sha-<commit>` build and servers from before these fields omit them; a client
+reads their absence as no bound. What each protocol
 level added is listed at `PROTOCOL` in `crates/axe-core/src/version.rs`.
 `min_node_protocol` is 4, while CLIs of any level are served.
 The node, the CLI and Axe Desktop send their level on every request and

@@ -6,7 +6,7 @@ import { pctText, plural } from "@axe-os/client-core";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useFindFold } from "../../find/folds";
 import { sharePct } from "@axe-os/client-core/cost";
-import { sum, type Heat, type Stack } from "./pulse-stats";
+import { sum, type Heat, type Stack } from "@axe-os/client-core/pulse-stats";
 import styles from "./pulse-preset.module.css";
 
 export const count = (n: number) => n.toLocaleString("en-US");

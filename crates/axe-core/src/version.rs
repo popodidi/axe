@@ -120,6 +120,12 @@ pub struct Version {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub desktop_compat: Option<DesktopCompat>,
+    /// The Axe Mobile releases this server works with ([`mobile_compat`]);
+    /// absent from a `sha-<commit>` build and from servers before it, which
+    /// a client reads as unbounded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub mobile_compat: Option<DesktopCompat>,
 }
 
 /// The Axe Desktop versions a server works with: the half-open interval
@@ -163,6 +169,13 @@ pub fn desktop_compat(build: &Build) -> Option<DesktopCompat> {
         max: format!("{major}.{}.0", minor + 1),
         recommended: format!("{major}.{minor}.{patch}"),
     })
+}
+
+/// The Mobile range of a release build (`v<M>.<N>.<z>`): same window as
+/// [`desktop_compat`], so a phone can tell "update the app" from "update the
+/// server". `None` for any other build (`sha-<commit>`, a pre-release tag).
+pub fn mobile_compat(build: &Build) -> Option<DesktopCompat> {
+    desktop_compat(build)
 }
 
 /// This binary's build. `$AXE_BUILD_ARTIFACT` (for tests and rehearsals
@@ -237,6 +250,7 @@ pub fn same_build(a: &Build, b: &Build) -> bool {
 pub fn version_at(min_protocol: u32) -> Version {
     let build = build();
     let desktop_compat = desktop_compat(&build);
+    let mobile_compat = mobile_compat(&build);
     Version {
         version: build.version.clone(),
         commit: build.commit.clone(),
@@ -247,6 +261,7 @@ pub fn version_at(min_protocol: u32) -> Version {
         capabilities: CAPABILITIES.iter().map(|c| c.to_string()).collect(),
         max_blob_bytes: None,
         desktop_compat,
+        mobile_compat,
     }
 }
 

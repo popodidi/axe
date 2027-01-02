@@ -299,9 +299,15 @@
   display: grid;
   grid-template-columns: max-content max-content minmax(0, 1fr);
   gap: var(--space-2);
-  padding: var(--space-half) 0;
+  padding: var(--space-half) var(--space-1);
+  margin: 0 calc(var(--space-1) * -1);
+  border-radius: var(--radius-xs);
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
+}
+
+.activityRow[data-highlighted="true"] {
+  background: var(--accent-blue-bg);
 }
 
 .metaText {

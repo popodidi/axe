@@ -1351,8 +1351,19 @@ fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
 }
 
 /// Hands every waiting ride-along event to `run` as one capped digest wake.
-/// Called while claiming a run, so these events can never cause one.
-pub(crate) fn attach_ride(conn: &Connection, bot_id: i64, run: i64, now: i64) -> Result<()> {
+/// Called while claiming a run of context `ctx`, which takes the wake at once,
+/// so these events can never cause a run. The digest belongs to `background`:
+/// a run elsewhere leaves the events waiting.
+pub(crate) fn attach_ride(
+    conn: &Connection,
+    bot_id: i64,
+    ctx: i64,
+    run: i64,
+    now: i64,
+) -> Result<()> {
+    if crate::bot_context::key_of(conn, ctx)? != crate::bot_context::BACKGROUND {
+        return Ok(());
+    }
     let rows: Vec<(String, String, i64)> = conn
         .prepare(
             "SELECT labels, event, task_id FROM bot_feed
@@ -1370,9 +1381,10 @@ pub(crate) fn attach_ride(conn: &Connection, bot_id: i64, run: i64, now: i64) ->
         "UPDATE bot_feed SET run_id=?1 WHERE bot_id=?2 AND mode='ride' AND run_id IS NULL",
         params![run, bot_id],
     )?;
-    bot::insert_wake(
+    bot::insert_wake_in(
         conn,
         bot_id,
+        ctx,
         "wake",
         &format!("{RIDE_PREFIX}{run}"),
         None,
@@ -1459,13 +1471,21 @@ fn ride_digest(rows: &[(String, String, i64)], mark: impl Fn(i64) -> String) -> 
 }
 
 /// Undoes [`attach_ride`] for a run that did not process its prompt: the
-/// events wait for the next run, and no wake is left to trigger one.
+/// events wait for the next run, and no wake is left to trigger one. In
+/// older servers a run in a chat left its digest (`ride:<that run>`) queued in
+/// `background`, so `run` may hold digests of other runs, or its own may still
+/// be queued: the events go by the digest's key.
 pub(crate) fn detach_ride(conn: &Connection, run: i64) -> Result<()> {
-    conn.execute("UPDATE bot_feed SET run_id=NULL WHERE run_id=?1", [run])?;
+    const DIGESTS: &str = "FROM bot_wakes WHERE bot_id=(SELECT bot_id FROM bot_runs WHERE id=?1)
+           AND key LIKE 'ride:%' AND (run_id=?1 OR (run_id IS NULL AND key='ride:' || ?1))";
     conn.execute(
-        "DELETE FROM bot_wakes WHERE run_id=?1 AND key LIKE 'ride:%'",
+        &format!(
+            "UPDATE bot_feed SET run_id=NULL WHERE run_id IN
+               (SELECT CAST(substr(key, 6) AS INTEGER) {DIGESTS})"
+        ),
         [run],
     )?;
+    conn.execute(&format!("DELETE {DIGESTS}"), [run])?;
     Ok(())
 }
 

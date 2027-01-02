@@ -16,7 +16,7 @@
 
 .toast {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-1);
   padding: var(--space-cozy) var(--space-snug);
   background: var(--surface-overlay);
@@ -63,7 +63,6 @@
   flex-shrink: 0;
   width: var(--icon-size);
   height: var(--icon-size);
-  margin-top: var(--space-half);
   fill: none;
   stroke: currentcolor;
   stroke-width: 1.75;
@@ -80,9 +79,15 @@
   color: var(--status-danger);
 }
 
+.action {
+  flex-shrink: 0;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
 .close {
   color: var(--text-tertiary);
-  margin: calc(var(--space-half) * -1) calc(var(--space-half) * -1) 0 0;
+  margin-right: calc(var(--space-half) * -1);
 }
 
 .close .icon {

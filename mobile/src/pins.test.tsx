@@ -71,7 +71,8 @@ async function home() {
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
   await renderRouter("./src/app", { initialUrl: "/" });
   await rest();
-  await screen.findByText("ledger");
+  await waitFor(() => expect(session.getState().conn.status).toBe("connected"));
+  await screen.findByTestId("home-pins");
   await rest();
 }
 async function asked(during: () => Promise<unknown>) {
@@ -138,7 +139,7 @@ describe("the tiles' places", () => {
   });
 });
 
-test("the tiles stand above the chats, each with its own first content", async () => {
+test("the tiles stand on Home, each with its own first content", async () => {
   server.pins = [pin(PULSE, "wide"), pin(FLEET), pin(TASKS), pin(NOTE), pin("widget:axe.services", "wide")];
   await home();
   expect(tiles()).toEqual(pinned());
@@ -151,7 +152,8 @@ test("the tiles stand above the chats, each with its own first content", async (
   expect(within(tile("widget:axe.services")).getByText("Running")).toBeTruthy();
   expect(within(tile("widget:axe.services")).queryByText("web")).toBeNull();
   expect(within(tile("widget:axe.services")).queryAllByRole("button")).toEqual([]);
-  expect(screen.getByRole("header", { name: "Bots" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Bots", selected: false })).toBeTruthy();
 });
 
 test("each size shows as much as it has room for", async () => {
@@ -438,6 +440,53 @@ describe("the Pin tile", () => {
     await fireEvent.press(screen.getByTestId(`free-${TASKS}`));
     expect(await screen.findByText("Couldn’t pin: the list is full: at most 50 pins")).toBeTruthy();
   });
+});
+
+test("Pulse filters work and activity by bot and opens a routine’s latest task", async () => {
+  await home();
+  expect(server.requests.some((r) => r.url.includes("/stats/history"))).toBe(false);
+  await fireEvent.press(tile(PULSE));
+  await rest();
+  const list = screen.getByTestId("pulse");
+  await fireEvent(list, "layout", { nativeEvent: { layout: { width: 400, height: 700 } } });
+  await fireEvent(list, "contentSizeChange", 400, 1600);
+  await fireEvent.scroll(list, { nativeEvent: { contentOffset: { y: 740, x: 0 }, contentSize: { height: 1600, width: 400 }, layoutMeasurement: { height: 700, width: 400 } } });
+  await rest();
+  expect(await screen.findByText("$37.00")).toBeTruthy();
+  expect(screen.getByTestId("row-service-web")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("pulse-day-0"));
+  expect(screen.getByTestId("pulse-day-0").props.accessibilityState.selected).toBe(true);
+  await press("Attention", "tab");
+  expect(await screen.findByText("26 interactions")).toBeTruthy();
+  await press("Spend", "tab");
+  await press("Bot: All bots");
+  await press("harbor", "menuitem");
+  await rest();
+  expect(screen.getByLabelText("Runs live: 3")).toBeTruthy();
+  expect(await screen.findByText("$18.50")).toBeTruthy();
+  await press("Attention", "tab");
+  expect(await screen.findByText("13 interactions")).toBeTruthy();
+  expect(screen.queryByTestId("row-402")).toBeNull();
+  expect(screen.queryByTestId("row-service-web")).toBeNull();
+  expect(server.requests.some((r) => r.url.includes("/stats/attention") && r.url.includes("bot=harbor"))).toBe(true);
+  await fireEvent.press(await screen.findByTestId("row-routine-5"));
+  expect(await screen.findByRole("header", { name: "#418" })).toBeTruthy();
+});
+
+test("Pulse labels last known work during an outage and goes live again", async () => {
+  await home();
+  await fireEvent.press(tile(PULSE));
+  expect(await screen.findByLabelText("Runs live: 4")).toBeTruthy();
+  server.up = false;
+  await act(async () => server.drop());
+  await rest(8000);
+  expect(await screen.findByText("Last known work")).toBeTruthy();
+  expect(screen.getByLabelText("Last known runs: 4")).toBeTruthy();
+  expect(screen.getByTestId("row-418")).toBeTruthy();
+  server.up = true;
+  await act(async () => session.retry());
+  await rest(3000);
+  expect(await screen.findByLabelText("Runs live: 4")).toBeTruthy();
 });
 
 test("the read-only overviews have live tiles, and each opens full screen", async () => {

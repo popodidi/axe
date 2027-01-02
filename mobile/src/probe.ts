@@ -3,8 +3,9 @@
  * then plain HTTP if the person allowed it for this address. The key goes out
  * only once the address answered in the way it will be saved with.
  */
-import { compat, CLIENT_PROTOCOL, pairingRequest, PROTOCOL_HEADER } from "@axe-os/client-core";
+import { compat, CLIENT_PROTOCOL, mobileCompatRefusal, pairingRequest, PROTOCOL_HEADER } from "@axe-os/client-core";
 import type { ServerVersion } from "@axe-os/api-types";
+import { version as appVersion } from "../package.json";
 import { validKey, type Address } from "./address";
 
 export type Reply = { ok: boolean; status: number; text(): Promise<string> };
@@ -104,6 +105,8 @@ export async function probe(
   const fits = compat(ver);
   if (!fits.ok)
     return no("version", fits.reason === "client_too_old" ? `${host} needs a newer Axe. Update the app.` : `${host} runs Axe ${ver.version}, which is too old for this app. Update the server.`);
+  const rangeNo = mobileCompatRefusal(ver, host, appVersion);
+  if (rangeNo) return no("version", rangeNo.detail);
 
   const chats = await get(`${url}/api/chats?limit=1`, auth, ANSWER_MS);
   if (!chats) return no("unreachable", `${host} stopped answering. Try again.`);

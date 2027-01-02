@@ -26,6 +26,7 @@ import {
   type HubAction,
   type HubActionResult,
   type HubTopic,
+  type InboxListSnapshot,
   type NodesListSnapshot,
   type NodeSttSnapshot,
   type RefsBatchSnapshot,
@@ -151,12 +152,16 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
       return { ...spec, status: "loading", goals: [], error: null };
     case "routines.list":
       return { ...spec, status: "loading", routines: [], error: null };
+    case "routine.tasks":
+      return { ...spec, status: "loading", runs: [], error: null };
     case "tunnels.list":
       return { kind: "tunnels.list", status: "loading", tunnels: [], error: null };
     case "tunnels.detail":
       return { kind: "tunnels.detail", tunnelId: spec.tunnelId, status: "loading", tunnel: null, error: null };
     case "pins.list":
       return { kind: "pins.list", status: "loading", pins: null, error: null };
+    case "inbox.list":
+      return { kind: "inbox.list", status: "loading", count: 0, groups: null, next: null, error: null };
     case "stats.cost":
       return { ...spec, status: "loading", data: null, error: null };
     case "stats.history":
@@ -909,4 +914,26 @@ export async function hubUpdateChat(api: AxeApi, chatId: number, body: ChatEditB
 export function useHubDocsList(prefix: string | null) {
   const spec = useMemo<ViewSpec | null>(() => (prefix ? { kind: "docs.list", prefix } : null), [prefix]);
   return useHubView(spec) as DocsListSnapshot | null;
+}
+
+/** Subscribes to `inbox.list` via the Main-hosted data hub (only when the server supports `inbox`). */
+export function useHubInbox(enabled = true, archived = false) {
+  const api = useAxe();
+  const spec = useMemo<ViewSpec | null>(
+    () => (enabled ? { kind: "inbox.list", ...(archived ? { archived: true } : {}) } : null),
+    [enabled, archived],
+  );
+  const snap = useHubView(spec) as InboxListSnapshot | null;
+  const refetch = useCallback(() => {
+    if (enabled) api.hubTouch("inbox", { force: true });
+  }, [api, enabled]);
+  return {
+    snap,
+    count: snap?.count ?? 0,
+    groups: snap?.groups ?? null,
+    isPending: enabled && (!snap || snap.status === "idle" || (snap.status === "loading" && snap.groups === null)),
+    isError: snap?.status === "error",
+    error: snap?.error ?? null,
+    refetch,
+  };
 }

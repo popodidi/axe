@@ -35,6 +35,7 @@ import {
   DELETE_QUESTION,
   hasReplies,
   inlineRefs,
+  isImageAttachment,
   type LinkModifiers,
   messageActions,
   parseRef,
@@ -42,6 +43,7 @@ import {
   pressedIn,
   PressKeys,
   QUICK_REACTIONS,
+  splitAttachments,
   who,
 } from "@axe-os/client-core";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -96,11 +98,11 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
   const links = useLinkDispatch();
   const setPreview = useHud((s) => s.setPreview);
   if (!list.length) return null;
-  const images = list.filter((a) => a.mime?.startsWith("image/"));
+  const { images, files } = splitAttachments(list);
   const openBlob = (a: Attachment, e: LinkModifiers) => {
     if (links) {
       void links.openLink(`blob:${a.sha256}`, { name: a.name, ...linkOptions(e) });
-    } else if (a.mime?.startsWith("image/")) {
+    } else if (isImageAttachment(a)) {
       setPreview({ kind: "local_image", src: api.blobUrl(a.sha256), name: a.name });
     } else {
       void api.openPortal(`blob:${a.sha256}`);
@@ -130,9 +132,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
           ))}
         </div>
       )}
-      {list
-        .filter((a) => !a.mime?.startsWith("image/"))
-        .map((a) =>
+      {files.map((a) =>
           a.mime === DRAFT_TYPE && by.startsWith("bot:") ? (
             <ReportCard key={a.sha256} blob={a.sha256} by={by.slice(4)} at={at} />
           ) : a.mime?.startsWith("video/") ? (
