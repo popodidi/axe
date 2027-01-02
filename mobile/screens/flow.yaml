@@ -21,6 +21,11 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 30000 }
 - extendedWaitUntil: { visible: "Fleet, .*", timeout: 10000 }
 - takeScreenshot: 3-home-${MODE}
+- runFlow:
+    file: inbox.yaml
+    env: { MODE: "${MODE}" }
+- tapOn: { id: "tab-home" }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
 - runFlow: doc.yaml
 - tapOn: { id: "tab-bots" }
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }

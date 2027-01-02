@@ -17,7 +17,8 @@ import { store } from "./store";
 import { GUTTER, useTheme } from "./theme";
 import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile, Unread, useOpenThread } from "./threads";
 import { HomePins } from "./tiles/home-pins";
-import { Glyph, homeIcon, Mark, plusIcon, useScale } from "./ui/glyphs";
+import { InboxTab } from "./inbox";
+import { Glyph, homeIcon, inboxIcon, Mark, plusIcon, useScale } from "./ui/glyphs";
 import { Menu, MenuItem } from "./ui/menu";
 import { Action, ConnNote, connLabel, Fade, Notice, SyncLine } from "./ui/parts";
 import { T } from "./ui/text";
@@ -27,16 +28,17 @@ const ROW = 60;
 const BAR = 60;
 const TAB_KEY = "home.tab";
 
-export type HomeTab = "home" | "bots";
+export type HomeTab = "home" | "bots" | "inbox";
 
 const TABS = [
   { id: "home", label: "Home", icon: homeIcon },
   { id: "bots", label: "Bots", icon: kindIcons.chat },
+  { id: "inbox", label: "Inbox", icon: inboxIcon },
 ] as const;
 
 const savedTab = (): HomeTab | null => {
   const v = store.read(TAB_KEY);
-  return v === "home" || v === "bots" ? v : null;
+  return v === "home" || v === "bots" || v === "inbox" ? v : null;
 };
 
 /** Which chats show their threads; kept while the app runs. */
@@ -226,6 +228,10 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
   const { pins, loading: asking } = usePins(homeInSight);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const botsList = useRef<FlatList<Line>>(null);
+  const inboxList = useRef<FlatList<never>>(null);
+  const inboxSupported = !conn.capabilities.length || conn.capabilities.includes("inbox");
+  const inbox = useView(inboxSupported ? { kind: "inbox.list" } : null, inSight);
+  const inboxCount = inboxSupported && inbox?.groups ? inbox.count : 0;
   const [arranging, setArranging] = useState(false);
   const [holding, setHolding] = useState(false);
   const some = !!pins?.length;
@@ -234,7 +240,8 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
     (next: HomeTab) => {
       if (next === tab) {
         if (next === "home") homeScroll.current?.scrollTo({ y: 0, animated: true });
-        else botsList.current?.scrollToOffset({ offset: 0, animated: true });
+        else if (next === "bots") botsList.current?.scrollToOffset({ offset: 0, animated: true });
+        else inboxList.current?.scrollToOffset({ offset: 0, animated: true });
         return;
       }
       setArranging(false);
@@ -323,7 +330,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
             </Pressable>
             <SyncLine align="left" />
           </View>
-        ) : (
+        ) : tab === "bots" ? (
           <View style={s.botsWrap}>
             <View style={s.botsRow}>
               <View style={s.title}>
@@ -338,6 +345,17 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
               </View>
               {archived}
               {plus}
+            </View>
+            <SyncLine align="left" />
+          </View>
+        ) : (
+          <View style={s.botsWrap}>
+            <View style={s.botsRow}>
+              <View style={s.title}>
+                <T size="title" weight="700" accessibilityRole="header" maxFontSizeMultiplier={1.4}>
+                  Inbox
+                </T>
+              </View>
             </View>
             <SyncLine align="left" />
           </View>
@@ -407,6 +425,9 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
             }
           />
         </View>
+        <View style={[s.fill, tab !== "inbox" && s.hidden]}>
+          <InboxTab inbox={inbox} supported={inboxSupported} now={now} visible={focused && tab === "inbox"} padBottom={padBottom} listRef={inboxList as never} />
+        </View>
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}
         {!arranging && (
@@ -417,17 +438,27 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
               <View testID="tab-bar" accessibilityRole="tablist" style={[s.tabBar, ground, { minHeight: bar, borderRadius: bar / 2 }]}>
                 {TABS.map((t) => {
                   const active = tab === t.id;
+                  const badge = t.id === "inbox" && inboxCount > 0 ? (inboxCount > 99 ? "99+" : String(inboxCount)) : null;
                   return (
                     <Pressable
                       key={t.id}
                       testID={`tab-${t.id}`}
                       accessibilityRole="tab"
-                      accessibilityLabel={t.label}
+                      accessibilityLabel={badge ? `${t.label}, ${inboxCount} new` : t.label}
                       accessibilityState={{ selected: active }}
                       onPress={() => selectTab(t.id)}
                       style={({ pressed }) => [s.tabItem, { borderRadius: Math.max(bar / 2 - 4, 20) }, active && { backgroundColor: theme.surface3 }, pressed && !active && s.pressed]}
                     >
-                      <Glyph icon={t.icon} size={20} color={active ? "textPrimary" : "textSecondary"} />
+                      <View style={s.tabIconWrap}>
+                        <Glyph icon={t.icon} size={20} color={active ? "textPrimary" : "textSecondary"} />
+                        {badge && (
+                          <View testID="tab-inbox-badge" style={[s.tabBadge, { backgroundColor: theme.textPrimary, borderColor: active ? theme.surface3 : theme.surface1 }]}>
+                            <T allowFontScaling={false} weight="700" style={[s.tabBadgeText, { color: theme.bg }]}>
+                              {badge}
+                            </T>
+                          </View>
+                        )}
+                      </View>
                       <T size="small" weight={active ? "600" : "500"} color={active ? "textPrimary" : "textSecondary"} numberOfLines={1} maxFontSizeMultiplier={1.3} style={s.tabLabel}>
                         {t.label}
                       </T>
@@ -473,6 +504,9 @@ const s = StyleSheet.create({
   tools: { marginHorizontal: GUTTER, flexDirection: "row", alignItems: "center", gap: 12 },
   tabBar: { flex: 1, flexDirection: "row", alignItems: "center", padding: 4 },
   tabItem: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center", paddingVertical: 5, paddingHorizontal: 8, gap: 2 },
+  tabIconWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
+  tabBadge: { position: "absolute", top: -5, right: -10, minWidth: 16, height: 16, borderRadius: 8, borderWidth: 1.5, paddingHorizontal: 4, alignItems: "center", justifyContent: "center" },
+  tabBadgeText: { fontSize: 10, lineHeight: 12, fontVariant: ["tabular-nums"] },
   tabLabel: { fontSize: 11, lineHeight: 14 },
   searchBtn: { alignItems: "center", justifyContent: "center" },
   chat: { flexDirection: "row", alignItems: "stretch" },

@@ -33,12 +33,12 @@ async function launch() {
   await screen.findByTestId("tab-bar", undefined, { timeout: 4000 });
 }
 
-test("fresh start opens Home with pins, Bots tab and round Search button (no Inbox tab yet)", async () => {
+test("fresh start opens Home with pins, Bots and Inbox tabs, and round Search button", async () => {
   await launch();
   expect(screen.getByTestId("tab-bar").props.accessibilityRole).toBe("tablist");
   expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Bots", selected: false })).toBeTruthy();
-  expect(screen.queryByRole("tab", { name: "Inbox" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Inbox", selected: false })).toBeTruthy();
   expect(screen.getByRole("search", { name: "Search" })).toBeTruthy();
   expect(await screen.findByTestId(`pin-${PULSE}`)).toBeTruthy();
   expect(screen.queryByTestId("chat-c1")).toBeNull();
