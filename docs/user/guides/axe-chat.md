@@ -197,6 +197,20 @@ button. Android 12 does not list languages, so there it is always the phone's.
 If you refused the microphone, tap **Open Settings** above the message box and allow
 it for Axe.
 
+## Offline on the phone
+
+The phone app keeps a local copy of the chats, messages, tasks, docs, blobs (up
+to 50 MB each), widgets, bots and nodes you opened, plus pinned items, so it
+opens with your data even in airplane mode. Anything never opened says **Not
+saved on this device**.
+
+Text is kept in the app's own folder (out of phone backups) up to 200 MB, and
+files in the system's cache folder up to 1 GB (never over 10% of free space),
+oldest use removed first. API keys, sealed form contents, run logs and search
+results are never stored. Open **Server** to see **Saved on this device** and
+**Clear** the cached copy without removing unsent messages or drafts.
+**Disconnect** or a revoked key removes all stored data and files from the phone.
+
 ## Commands
 
 Inside a bot run in an `axe_chat` context, `CHAT` defaults to that chat

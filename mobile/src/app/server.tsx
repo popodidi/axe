@@ -1,6 +1,7 @@
-import { nextTryText, syncAgo, syncClockTime, syncStatusText } from "@axe-os/client-core";
+import { formatBytes, nextTryText, syncAgo, syncClockTime, syncStatusText } from "@axe-os/client-core";
 import { controlHeight, radius } from "@axe-os/tokens";
 import { router } from "expo-router";
+import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useNow, useSession } from "../hooks";
@@ -25,6 +26,7 @@ export default function ServerScreen() {
   const { conn, server, sync } = useSession();
   const theme = useTheme();
   const now = useNow(sync.phase === "offline" ? (sync.nextTryAt ? 1_000 : 30_000) : null);
+  const [usage, setUsage] = useState(() => session.storageUsage());
   const { dot, label } = connLabel(conn);
   const title =
     sync.phase === "offline"
@@ -42,8 +44,21 @@ export default function ServerScreen() {
         ? conn.detail
         : null;
 
+  const clear = () =>
+    Alert.alert("Clear saved data?", "Cached chats, tasks, docs and files are removed from this device. Unsent messages and drafts stay.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Clear",
+        style: "destructive",
+        onPress: () => {
+          session.clearCache();
+          setUsage(session.storageUsage());
+        },
+      },
+    ]);
+
   const leave = () =>
-    Alert.alert(`Disconnect from ${conn.host}?`, "The address, its key and what you have not sent are removed from this phone.", [
+    Alert.alert(`Disconnect from ${conn.host}?`, "The address, its key, saved data and what you have not sent are removed from this phone.", [
       { text: "Cancel", style: "cancel" },
       { text: "Disconnect", style: "destructive", onPress: () => void session.disconnect().then(() => router.dismissTo("/")) },
     ]);
@@ -88,6 +103,27 @@ export default function ServerScreen() {
         )}
         <Fact name="Address" value={server?.url ?? ""} />
         {!!conn.serverVersion && <Fact name="Axe version" value={conn.serverVersion} />}
+        <View style={s.storageRow}>
+          <View style={s.storageInfo} accessible>
+            <T color="textTertiary">Saved on this device</T>
+            <T testID="storage-size" style={s.value}>
+              {formatBytes(usage.totalBytes)}
+            </T>
+          </View>
+          <Pressable
+            testID="clear-cache"
+            accessibilityRole="button"
+            accessibilityLabel="Clear saved data"
+            accessibilityState={{ disabled: usage.totalBytes === 0 }}
+            disabled={usage.totalBytes === 0}
+            onPress={clear}
+            style={({ pressed }) => [s.clearBtn, { backgroundColor: theme.surface3 }, usage.totalBytes === 0 && s.disabled, pressed && s.pressed]}
+          >
+            <T weight="600" color={usage.totalBytes === 0 ? "textTertiary" : "textPrimary"}>
+              Clear
+            </T>
+          </Pressable>
+        </View>
         {server?.url.startsWith("http:") && (
           <View style={s.state}>
             <Glyph icon={warningIcon} color="statusWarning" />
@@ -116,6 +152,10 @@ const s = StyleSheet.create({
   tryNow: { alignSelf: "flex-start", marginTop: 12, paddingHorizontal: 18, paddingVertical: 10, minHeight: controlHeight.touch, borderRadius: radius.pill, justifyContent: "center" },
   state: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, minHeight: controlHeight.touch },
   fact: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", columnGap: 16, paddingVertical: 8, minHeight: controlHeight.touch },
+  storageRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", columnGap: 16, paddingVertical: 8, minHeight: controlHeight.touch },
+  storageInfo: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, flex: 1 },
+  clearBtn: { paddingHorizontal: 16, paddingVertical: 8, minHeight: controlHeight.touch, borderRadius: radius.pill, justifyContent: "center" },
+  disabled: { opacity: 0.45 },
   value: { flexShrink: 1 },
   leave: { minHeight: controlHeight.touch, justifyContent: "center", marginTop: 12 },
   pressed: { opacity: 0.6 },

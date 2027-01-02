@@ -163,14 +163,20 @@ export function Foot({ children }: { children: ReactNode }) {
 const SLOW_MS = 300;
 
 export function Loading({ label, bare = false, slow: known = false }: { label: string; /** Among rows, which have the margin. */ bare?: boolean; /** It has said so before. */ slow?: boolean }) {
-  const { conn } = useSession();
+  const { conn, sync } = useSession();
   const [slow, setSlow] = useState(known);
   useEffect(() => {
     const t = setTimeout(() => setSlow(true), SLOW_MS);
     return () => clearTimeout(t);
   }, []);
-  // Offline nothing is on its way; the line in the header says so.
-  if (!slow || conn.status === "offline") return null;
+  if (conn.status === "offline" || sync.phase === "offline") {
+    return (
+      <T color="textSecondary" testID="not-saved" style={bare ? s.bare : s.word}>
+        Not saved on this device
+      </T>
+    );
+  }
+  if (!slow) return null;
   return (
     <T color="textTertiary" accessibilityLiveRegion="polite" style={bare ? s.bare : s.word}>
       {label}
@@ -191,11 +197,24 @@ export function Problem({ text, label = "Retry", onRetry, bare = false }: { text
   );
 }
 
-/** What to show in place of an item whose main view has nothing yet; null once it has. */
-export function missingOf(view: { status: ViewStatus; error: string | null } | null, has: boolean, loading: string, failed: string, spec: TouchScope): ReactElement | null {
-  if (has) return null;
+function Missing({ view, loading, failed, spec }: { view: { status: ViewStatus; error: string | null; refused?: boolean } | null; loading: string; failed: string; spec: TouchScope }) {
+  const { conn, sync } = useSession();
+  const offline = conn.status === "offline" || sync.phase === "offline";
   if (!view || view.status === "idle" || view.status === "loading") return <Loading label={loading} />;
+  if (offline && !view.refused) {
+    return (
+      <T color="textSecondary" testID="not-saved" style={s.word}>
+        Not saved on this device
+      </T>
+    );
+  }
   return <Problem text={`${failed}: ${view.error ?? "Not found"}`} onRetry={() => session.hub.touch(spec, { force: true })} />;
+}
+
+/** What to show in place of an item whose main view has nothing yet; null once it has. */
+export function missingOf(view: { status: ViewStatus; error: string | null; refused?: boolean } | null, has: boolean, loading: string, failed: string, spec: TouchScope): ReactElement | null {
+  if (has) return null;
+  return <Missing view={view} loading={loading} failed={failed} spec={spec} />;
 }
 
 export function Fact({ name, value }: { name: string; value: string }) {

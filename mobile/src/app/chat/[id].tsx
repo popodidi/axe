@@ -218,7 +218,7 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
   const newBot = params.bot ?? null;
   const id = newBot !== null ? 0 : Number(params.id);
   const draftRoot = params.root ? Number(params.root) : null;
-  const { conn } = useSession();
+  const { conn, sync } = useSession();
   const me = conn.principal;
   const summary = useView({ kind: "chats.summary" });
   const chats = summary?.chats ?? noChats;
@@ -483,7 +483,22 @@ function Conversation({ params, attended, onBack, box, onCreated }: Conversation
           <Fade bottom />
         </View>
       ) : (
-        <Notice title={view?.error ? "Couldn't load this chat" : loaded ? (readOnly || thread ? "No messages yet" : startWith(title)) : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
+        <Notice
+          title={
+            view?.error
+              ? "Couldn't load this chat"
+              : loaded
+                ? readOnly || thread
+                  ? "No messages yet"
+                  : startWith(title)
+                : conn.status === "offline" || sync.phase === "offline"
+                  ? "Not saved on this device"
+                  : conn.status === "connected"
+                    ? "Loading…"
+                    : ""
+          }
+          detail={view?.error ?? undefined}
+        />
       )}
       <View style={{ flexShrink: 1, paddingBottom: keyboard ? 0 : insets.bottom }}>
         {!!problem && (

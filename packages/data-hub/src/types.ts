@@ -4,6 +4,7 @@
  * Zero React or Electron dependencies.
  */
 import type { ManageAction, ManageResult, ManageType } from "./manage";
+import type { HubStore } from "./store";
 import type {
   Ask,
   BotRun,
@@ -1170,6 +1171,8 @@ export type HubOptions = {
   transport?: AxeTransport;
   /** Server connection owned by the hub (state, events, foreground/background, network change). */
   link?: HubLink;
+  /** Local device store (memory in tests, SQLite on phone/Desktop). */
+  store?: HubStore | null;
   /** Close the socket while the app is in the background (true on phone, false on Desktop). */
   pauseInBackground?: boolean;
   clock?: HubClock;

@@ -13,6 +13,59 @@ jest.mock("expo-sqlite/kv-store", () => {
   const saved = new Map<string, string>();
   return { __esModule: true, default: { saved, getItemSync: (k: string) => saved.get(k) ?? null, setItemSync: (k: string, v: string) => void saved.set(k, v) } };
 });
+jest.mock("expo-sqlite", () => {
+  const fs = require("node:fs") as typeof import("node:fs");
+  const os = require("node:os") as typeof import("node:os");
+  const path = require("node:path") as typeof import("node:path");
+  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "axe-mobile-sqlite-"));
+  const resolvePath = (name: string, dir?: string) => {
+    const sub = dir ? dir.replace(/^file:\/\//, "").replace(/[^a-zA-Z0-9._-]/g, "_") : "default";
+    const fullDir = path.join(root, sub);
+    fs.mkdirSync(fullDir, { recursive: true });
+    return path.join(fullDir, name);
+  };
+  const wrap = (db: InstanceType<typeof DatabaseSync>) => ({
+    execSync: (sql: string) => void db.exec(sql),
+    runSync: (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as never[])),
+    getFirstSync: (sql: string, params: unknown[] = []) => db.prepare(sql).get(...(params as never[])) ?? null,
+    getAllSync: (sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as never[])),
+    withTransactionSync: (fn: () => void) => {
+      db.exec("BEGIN");
+      try {
+        fn();
+        db.exec("COMMIT");
+      } catch (e) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {}
+        throw e;
+      }
+    },
+    closeSync: () => void db.close(),
+  });
+  return {
+    __root: root,
+    __reset: () => {
+      try {
+        for (const entry of fs.readdirSync(root)) {
+          fs.rmSync(path.join(root, entry), { recursive: true, force: true });
+        }
+      } catch {}
+    },
+    defaultDatabaseDirectory: path.join(root, "default"),
+    openDatabaseSync: (name: string, _opts?: unknown, dir?: string) => wrap(new DatabaseSync(resolvePath(name, dir))),
+    deleteDatabaseSync: (name: string, dir?: string) => {
+      const p = resolvePath(name, dir);
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          fs.rmSync(p + suffix, { force: true });
+        } catch {}
+      }
+    },
+  };
+});
+jest.mock("../../modules/no-backup", () => ({ excludeFromBackup: jest.fn() }));
 jest.mock("expo-file-system", () => {
   const disk = new Map<string, Uint8Array>();
   const join = (parts: (string | { uri: string })[]) => parts.map((p) => (typeof p === "string" ? p : p.uri)).join("/");
@@ -79,7 +132,7 @@ jest.mock("expo-file-system", () => {
     }
     text = async () => new TextDecoder().decode(disk.get(this.uri));
   }
-  return { disk, Directory, File, Paths: { cache: "file:///cache", document: "file:///document" } };
+  return { disk, Directory, File, Paths: { cache: "file:///cache", document: "file:///document", availableDiskSpace: 100 * 1024 ** 3 } };
 });
 /** The systems' pickers: a test says what is chosen, and whether the camera is allowed. */
 jest.mock("expo-image-picker", () => {

@@ -1,46 +1,94 @@
 /**
- * The stored files opened on this phone, in the system's cache folder: there
- * until the app starts again or the server is forgotten.
+ * The stored files opened on this phone, in the system's cache folder: kept
+ * across restarts up to 50 MB each, tracked in the local store's `files` table
+ * for size limits (1 GB / 10% free space, oldest use first), and removed on
+ * Clear, Disconnect, or revoked key. Oversized blobs (> 50 MB) go to a
+ * separate temporary folder cleared on start.
  */
 import { MAX_PICTURE_BYTES, tilePicture } from "@axe-os/client-core";
+import { STORE_MAX_BLOB_BYTES, type HubStore } from "@axe-os/data-hub";
 import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import { pictureKind } from "./photo";
 
 const folder = () => new Directory(Paths.cache, "axe-files");
+const tempFolder = () => new Directory(Paths.cache, "axe-files-tmp");
+
+let fileStore: HubStore | null = null;
+
+/** Connects the file cache to the active local store for LRU tracking and limits. */
+export function setFileStore(store: HubStore | null) {
+  fileStore = store;
+}
+
+/** Removes temporary oversized (> 50 MB) files left over from a previous run. */
+export function sweepTempFiles() {
+  try {
+    const dir = tempFolder();
+    if (dir.exists) dir.delete();
+  } catch {
+    // Cache folder may already be cleared by the system.
+  }
+}
+
+function recordFile(sha256: string, bytes: number) {
+  if (!fileStore || bytes > STORE_MAX_BLOB_BYTES) return;
+  try {
+    fileStore.putFile({ sha256, bytes, usedAt: Date.now() });
+    const evicted = fileStore.prune();
+    for (const gone of evicted) dropKeptFile(gone);
+  } catch {
+    // Non-fatal: file is still usable on disk.
+  }
+}
 
 export function forgetFiles() {
   pictures.clear();
   smallEnough.clear();
-  try {
-    const dir = folder();
-    if (dir.exists) dir.delete();
-  } catch {
-    // The system clears its cache folder by itself, too.
+  for (const dir of [folder(), tempFolder()]) {
+    try {
+      if (dir.exists) dir.delete();
+    } catch {
+      // The system clears its cache folder by itself, too.
+    }
   }
 }
 
 /** The file on this phone already, if kept. */
 export function existingKeptFile(sha256: string, name: string): File | null {
   const file = new File(new Directory(folder(), sha256), fileName(name, sha256));
-  return file.exists ? file : null;
+  if (file.exists) {
+    try {
+      fileStore?.touchFileUsed(sha256, Date.now());
+    } catch {
+      // Non-fatal.
+    }
+    return file;
+  }
+  return null;
 }
 
 /** Keeps a copy of a file the phone already has (e.g. a photo just sent), so showing it needs no download. */
 export async function keepCopy(sha256: string, name: string, source: File): Promise<void> {
   try {
+    if (!source.exists || source.size > STORE_MAX_BLOB_BYTES) return;
     const dir = new Directory(folder(), sha256);
     const file = new File(dir, fileName(name, sha256));
-    if (file.exists || !source.exists) return;
+    if (file.exists) {
+      fileStore?.touchFileUsed(sha256, Date.now());
+      return;
+    }
     dir.create({ intermediates: true, idempotent: true });
     await source.copy(file);
+    recordFile(sha256, file.size || source.size);
   } catch {
     // A miss only means it will be fetched from the server.
   }
 }
 
-/** Removes a kept file and its thumbnails (e.g. before retrying a corrupt image). */
+/** Removes a kept file and its thumbnails (e.g. before retrying a corrupt image or on eviction). */
 export function dropKeptFile(sha256: string) {
+  pictures.delete(sha256);
   for (const k of smallEnough) if (k.startsWith(`${sha256}:`)) smallEnough.delete(k);
   try {
     const dir = new Directory(folder(), sha256);
@@ -73,19 +121,57 @@ export async function docFile(name: string, content: string): Promise<File> {
 export async function keptFile(sha256: string, name: string, get: () => Promise<Response>, size?: number, onShare?: (part: number) => void): Promise<File> {
   const dir = new Directory(folder(), sha256);
   const file = new File(dir, fileName(name, sha256));
-  if (file.exists) return file;
+  if (file.exists) {
+    try {
+      fileStore?.touchFileUsed(sha256, Date.now());
+    } catch {
+      // Non-fatal.
+    }
+    return file;
+  }
+  // If the system evicted the cached file from Paths.cache, remove its stale record and download again.
+  try {
+    if (fileStore?.getFile(sha256)) fileStore.deleteFile(sha256);
+  } catch {
+    // Non-fatal.
+  }
   const r = await get();
-  if (!r.ok || !r.body) throw new Error(r.status === 404 ? "Not found" : r.status === 401 || r.status === 403 ? "Your sign-in does not allow reading it." : `HTTP ${r.status}`);
+  if (!r.ok || !r.body) {
+    if (r.status === 404 || r.status === 403) {
+      try {
+        fileStore?.deleteFile(sha256);
+      } catch {
+        // Non-fatal.
+      }
+      dropKeptFile(sha256);
+    }
+    throw new Error(r.status === 404 ? "Not found" : r.status === 401 || r.status === 403 ? "Your sign-in does not allow reading it." : `HTTP ${r.status}`);
+  }
+  const tooBig = size !== undefined && size > STORE_MAX_BLOB_BYTES;
+  const targetDir = tooBig ? new Directory(tempFolder(), `${sha256}-${++parts}`) : dir;
+  const targetFile = new File(targetDir, fileName(name, sha256));
+  let got = 0;
   const from = r.body.getReader();
-  await write(dir, file, async (put) => {
-    let got = 0;
+  await write(targetDir, targetFile, async (put) => {
     for (let next = await from.read(); !next.done; next = await from.read()) {
       await put(next.value);
       got += next.value.length;
       if (size) onShare?.(Math.min(got / size, 1));
     }
   });
-  return new File(dir, fileName(name, sha256));
+  if (!tooBig && got > STORE_MAX_BLOB_BYTES) {
+    // Larger than 50 MB without a known size header: move to temp folder so it is not kept.
+    const tmpDir = new Directory(tempFolder(), `${sha256}-${++parts}`);
+    const tmpFile = new File(tmpDir, fileName(name, sha256));
+    tmpDir.create({ intermediates: true, idempotent: true });
+    await targetFile.move(tmpFile);
+    dropKeptFile(sha256);
+    return tmpFile;
+  }
+  if (!tooBig) {
+    recordFile(sha256, got);
+  }
+  return new File(targetDir, fileName(name, sha256));
 }
 
 /** Writes a file that is there only once it is whole. */
@@ -136,13 +222,35 @@ export async function keptPicture(sha256: string, get: () => Promise<Response>):
   const dir = new Directory(folder(), sha256);
   const file = new File(dir, "tile");
   const known = pictures.get(sha256);
-  if (known && file.exists) return known;
+  if (known && file.exists) {
+    try {
+      fileStore?.touchFileUsed(sha256, Date.now());
+    } catch {
+      // Non-fatal.
+    }
+    return known;
+  }
+  if (file.exists) {
+    try {
+      const saved = await file.bytes();
+      const size = tilePicture(saved);
+      if (size) {
+        const picture = { uri: file.uri, ...size };
+        pictures.set(sha256, picture);
+        fileStore?.touchFileUsed(sha256, Date.now());
+        return picture;
+      }
+    } catch {
+      // Corrupt or unreadable: fall through to re-download.
+    }
+  }
   const r = await get();
   if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
   const bytes = await bytesOf(r, MAX_PICTURE_BYTES);
   const size = bytes && tilePicture(bytes);
   if (!size) throw new Error("No picture for a tile");
   if (!file.exists) await write(dir, file, (put) => put(bytes));
+  recordFile(sha256, bytes.byteLength);
   const picture = { uri: new File(dir, "tile").uri, ...size };
   pictures.set(sha256, picture);
   return picture;

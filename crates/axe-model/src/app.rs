@@ -3164,7 +3164,12 @@ impl App {
         a.done = true;
         let ok = e["ok"] == true.into();
         if a.ask.is_none() {
-            if ok && a.last.is_none() && matches!(a.goes_back, Some((_, true))) {
+            // When not connected, older messages already saved in the local store can be paged without an HTTP request.
+            if ok
+                && a.last.is_none()
+                && self.status == "connected"
+                && matches!(a.goes_back, Some((_, true)))
+            {
                 return Err("it loads nothing older, and there is more".into());
             }
             let further = std::mem::take(&mut a.further);

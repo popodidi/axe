@@ -26,12 +26,27 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "Offline.*", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 63-sync-offline-chat-${MODE}
-# Tap the sync line to open Server details.
+# Tap the sync line to open Server details (Settings, with storage size and Clear).
 - tapOn: { id: "sync-line" }
 - extendedWaitUntil: { visible: { id: "try-now" }, timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 3000 }
 - takeScreenshot: 64-sync-details-${MODE}
+# Cold start while offline: saved chats appear immediately from the local store.
+- stopApp
+- launchApp
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
+- extendedWaitUntil: { visible: "Offline.*", timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 66-store-cold-offline-${MODE}
+# An item never opened while online says "Not saved on this device".
+- scrollUntilVisible: { element: { id: "chat-c3" }, centerElement: true, timeout: 20000 }
+- tapOn: { id: "chat-c3" }
+- extendedWaitUntil: { visible: "Not saved on this device", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 3000 }
+- takeScreenshot: 67-store-not-saved-${MODE}
 # Blocked state: update the app.
+- tapOn: { id: "sync-line" }
+- extendedWaitUntil: { visible: { id: "try-now" }, timeout: 10000 }
 - runScript: { file: scene.js, env: { SCENE: "sync-old-app" } }
 - tapOn: { id: "try-now" }
 - extendedWaitUntil: { visible: ".*Update the app.*", timeout: 10000 }

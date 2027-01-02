@@ -8,7 +8,7 @@ import { ServerLink, type ConnState } from "@axe-os/client-core";
 import type { DocCommentWrite } from "@axe-os/client-core/doc-comments";
 import { botWrites } from "@axe-os/client-core/bot-manage";
 import { refusals } from "@axe-os/client-core/writes";
-import { AxeDataHub, type HubAction, type SyncState } from "@axe-os/data-hub";
+import { AxeDataHub, type HubAction, type HubStore, type StoreUsage, type SyncState } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { Alert, AppState, type AppStateStatus } from "react-native";
@@ -16,7 +16,8 @@ import { speech } from "../modules/dictation";
 import { watchNetwork } from "../modules/network";
 import { version } from "../package.json";
 import { Dictation } from "./dictation";
-import { forgetFiles } from "./files-kept";
+import { dropKeptFile, forgetFiles, setFileStore, sweepTempFiles } from "./files-kept";
+import { SqliteHubStore } from "./hub-store";
 import { leftOver } from "./pick";
 import { Pins } from "./pins";
 import { Presses } from "./presses";
@@ -94,6 +95,7 @@ export class Session {
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
+  private hubStore: HubStore | null = null;
 
   constructor() {
     this.link = new ServerLink(
@@ -129,7 +131,16 @@ export class Session {
     this.link.onState((conn) => {
       // Connected again: another key, or a newer server.
       const back = conn.status === "connected" && this.snapshot.conn.status !== "connected";
-      if (back) this.refused.forget(SERVER);
+      if (back) {
+        this.refused.forget(SERVER);
+        this.saveServerFacts(conn);
+      }
+      if (conn.status === "unauthorized" && this.snapshot.conn.status !== "unauthorized") {
+        // Key was revoked: delete local store and cached files immediately.
+        this.destroyStore();
+        forgetFiles();
+        this.hub.reset();
+      }
       this.set({ conn });
       if (back) this.catchUp();
     });
@@ -170,15 +181,80 @@ export class Session {
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */
   async open() {
-    forgetFiles();
+    sweepTempFiles();
     const server = readServer(await SecureStore.getItemAsync(STORE, KEEP).catch(() => null));
     this.writing.sweep();
-    this.set({ ready: true, server });
     if (server) this.use(server);
+    this.set({ ready: true, server });
     AppState.addEventListener("change", (s) => this.onAppState(s));
     watchNetwork(() => {
       if (this.snapshot.server) this.hub.networkChanged();
     });
+  }
+
+  private openStore(server: Server) {
+    if (this.hubStore && this.hubStore.server === server.url) return;
+    if (this.hubStore) {
+      this.hub.setStore(null);
+      setFileStore(null);
+      this.hubStore.close?.();
+      this.hubStore = null;
+    }
+    try {
+      const next = SqliteHubStore.open(server.url);
+      this.hubStore = next;
+      setFileStore(next);
+      this.hub.setStore(next);
+    } catch {
+      // If SQLite cannot open (e.g. disk full), the app still runs in memory.
+    }
+  }
+
+  private destroyStore() {
+    const old = this.hubStore;
+    this.hubStore = null;
+    this.hub.setStore(null);
+    setFileStore(null);
+    if (old) {
+      try {
+        for (const sha of old.destroy()) dropKeptFile(sha);
+      } catch {
+        // Non-fatal.
+      }
+    }
+  }
+
+  private saveServerFacts(conn: ConnState) {
+    if (!this.hubStore) return;
+    try {
+      const json = JSON.stringify({
+        capabilities: conn.capabilities,
+        serverVersion: conn.serverVersion,
+      });
+      const now = Date.now();
+      this.hubStore.putView({
+        key: "server.facts",
+        kind: "server.facts",
+        seen: null,
+        readAt: now,
+        usedAt: now,
+        bytes: json.length,
+        json,
+      });
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  private readServerFacts() {
+    if (!this.hubStore) return undefined;
+    try {
+      const v = this.hubStore.getView("server.facts");
+      if (!v) return undefined;
+      return JSON.parse(v.json) as { capabilities?: string[]; serverVersion?: string };
+    } catch {
+      return undefined;
+    }
   }
 
   private use(server: Server) {
@@ -186,19 +262,27 @@ export class Session {
     this.pins.forget();
     this.hub.setConnected(false);
     this.hub.reset();
-    void this.link.configure({ serverUrl: server.url, bearerToken: server.key });
+    this.openStore(server);
+    void this.link.configure({ serverUrl: server.url, bearerToken: server.key, savedFacts: this.readServerFacts() });
   }
 
   async connect(server: Server) {
+    const prev = this.snapshot.server;
+    if (prev && prev.url === server.url && prev.key !== server.key) {
+      // Different key for the same server may have different permissions: drop old cached data.
+      this.destroyStore();
+      forgetFiles();
+    }
     await SecureStore.setItemAsync(STORE, JSON.stringify(server), KEEP);
     this.set({ server });
     this.use(server);
   }
 
-  /** Forgets the server, its key, what was written for it and the files opened from it. */
+  /** Forgets the server, its key, what was written for it, the local store and the files opened from it. */
   async disconnect() {
     this.dictation.leave();
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
+    this.destroyStore();
     forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
     this.pins.forget();
@@ -206,6 +290,29 @@ export class Session {
     this.hub.setConnected(false);
     this.hub.reset();
     this.set({ server: null });
+  }
+
+  /** Bytes currently used by the local store (text + cached files). */
+  storageUsage(): StoreUsage {
+    try {
+      return this.hubStore?.usage() ?? { textBytes: 0, fileBytes: 0, totalBytes: 0 };
+    } catch {
+      return { textBytes: 0, fileBytes: 0, totalBytes: 0 };
+    }
+  }
+
+  /** Clears cached server data and files while keeping unsent messages and drafts. */
+  clearCache() {
+    this.hub.flushStore();
+    if (this.hubStore) {
+      try {
+        for (const sha of this.hubStore.clear()) dropKeptFile(sha);
+      } catch {
+        // Non-fatal.
+      }
+    }
+    forgetFiles();
+    this.hub.reset();
   }
 
   /** Changes a bot. Nothing is sent without the connection, or later; why it was refused is thrown in plain words (`Refusal`). */
@@ -265,7 +372,14 @@ export class Session {
     // `inactive` is a glance at the app switcher or a system prompt: the socket stays.
     if (s === "background" && !this.away) {
       this.away = true;
-      if (this.snapshot.server) this.hub.setForeground(false);
+      if (this.snapshot.server) {
+        this.hub.setForeground(false);
+        try {
+          for (const sha of this.hubStore?.prune() ?? []) dropKeptFile(sha);
+        } catch {
+          // Non-fatal.
+        }
+      }
     } else if (s === "active" && this.away) {
       this.away = false;
       if (this.snapshot.server) this.hub.setForeground(true);

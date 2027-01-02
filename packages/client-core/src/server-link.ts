@@ -97,7 +97,9 @@ import {
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, compatRangeOf, maxBlobBytes, mobileCompatRefusal } from "./protocol";
 import { sttFrom } from "./stt";
 
-export type LinkConfig = { serverUrl: string; bearerToken?: string };
+export type SavedServerFacts = { principal?: string; capabilities?: string[]; serverVersion?: string };
+
+export type LinkConfig = { serverUrl: string; bearerToken?: string; savedFacts?: SavedServerFacts };
 
 /** `desktop_compat` as the server sends it: the Axe (macOS) versions it works with. */
 export type DesktopRange = { min: string; max: string; recommended: string };
@@ -332,12 +334,13 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   // ---- the connection ----------------------------------------------------
 
   protected blank(status: ConnState["status"]): ConnState {
+    const saved = this.cfg.savedFacts;
     return {
       status,
       ...this.place(this.cfg.serverUrl),
-      principal: "owner",
-      capabilities: [],
-      serverVersion: "",
+      principal: saved?.principal || "owner",
+      capabilities: saved?.capabilities ? [...saved.capabilities] : [],
+      serverVersion: saved?.serverVersion || "",
       serverProtocol: 0,
       minProtocol: 0,
       maxBlobBytes: null,
