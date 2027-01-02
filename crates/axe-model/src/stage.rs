@@ -67,7 +67,8 @@ impl Stage {
             }
             // The app connects, having had that message.
             "dial" => {
-                self.talk.clients[APP].had = num("after");
+                let newest = self.talk.chats.newest();
+                self.talk.clients[APP].had = num("after").map(|n| n.clamp(0, newest));
                 self.talk.dial(APP).into()
             }
             "cut" => {

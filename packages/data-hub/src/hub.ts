@@ -1809,6 +1809,13 @@ export class AxeDataHub {
         this.countedReplies.clear();
         this.abortAllInFlight();
         this.rereadFailed();
+        if (e.messageAt !== undefined) {
+          try {
+            this.store?.setMeta({ messageAt: e.messageAt });
+          } catch {
+            // Non-fatal.
+          }
+        }
         if (e.gap) {
           for (const s of this.messagesByChat.values()) {
             s.joins = s.apart.size === 0;
@@ -6010,18 +6017,24 @@ export class AxeDataHub {
    * change) or > 500 missed messages (`missedOverflow`).
    */
   private handleSyncHello(e: Extract<HubEvent, { type: "sync_hello" }>): void {
-    const prevBootId = this.currentBootId ?? this.store?.getMeta()?.bootId ?? null;
+    const storedMeta = this.store?.getMeta();
+    const prevBootId = this.currentBootId ?? storedMeta?.bootId ?? null;
     const bootChanged = prevBootId !== null && prevBootId !== e.bootId;
+    const messageAtReset = storedMeta != null && e.last < storedMeta.messageAt;
     this.currentBootId = e.bootId;
     this.currentTopicSeq = e.seq;
     this.lastTopicSeq = e.seq;
     try {
-      this.store?.setMeta({ bootId: e.bootId });
+      this.store?.setMeta(
+        messageAtReset || e.missedOverflow
+          ? { bootId: e.bootId, messageAt: e.last }
+          : { bootId: e.bootId },
+      );
     } catch {
       // Non-fatal.
     }
 
-    if (bootChanged || e.missedOverflow) {
+    if (bootChanged || e.missedOverflow || messageAtReset) {
       this.epoch++;
       this.countedReplies.clear();
       this.abortAllInFlight();
@@ -6043,7 +6056,7 @@ export class AxeDataHub {
         slice.seen = null;
         if (slice.updatedAt > 0) slice.updatedAt = STALE;
       }
-      if (e.missedOverflow) {
+      if (e.missedOverflow || messageAtReset) {
         for (const s of this.messagesByChat.values()) {
           s.joins = s.apart.size === 0;
           s.apart = new Set(s.ids);

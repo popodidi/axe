@@ -2853,7 +2853,7 @@ impl Feed {
             conn.query_row("SELECT COALESCE(MAX(id),0) FROM chat_messages", [], |r| {
                 r.get(0)
             })?;
-        let mut last = after.unwrap_or(newest).max(0);
+        let mut last = after.unwrap_or(newest).clamp(0, newest);
         let mut missed_overflow = false;
         if let (Some(_), Some(cap)) = (after, max_missed) {
             let cap = cap.max(0);

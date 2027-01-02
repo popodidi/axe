@@ -256,7 +256,7 @@ export type HubEvent =
   | (Tagged & { type: "context_state_changed"; bot: string; context: string })
   | { type: "topics_changed"; seq: number; topics: string[] }
   /** `gap`: messages said before it are not told: the connection had no place to go on from. */
-  | { type: "resync"; gap?: boolean }
+  | { type: "resync"; gap?: boolean; messageAt?: number }
   /** Incremental catch-up metadata from a server supporting `chat_ws_sync`. */
   | {
       type: "sync_hello";

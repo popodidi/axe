@@ -799,9 +799,12 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
             );
             return;
           }
-          // It never got as far as this before, but chats were read meanwhile.
-          const gap = this.last === null;
-          if (this.last === null || f.missed_overflow) this.last = f.last;
+          // It never got as far as this before, or the server's highest id is
+          // below our saved cursor (e.g. server reset/restored). Reset the
+          // cursor so subsequent messages are not silently dropped.
+          const reset = this.last !== null && f.last < this.last;
+          const gap = this.last === null || reset;
+          if (this.last === null || f.missed_overflow || reset) this.last = f.last;
           this.attempt = 0;
           this.dropped = false;
           this.fastFactsReady = true;
@@ -832,7 +835,9 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
             nextTryAt: null,
           });
           this.onHello(ws);
-          if (resumed && !hasSyncHello) this.emit(gap ? { type: "resync", gap } : { type: "resync" });
+          if ((resumed || reset) && !hasSyncHello) {
+            this.emit(reset ? { type: "resync", gap: true, messageAt: f.last } : gap ? { type: "resync", gap } : { type: "resync" });
+          }
           if (f.notifications) {
             if (this.notif === null) this.notif = f.notifications.last;
             this.emit({ type: "notifications_sync", cursor: f.notifications });

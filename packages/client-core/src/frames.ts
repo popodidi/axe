@@ -64,7 +64,7 @@ export type BridgeEvent =
       | { type: "rc_unwatch" }
       | { type: "rc_error" }
     >
-  | { type: "resync"; gap?: boolean }
+  | { type: "resync"; gap?: boolean; messageAt?: number }
   | {
       type: "sync_hello";
       bootId: string;
