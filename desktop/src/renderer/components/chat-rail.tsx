@@ -1524,12 +1524,22 @@ export type ChatRailInboxProps = {
   isError: boolean;
   error: string | null;
   selectedGroup: string | null;
+  openedGroup: string | null;
+  archivedView: boolean;
   scrollTop: number;
   keysActive: boolean;
+  previewKeysActive: boolean;
   onTabChange: (tab: RailTab) => void;
   onSelectGroup: (group: string | null) => void;
   onScrollTop: (top: number) => void;
   onOpenRow: (row: InboxRowModel, mod: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean }) => void;
+  onArchiveRow: (row: InboxRowModel, nextRow: InboxRowModel | null) => void;
+  onUnarchiveRow: (row: InboxRowModel) => void;
+  onReadRow: (row: InboxRowModel) => void;
+  onUnreadRow: (row: InboxRowModel) => void;
+  onUndoArchive: () => void;
+  onToggleArchivedView: () => void;
+  onExitArchivedView: () => void;
   onMarkAllRead: () => void;
   onRetry: () => void;
 };
@@ -2067,21 +2077,42 @@ export function ChatRail({
                   )}
                 </>
               ) : (
-                inbox && inbox.count > 0 && (
-                  <button
-                    data-command="chat.expand"
-                    type="button"
-                    className={styles.markAllRead}
-                    aria-label="Mark all read"
-                    title="Mark all read"
-                    data-testid="inbox-mark-all-read"
-                    onClick={inbox.onMarkAllRead}
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M1.5 8.5 4.6 11.6 10.6 4.8" />
-                      <path d="M7.6 11.6 14.2 4.8" />
-                    </svg>
-                  </button>
+                inbox && (
+                  <>
+                    {!inbox.archivedView && inbox.count > 0 && (
+                      <button
+                        data-command="chat.expand"
+                        type="button"
+                        className={styles.markAllRead}
+                        aria-label="Mark all read"
+                        title="Mark all read"
+                        data-testid="inbox-mark-all-read"
+                        onClick={inbox.onMarkAllRead}
+                      >
+                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                          <path d="M1.5 8.5 4.6 11.6 10.6 4.8" />
+                          <path d="M7.6 11.6 14.2 4.8" />
+                        </svg>
+                      </button>
+                    )}
+                    <button
+                      data-command="chat.expand"
+                      type="button"
+                      className={styles.markAllRead}
+                      data-active={inbox.archivedView || undefined}
+                      aria-label={inbox.archivedView ? "Back to Inbox" : "Archived"}
+                      aria-pressed={inbox.archivedView}
+                      title={inbox.archivedView ? "Back to Inbox" : "Archived"}
+                      data-testid="inbox-archived-toggle"
+                      onClick={inbox.onToggleArchivedView}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <rect x="2.2" y="2.8" width="11.6" height="2.8" rx="0.8" />
+                        <path d="M3.4 5.6v6.8a1 1 0 0 0 1 1h7.2a1 1 0 0 0 1-1V5.6" />
+                        <path d="M6.4 8.8h3.2" />
+                      </svg>
+                    </button>
+                  </>
                 )
               )}
               {overlay && onClose && (
@@ -2099,12 +2130,21 @@ export function ChatRail({
               error={inbox.error}
               offline={sync.phase === "offline"}
               selectedGroup={inbox.selectedGroup}
+              openedGroup={inbox.openedGroup}
+              archivedView={inbox.archivedView}
               scrollTop={inbox.scrollTop}
               workingBots={workingBots}
               keysActive={inbox.keysActive && !isPageActive}
+              previewKeysActive={inbox.previewKeysActive && !isPageActive}
               onSelectGroup={inbox.onSelectGroup}
               onScrollTop={inbox.onScrollTop}
               onOpenRow={inbox.onOpenRow}
+              onArchiveRow={inbox.onArchiveRow}
+              onUnarchiveRow={inbox.onUnarchiveRow}
+              onReadRow={inbox.onReadRow}
+              onUnreadRow={inbox.onUnreadRow}
+              onUndoArchive={inbox.onUndoArchive}
+              onExitArchived={inbox.onExitArchivedView}
               onRetry={inbox.onRetry}
               onEscape={() => (overlay && onClose ? onClose() : inbox.onTabChange("bots"))}
               onOpenWorkingBot={(chatId) => {

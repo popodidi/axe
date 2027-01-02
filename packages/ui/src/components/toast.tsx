@@ -33,6 +33,12 @@ function Stack({ errorAction }: { errorAction?: ReactNode }) {
               <BaseToast.Title className={styles.title} />
               <BaseToast.Description className={styles.description} />
             </BaseToast.Content>
+            {t.actionProps && (
+              <BaseToast.Action
+                className={styles.action}
+                render={<Button variant="ghost" size="sm" />}
+              />
+            )}
             {t.type === "error" && errorAction}
             <BaseToast.Close
               aria-label="Dismiss"
@@ -64,12 +70,28 @@ export function ToastProvider({ children, errorAction }: { children: ReactNode; 
   );
 }
 
+export type ToastAction = {
+  label: string;
+  onClick: () => void;
+};
+
+export type ToastOptions = {
+  /** What it is about. A newer toast about the same thing takes the place of the last. */
+  id?: string;
+  /** Custom auto-dismiss timeout in ms (defaults to `TOAST_TIMEOUT_MS`). */
+  timeout?: number;
+  /** Optional inline action button (e.g. Undo). */
+  action?: ToastAction;
+};
+
+export type ToastAbout = string | ToastOptions;
+
 export type ToastApi = {
-  /** `about`: what it is about. A newer toast about the same thing takes the place of the last. */
-  show: (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: string) => string;
-  info: (title: ReactNode, description?: ReactNode, about?: string) => string;
-  success: (title: ReactNode, description?: ReactNode, about?: string) => string;
-  error: (title: ReactNode, description?: ReactNode, about?: string) => string;
+  /** `about`: what it is about, or options (`{ id, timeout, action }`). */
+  show: (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: ToastAbout) => string;
+  info: (title: ReactNode, description?: ReactNode, about?: ToastAbout) => string;
+  success: (title: ReactNode, description?: ReactNode, about?: ToastAbout) => string;
+  error: (title: ReactNode, description?: ReactNode, about?: ToastAbout) => string;
   dismiss: (id: string) => void;
 };
 
@@ -77,8 +99,25 @@ export type ToastApi = {
 export function useToast(): ToastApi {
   const manager = BaseToast.useToastManager();
   return useMemo(() => {
-    const show = (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: string) =>
-      manager.add({ ...(about === undefined ? {} : { id: about }), type: kind, title, description, priority: kind === "error" ? "high" : "low" });
+    const show = (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: ToastAbout) => {
+      const opts: ToastOptions = typeof about === "string" ? { id: about } : (about ?? {});
+      return manager.add({
+        ...(opts.id === undefined ? {} : { id: opts.id }),
+        ...(opts.timeout === undefined ? {} : { timeout: opts.timeout }),
+        ...(opts.action
+          ? {
+              actionProps: {
+                children: opts.action.label,
+                onClick: opts.action.onClick,
+              },
+            }
+          : {}),
+        type: kind,
+        title,
+        description,
+        priority: kind === "error" ? "high" : "low",
+      });
+    };
     return {
       show,
       info: (t, d, about) => show("info", t, d, about),

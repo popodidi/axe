@@ -1,8 +1,8 @@
 /**
  * Shared Inbox presentation, ordering, wording, icons, and target resolution.
- * Used by Desktop now (I-3) and mobile later (I-9), with zero platform deps.
+ * Used by Desktop now (I-3/I-4) and mobile later (I-9/I-10), with zero platform deps.
  */
-import type { InboxGroup, InboxNotification } from "@axe-os/api-types";
+import type { InboxArchived, InboxGroup, InboxNotification } from "@axe-os/api-types";
 import { parseRef } from "./refs";
 
 export type InboxKind = "task" | "service" | "routine" | "chat" | "thread" | "node" | "runtime" | "server";
@@ -191,13 +191,13 @@ export function inboxOpenTarget(group: InboxGroup): InboxOpenTarget {
 /** Builds the display model for one Inbox row. */
 export function describeInboxGroup(
   group: InboxGroup,
-  opts: { nowMs?: number; pinnedRead?: boolean } = {},
+  opts: { nowMs?: number; pinnedRead?: boolean; archived?: boolean } = {},
 ): InboxRowModel {
   const kind = normalizeKind(group.kind);
   const latest = group.events[0] ?? null;
-  const isUnread = group.new > 0;
-  const isWaiting = group.waiting;
-  const inNewSection = isUnread || isWaiting || Boolean(opts.pinnedRead);
+  const isUnread = opts.archived ? false : group.new > 0;
+  const isWaiting = opts.archived ? false : group.waiting;
+  const inNewSection = opts.archived ? false : isUnread || isWaiting || Boolean(opts.pinnedRead);
   const state = group.state ?? null;
 
   let prefix: string | null = null;
@@ -337,7 +337,7 @@ export function describeInboxGroup(
 
   const voiceParts = [
     group.name,
-    isWaiting ? "waiting for you" : isUnread ? "new" : "earlier",
+    opts.archived ? "archived" : isWaiting ? "waiting for you" : isUnread ? "new" : "earlier",
     prefix,
     summary,
     time ? (time === "now" ? "just now" : `${time} ago`) : null,
@@ -363,4 +363,50 @@ export function describeInboxGroup(
     openTarget,
     accessibleLabel: voiceParts.join(", "),
   };
+}
+
+/**
+ * Picks the next Inbox group to highlight/open after `removedGroup` is archived.
+ * Prefers the row immediately below; if `removedGroup` was last, falls back to the row above.
+ */
+export function nextInboxGroupAfterRemoval(
+  rows: readonly Pick<InboxRowModel, "group">[],
+  removedGroup: string,
+): string | null {
+  const idx = rows.findIndex((r) => r.group === removedGroup);
+  if (idx < 0) return rows[0]?.group ?? null;
+  if (idx + 1 < rows.length) return rows[idx + 1]!.group;
+  if (idx - 1 >= 0) return rows[idx - 1]!.group;
+  return null;
+}
+
+/** One step on the client's Inbox archive undo stack (for 5 s toast and Cmd+Z). */
+export type InboxUndoEntry = {
+  id: number;
+  group: string;
+  title: string;
+  /** Server's `Archived` answer once the archive request resolves, or null while in flight. */
+  receipt: InboxArchived | null;
+  /** Resolves to the server's `Archived` answer, or null if the archive was refused. */
+  pending: Promise<InboxArchived | null> | null;
+};
+
+export const INBOX_UNDO_MAX = 30;
+export const INBOX_UNDO_TOAST_MS = 5000;
+
+/** Pushes a new undo step onto the bounded stack (newest at the end). */
+export function pushInboxUndo(stack: readonly InboxUndoEntry[], entry: InboxUndoEntry, max = INBOX_UNDO_MAX): InboxUndoEntry[] {
+  const next = [...stack, entry];
+  return next.length > max ? next.slice(next.length - max) : next;
+}
+
+/** Pops the newest undo step from the stack. */
+export function popInboxUndo(stack: readonly InboxUndoEntry[]): { entry: InboxUndoEntry | null; rest: InboxUndoEntry[] } {
+  if (stack.length === 0) return { entry: null, rest: [] };
+  return { entry: stack[stack.length - 1]!, rest: stack.slice(0, -1) };
+}
+
+/** Removes a specific undo entry (e.g. when its archive call was refused by the server). */
+export function dropInboxUndo(stack: readonly InboxUndoEntry[], id: number): InboxUndoEntry[] {
+  return stack.filter((e) => e.id !== id);
 }

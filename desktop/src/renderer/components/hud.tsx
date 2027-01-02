@@ -30,7 +30,17 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
-import { CAP, chatNotOpened, chatTitle, type InboxRowModel } from "@axe-os/client-core";
+import {
+  CAP,
+  chatNotOpened,
+  chatTitle,
+  dropInboxUndo,
+  INBOX_UNDO_TOAST_MS,
+  popInboxUndo,
+  pushInboxUndo,
+  type InboxRowModel,
+  type InboxUndoEntry,
+} from "@axe-os/client-core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { motionMs, useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
@@ -146,6 +156,8 @@ export function Hud({
   const inboxRailWidth = useHud((s) => s.inboxRailWidth);
   const railTab = useHud((s) => s.railTab);
   const inboxSelectedGroup = useHud((s) => s.inboxSelectedGroup);
+  const inboxOpenedGroup = useHud((s) => s.inboxOpenedGroup);
+  const inboxArchivedView = useHud((s) => s.inboxArchivedView);
   const inboxScrollTop = useHud((s) => s.inboxScrollTop);
   const railResizing = useHud((s) => s.railResizing);
   const chatId = useHud((s) => s.chatId);
@@ -199,6 +211,13 @@ export function Hud({
   const inbox = useHubInbox(hasInboxAbility && connected);
   const inboxEnabled = hasInboxAbility && !(inbox.snap?.status === "ready" && inbox.snap.groups === null);
   const activeRailTab: RailTab = inboxEnabled && railTab === "inbox" ? "inbox" : "bots";
+  const archivedInbox = useHubInbox(inboxEnabled && connected && activeRailTab === "inbox" && inboxArchivedView, true);
+  const undoStackRef = useRef<InboxUndoEntry[]>([]);
+  const undoSeqRef = useRef(0);
+  const preInboxChatRef = useRef<{ chatId: number | null; threadId: number | null } | null>(null);
+  useEffect(() => {
+    undoStackRef.current = [];
+  }, [profileId, conn.host]);
   useEffect(() => {
     if (!inboxEnabled && railTab === "inbox") {
       store.getState().setRailTab("bots");
@@ -501,7 +520,11 @@ export function Hud({
         const inEditable = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest("[contenteditable='true'], [data-composer-input], input, textarea, select")));
         if (!layer && railDocked && store.getState().railTab === "inbox" && !inEditable) {
           e.preventDefault();
-          store.getState().setRailTab("bots");
+          if (store.getState().inboxArchivedView) {
+            store.getState().setInboxArchivedView(false);
+          } else {
+            store.getState().setRailTab("bots");
+          }
           return;
         }
         const typing = typingInThread();
@@ -734,6 +757,10 @@ export function Hud({
       const pane = mod.metaKey || mod.ctrlKey;
       const newTab = pane && mod.shiftKey;
 
+      if (!pane && s.inboxOpenedGroup === null) {
+        preInboxChatRef.current = { chatId: s.chatId, threadId: s.threadId };
+      }
+
       const isWritableChat = target.kind === "chat" && !target.readOnly;
       const isThreadTarget = target.kind === "thread";
       const alreadyViewing =
@@ -747,6 +774,8 @@ export function Hud({
       }
 
       if (target.kind === "thread") {
+        if (s.preview) s.setPreview(null);
+        if (s.suppressAutoReadChatId === target.chatId) s.setSuppressAutoReadChatId(null);
         const parentId = target.parentChatId ?? list.find((c) => c.id === target.chatId)?.parent_chat_id ?? null;
         if (parentId !== null) {
           s.showChat(parentId, target.chatId);
@@ -754,24 +783,170 @@ export function Hud({
           s.setChat(target.chatId);
         }
         if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+        if (!pane) s.setInboxOpenedGroup(row.group);
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
       if (target.kind === "chat") {
+        if (s.preview) s.setPreview(null);
+        if (s.suppressAutoReadChatId === target.chatId) s.setSuppressAutoReadChatId(null);
         s.setChat(target.chatId);
         if (target.messageId) s.jumpTo(target.chatId, target.messageId);
+        if (!pane) s.setInboxOpenedGroup(row.group);
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
       if (target.kind === "ref") {
         void links?.openLink(target.ref, { pane, newTab });
+        if (!pane) s.setInboxOpenedGroup(row.group);
         if (railOverlay) s.setNarrowRailOpen(false);
         return;
       }
       void links?.openControlPlane({ path: "/", preview: !pane, pane, newTab });
+      if (!pane) s.setInboxOpenedGroup(row.group);
       if (railOverlay) s.setNarrowRailOpen(false);
     },
     [api, links, list, railOverlay, store],
+  );
+
+  const isInboxRowCurrentlyOpen = useCallback(
+    (row: InboxRowModel): boolean => {
+      const s = store.getState();
+      if (s.inboxOpenedGroup !== row.group) return false;
+      const target = row.openTarget;
+      if (target.kind === "chat") return s.preview === null && s.chatId === target.chatId && s.threadId === null;
+      if (target.kind === "thread") return s.preview === null && s.threadId === target.chatId;
+      return s.preview !== null;
+    },
+    [store],
+  );
+
+  const closeInboxRowIfOpen = useCallback(
+    (row: InboxRowModel) => {
+      const s = store.getState();
+      const target = row.openTarget;
+      if (target.kind === "thread" && s.threadId === target.chatId) {
+        s.closeThread();
+      } else if (target.kind === "chat" && s.chatId === target.chatId) {
+        const prev = preInboxChatRef.current;
+        const prevValid =
+          prev?.chatId != null &&
+          prev.chatId !== target.chatId &&
+          list.some((c) => c.id === prev.chatId && !isThread(c) && !c.archived_at);
+        const fallback = prevValid
+          ? prev!.chatId!
+          : (list.find((c) => c.id !== target.chatId && !isThread(c) && !c.archived_at && !isReadOnly(c, me))?.id ?? null);
+        if (fallback !== null) {
+          s.setChat(fallback);
+        } else {
+          // Only one chat in the workspace: keep it mounted without immediately re-marking it read.
+          s.setSuppressAutoReadChatId(target.chatId);
+        }
+      } else if ((target.kind === "ref" || target.kind === "server") && s.preview !== null && s.inboxOpenedGroup === row.group) {
+        s.setPreview(null);
+      }
+      if (s.inboxOpenedGroup === row.group) {
+        s.setInboxOpenedGroup(null);
+      }
+    },
+    [list, me, store],
+  );
+
+  const handleUndoInboxArchive = useCallback(async () => {
+    const { entry, rest } = popInboxUndo(undoStackRef.current);
+    if (!entry) return;
+    undoStackRef.current = rest;
+    toast.dismiss("inbox-archive-undo");
+    const receipt = entry.receipt ?? (entry.pending ? await entry.pending : null);
+    if (!receipt) return;
+    const res = await api.hubAction({ type: "unarchiveInbox", body: receipt });
+    if (!res.ok) {
+      toast.error(`Could not undo archive for ${entry.title}`, res.error);
+      return;
+    }
+    store.getState().setInboxSelectedGroup(entry.group);
+  }, [api, store, toast]);
+
+  const handleArchiveInboxRow = useCallback(
+    (row: InboxRowModel, nextRow: InboxRowModel | null) => {
+      const s = store.getState();
+      const wasOpen = isInboxRowCurrentlyOpen(row);
+      s.setInboxSelectedGroup(nextRow?.group ?? null);
+      if (wasOpen) {
+        if (nextRow) {
+          handleOpenInboxRow(nextRow, { metaKey: false, ctrlKey: false, shiftKey: false });
+        } else {
+          closeInboxRowIfOpen(row);
+        }
+      }
+
+      if (row.latestEventId <= 0) return;
+      const entryId = ++undoSeqRef.current;
+      const entry: InboxUndoEntry = {
+        id: entryId,
+        group: row.group,
+        title: row.title,
+        receipt: null,
+        pending: null,
+      };
+      const req = api.hubAction({ type: "archiveInbox", group: row.group, upto: row.latestEventId }).then((res) => {
+        if (!res.ok) {
+          undoStackRef.current = dropInboxUndo(undoStackRef.current, entryId);
+          toast.dismiss("inbox-archive-undo");
+          toast.error(`Could not archive ${row.title}`, res.error);
+          return null;
+        }
+        entry.receipt = res.value;
+        entry.pending = null;
+        return res.value;
+      });
+      entry.pending = req;
+      undoStackRef.current = pushInboxUndo(undoStackRef.current, entry);
+      toast.info(`Archived ${row.title}`, undefined, {
+        id: "inbox-archive-undo",
+        timeout: INBOX_UNDO_TOAST_MS,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void handleUndoInboxArchive();
+          },
+        },
+      });
+    },
+    [api, closeInboxRowIfOpen, handleOpenInboxRow, handleUndoInboxArchive, isInboxRowCurrentlyOpen, store, toast],
+  );
+
+  const handleUnarchiveInboxRow = useCallback(
+    (row: InboxRowModel) => {
+      void api.hubAction({ type: "unarchiveInbox", body: { group: row.group } }).then((res) => {
+        if (!res.ok) {
+          toast.error(`Could not move ${row.title} to Inbox`, res.error);
+        } else {
+          toast.info(`Moved ${row.title} to Inbox`);
+        }
+      });
+    },
+    [api, toast],
+  );
+
+  const handleReadInboxRow = useCallback(
+    (row: InboxRowModel) => {
+      if (row.latestEventId <= 0) return;
+      void api.hubAction({ type: "readInbox", group: row.group, upto: row.latestEventId }).then((res) => {
+        if (!res.ok) toast.error(`Could not mark ${row.title} read`, res.error);
+      });
+    },
+    [api, toast],
+  );
+
+  const handleUnreadInboxRow = useCallback(
+    (row: InboxRowModel) => {
+      closeInboxRowIfOpen(row);
+      void api.hubAction({ type: "unreadInbox", group: row.group }).then((res) => {
+        if (!res.ok) toast.error(`Could not mark ${row.title} unread`, res.error);
+      });
+    },
+    [api, closeInboxRowIfOpen, toast],
   );
 
   const handleMarkAllInboxRead = useCallback(() => {
@@ -1007,19 +1182,35 @@ export function Hud({
                             enabled: true,
                             tab: activeRailTab,
                             count: inbox.count,
-                            groups: inbox.groups,
-                            isPending: inbox.isPending,
-                            isError: inbox.isError,
-                            error: inbox.error,
+                            groups: inboxArchivedView ? archivedInbox.groups : inbox.groups,
+                            isPending: inboxArchivedView ? archivedInbox.isPending : inbox.isPending,
+                            isError: inboxArchivedView ? archivedInbox.isError : inbox.isError,
+                            error: inboxArchivedView ? archivedInbox.error : inbox.error,
                             selectedGroup: inboxSelectedGroup,
+                            openedGroup: inboxOpenedGroup,
+                            archivedView: inboxArchivedView,
                             scrollTop: inboxScrollTop,
                             keysActive: railVisible && !overlayLayerOpen(store.getState()),
+                            previewKeysActive:
+                              railVisible &&
+                              preview !== null &&
+                              inboxOpenedGroup !== null &&
+                              !cmdk &&
+                              !titlePopoverOpen &&
+                              !store.getState().recording,
                             onTabChange: (t) => store.getState().setRailTab(t),
                             onSelectGroup: (g) => store.getState().setInboxSelectedGroup(g),
                             onScrollTop: (top) => store.getState().setInboxScrollTop(top),
                             onOpenRow: handleOpenInboxRow,
+                            onArchiveRow: handleArchiveInboxRow,
+                            onUnarchiveRow: handleUnarchiveInboxRow,
+                            onReadRow: handleReadInboxRow,
+                            onUnreadRow: handleUnreadInboxRow,
+                            onUndoArchive: () => void handleUndoInboxArchive(),
+                            onToggleArchivedView: () => store.getState().setInboxArchivedView(!store.getState().inboxArchivedView),
+                            onExitArchivedView: () => store.getState().setInboxArchivedView(false),
                             onMarkAllRead: handleMarkAllInboxRead,
-                            onRetry: inbox.refetch,
+                            onRetry: inboxArchivedView ? archivedInbox.refetch : inbox.refetch,
                           }
                         : undefined
                     }

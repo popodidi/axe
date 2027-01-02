@@ -69,6 +69,9 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     removePin: (item) => bridge.removePin(item),
     listInbox: (opts, signal) => bridge.listInbox(opts, signal),
     readInbox: (body) => bridge.readInbox(body),
+    archiveInbox: (body) => bridge.archiveInbox(body),
+    unarchiveInbox: (body) => bridge.unarchiveInbox(body),
+    unreadInbox: (body) => bridge.unreadInbox(body),
     getStats: (metric, q, signal) => bridge.getStats(metric, q, signal),
   };
 }

@@ -8,10 +8,15 @@ import type {
   Ask,
   BotRun,
   Goal,
+  InboxArchiveBody,
+  InboxArchived,
   InboxGroup,
   InboxList,
   InboxReadBody,
   InboxReadResult,
+  InboxUnarchiveResult,
+  InboxUnreadBody,
+  InboxUnreadResult,
   NodeSeries,
   RoutineSummary,
   Service,
@@ -223,6 +228,12 @@ export type AxeTransport = {
   listInbox?(opts?: { before?: number; archived?: boolean }, signal?: AbortSignal): Promise<Result<InboxList>>;
   /** Marks one Inbox group, or all, read up to an event (`POST /api/inbox/read`). */
   readInbox?(body: InboxReadBody): Promise<Result<InboxReadResult>>;
+  /** Archives one Inbox group up to an event (`POST /api/inbox/archive`). */
+  archiveInbox?(body: InboxArchiveBody): Promise<Result<InboxArchived>>;
+  /** Brings an archived Inbox group back, or undoes an archive (`POST /api/inbox/unarchive`). */
+  unarchiveInbox?(body: InboxArchived): Promise<Result<InboxUnarchiveResult>>;
+  /** Marks one Inbox group unread (`POST /api/inbox/unread`). */
+  unreadInbox?(body: InboxUnreadBody): Promise<Result<InboxUnreadResult>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
 };
 
@@ -338,7 +349,7 @@ export type ViewSpec =
   | { kind: "routines.list"; owner?: string; label?: string }
   | { kind: "tunnels.list" }
   | { kind: "pins.list" }
-  | { kind: "inbox.list" }
+  | { kind: "inbox.list"; archived?: boolean }
   | { kind: "tunnels.detail"; tunnelId: string }
   | {
       kind: "stats.cost";
@@ -1137,6 +1148,9 @@ export type HubAction =
   | ({ type: "setPin"; item: string } & PinSetBody)
   | { type: "removePin"; item: string }
   | { type: "readInbox"; group?: string; all?: true; upto: number }
+  | { type: "archiveInbox"; group: string; upto: number }
+  | { type: "unarchiveInbox"; body: InboxArchived }
+  | { type: "unreadInbox"; group: string }
   | ManageAction;
 
 export type HubActionResult<A extends HubAction = HubAction> =
@@ -1190,7 +1204,13 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                     ? Result<PinList>
                                     : A extends { type: "readInbox" }
                                       ? Result<InboxReadResult>
-                                      : A extends { type: infer K extends ManageType }
+                                      : A extends { type: "archiveInbox" }
+                                        ? Result<InboxArchived>
+                                        : A extends { type: "unarchiveInbox" }
+                                          ? Result<InboxUnarchiveResult>
+                                          : A extends { type: "unreadInbox" }
+                                            ? Result<InboxUnreadResult>
+                                            : A extends { type: infer K extends ManageType }
                                     ? Result<ManageResult<K>>
                                     : Result<unknown>;
 

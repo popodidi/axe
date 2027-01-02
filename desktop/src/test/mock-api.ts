@@ -300,7 +300,11 @@ export class MockApi implements AxeApi {
   /** The pins for the phone; null: a server without the list. */
   pins: import("@axe-os/api-types").Pin[] | null = null;
   inbox: import("@axe-os/api-types").InboxList | null = null;
+  inboxArchived: import("@axe-os/api-types").InboxList | null = null;
   inboxReadError: { status: number; error: string } | null = null;
+  inboxArchiveError: { status: number; error: string } | null = null;
+  inboxUnarchiveError: { status: number; error: string } | null = null;
+  inboxUnreadError: { status: number; error: string } | null = null;
   /** What the server answers to every change of the pins. */
   pinRefusal: { ok: false; status: number; error: string } | null = null;
   workspaces = new Map<string, unknown>();
@@ -516,8 +520,13 @@ export class MockApi implements AxeApi {
           this.pins = (this.pins ?? []).filter((p) => p.item !== item);
           return { ok: true, value: { pins: this.pins } };
         },
-        listInbox: async () =>
-          this.inbox ? { ok: true, value: structuredClone(this.inbox) } : { ok: false, status: 404, error: "not found" },
+        listInbox: async (opts) => {
+          if (opts?.archived) {
+            const list = this.inboxArchived ?? (this.inbox ? { count: this.inbox.count, groups: [], next: null } : null);
+            return list ? { ok: true, value: structuredClone(list) } : { ok: false, status: 404, error: "not found" };
+          }
+          return this.inbox ? { ok: true, value: structuredClone(this.inbox) } : { ok: false, status: 404, error: "not found" };
+        },
         readInbox: async (body) => {
           if (this.inboxReadError) return { ok: false, ...this.inboxReadError };
           if (!this.inbox) return { ok: false, status: 404, error: "not found" };
@@ -537,6 +546,63 @@ export class MockApi implements AxeApi {
           }
           this.inbox.count = this.inbox.groups.filter((g) => g.new > 0).length;
           return { ok: true, value: { read } };
+        },
+        archiveInbox: async (body) => {
+          if (this.inboxArchiveError) return { ok: false, ...this.inboxArchiveError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const idx = this.inbox.groups.findIndex((g) => g.group === body.group);
+          if (idx < 0) return { ok: false, status: 404, error: "not found" };
+          const g = this.inbox.groups[idx]!;
+          const now = new Date().toISOString();
+          const archivedEvents = g.events.filter((e) => e.id <= body.upto);
+          const remainingEvents = g.events.filter((e) => e.id > body.upto);
+          const readIds = archivedEvents.filter((e) => !e.read_at).map((e) => e.id);
+          const archivedIds = archivedEvents.map((e) => e.id);
+          if (remainingEvents.length === 0) {
+            this.inbox.groups.splice(idx, 1);
+          } else {
+            g.events = remainingEvents;
+            g.new = remainingEvents.filter((e) => !e.read_at).length;
+          }
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          const archList = this.inboxArchived ?? { count: this.inbox.count, groups: [], next: null };
+          const archivedCopy = structuredClone({
+            ...g,
+            new: 0,
+            events: archivedEvents.map((e) => ({ ...e, read_at: e.read_at ?? now, archived_at: now })),
+          });
+          archList.groups = [archivedCopy, ...archList.groups.filter((x) => x.group !== body.group)];
+          archList.count = this.inbox.count;
+          this.inboxArchived = archList;
+          return { ok: true, value: { group: body.group, archived: archivedIds, read: readIds } };
+        },
+        unarchiveInbox: async (body) => {
+          if (this.inboxUnarchiveError) return { ok: false, ...this.inboxUnarchiveError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const archList = this.inboxArchived;
+          const idx = archList?.groups.findIndex((g) => g.group === body.group) ?? -1;
+          if (!archList || idx < 0) return { ok: true, value: { unarchived: [] } };
+          const g = archList.groups.splice(idx, 1)[0]!;
+          const readSet = new Set(body.read ?? []);
+          const restored = structuredClone({
+            ...g,
+            events: g.events.map((e) => ({ ...e, archived_at: null, ...(readSet.has(e.id) ? { read_at: null } : {}) })),
+            new: readSet.size > 0 ? readSet.size : 0,
+          });
+          this.inbox.groups = [restored, ...this.inbox.groups.filter((x) => x.group !== body.group)];
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          archList.count = this.inbox.count;
+          return { ok: true, value: { unarchived: restored.events.map((e) => e.id) } };
+        },
+        unreadInbox: async (body) => {
+          if (this.inboxUnreadError) return { ok: false, ...this.inboxUnreadError };
+          if (!this.inbox) return { ok: false, status: 404, error: "not found" };
+          const g = this.inbox.groups.find((x) => x.group === body.group);
+          if (!g || !g.events[0]) return { ok: false, status: 404, error: "not found" };
+          g.events[0].read_at = null;
+          g.new = Math.max(1, g.new);
+          this.inbox.count = this.inbox.groups.filter((x) => x.new > 0).length;
+          return { ok: true, value: { unread: [g.events[0].id] } };
         },
         listTunnels: async () => {
           const key = "tunnels.list";

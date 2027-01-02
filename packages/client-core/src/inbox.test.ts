@@ -1,6 +1,16 @@
 import type { InboxGroup, InboxNotification } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
-import { describeInboxGroup, formatInboxRelativeTime, inboxOpenTarget, splitInboxGroups } from "./inbox";
+import {
+  describeInboxGroup,
+  dropInboxUndo,
+  formatInboxRelativeTime,
+  inboxOpenTarget,
+  nextInboxGroupAfterRemoval,
+  popInboxUndo,
+  pushInboxUndo,
+  splitInboxGroups,
+  type InboxUndoEntry,
+} from "./inbox";
 
 const NOW = Date.parse("2027-01-01T10:00:00Z");
 
@@ -149,5 +159,44 @@ describe("client-core inbox", () => {
     expect(formatInboxRelativeTime("2027-01-01T09:54:00Z", NOW)).toBe("6m");
     expect(formatInboxRelativeTime("2027-01-01T08:00:00Z", NOW)).toBe("2h");
     expect(formatInboxRelativeTime("2026-12-30T10:00:00Z", NOW)).toBe("2d");
+  });
+
+  it("picks the next row after archiving (or previous when last)", () => {
+    const rows = [{ group: "a" }, { group: "b" }, { group: "c" }];
+    expect(nextInboxGroupAfterRemoval(rows, "a")).toBe("b");
+    expect(nextInboxGroupAfterRemoval(rows, "b")).toBe("c");
+    expect(nextInboxGroupAfterRemoval(rows, "c")).toBe("b");
+    expect(nextInboxGroupAfterRemoval([{ group: "only" }], "only")).toBeNull();
+  });
+
+  it("manages the bounded Inbox undo stack (push, pop, drop)", () => {
+    const mk = (id: number): InboxUndoEntry => ({
+      id,
+      group: `task:${id}`,
+      title: `Task ${id}`,
+      receipt: { group: `task:${id}`, archived: [id], read: [id] },
+      pending: null,
+    });
+    let stack: InboxUndoEntry[] = [];
+    stack = pushInboxUndo(stack, mk(1), 2);
+    stack = pushInboxUndo(stack, mk(2), 2);
+    stack = pushInboxUndo(stack, mk(3), 2);
+    expect(stack.map((e) => e.id)).toEqual([2, 3]);
+
+    const dropped = dropInboxUndo(stack, 2);
+    expect(dropped.map((e) => e.id)).toEqual([3]);
+
+    const p1 = popInboxUndo(dropped);
+    expect(p1.entry?.id).toBe(3);
+    expect(p1.rest).toEqual([]);
+    expect(popInboxUndo(p1.rest).entry).toBeNull();
+  });
+
+  it("renders archived rows in quiet Earlier style", () => {
+    const row = describeInboxGroup(grp({ new: 1, waiting: true }), { nowMs: NOW, archived: true });
+    expect(row.inNewSection).toBe(false);
+    expect(row.isUnread).toBe(false);
+    expect(row.isWaiting).toBe(false);
+    expect(row.accessibleLabel).toContain("archived");
   });
 });

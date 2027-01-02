@@ -186,4 +186,89 @@ describe("Desktop Inbox in ChatRail", () => {
     await waitFor(() => expect(screen.getByTestId("inbox-empty")).toBeTruthy());
     expect(screen.getByText("All caught up")).toBeTruthy();
   });
+
+  it("archives with E without opening (moves light only), undoes step by step with Cmd+Z, and restores from Archived", async () => {
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups: sampleGroups(), next: null },
+    });
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy());
+
+    // Highlight first item without opening, then archive with E
+    fireEvent.keyDown(window, { key: "j" });
+    expect(hud.getState().inboxSelectedGroup).toBe("task:42");
+    expect(hud.getState().preview).toBeNull();
+
+    fireEvent.keyDown(window, { key: "e" });
+    await waitFor(() => expect(screen.queryByTestId("inbox-row-task:42")).toBeNull());
+    // Light moved to next row without opening preview
+    expect(hud.getState().inboxSelectedGroup).toBe("service:payments");
+    expect(hud.getState().preview).toBeNull();
+
+    // Archive second row too
+    fireEvent.keyDown(window, { key: "e" });
+    await waitFor(() => expect(screen.queryByTestId("inbox-row-service:payments")).toBeNull());
+    expect(hud.getState().inboxSelectedGroup).toBe("task:10");
+
+    // Cmd+Z undoes step by step: service:payments first, then task:42
+    fireEvent.keyDown(window, { key: "z", metaKey: true });
+    await waitFor(() => expect(screen.getByTestId("inbox-row-service:payments")).toBeTruthy());
+    expect(screen.queryByTestId("inbox-row-task:42")).toBeNull();
+
+    // Open Archived view and bring task:42 back with the Move to Inbox button
+    fireEvent.click(screen.getByTestId("inbox-archived-toggle"));
+    await waitFor(() => expect(screen.getByTestId("inbox-archived-list")).toBeTruthy());
+    expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("inbox-unarchive-task:42"));
+    await waitFor(() => expect(screen.queryByTestId("inbox-row-task:42")).toBeNull());
+
+    // Return to Inbox: task:42 is back
+    fireEvent.click(screen.getByTestId("inbox-archived-back"));
+    await waitFor(() => expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy());
+  });
+
+  it("archives with E while a preview opened from Inbox has focus and opens the next item; U marks unread and closes", async () => {
+    const { hud } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups: sampleGroups(), next: null },
+    });
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    const firstRow = await screen.findByTestId("inbox-row-task:42");
+    fireEvent.click(firstRow);
+    await waitFor(() => expect(hud.getState().preview).not.toBeNull());
+    expect(hud.getState().inboxOpenedGroup).toBe("task:42");
+
+    // Pressing E while preview is open archives task:42 and opens service:payments
+    fireEvent.keyDown(window, { key: "e" });
+    await waitFor(() => expect(screen.queryByTestId("inbox-row-task:42")).toBeNull());
+    expect(hud.getState().inboxSelectedGroup).toBe("service:payments");
+    expect(hud.getState().inboxOpenedGroup).toBe("service:payments");
+    await waitFor(() => expect(hud.getState().preview).not.toBeNull());
+
+    // Pressing U while preview is open marks service:payments unread and closes the preview
+    fireEvent.keyDown(window, { key: "u" });
+    await waitFor(() => expect(hud.getState().preview).toBeNull());
+    expect(hud.getState().inboxOpenedGroup).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("inbox-row-service:payments").getAttribute("data-unread")).toBe("true"));
+  });
+
+  it("rolls back optimistic archive and shows error when the server refuses", async () => {
+    const { mock } = setup({
+      capabilities: [CAP.chatWs, CAP.topics, CAP.threads, CAP.inbox],
+      inbox: { count: 2, groups: sampleGroups(), next: null },
+    });
+    mock.inboxArchiveError = { status: 500, error: "database locked" };
+
+    fireEvent.click(await screen.findByTestId("rail-tab-inbox"));
+    await screen.findByTestId("inbox-row-task:42");
+
+    fireEvent.click(screen.getByTestId("inbox-archive-task:42"));
+    await waitFor(() => expect(screen.getAllByText(/Could not archive January price list/i).length).toBeGreaterThan(0));
+    // Row is put back after refusal
+    expect(screen.getByTestId("inbox-row-task:42")).toBeTruthy();
+  });
 });

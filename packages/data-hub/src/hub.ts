@@ -24,10 +24,15 @@ import {
   type ChatSearchKind,
   type FormState,
   type FormSubmitted,
+  type InboxArchiveBody,
+  type InboxArchived,
   type InboxGroup,
   type InboxList,
   type InboxReadBody,
   type InboxReadResult,
+  type InboxUnarchiveResult,
+  type InboxUnreadBody,
+  type InboxUnreadResult,
   type NodeSummary,
   type Pin,
   type PinList,
@@ -560,6 +565,8 @@ export class AxeDataHub {
   private viewing = new Set<number>();
   /** Those of them in which something was said that is not marked as read yet. */
   private seenChats = new Set<number>();
+  /** Recently archived Inbox groups, kept briefly so optimistic Undo restores them instantly. */
+  private archivedInboxCache = new Map<string, InboxGroup>();
 
   // Normalized entity tables
   private chats = new Map<number, EntityRecord<Chat>>();
@@ -919,6 +926,7 @@ export class AxeDataHub {
     this.removedChats.clear();
     this.goneChats.clear();
     this.seenChats.clear();
+    this.archivedInboxCache.clear();
 
     const chatsRefCount = this.chatsList.refCount;
     this.chatsList = {
@@ -2054,6 +2062,15 @@ export class AxeDataHub {
       case "readInbox": {
         const body: InboxReadBody = a.all ? { all: true, upto: a.upto } : { group: a.group ?? "", upto: a.upto };
         return (await this.readInbox(body)) as HubActionResult<A>;
+      }
+      case "archiveInbox": {
+        return (await this.archiveInbox({ group: a.group, upto: a.upto })) as HubActionResult<A>;
+      }
+      case "unarchiveInbox": {
+        return (await this.unarchiveInbox(a.body)) as HubActionResult<A>;
+      }
+      case "unreadInbox": {
+        return (await this.unreadInbox({ group: a.group })) as HubActionResult<A>;
       }
       case "addRuntime": {
         if (!this.transport.addRuntime) {
@@ -5160,15 +5177,172 @@ export class AxeDataHub {
     const res = await this.transport.readInbox(body);
     if (this.disposed || epoch !== this.epoch) return res;
     if (!res.ok) {
-      if (slice && optimisticRev !== null && slice.rev === optimisticRev) {
-        slice.data = prev;
-        slice.rev++;
-        this.notifyCanvasView(slice.key);
+      if (slice && optimisticRev !== null) {
+        if (slice.rev === optimisticRev) {
+          slice.data = prev;
+          slice.rev++;
+          this.notifyCanvasView(slice.key);
+        } else {
+          this.refreshCanvasViews((s) => s.kind === "inbox.list" && !s.archived, true);
+        }
       }
       return res;
     }
     if (slice && (slice.inFlight !== null || (optimisticRev !== null && slice.rev !== optimisticRev))) {
-      this.refreshCanvasViews((s) => s.kind === "inbox.list", true);
+      this.refreshCanvasViews((s) => s.kind === "inbox.list" && !s.archived, true);
+    }
+    return res;
+  }
+
+  /** Archives one Inbox group up to an event optimistically, rolling back if the server refuses. */
+  private async archiveInbox(body: InboxArchiveBody): Promise<Result<InboxArchived>> {
+    if (!this.transport.archiveInbox) {
+      return { ok: false, status: 501, error: "inbox is not supported" };
+    }
+    const epoch = this.epoch;
+    const slice = this.canvasViews.get(canvasKey({ kind: "inbox.list" }));
+    const prev = slice ? ((slice.data as InboxList | null | undefined) ?? null) : null;
+    const existingGroup = prev?.groups.find((g) => g.group === body.group) ?? null;
+    if (existingGroup) {
+      this.archivedInboxCache.set(body.group, existingGroup);
+      if (this.archivedInboxCache.size > 50) {
+        const oldest = this.archivedInboxCache.keys().next().value;
+        if (oldest !== undefined) this.archivedInboxCache.delete(oldest);
+      }
+    }
+    let optimisticRev: number | null = null;
+    if (slice && prev) {
+      const next = applyOptimisticInboxArchive(prev, body);
+      if (next !== prev) {
+        slice.data = next;
+        slice.rev++;
+        optimisticRev = slice.rev;
+        this.notifyCanvasView(slice.key);
+      }
+    }
+    const res = await this.transport.archiveInbox(body);
+    if (this.disposed || epoch !== this.epoch) return res;
+    if (!res.ok) {
+      if (slice && optimisticRev !== null) {
+        if (slice.rev === optimisticRev) {
+          slice.data = prev;
+          slice.rev++;
+          this.notifyCanvasView(slice.key);
+        } else {
+          this.refreshCanvasViews((s) => s.kind === "inbox.list", true);
+        }
+      }
+      return res;
+    }
+    // Keep archived view in sync if subscribed, and reconcile main inbox if concurrent events arrived.
+    this.refreshCanvasViews((s) => s.kind === "inbox.list" && Boolean(s.archived), true);
+    if (slice && (slice.inFlight !== null || (optimisticRev !== null && slice.rev !== optimisticRev))) {
+      this.refreshCanvasViews((s) => s.kind === "inbox.list" && !s.archived, true);
+    }
+    return res;
+  }
+
+  /** Brings an archived Inbox group back (or undoes an archive) optimistically, rolling back if refused. */
+  private async unarchiveInbox(body: InboxArchived): Promise<Result<InboxUnarchiveResult>> {
+    if (!this.transport.unarchiveInbox) {
+      return { ok: false, status: 501, error: "inbox is not supported" };
+    }
+    const epoch = this.epoch;
+    const inboxSlice = this.canvasViews.get(canvasKey({ kind: "inbox.list" }));
+    const prevInbox = inboxSlice ? ((inboxSlice.data as InboxList | null | undefined) ?? null) : null;
+    const archiveSlice = this.canvasViews.get(canvasKey({ kind: "inbox.list", archived: true }));
+    const prevArchive = archiveSlice ? ((archiveSlice.data as InboxList | null | undefined) ?? null) : null;
+
+    const cached =
+      this.archivedInboxCache.get(body.group) ??
+      prevArchive?.groups.find((g) => g.group === body.group) ??
+      null;
+
+    let inboxOptRev: number | null = null;
+    if (inboxSlice && prevInbox && cached) {
+      const next = applyOptimisticInboxUnarchive(prevInbox, body, cached);
+      if (next !== prevInbox) {
+        inboxSlice.data = next;
+        inboxSlice.rev++;
+        inboxOptRev = inboxSlice.rev;
+        this.notifyCanvasView(inboxSlice.key);
+      }
+    }
+    let archiveOptRev: number | null = null;
+    if (archiveSlice && prevArchive) {
+      const next = applyOptimisticInboxRemoveGroup(prevArchive, body.group);
+      if (next !== prevArchive) {
+        archiveSlice.data = next;
+        archiveSlice.rev++;
+        archiveOptRev = archiveSlice.rev;
+        this.notifyCanvasView(archiveSlice.key);
+      }
+    }
+
+    const res = await this.transport.unarchiveInbox(body);
+    if (this.disposed || epoch !== this.epoch) return res;
+    if (!res.ok) {
+      let needRefresh = false;
+      if (inboxSlice && inboxOptRev !== null) {
+        if (inboxSlice.rev === inboxOptRev) {
+          inboxSlice.data = prevInbox;
+          inboxSlice.rev++;
+          this.notifyCanvasView(inboxSlice.key);
+        } else {
+          needRefresh = true;
+        }
+      }
+      if (archiveSlice && archiveOptRev !== null) {
+        if (archiveSlice.rev === archiveOptRev) {
+          archiveSlice.data = prevArchive;
+          archiveSlice.rev++;
+          this.notifyCanvasView(archiveSlice.key);
+        } else {
+          needRefresh = true;
+        }
+      }
+      if (needRefresh) this.refreshCanvasViews((s) => s.kind === "inbox.list", true);
+      return res;
+    }
+    this.archivedInboxCache.delete(body.group);
+    this.refreshCanvasViews((s) => s.kind === "inbox.list", true);
+    return res;
+  }
+
+  /** Marks one Inbox group unread optimistically, rolling back if the server refuses. */
+  private async unreadInbox(body: InboxUnreadBody): Promise<Result<InboxUnreadResult>> {
+    if (!this.transport.unreadInbox) {
+      return { ok: false, status: 501, error: "inbox is not supported" };
+    }
+    const epoch = this.epoch;
+    const slice = this.canvasViews.get(canvasKey({ kind: "inbox.list" }));
+    const prev = slice ? ((slice.data as InboxList | null | undefined) ?? null) : null;
+    let optimisticRev: number | null = null;
+    if (slice && prev) {
+      const next = applyOptimisticInboxUnread(prev, body.group);
+      if (next !== prev) {
+        slice.data = next;
+        slice.rev++;
+        optimisticRev = slice.rev;
+        this.notifyCanvasView(slice.key);
+      }
+    }
+    const res = await this.transport.unreadInbox(body);
+    if (this.disposed || epoch !== this.epoch) return res;
+    if (!res.ok) {
+      if (slice && optimisticRev !== null) {
+        if (slice.rev === optimisticRev) {
+          slice.data = prev;
+          slice.rev++;
+          this.notifyCanvasView(slice.key);
+        } else {
+          this.refreshCanvasViews((s) => s.kind === "inbox.list" && !s.archived, true);
+        }
+      }
+      return res;
+    }
+    if (slice && (slice.inFlight !== null || (optimisticRev !== null && slice.rev !== optimisticRev))) {
+      this.refreshCanvasViews((s) => s.kind === "inbox.list" && !s.archived, true);
     }
     return res;
   }
@@ -5384,7 +5558,9 @@ export class AxeDataHub {
         case "pins.list":
           return this.transport.listPins ? this.transport.listPins(signal).then(pinsFrom) : null;
         case "inbox.list":
-          return this.transport.listInbox ? this.transport.listInbox(undefined, signal).then(inboxFrom) : null;
+          return this.transport.listInbox
+            ? this.transport.listInbox(spec.archived ? { archived: true } : undefined, signal).then(inboxFrom)
+            : null;
         case "stats.cost":
           return this.transport.getStats
             ? this.transport.getStats(
@@ -5954,6 +6130,70 @@ function applyOptimisticInboxRead(inbox: InboxList, body: InboxReadBody, nowIso:
     if (remaining === g.new && events.every((e, i) => e === g.events[i])) return g;
     changed = true;
     return { ...g, new: remaining, events };
+  });
+  if (!changed) return inbox;
+  const count = groups.reduce((acc, g) => acc + (g.new > 0 ? 1 : 0), 0);
+  return { ...inbox, count, groups };
+}
+
+function applyOptimisticInboxArchive(inbox: InboxList, body: InboxArchiveBody): InboxList {
+  let changed = false;
+  const groups: InboxGroup[] = [];
+  for (const g of inbox.groups) {
+    if (g.group !== body.group) {
+      groups.push(g);
+      continue;
+    }
+    changed = true;
+    const newer = g.events.filter((e) => e.id > body.upto);
+    if (newer.length > 0) {
+      const remainingNew = newer.filter((e) => !e.read_at).length;
+      groups.push({ ...g, new: remainingNew, events: newer, more: false });
+    }
+  }
+  if (!changed) return inbox;
+  const count = groups.reduce((acc, g) => acc + (g.new > 0 ? 1 : 0), 0);
+  return { ...inbox, count, groups };
+}
+
+function applyOptimisticInboxRemoveGroup(list: InboxList, group: string): InboxList {
+  const groups = list.groups.filter((g) => g.group !== group);
+  if (groups.length === list.groups.length) return list;
+  return { ...list, groups };
+}
+
+function applyOptimisticInboxUnarchive(inbox: InboxList, body: InboxArchived, cached: InboxGroup): InboxList {
+  const unreadIds = new Set(body.read ?? []);
+  const restoredEvents = cached.events.map((e) => ({
+    ...e,
+    archived_at: null,
+    ...(unreadIds.has(e.id) ? { read_at: null } : {}),
+  }));
+  const restoredNew = unreadIds.size > 0 ? Math.max(unreadIds.size, restoredEvents.filter((e) => !e.read_at).length) : cached.new;
+  const restored: InboxGroup = { ...cached, new: restoredNew, events: restoredEvents };
+  const without = inbox.groups.filter((g) => g.group !== body.group);
+  const combined = [...without, restored];
+  // Keep New & waiting first (newest event id descending), then Earlier (newest event id descending).
+  combined.sort((a, b) => {
+    const aNew = a.new > 0 || a.waiting ? 0 : 1;
+    const bNew = b.new > 0 || b.waiting ? 0 : 1;
+    if (aNew !== bNew) return aNew - bNew;
+    return (b.events[0]?.id ?? 0) - (a.events[0]?.id ?? 0);
+  });
+  const count = combined.reduce((acc, g) => acc + (g.new > 0 ? 1 : 0), 0);
+  return { ...inbox, count, groups: combined };
+}
+
+function applyOptimisticInboxUnread(inbox: InboxList, group: string): InboxList {
+  let changed = false;
+  const groups = inbox.groups.map((g) => {
+    if (g.group !== group) return g;
+    const first = g.events[0];
+    if (!first) return g;
+    if (g.new > 0 && !first.read_at) return g;
+    changed = true;
+    const events = [{ ...first, read_at: null }, ...g.events.slice(1)];
+    return { ...g, new: Math.max(1, g.new), events };
   });
   if (!changed) return inbox;
   const count = groups.reduce((acc, g) => acc + (g.new > 0 ? 1 : 0), 0);

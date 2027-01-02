@@ -109,7 +109,7 @@ export function viewKey(spec: ViewSpec): string {
     case "pins.list":
       return "pins.list";
     case "inbox.list":
-      return "inbox.list";
+      return spec.archived ? "inbox.list:archived" : "inbox.list";
     case "stats.cost":
       return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}:${spec.stepDays ?? ""}`;
     case "stats.history":

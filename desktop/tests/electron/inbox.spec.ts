@@ -217,3 +217,281 @@ test.describe("Desktop Inbox (I-3)", () => {
     }
   });
 });
+
+test.describe("Desktop Inbox (I-4)", () => {
+  test("clear five without opening, undo several steps, read five with E, U unread, new event while archiving, and E in message box", async () => {
+    const axe = new LocalAxe();
+    await axe.start();
+    try {
+      axe.cli("bot", "add", "atlas");
+      axe.cli("subscription", "set", "--all");
+      axe.cli("subscription", "set", "--all-chats");
+
+      // Create 5 escalated tasks so we can test clearing 5 without opening, undoing, and reading 5 with E.
+      const titles = [
+        "Price list update",
+        "Invoice retry rule",
+        "Staging deploy gate",
+        "Backup schedule check",
+        "Weekly digest copy",
+      ];
+      for (let i = 0; i < titles.length; i++) {
+        axe.cli("task", "add", "--title", titles[i]!, "--owner", "bot:atlas");
+        axe.cliAs(
+          { AXE_ACTOR: "bot:atlas" },
+          "task",
+          "escalate",
+          String(i + 1),
+          "--blocked",
+          `Question for item ${i + 1}?`,
+          "--resolver",
+          "owner: decide",
+          "--resume",
+          "decided",
+          "--class",
+          "decision",
+        );
+      }
+
+      // Pair atlas chat so the main area has a writable composer.
+      const chat = await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "bot:atlas" });
+
+      const app = await electron.launch({
+        args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: join(axe.dir, "desktop-home"),
+          DISPLAY: process.env.DISPLAY ?? "",
+          XAUTHORITY: process.env.XAUTHORITY ?? "",
+          AXE_SERVER: axe.url,
+          AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+          AXE_DESKTOP_USER_DATA: join(axe.dir, "user-data"),
+          DO_NOT_TRACK: "1",
+        },
+      });
+      try {
+        const page = await app.firstWindow();
+        await expect(page.getByTestId("hud")).toBeVisible({ timeout: 30_000 });
+        const offer = page.getByTestId("notify-offer").getByRole("button", { name: /Not now|Dismiss/i });
+        if (await offer.isVisible().catch(() => false)) await offer.click();
+        if ((await page.getByTestId("hud").getAttribute("data-form")) !== "full") {
+          await page.getByTestId("chrome-chat-layout").click();
+        }
+
+        const inboxTab = page.getByTestId("rail-tab-inbox");
+        await expect(inboxTab).toBeVisible({ timeout: 20_000 });
+        await inboxTab.click();
+        await expect(page.getByTestId("inbox-row-task:5")).toBeVisible({ timeout: 15_000 });
+
+        // 1. E in a message box is a letter, never archives.
+        const composer = page.locator('[data-pane="primary"] [data-composer-input]').first();
+        await page.getByTestId("inbox-rail").click({ position: { x: 8, y: 8 } });
+        await page.keyboard.press("j");
+        await expect(page.getByTestId("inbox-row-task:5")).toHaveAttribute("data-selected", "true");
+        await composer.click();
+        await page.keyboard.type("keep e and E");
+        await expect(composer).toContainText("keep e and E");
+        await expect(page.getByTestId("inbox-row-task:5")).toBeVisible();
+
+        // 2. Clear five without opening: move focus out of composer, press E five times.
+        await page.getByTestId("inbox-rail").click({ position: { x: 8, y: 8 } });
+        for (let step = 0; step < 5; step++) {
+          await page.keyboard.press("e");
+          // No preview modal opens when clearing without opening.
+          await expect(page.locator("[data-preview-modal]")).toHaveCount(0);
+        }
+        await expect(page.getByTestId("inbox-empty")).toBeVisible({ timeout: 15_000 });
+
+        // 3. Undo several steps: click Undo on the toast, then Cmd/Ctrl+Z for the rest.
+        const undoBtn = page.getByRole("button", { name: "Undo" });
+        if (await undoBtn.isVisible().catch(() => false)) {
+          await undoBtn.click();
+        } else {
+          await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+        }
+        await expect(page.getByTestId("inbox-row-task:1")).toBeVisible({ timeout: 15_000 });
+
+        const undoKey = process.platform === "darwin" ? "Meta+z" : "Control+z";
+        for (let step = 0; step < 4; step++) {
+          await page.keyboard.press(undoKey);
+        }
+        await expect(page.getByTestId("inbox-row-task:5")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("inbox-row-task:4")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("inbox-row-task:3")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("inbox-row-task:2")).toBeVisible({ timeout: 15_000 });
+
+        // 4. Read five with E: 1 click on the first item, then E five times (even while preview has focus).
+        await page.getByTestId("inbox-row-task:5").click();
+        await expect(page.locator('[data-testid^="task-escalation-"]').first()).toContainText("Question for item 5?", {
+          timeout: 15_000,
+        });
+        for (const expectedNum of [4, 3, 2, 1]) {
+          await page.keyboard.press("e");
+          await expect(page.locator('[data-testid^="task-escalation-"]').first()).toContainText(
+            `Question for item ${expectedNum}?`,
+            { timeout: 15_000 },
+          );
+        }
+        // 5th E clears the last item and closes the preview.
+        await page.keyboard.press("e");
+        await expect(page.locator("[data-preview-modal]")).toHaveCount(0, { timeout: 10_000 });
+        await expect(page.getByTestId("inbox-empty")).toBeVisible({ timeout: 15_000 });
+
+        // 5. Archived view: open Archived, bring task:5 back to Inbox.
+        await page.getByTestId("inbox-archived-toggle").click();
+        await expect(page.getByTestId("inbox-archived-list")).toBeVisible({ timeout: 15_000 });
+        const archRow = page.getByTestId("inbox-row-task:5");
+        await expect(archRow).toBeVisible();
+        await archRow.hover();
+        await page.getByTestId("inbox-unarchive-task:5").click();
+        await expect(page.getByTestId("inbox-row-task:5")).toHaveCount(0, { timeout: 10_000 });
+        await page.getByTestId("inbox-archived-back").click();
+        await expect(page.getByTestId("inbox-row-task:5")).toBeVisible({ timeout: 15_000 });
+
+        // 6. U marks unread and closes the preview.
+        await page.getByTestId("inbox-row-task:5").click();
+        await expect(page.locator("[data-preview-modal]")).toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("u");
+        await expect(page.locator("[data-preview-modal]")).toHaveCount(0, { timeout: 10_000 });
+        await expect(page.getByTestId("inbox-row-task:5")).toHaveAttribute("data-unread", "true", { timeout: 10_000 });
+
+        // 7. Archive while a new event arrives on the same group: the group comes back with the new event.
+        axe.cliAs({ AXE_ACTOR: "bot:atlas" }, "chat", "send", String(chat.id), "First update from atlas");
+        const chatRow = page.getByTestId(`inbox-row-chat:${chat.id}`);
+        await expect(chatRow).toBeVisible({ timeout: 15_000 });
+        await chatRow.hover();
+        await page.getByTestId(`inbox-archive-chat:${chat.id}`).click();
+        axe.cliAs({ AXE_ACTOR: "bot:atlas" }, "chat", "send", String(chat.id), "Second update right after archive");
+        await expect(chatRow).toBeVisible({ timeout: 15_000 });
+        await expect(chatRow).toContainText("Second update right after archive", { timeout: 15_000 });
+      } finally {
+        await app.close();
+      }
+    } finally {
+      axe.stop();
+    }
+  });
+
+  test("refused archive action rolls back optimistically and shows an error", async () => {
+    const now = new Date().toISOString();
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const json = (obj: unknown, status = 200) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(obj));
+      };
+      if (url.pathname === "/healthz") return json({ ok: true });
+      if (url.pathname === "/api/version") {
+        return json({
+          version: "0.20.0",
+          protocol: 2,
+          min_protocol: 2,
+          capabilities: ["chat_ws_user", "chat_ws_topics", "chat_threads", "inbox"],
+        });
+      }
+      if (url.pathname === "/api/chats") {
+        return json({
+          chats: [
+            {
+              id: 1,
+              kind: "direct",
+              title: "atlas",
+              members: [{ principal: "owner" }, { principal: "bot:atlas" }],
+              unread: 0,
+              last_message_at: now,
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/bots") return json([{ name: "atlas", state: "idle", archived: false }]);
+      if (url.pathname === "/api/inbox" && req.method === "GET") {
+        return json({
+          count: 1,
+          next: null,
+          groups: [
+            {
+              group: "task:99",
+              kind: "task",
+              name: "Refused archive task",
+              new: 1,
+              state: "escalated",
+              waiting: true,
+              more: false,
+              events: [
+                {
+                  id: 501,
+                  principal: "owner",
+                  kind: "task.escalated",
+                  origin_channel: "",
+                  source_ref: "task:99",
+                  title: "Refused archive task",
+                  body: "Should this retry?",
+                  severity: "high",
+                  data: { task_id: 99, question: "Should this retry?" },
+                  created_at: now,
+                  read_at: null,
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/api/inbox/archive" && req.method === "POST") {
+        return json({ error: "server unavailable" }, 503);
+      }
+      return json({});
+    });
+    const wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (req, socket, head) => {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.send(
+          JSON.stringify({
+            type: "hello",
+            protocol: 2,
+            min_protocol: 2,
+            capabilities: ["chat_ws_user", "chat_ws_topics", "chat_threads", "inbox"],
+            server_version: "0.20.0",
+            principal: "owner",
+            last: 0,
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const dir = mkdtempSync(join(tmpdir(), "axe-refuse-srv-"));
+    const app = await electron.launch({
+      args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        HOME: join(dir, "home"),
+        DISPLAY: process.env.DISPLAY ?? "",
+        XAUTHORITY: process.env.XAUTHORITY ?? "",
+        AXE_SERVER: `http://127.0.0.1:${port}`,
+        AXE_TOKEN_FILE: join(dir, "no-token"),
+        AXE_DESKTOP_USER_DATA: join(dir, "user-data"),
+        DO_NOT_TRACK: "1",
+      },
+    });
+    try {
+      const page = await app.firstWindow();
+      await expect(page.getByTestId("hud")).toBeVisible({ timeout: 30_000 });
+      if ((await page.getByTestId("hud").getAttribute("data-form")) !== "full") {
+        await page.getByTestId("chrome-chat-layout").click();
+      }
+      await page.getByTestId("rail-tab-inbox").click();
+      const row = page.getByTestId("inbox-row-task:99");
+      await expect(row).toBeVisible({ timeout: 15_000 });
+
+      await row.hover();
+      await page.getByTestId("inbox-archive-task:99").click();
+
+      // Error toast appears and the row is put back after server refusal.
+      await expect(page.getByText(/Could not archive Refused archive task/i).first()).toBeVisible({ timeout: 10_000 });
+      await expect(row).toBeVisible({ timeout: 10_000 });
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
+});

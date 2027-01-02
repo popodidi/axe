@@ -127,6 +127,12 @@ export type HudState = {
   railTab: RailTab;
   /** Highlighted group key in the Inbox list. */
   inboxSelectedGroup: string | null;
+  /** Group key currently opened from the Inbox (for E archive-and-next & U mark-unread-and-close). */
+  inboxOpenedGroup: string | null;
+  /** Whether the Inbox panel is showing the Archived list. */
+  inboxArchivedView: boolean;
+  /** Chat id whose automatic markRead is temporarily suppressed after marking it unread (when no other chat can take its place). */
+  suppressAutoReadChatId: number | null;
   /** Remembered scrollTop of the Inbox list while switching tabs. */
   inboxScrollTop: number;
   /** Full-area left sidebar is being dragged: no transition, pointer-exact. */
@@ -191,6 +197,9 @@ export type HudState = {
   setInboxRailWidth(width: number): void;
   setRailTab(tab: RailTab): void;
   setInboxSelectedGroup(group: string | null): void;
+  setInboxOpenedGroup(group: string | null): void;
+  setInboxArchivedView(on: boolean): void;
+  setSuppressAutoReadChatId(chatId: number | null): void;
   setInboxScrollTop(top: number): void;
   setRailResizing(on: boolean): void;
   /** ⌘.: ends an agent's control of the window. Remote control is not
@@ -262,6 +271,9 @@ export function createHud(init: HudInit = {}) {
     inboxRailWidth: init.inboxRailWidth !== undefined ? clampInboxRailWidth(init.inboxRailWidth) : INBOX_RAIL_WIDTH.default,
     railTab: init.railTab ?? "bots",
     inboxSelectedGroup: null,
+    inboxOpenedGroup: null,
+    inboxArchivedView: false,
+    suppressAutoReadChatId: null,
     inboxScrollTop: 0,
     railResizing: false,
     chatId: init.chatId ?? null,
@@ -324,12 +336,16 @@ export function createHud(init: HudInit = {}) {
     setResizing: (resizing) => set({ resizing }),
     setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
     setInboxRailWidth: (inboxRailWidth) => set({ inboxRailWidth: clampInboxRailWidth(inboxRailWidth) }),
-    setRailTab: (railTab) => set({ railTab }),
+    setRailTab: (railTab) =>
+      set(railTab === "bots" ? { railTab, inboxOpenedGroup: null, inboxArchivedView: false } : { railTab }),
     setInboxSelectedGroup: (inboxSelectedGroup) => set({ inboxSelectedGroup }),
+    setInboxOpenedGroup: (inboxOpenedGroup) => set({ inboxOpenedGroup }),
+    setInboxArchivedView: (inboxArchivedView) => set({ inboxArchivedView }),
+    setSuppressAutoReadChatId: (suppressAutoReadChatId) => set({ suppressAutoReadChatId }),
     setInboxScrollTop: (inboxScrollTop) => set({ inboxScrollTop }),
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
-    setChat: (id) => set((s) => (s.chatId === id ? {} : otherChat(id))),
+    setChat: (id) => set((s) => (s.chatId === id ? {} : { ...otherChat(id), suppressAutoReadChatId: null })),
     openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
     showChat: (chat, thread) => {
       const s = get();
@@ -374,7 +390,7 @@ export function createHud(init: HudInit = {}) {
     setRailPage: (railPage) => set({ railPage }),
     patchRailPage: (patch) => set((s) => (s.railPage ? { railPage: { ...s.railPage, ...patch } } : {})),
     setTitlePopoverOpen: (titlePopoverOpen) => set({ titlePopoverOpen }),
-    setPreview: (preview) => set({ preview }),
+    setPreview: (preview) => set((s) => ({ preview, ...(preview === null && s.inboxOpenedGroup ? { inboxOpenedGroup: null } : {}) })),
     setRecording: (recording) => set({ recording }),
     replyTo: (chat, message) => {
       if (message) set({ reply: { chat, message }, composerFocus: chat });
@@ -384,7 +400,7 @@ export function createHud(init: HudInit = {}) {
     pointAt: (p) => set((s) => ({ pointer: p && { ...p, n: (s.pointer?.n ?? 0) + 1 } })),
     escape: () => {
       const s = get();
-      if (s.preview) return set({ preview: null }), "preview";
+      if (s.preview) return set({ preview: null, inboxOpenedGroup: null }), "preview";
       if (s.cmdk) return set({ cmdk: false, cmdkIntent: null, cmdkNewTab: false }), "cmdk";
       if (s.recording) return set({ recording: false, cancelRecording: s.cancelRecording + 1 }), "recording";
       if (s.titlePopoverOpen) return set({ titlePopoverOpen: false }), "title_popover";

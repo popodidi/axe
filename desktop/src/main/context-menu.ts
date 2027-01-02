@@ -81,6 +81,10 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
     { id: "thread", label: ACTION_WORDS.thread },
   ],
   [{ id: "text", label: ACTION_WORDS.text }],
+  [
+    { id: "markRead", label: "Mark read" },
+    { id: "markUnread", label: "Mark unread" },
+  ],
   // Each asks first, but Resume.
   [
     { id: "pauseBot", label: "Pause…" },
@@ -93,6 +97,7 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
     { id: "renameBot", label: "Rename…" },
     { id: "archiveBot", label: "Archive…" },
     { id: "archive", label: ACTION_WORDS.archive },
+    { id: "unarchive", label: "Move to Inbox" },
   ],
   [
     { id: "edit", label: ACTION_WORDS.edit },

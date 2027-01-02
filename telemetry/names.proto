@@ -867,6 +867,9 @@ enum Action {
   ACTION_REMOVERULE = 59 [(name) = "removeRule"];
   ACTION_FINDMESSAGES = 60 [(name) = "findMessages"];
   ACTION_READINBOX = 61 [(name) = "readInbox"];
+  ACTION_ARCHIVEINBOX = 62 [(name) = "archiveInbox"];
+  ACTION_UNARCHIVEINBOX = 63 [(name) = "unarchiveInbox"];
+  ACTION_UNREADINBOX = 64 [(name) = "unreadInbox"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
@@ -1431,6 +1434,14 @@ enum Control {
   CONTROL_RAIL_TAB_INBOX = 557 [(name) = "rail-tab-inbox"];
   CONTROL_RAIL_TAB_SWITCH = 558 [(name) = "rail-tab-switch"];
   CONTROL_TASK_ESCALATION = 559 [(name) = "task-escalation"];
+  CONTROL_INBOX_ARCHIVE = 560 [(name) = "inbox-archive"];
+  CONTROL_INBOX_ARCHIVED_BACK = 561 [(name) = "inbox-archived-back"];
+  CONTROL_INBOX_ARCHIVED_BAR = 562 [(name) = "inbox-archived-bar"];
+  CONTROL_INBOX_ARCHIVED_EMPTY = 563 [(name) = "inbox-archived-empty"];
+  CONTROL_INBOX_ARCHIVED_LIST = 564 [(name) = "inbox-archived-list"];
+  CONTROL_INBOX_ARCHIVED_TOGGLE = 565 [(name) = "inbox-archived-toggle"];
+  CONTROL_INBOX_TOGGLE_READ = 566 [(name) = "inbox-toggle-read"];
+  CONTROL_INBOX_UNARCHIVE = 567 [(name) = "inbox-unarchive"];
 }
 
 // A key chord the app acts on. No other key is looked at.
