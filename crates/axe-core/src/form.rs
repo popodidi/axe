@@ -3,12 +3,10 @@
 //! The server never sees a value. It holds each form's signed spec (purpose,
 //! field names and types, target, expiry: not secret) and, between a
 //! channel's reply and the node's delivery, the sealed reply
-//! (ciphertext). Nothing about a form is written to the database except a
-//! task event naming it. Open forms' signed specs and prompts (never a reply,
-//! not even sealed) are kept in a file next to it ([`Forms::open`]), so a
-//! restart keeps their links working until they expire; a reply held at the
-//! restart is dropped and its form reopens. The sealed reply is dropped once
-//! the node answers. Crypto and targets: `sealed.rs`.
+//! (ciphertext). The server records metadata only in cards, task events
+//! and delivery wakes. [`Forms::open`] restores open forms without their
+//! replies and any delivery notices still awaiting a database commit.
+//! Crypto and targets: `sealed.rs`.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,10 +53,14 @@ pub struct Form {
     pub state: &'static str,
     /// The sealed reply, held only while `submitted`.
     sealed: Option<String>,
+    /// Only one of submit and the retry loop may relay this reply at a time.
+    delivering: bool,
     /// Where the node wrote the values (never the values).
     pub delivered: Option<Value>,
     /// The last rejected reply's reason (the form stays open).
     pub error: Option<String>,
+    /// Bot to notify, resolved at ask time and cleared when the wake commits.
+    pub asker: Option<String>,
     pub prompt: Option<Prompt>,
     /// The chat message carrying the form's card, if it went to an axe chat.
     pub chat: Option<ChatPost>,
@@ -72,6 +74,48 @@ pub struct Form {
 }
 
 impl Form {
+    /// The card or matching Telegram prompt determines the context, never
+    /// the channel the reply happened to come back on.
+    pub fn wake_context(&self) -> Option<String> {
+        if let Some(at) = self.chat {
+            return Some(crate::messaging::context_key(at.chat));
+        }
+        self.prompt
+            .as_ref()
+            .filter(|p| Some(&p.bot) == self.asker.as_ref())
+            .map(|p| crate::bot_context::telegram_key(p.chat))
+    }
+
+    /// Only signed field names that the node actually wrote. A reply key
+    /// has one required field and no file list. Never copy the node's note,
+    /// paths, environment, or any reply data into the bot log.
+    fn arrived(&self) -> Vec<String> {
+        let files = self.delivered.as_ref().and_then(|d| d["files"].as_array());
+        self.spec
+            .fields
+            .iter()
+            .filter(|f| {
+                self.spec.target == sealed::Target::Reply
+                    || files.is_some_and(|files| files.iter().any(|n| n == &f.name))
+            })
+            .map(|f| f.name.clone())
+            .collect()
+    }
+
+    pub fn wake_note(&self) -> String {
+        format!(
+            "Sealed form {} delivered to {}. Purpose {:?}, fields {:?}.",
+            self.spec.form,
+            self.spec.target.describe(),
+            self.spec.purpose,
+            self.arrived()
+        )
+    }
+
+    fn wake_pending(&self) -> bool {
+        self.state == DELIVERED && self.asker.is_some()
+    }
+
     pub fn view(&self, page: &str) -> Value {
         let fields: Vec<Value> = self
             .spec
@@ -120,6 +164,53 @@ impl Form {
     }
 }
 
+/// A form id (including a pasted notice) or an explicit wake reference
+/// cannot stand for an owner decision. Message ids live in separate tables:
+/// preserve a real owner message or press with the same number, unless
+/// the reference explicitly names the wake.
+pub fn is_delivery_ref(
+    conn: &crate::Connection,
+    bot: Option<&str>,
+    reference: &str,
+) -> Result<bool> {
+    let lower = reference.trim().to_ascii_lowercase();
+    let r = lower.as_str();
+    for id in r
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .filter(|s| sealed::is_form_id(s))
+    {
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_wakes WHERE actor='forms' AND key=?1
+               AND bot_id IN (SELECT id FROM bots WHERE ?2 IS NULL OR name=?2))",
+            rusqlite::params![format!("wake:form-{id}"), bot],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(true);
+        }
+    }
+    let (kind, number) = r.rsplit_once(['#', ':', ' ']).unwrap_or(("", r));
+    let kind = kind.trim();
+    if !matches!(
+        kind,
+        "" | "wake" | "msg" | "owner msg" | "chat msg" | "message" | "button" | "press"
+    ) {
+        return Ok(false);
+    }
+    let Ok(id) = number.parse::<i64>() else {
+        return Ok(false);
+    };
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bot_wakes w
+           WHERE w.id=?1 AND w.actor='forms' AND w.key LIKE 'wake:form-%'
+             AND w.bot_id IN (SELECT id FROM bots WHERE ?2 IS NULL OR name=?2)
+             AND (?3 OR NOT EXISTS(SELECT 1 FROM bot_wakes m
+                 WHERE m.bot_id=w.bot_id AND m.actor NOT LIKE 'bot:%'
+                   AND (m.message_ref=?1 OR m.chat_message_ref=?1))))",
+        rusqlite::params![id, bot, kind == "wake"],
+        |row| row.get(0),
+    )?)
+}
+
 /// The node's side of a delivery, as the relay reports it.
 pub enum Delivery {
     /// `{"delivered": ...}` from the node.
@@ -140,9 +231,9 @@ pub struct Forms {
 }
 
 impl Forms {
-    /// Forms kept in `path`: the open forms saved there that have not
-    /// expired by `now` are open again, each without a held reply. A file
-    /// that cannot be read is reported and ignored.
+    /// Unexpired open forms reopen without held replies. Delivered forms
+    /// awaiting a wake remain delivered, even after their link expires.
+    /// An unreadable file is reported and ignored.
     pub fn open(path: PathBuf, now: i64) -> Forms {
         let mut forms = Forms {
             path: Some(path.clone()),
@@ -158,7 +249,8 @@ impl Forms {
                     let Ok(expires) = spec.expires_at() else {
                         continue;
                     };
-                    if now > expires || !sealed::is_form_id(&spec.form) {
+                    let pending = s.wake_fields.is_some();
+                    if (!pending && now > expires) || !sealed::is_form_id(&spec.form) {
                         continue;
                     }
                     let seq = forms.next.fetch_add(1, Ordering::Relaxed);
@@ -169,14 +261,16 @@ impl Forms {
                             spec,
                             expires,
                             created: s.created,
-                            state: OPEN,
+                            state: if pending { DELIVERED } else { OPEN },
                             sealed: None,
-                            delivered: None,
+                            delivered: s.wake_fields.map(|names| json!({"files":names})),
                             error: None,
+                            delivering: false,
+                            asker: s.asker,
                             prompt: s.prompt,
                             chat: s.chat,
                             chat_state: None,
-                            finished: None,
+                            finished: pending.then_some(now),
                             closed: false,
                             seq,
                         },
@@ -184,7 +278,7 @@ impl Forms {
                 }
                 if !map.is_empty() {
                     crate::info!(
-                        "axe server: {} open form(s) restored from {}",
+                        "axe server: {} form(s) restored from {}",
                         map.len(),
                         path.display()
                     );
@@ -214,6 +308,17 @@ impl Forms {
     /// Records a form the node signed for `req`. The spec must match
     /// the request: a node cannot change the target or the fields.
     pub fn add(&self, req: &sealed::Request, signed: Signed, now: i64) -> Result<Form> {
+        self.add_for(req, signed, None, now)
+    }
+
+    /// As [`Self::add`], remembering which bot asked even for a link-only form.
+    pub fn add_for(
+        &self,
+        req: &sealed::Request,
+        signed: Signed,
+        asker: Option<String>,
+        now: i64,
+    ) -> Result<Form> {
         let spec = signed.decode()?;
         if spec.target != req.target || spec.fields != req.fields || spec.v != sealed::VERSION {
             bail!("the node signed a different form");
@@ -231,6 +336,8 @@ impl Forms {
             sealed: None,
             delivered: None,
             error: None,
+            delivering: false,
+            asker,
             prompt: None,
             chat: None,
             chat_state: None,
@@ -269,7 +376,7 @@ impl Forms {
                 changed = true;
             }
         }
-        forms.retain(|_, f| f.finished.is_none_or(|t| now - t < KEEP_FINISHED));
+        forms.retain(|_, f| f.wake_pending() || f.finished.is_none_or(|t| now - t < KEEP_FINISHED));
         if changed {
             self.save(&forms);
             self.cv.notify_all();
@@ -297,11 +404,15 @@ impl Forms {
         Ok(f.clone())
     }
 
-    /// The relay job that delivers a submitted form, if it still is one.
+    /// Claim the relay job until [`Self::finish`] records its outcome.
     pub fn job(&self, form: &str) -> Option<Value> {
-        let forms = self.lock();
-        let f = forms.get(form)?;
-        let sealed = f.sealed.as_ref().filter(|_| f.state == SUBMITTED)?;
+        let mut forms = self.lock();
+        let f = forms.get_mut(form)?;
+        let sealed = f
+            .sealed
+            .as_ref()
+            .filter(|_| f.state == SUBMITTED && !f.delivering)?;
+        f.delivering = true;
         Some(json!({"kind": "form_deliver", "signed": f.signed, "sealed": sealed}))
     }
 
@@ -311,8 +422,9 @@ impl Forms {
         let mut forms = self.lock();
         let f = forms.get_mut(form)?;
         if f.state != SUBMITTED {
-            return Some(f.clone());
+            return None;
         }
+        f.delivering = false;
         match d {
             Delivery::Done(v) => {
                 f.state = DELIVERED;
@@ -340,6 +452,25 @@ impl Forms {
         }
         self.cv.notify_all();
         Some(f)
+    }
+
+    /// Retry a failed wake or a restart between delivery and enqueue.
+    pub fn pending_wakes(&self) -> Vec<Form> {
+        self.lock()
+            .values()
+            .filter(|f| f.wake_pending())
+            .cloned()
+            .collect()
+    }
+
+    /// The keyed wake is durable in the database. Forget the pending notice
+    /// only now: replay after a crash before this save reuses the same key.
+    pub fn wake_recorded(&self, id: &str) {
+        let mut forms = self.lock();
+        if let Some(f) = forms.get_mut(id).filter(|f| f.wake_pending()) {
+            f.asker = None;
+            self.save(&forms);
+        }
     }
 
     /// Submitted forms still waiting for a node.
@@ -530,18 +661,23 @@ impl Forms {
     }
 }
 
-/// An open form as kept on disk: what the server was given, no reply.
+/// An open form or an outstanding delivery notice. Never a reply.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
     signed: Signed,
     created: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asker: Option<String>,
+    /// Present only after delivery and until the wake is recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wake_fields: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt: Option<Prompt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chat: Option<ChatPost>,
 }
 
-/// The saved open forms, oldest first; none when there is no file yet.
+/// The saved forms, oldest first; none when there is no file yet.
 fn load(path: &Path) -> Result<Vec<Saved>> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -551,12 +687,11 @@ fn load(path: &Path) -> Result<Vec<Saved>> {
     serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
 }
 
-/// Replaces the file with the open (and submitted: their reply is not kept)
-/// forms, in the order they were added, through a private temp file.
+/// Atomically replace the file with open forms and outstanding notices.
 fn save(path: &Path, forms: &HashMap<String, Form>) -> Result<()> {
     let mut open: Vec<&Form> = forms
         .values()
-        .filter(|f| matches!(f.state, OPEN | SUBMITTED))
+        .filter(|f| matches!(f.state, OPEN | SUBMITTED) || f.wake_pending())
         .collect();
     open.sort_by_key(|f| f.seq);
     let saved: Vec<Saved> = open
@@ -564,6 +699,8 @@ fn save(path: &Path, forms: &HashMap<String, Form>) -> Result<()> {
         .map(|f| Saved {
             signed: f.signed.clone(),
             created: f.created,
+            asker: f.asker.clone(),
+            wake_fields: f.wake_pending().then(|| f.arrived()),
             prompt: f.prompt.clone(),
             chat: f.chat,
         })
@@ -738,6 +875,7 @@ mod tests {
             "one reply at a time"
         );
         assert!(forms.job(&f.spec.form).is_some());
+        assert!(forms.job(&f.spec.form).is_none(), "already being relayed");
         // No node: kept for a retry.
         let held = forms
             .finish(&f.spec.form, &Delivery::Unavailable("offline".into()), 2)
@@ -764,6 +902,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(done.state, DELIVERED);
+        assert!(forms
+            .finish(&f.spec.form, &Delivery::Done(json!({})), 4)
+            .is_none());
         assert!(done.sealed.is_none());
         assert!(forms
             .submit(&sealed.text(), 4)
@@ -777,6 +918,45 @@ mod tests {
         // Finished forms are forgotten after a while.
         forms.sweep(3 + KEEP_FINISHED);
         assert!(forms.get(&f.spec.form, 3 + KEEP_FINISHED).is_none());
+    }
+
+    #[test]
+    fn an_uncommitted_notice_survives_without_the_reply_or_node_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("forms.json");
+        let forms = Forms::open(path.clone(), 0);
+        let (spec, signed) = crate::sealed::Key::random().sign("d", &req(), 0).unwrap();
+        forms
+            .add_for(&req(), signed, Some("ops".into()), 0)
+            .unwrap();
+        forms.prompt_at(
+            &spec.form,
+            &Prompt {
+                bot: "sender".into(),
+                chat: 7,
+            },
+        );
+        let reply = crate::sealed::seal(&spec, &json!({"token": "dummy"})).unwrap();
+        forms.submit(&reply.text(), 1).unwrap();
+        let result = json!({"files":["token", "unexpected"], "note":"private", "dir":"private"});
+        forms
+            .finish(&spec.form, &Delivery::Done(result), 2)
+            .unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for s in ["private", "unexpected", &reply.text()] {
+            assert!(!saved.contains(s));
+        }
+        let again = Forms::open(path.clone(), 150);
+        let pending = again.pending_wakes();
+        assert_eq!(pending.len(), 1);
+        let f = &pending[0];
+        assert_eq!(f.state, DELIVERED);
+        assert_eq!(f.asker.as_deref(), Some("ops"));
+        assert_eq!(f.wake_context(), None, "another bot sent the prompt");
+        assert!(f.wake_note().contains("token"));
+        assert!(again.submit(&reply.text(), 150).is_err());
+        again.wake_recorded(&spec.form);
+        assert!(Forms::open(path, 151).pending_wakes().is_empty());
     }
 
     #[test]

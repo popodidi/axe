@@ -6289,6 +6289,42 @@ fn runtime_cards_close_when_the_runtime_is_removed() {
     assert!(text.contains("nothing to decide"), "{text}");
 }
 
+#[test]
+fn a_form_delivery_wakes_only_its_bot_in_the_prompting_chat() {
+    let rig = Rig::new();
+    rig.srv().ok(&["bot", "pause", "cos"]);
+    let _node = rig.srv().dispatcher(&[], &[]);
+    let v = form_ask(
+        &rig,
+        &[
+            "--bot",
+            "cos",
+            "--for-bot",
+            "cos",
+            "--purpose",
+            "Deploy",
+            "--field",
+            "key:secret:required",
+        ],
+    );
+    let spec = form_spec(&v);
+    let reply = axe::sealed::seal(&spec, &json!({"key":"dummy-key-55aa"})).unwrap();
+    rig.stub
+        .push(text_msg(10, 310, OWNER, OWNER, &reply.text()));
+    rig.stub.wait_confirmed(10);
+    wait_for("delivered", 20, || {
+        rig.srv().get(&format!("/api/forms/{}", spec.form))["state"] == "delivered"
+    });
+    let c = axe::db::open(&rig.srv().db).unwrap();
+    let wakes = bot::wakes(&c, "cos", false, 100).unwrap();
+    let notices: Vec<_> = wakes.iter().filter(|w| w.actor == "forms").collect();
+    assert_eq!(notices.len(), 1, "{wakes:?}");
+    let w = notices[0];
+    assert_eq!(w.context, Some(format!("telegram:{OWNER}")));
+    assert!(w.message.is_none() && w.body.contains(&spec.form));
+    assert!(!w.body.contains("dummy-key-55aa"));
+}
+
 /// `axe form ask` once the node is connected (it signs the form).
 fn form_ask(rig: &Rig, args: &[&str]) -> Value {
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -6392,7 +6428,10 @@ fn sealed_forms_go_out_as_a_mini_app_button_and_come_back_as_ciphertext() {
     let secret = rig.dir.path().join("ws/.runs/task-5/.secrets/key");
     assert_eq!(std::fs::read_to_string(secret).unwrap(), "dummy-key-55aa");
     assert!(rig.inbound().is_empty(), "a form reply is not stored");
-    assert!(rig.message_wakes().is_empty(), "and wakes no bot");
+    assert!(
+        rig.message_wakes().is_empty(),
+        "a reply is not an owner message"
+    );
 
     // A pasted sealed reply works the same; a second one is refused.
     let v2 = form_ask(
@@ -7340,6 +7379,13 @@ fn runtimes_log_in_from_telegram_through_a_sealed_form() {
                     checked now; a runtime card follows with the result."
         })
     });
+    let conn = axe::db::open(&rig.srv().db).unwrap();
+    for name in ["aux", "cos"] {
+        assert!(bot::wakes(&conn, name, false, 100)
+            .unwrap()
+            .iter()
+            .all(|w| w.actor != "forms"));
+    }
     let file = reg.join("claude-1/login/CLAUDE_CODE_OAUTH_TOKEN");
     assert_eq!(std::fs::read_to_string(file).unwrap(), TOKEN_4411);
     // The stored login is checked at once, not at the next periodic probe:
@@ -7609,6 +7655,11 @@ fn sealed_messages_reach_the_owner_as_ciphertext_only() {
     reply(21, json!({"passphrase": PASS}));
     wait_for("the reply key", 120, || key_path.exists());
     wait_for("the outcome", 20, || rig.sent_to(OWNER).len() > before);
+    let conn = db::open(&rig.srv().db).unwrap();
+    assert!(bot::wakes(&conn, "cos", false, 100)
+        .unwrap()
+        .iter()
+        .all(|w| w.actor != "forms"));
     let key = axe::sealed::ReplyKey::load(&key_path).unwrap();
     assert!(!std::fs::read_to_string(&key_path).unwrap().contains(PASS));
     assert_eq!(key.iter, axe::sealed::REPLY_ITERATIONS, "the real count");

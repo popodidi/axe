@@ -19,7 +19,9 @@ of what was tried and learned). Several bots can share one goal.
 Bots propose goals; activating one and changing its intent, deadline or
 budget are your decisions. Tell the bot that owns the goal and it makes the
 change, on your word: `--owner-ref "msg #N"` records which message it acted
-on, and `axe goal log` shows it. The server does not check that record.
+on, and `axe goal log` shows it. The server refuses a
+[sealed form delivery](../concepts/sealed-forms.md#when-a-form-arrives) as a
+reference and does not otherwise verify it.
 
 Every goal is owned by an active bot (`axe goal show` prints `owner=`): the
 bot that proposed it, else `--owner bot:<name>` (or `"owner"` in the JSON),

@@ -156,6 +156,11 @@ session, one live-run slot and its own failure count:
   example because it was taken out, runs here too; it goes to the chat again
   once the bot is back in it.
 
+A [sealed form delivery](../concepts/sealed-forms.md#when-a-form-arrives)
+wakes the asking bot in the original chat or thread, or in `background`
+when there is no matching chat. A live run can take the notice after a tool
+call or at stop. Otherwise it waits for the next run in that context.
+
 Up to `max_concurrent_runs` (default 3) contexts of a bot run at once, an
 owner message's context first. A run's hooks take only its own context's
 wakes, so a message in one chat never interrupts a run in another. Inside a

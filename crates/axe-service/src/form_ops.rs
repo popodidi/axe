@@ -276,7 +276,23 @@ fn ask(c: &Call) -> Result<Reply, ServiceError> {
         (None, Some(false)) => Channel::Link,
         (None, _) => tg(b.bot)?,
     };
-    let f = c.host.form_sign(&b.request, now)?;
+    // The sender of a Telegram prompt need not be the asking bot. Never
+    // infer authority or identity from the free-text `from` on the spec.
+    let asker = {
+        use sealed::Target;
+        let conn = c.host.conn(true);
+        match &b.request.target {
+            Target::Bot { bot } => axe_core::bot::bound_name(&conn, bot)?,
+            Target::Task { task } => axe_core::db::task_owner(&conn, *task)?
+                .and_then(|p| p.strip_prefix("bot:").map(str::to_owned)),
+            Target::Reply => c
+                .caller
+                .acts_as(&conn)?
+                .and_then(|p| p.strip_prefix("bot:").map(str::to_owned)),
+            Target::Git { .. } | Target::Runtime { .. } => None,
+        }
+    };
+    let f = c.host.form_sign(&b.request, asker, now)?;
     let mut out = f.view(page);
     out["telegram"] = match &channel {
         Channel::Tg(bot) => c.host.form_prompt(&f, bot),

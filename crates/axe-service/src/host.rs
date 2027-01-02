@@ -149,6 +149,7 @@ pub trait Host: Send + Sync + 'static {
     fn form_sign(
         &self,
         req: &axe_core::sealed::Request,
+        asker: Option<String>,
         now: i64,
     ) -> Result<axe_core::form::Form, ServiceError>;
     /// Sends a Telegram prompt for `form` via `bot`.
@@ -531,6 +532,20 @@ impl<'h> Service<'h> {
         }
         if let Some(check) = op.security_check {
             self.security_gate(check, caller, req)?;
+        }
+        // Both references are normally free-text records. A bot can submit
+        // its own form, so its delivery notice cannot be an owner decision.
+        for field in ["approval_ref", "owner_ref"] {
+            if let Some(r) = req.body.get(field).and_then(Value::as_str) {
+                let conn = self.host.conn(true);
+                let principal = caller.acts_as(&conn)?;
+                let bot = principal.as_deref().and_then(|p| p.strip_prefix("bot:"));
+                if axe_core::form::is_delivery_ref(&conn, bot, r)? {
+                    return Err(ServiceError::forbidden(
+                        "a sealed form delivery is a system notice. Cite an owner message or press",
+                    ));
+                }
+            }
         }
         (op.handler)(&Call {
             host: self.host,

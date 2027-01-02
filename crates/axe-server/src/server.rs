@@ -1621,9 +1621,10 @@ impl axe_service::Host for State {
     fn form_sign(
         &self,
         req: &crate::sealed::Request,
+        asker: Option<String>,
         now: i64,
     ) -> Result<form::Form, axe_service::ServiceError> {
-        sign_form(self, req, now).map_err(service_error)
+        sign_form(self, req, asker, now).map_err(service_error)
     }
 
     fn form_prompt(&self, form: &form::Form, bot: &str) -> serde_json::Value {
@@ -6133,6 +6134,7 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
                 f.spec.target.describe()
             );
             form_event(st, &f, &form::outcome_text(&f));
+            form_wake(st, &f);
         }
         form::Delivery::Refused(e) => axe_core::warn!("axe server: form {id}: refused: {e}"),
         form::Delivery::Unavailable(e) => axe_core::warn!("axe server: form {id}: held: {e}"),
@@ -6144,6 +6146,36 @@ fn deliver_form(st: &State, id: &str) -> Option<form::Form> {
     };
     st.changes.bump(&topics);
     Some(f)
+}
+
+/// A due system wake, with no message or button reference. The stable key
+/// also deduplicates against wakes already taken by a run.
+fn form_wake(st: &State, f: &form::Form) {
+    let Some(asker) = &f.asker else { return };
+    let enqueue = || -> Result<String> {
+        let mut conn = st.conn();
+        let name = bot::bound_name(&conn, asker)?.context("asking bot no longer exists")?;
+        let now = remote::epoch();
+        bot::add_wake_in(
+            &mut conn,
+            &Actor::new("forms"),
+            &name,
+            now,
+            &f.wake_note(),
+            Some(&format!("form-{}", f.spec.form)),
+            None,
+            f.wake_context().as_deref(),
+            now,
+        )?;
+        Ok(name)
+    };
+    match enqueue() {
+        Ok(name) => {
+            st.forms.wake_recorded(&f.spec.form);
+            crate::core::Axe::changed_bot(st, &name);
+        }
+        Err(e) => axe_core::warn!("axe server: form {}: wake: {e:#}", f.spec.form),
+    }
 }
 
 /// A `form` event on the form's task (names and outcome only, never a value).
@@ -6525,6 +6557,9 @@ fn form_loop(st: &State) {
 
 fn form_pass(st: &State) {
     st.forms.sweep(remote::epoch());
+    for f in st.forms.pending_wakes() {
+        form_wake(st, &f);
+    }
     for id in st.forms.undelivered() {
         if let Some(f) = deliver_form(st, &id) {
             // Refused but still open; a finished form closes below.
@@ -6549,7 +6584,12 @@ fn form_notify(st: &State, f: &form::Form, open: Option<&[(String, String)]>) {
 }
 
 /// Validates `req`, has the node sign it and keeps the form.
-fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form::Form> {
+fn sign_form(
+    st: &State,
+    req: &crate::sealed::Request,
+    asker: Option<String>,
+    now: i64,
+) -> Result<form::Form> {
     req.validate()
         .map_err(|e| HttpError(400, format!("{e:#}")))?;
     let job = json!({"kind": "form_sign", "request": req});
@@ -6581,7 +6621,7 @@ fn sign_form(st: &State, req: &crate::sealed::Request, now: i64) -> Result<form:
         .map_err(|e| HttpError(502, format!("invalid signed form: {e}")))?;
     Ok(st
         .forms
-        .add(req, signed, now)
+        .add_for(req, signed, asker, now)
         .map_err(|e| HttpError(502, format!("{e:#}")))?)
 }
 
@@ -6839,7 +6879,7 @@ fn login_form(
         },
     };
     let now = remote::epoch();
-    let f = sign_form(st, &req, now)?;
+    let f = sign_form(st, &req, None, now)?;
     // One open form per runtime login: this one replaces an earlier one.
     let bot = match via {
         LoginVia::Telegram { bot, .. } => bot,

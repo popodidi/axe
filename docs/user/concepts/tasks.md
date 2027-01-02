@@ -64,5 +64,6 @@ prerequisite is unfinished, the task reads as `blocked` on it, whatever its
 The actor on each event is `--actor`, else `$AXE_ACTOR`, else `human`, with
 `$AXE_SESSION` alongside. `axe task approve` records an owner decision and resumes
 a held task. A bot approves a task it may change only with
-`--approval-ref <owner press or message id>`, recorded as given (not
-verified); node task sessions and the node are refused (403).
+`--approval-ref <owner press or message id>`, recorded as given. The server refuses a
+[sealed form delivery](sealed-forms.md#when-a-form-arrives) as a reference
+and does not otherwise verify it. Node task sessions and the node are refused (403).

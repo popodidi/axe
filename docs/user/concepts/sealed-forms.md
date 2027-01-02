@@ -62,10 +62,12 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   file, or `axe form submit`.
 - The server keeps ciphertext in memory only, until the node takes the
   reply (or the form expires), and records only names and outcomes. Open
-  forms' signed specs (no reply, sealed or not) are kept in `forms.json`
+  forms' signed specs, asking bots and prompt locations are kept in `forms.json`
   next to the database, so a server restart keeps their links working until
   they expire; a reply held at the restart is dropped and must be sent again
-  (`Forms::open` in `form.rs`).
+  (`Forms::open` in `form.rs`). Until a delivery wake is recorded, the file
+  also keeps the names of the fields that arrived so a restart can retry the
+  notice. Replies stay out of the file.
   The node checks its signature, the expiry and one use, decrypts, and
   writes each value as a 0600 file in the target: the task's or bot's
   `$AXE_SECRETS_DIR` (`<run_root>/task-<id>/.secrets`, outside `repos/`;
@@ -84,13 +86,30 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   link), and a reply it submits to another form is a 403. The owner answers
   any form, from axe Desktop, the portal, Telegram or their own CLI.
 
+## When a form arrives
+
+Once the node accepts a reply, the asking bot gets one wake due immediately.
+For a task, its owner bot gets the wake and the task log still records delivery.
+The bot should first confirm receipt in the same chat and say what it will do
+next. It can check the task before repeating work already underway.
+
+The wake goes to the card's axe chat or thread, or to the Telegram chat if
+the asking bot sent the prompt. A link alone or a different Telegram sender
+puts it in `background`. A held reply waits for delivery. A refusal or expiry
+sends no wake. Owner-started runtime sign-ins, git credentials and reply keys
+wake nobody.
+
+The system notice lists the form id, purpose, target and names of fields
+received. It contains no values. A bot can submit its own form, so a delivery
+notice cannot serve as an `--approval-ref` or `--owner-ref`.
+
 ## Forms in chat
 
 `axe form ask --channel chat` posts one chat message whose `flags.form`
 holds the form's card: `{id, link, purpose, expires, state}`
 (`Form::card` in `form.rs`, `form_post` in `server.rs`,
 `messaging::post_form`). Its text is a one-line summary for clients that do
-not render cards (`axe chat log`). The card wakes no bot. The server keeps
+not render cards (`axe chat log`). Posting the card wakes no bot. The server keeps
 `state` current: `open`, `submitted` (a reply held for an offline node),
 `delivered` or `expired`, written to the message (no `edited_at`) and sent
 as `message_updated` (`Forms::take_chat_updates`, `form_chat_sync`). A

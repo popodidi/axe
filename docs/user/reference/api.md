@@ -69,7 +69,9 @@ Approving a task (`POST /api/tasks/<id>/approve`) is a task write
 (`task.rw`) under the owned-work gate: a bot approves a task it may change,
 with `approval_ref` (`axe task approve --approval-ref`), the owner message
 or press it acts on, recorded as given in the approval event (`by=<actor>
-ref=<ref>`) and not verified; a task run and the node are refused (403). A missing permission is 403. A login link may carry a
+ref=<ref>`). The server rejects sealed form delivery notices as `approval_ref`
+or `owner_ref` (403). It does not otherwise verify those records. A task run
+and the node cannot approve (403). A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens. An API key may too: `roles/stats.reader`
 (`meta.read` and `stats.read`: the `GET` stats, node and config

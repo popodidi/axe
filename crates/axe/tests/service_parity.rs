@@ -202,6 +202,7 @@ impl Host for Db {
     fn form_sign(
         &self,
         _: &axe_core::sealed::Request,
+        _: Option<String>,
         _: i64,
     ) -> Result<axe_core::form::Form, ServiceError> {
         Err(ServiceError::new(503, "no node connected"))
