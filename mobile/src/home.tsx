@@ -412,7 +412,7 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
         {!arranging && (
           <View style={s.foot} pointerEvents="box-none">
             {/* Rows fade out behind the bar: none shows below it. */}
-            <Fade bottom size={padBottom} solid={under + bar / 2} />
+            <Fade bottom size={padBottom + 12} solid={under + bar * 0.75} />
             <View style={[s.tools, { marginBottom: under }]}>
               <View testID="tab-bar" accessibilityRole="tablist" style={[s.tabBar, ground, { minHeight: bar, borderRadius: bar / 2 }]}>
                 {TABS.map((t) => {
