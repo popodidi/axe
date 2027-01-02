@@ -61,7 +61,7 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
     let changed = events
         .iter()
         .any(|e| e.id > start && e.actor != "dispatcher");
-    // A quota, login or provider failure the node saw end a plain failed
+    // A quota, credit, login or provider failure the node saw end a plain failed
     // exit (`failure.rs`): keep the session, refund the run and retry later
     // instead of escalating.
     let outage = !aborted && b["drained"] != true && b["api_error"].is_object();
@@ -193,7 +193,7 @@ pub fn finish(tx: &Transaction, actor: &Actor, run: i64, b: &Value) -> Result<Va
                     .is_some_and(|v| v["api_error"].is_object())
             })
             .count() as i64;
-        let (not_before, retry_note) = if b["api_error"]["class"] == crate::failure::QUOTA_EXHAUSTED
+        let (not_before, retry_note) = if crate::failure::allows_quota_fallback(&b["api_error"])
             && b["quota_fallback"] == true
         {
             (

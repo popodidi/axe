@@ -130,10 +130,22 @@ Quota, credit, login and provider failures
 (`failure.rs`) mark the runtime limited, needs_login or degraded
 (`<name>/state.json`). A used-up quota limits it until the reset its CLI
 names (Claude Code's `resetsAt`, Antigravity's "Resets in 28h13m47s"), an hour
-when it names none; out of credit (HTTP 402) is limited with no end time
-and lasts until a login check passes (*Check* on its card), and on a
-runtime that holds several provider keys it marks only that provider's
-login (`Registry::mark_run`). A working runtime whose latest account quota report
+when it names none.
+
+A provider can report an empty prepaid balance with HTTP 402. Claude Code
+also reports it as a `billing_error` assistant message followed by a failed
+API result, even with HTTP 400. A plain 400 stays a task error. The runtime
+is *out of credit* with no end time. On a runtime that holds several provider
+keys, only that provider's login is out. Work moves to the next usable entry
+in the rule when one is available.
+
+After topping up, tap *Check* on the card or run `axe runtimes retry <runtime>`.
+*Check* clears the hold if the login check passes. For a Claude Code API key,
+`claude auth status` can pass with an empty balance, so checking before
+topping up can lead to another failed run and a new card. Background login
+probes never clear this hold. The CLI retry clears it without a probe.
+
+A working runtime whose latest account quota report
 says `rejected` with a reset still ahead is limited until that reset before
 any run fails on it (`runtime::quota_hold`, applied by `Registry::tick`; a
 retry clears that report too). A needs_login runtime is probed with `claude auth

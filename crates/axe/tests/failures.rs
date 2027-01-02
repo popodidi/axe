@@ -1,6 +1,6 @@
 //! Failure classes from agent logs (`failure.rs`). Fixtures in
 //! `fixtures/failures/` are redacted real node logs where one exists
-//! (Claude Code connection failure, 401 retry, missing session, not logged in;
+//! (Claude Code connection failure, 401 retry, missing session, not logged in, billing error;
 //! Codex "at capacity"); the others keep a real log's shape with the error message the
 //! CLI defines for that case (Claude Code result `api_error` kinds and
 //! `rate_limit_event`; Codex `CodexErr` messages).
@@ -52,12 +52,40 @@ fn claude_not_logged_in_is_auth() {
     assert_eq!(f.message, "Not logged in \u{b7} Please run /login");
 }
 
+/// Claude Code 2.1.353 reports an ordinary invalid request on the result.
+/// Only the assistant message identifies the exhausted balance.
 #[test]
-fn an_auth_failed_message_counts_only_for_the_result_it_ended() {
+fn claude_billing_error_is_out_of_credit_even_on_400() {
+    let f = fixture("claude-billing-error.jsonl").unwrap();
+    assert_eq!(
+        (f.class, f.status, f.retry_at),
+        (OUT_OF_CREDIT, Some(400), None)
+    );
+}
+
+#[test]
+fn claude_billing_error_counts_only_for_the_api_error_it_ended() {
+    let message = r#"{"type":"assistant","error":"billing_error"}"#;
+    check_assistant_error(message, OUT_OF_CREDIT);
+
+    // The very same 400 and credit text without the typed message.
+    let log = include_str!("fixtures/failures/claude-billing-error.jsonl");
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("log");
+    std::fs::write(&p, log.lines().last().unwrap()).unwrap();
+    assert_eq!(LogFormat::Claude.failure(&p), None);
+}
+
+#[test]
+fn an_auth_failed_message_counts_only_for_the_result_it_ended() {
     let message =
         r#"{"type":"assistant","message":{"content":[]},"error":"authentication_failed"}"#;
+    check_assistant_error(message, AUTH_INVALID);
+}
+
+fn check_assistant_error(message: &str, class: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("log");
     let result = |is_error: bool, reason: &str| {
         format!(
             r#"{{"type":"result","is_error":{is_error},"terminal_reason":"{reason}","api_error_status":null,"result":"x"}}"#
@@ -68,7 +96,7 @@ fn an_auth_failed_message_counts_only_for_the_result_it_ended() {
         LogFormat::Claude.failure(&p).map(|f| f.class)
     };
     let (failed, done) = (result(true, "api_error"), result(false, "completed"));
-    assert_eq!(check(&[message, &failed]), Some(AUTH_INVALID));
+    assert_eq!(check(&[message, &failed]), Some(class));
     assert_eq!(check(&[message, &done]), None, "recovered");
     let ok = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}"#;
     assert_eq!(

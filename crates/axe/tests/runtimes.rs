@@ -885,16 +885,21 @@ fn failure_classes_mark_the_runtime_and_card_once() {
     );
 }
 
-/// A 402 (an Anthropic-shaped provider's "insufficient balance") puts the
-/// runtime out of credit: limited with no end, one card, the task waits;
-/// the view shows it with the runtime's meter from its login (an API key:
-/// spend).
-#[test]
-fn a_402_puts_the_runtime_out_of_credit_with_one_card() {
+fn claude_api_key_and_codex() -> Rig {
     let rig = Rig::new(&[("claude-1", CLAUDE, ""), ("codex-1", CODEX, "")]);
     let login = rig.dir.path().join("runtimes/claude-1/login");
     std::fs::create_dir_all(&login).unwrap();
     std::fs::write(login.join("ANTHROPIC_API_KEY"), "sk-ant-api03-dummy").unwrap();
+    rig
+}
+
+/// A 402 (an Anthropic-shaped provider's "insufficient balance") puts the
+/// runtime out of credit: limited with no end, one card, the task moves;
+/// the view shows it with the runtime's meter from its login (an API key:
+/// spend).
+#[test]
+fn a_402_puts_the_runtime_out_of_credit_with_one_card() {
+    let rig = claude_api_key_and_codex();
     rig.set_rule(&["claude-code"]);
     let log = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/claude-provider/deepseek-402.jsonl");
@@ -923,7 +928,7 @@ fn a_402_puts_the_runtime_out_of_credit_with_one_card() {
     );
     assert_eq!(rig.task(id).state, "pending", "not escalated");
     // It does not lapse: the next pass fails the task over to Codex.
-    rig.wake(id);
+    assert!(rig.task(id).not_before.is_none());
     std::fs::remove_file(rig.out().join("fail")).unwrap();
     rig.dispatch();
     let starts = rig.starts(id);
@@ -955,6 +960,67 @@ fn a_402_puts_the_runtime_out_of_credit_with_one_card() {
         shown.contains("claude-1 (claude-code): out of credit"),
         "{shown}"
     );
+}
+
+/// Both runs see the same empty key before the node sends the card.
+/// The very next pass must take the same task and wakes, without a manual wake.
+#[test]
+fn a_claude_billing_error_moves_the_task_and_bot_to_the_next_runtime() {
+    let rig = claude_api_key_and_codex();
+    rig.dispatch();
+    rig.set_rule(&["claude-1", "codex-1"]);
+    let id = rig.add();
+    let f = rig.out().join("bot.json");
+    let bot = json!({"name":"b","labels":["p"],"agent":"claude-1"});
+    std::fs::write(&f, bot.to_string()).unwrap();
+    rig.srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    rig.srv.ok(&[
+        "bot", "set", "b", "--backup", "codex-1", "--why", "fallback",
+    ]);
+    rig.srv
+        .ok(&["bot", "wake", "b", "--now", "--note", "keep this wake"]);
+    std::fs::write(
+        rig.out().join("fail"),
+        fixture("claude-billing-error.jsonl"),
+    )
+    .unwrap();
+    let stderr = rig.dispatch();
+    let s = rig.state("claude-1");
+    assert_eq!(s["state"], "limited", "{s}");
+    assert!(s["until"].is_null());
+    assert_eq!(s["alerted"], "out_of_credit");
+    assert_eq!(s["last_failure"]["class"], "out_of_credit");
+    assert_eq!(
+        stderr
+            .matches("runtime claude-1 turned limited: card")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    let t = rig.task(id);
+    assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
+    assert!(t.not_before.is_none(), "{t:?}");
+    let b = rig.srv.get("/api/bots/b");
+    assert_eq!(b["state"], "active");
+    assert_eq!(b["failures"], 0);
+    let runs = rig.srv.get("/api/bot-runs?bot=b");
+    assert_eq!(runs[0]["agent"], "claude-1");
+    assert_eq!(runs[0]["stop_reason"], "api_error");
+
+    std::fs::remove_file(rig.out().join("fail")).unwrap();
+    let stderr = rig.dispatch();
+    assert!(!stderr.contains("runtime claude-1 turned limited: card"));
+    assert_eq!(rig.state("claude-1")["state"], "limited");
+    let starts = rig.starts(id);
+    assert_eq!(starts[0]["runtime"], "claude-1");
+    assert_eq!(starts[1]["runtime"], "codex-1");
+    let t = rig.task(id);
+    assert_eq!((t.state.as_str(), t.runs), ("done", 1));
+    let runs = rig.srv.get("/api/bot-runs?bot=b");
+    assert_eq!(runs[0]["agent"], "codex-1", "{runs}");
+    let prompt = std::fs::read_to_string(rig.dir.path().join("logs/bots/b/2.prompt.md")).unwrap();
+    assert!(prompt.contains("keep this wake"), "{prompt}");
+    assert_eq!(rig.srv.get("/api/bots/b")["queued"], 0);
 }
 
 #[test]

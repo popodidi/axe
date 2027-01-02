@@ -1348,7 +1348,17 @@ impl Dispatcher {
             self.runtimes
                 .mark_run(name, provider, f, backoff, now_unix(), started_at)
         {
-            self.alerts.push(alert);
+            // Runs can finish together, before the first card has been
+            // sent and recorded in the runtime's health.
+            let pending = alert.class == crate::failure::OUT_OF_CREDIT
+                && self.alerts.iter().any(|a| {
+                    a.runtime == alert.runtime
+                        && a.provider == alert.provider
+                        && a.class == alert.class
+                });
+            if !pending {
+                self.alerts.push(alert);
+            }
         }
         let r = self.runtimes.get(name);
         axe_core::info!(
@@ -2609,11 +2619,11 @@ impl Dispatcher {
         );
         let api_error = failure.map(|f| f.to_json());
         let subject = json!({"task": run.task_id});
-        // Re-place a model rejection immediately. If the entire list is
+        // Retry exhausted quota or credit immediately. If the list is
         // held, normal admission records its earliest reset and retry reason.
         let quota_fallback = api_error
             .as_ref()
-            .is_some_and(|error| error["class"] == crate::failure::QUOTA_EXHAUSTED)
+            .is_some_and(crate::failure::allows_quota_fallback)
             && (self.runtimes.get(&run.pick.agent).is_some_and(|rt| {
                 rt.healthy(now_unix()) && rt.model_hold(run.model.as_deref(), now_unix()).is_some()
             }) || self

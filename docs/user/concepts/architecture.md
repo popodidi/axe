@@ -230,9 +230,9 @@ SIGTERM. Each gets a block note. A run that a quota, prepaid credit, login
 or provider failure ended goes back to `pending` with a timed retry instead,
 its run refunded and the class named in its note (`failure.rs`, read by the
 harness row's log parser, `log_format.rs`).
-On quota exhaustion, if normal runtime selection finds a healthy alternative
-allowed by the task's rules and pin, the task is eligible immediately instead
-of waiting for reset. The exhausted account or model stays limited. Admission checks
+When quota or prepaid credit runs out, the task is eligible immediately if
+normal runtime selection finds a healthy alternative allowed by its rules
+and pin. The exhausted account or model stays limited. Admission checks
 still apply, and a different runtime starts a fresh session in the same worktree.
 A run that exits cleanly after its own timed wait (`axe task wait --until`
 or `--for`) is refunded too, so a task that waits daily never reaches

@@ -31,10 +31,19 @@ pub fn api_backoff_seconds(streak: i64) -> i64 {
 pub const QUOTA_EXHAUSTED: &str = "quota_exhausted";
 pub const AUTH_INVALID: &str = "auth_invalid";
 pub const PROVIDER_UNAVAILABLE: &str = "provider_unavailable";
-/// The provider refused for lack of prepaid credit (HTTP 402). The runtime is
+/// The provider refused for lack of prepaid credit. The runtime is
 /// limited with no end time until a check passes; one with a login per provider
 /// keeps its state and only that provider is out (`runtime::Registry::mark`).
 pub const OUT_OF_CREDIT: &str = "out_of_credit";
+
+/// Whether a task can skip backoff when the node found an alternative
+/// (`quota_fallback` on the finish report).
+pub fn allows_quota_fallback(api_error: &Value) -> bool {
+    matches!(
+        api_error["class"].as_str(),
+        Some(QUOTA_EXHAUSTED | OUT_OF_CREDIT)
+    )
+}
 
 /// Longest message kept, class prefix included.
 const MAX_MESSAGE: usize = 200;
@@ -95,6 +104,8 @@ const CLAUDE_AUTH: &[&str] = &[
 /// never logged in reports only this: its `result` says "Not logged in" with no
 /// `api_error` kind or status.
 const CLAUDE_AUTH_MESSAGE: &str = "authentication_failed";
+/// An Anthropic API key with no credit gets a generic 400 on the result.
+const CLAUDE_BILLING_MESSAGE: &str = "billing_error";
 const CLAUDE_OUTAGE: &[&str] = &[
     "connection_failed",
     "stream_idle_timeout",
@@ -166,10 +177,10 @@ pub fn claude(path: &Path) -> Option<Failure> {
 /// Claude Code: the last `result` must be an error. A quota shows as the typed
 /// `usage_limit_reached` or a latest `rate_limit_event` with status `rejected`
 /// (its `resetsAt` is the retry time); an exhausted prepaid balance as an API
-/// error with status 402 (an Anthropic-shaped provider's "insufficient
-/// balance"); an expired login as 401 or a typed login kind (or an API error
-/// after an `authentication_failed` assistant message, e.g. "Not logged
-/// in"); an outage as a transient status or a typed network kind.
+/// error with status 402 or after a `billing_error` assistant message.
+/// An expired login shows as 401, a typed login kind or an API error after
+/// an `authentication_failed` assistant message. An outage shows as a
+/// transient status or a typed network kind.
 fn claude_result(
     r: &Value,
     message_error: Option<&str>,
@@ -184,7 +195,7 @@ fn claude_result(
     let rejected = rate_limit.filter(|l| l["status"] == "rejected");
     let class = if CLAUDE_QUOTA.contains(&kind) || rejected.is_some() {
         QUOTA_EXHAUSTED
-    } else if api_error && status == Some(402) {
+    } else if api_error && (status == Some(402) || message_error == Some(CLAUDE_BILLING_MESSAGE)) {
         OUT_OF_CREDIT
     } else if CLAUDE_AUTH.contains(&kind)
         || (api_error && (status == Some(401) || message_error == Some(CLAUDE_AUTH_MESSAGE)))

@@ -150,14 +150,15 @@ screen; a refused retry answers why and the card stays. A press on a card
 that is already closed only answers that it is closed. Nearly out is the week's only: a runtime
 billed per use gets none.
 
-**Out of credit.** A provider that refuses for lack of prepaid credit (HTTP
-402) puts the runtime *out of credit*: limited with no end time, so its work
-moves or waits as for any runtime that is out, and it never lapses on its
-own (`Registry::mark_run`). One card goes out on the first 402: "Claude 2 is
-out of credit. Top up, then tap Check." with *Check* and *Runtimes*. *Check*
-runs the runtime's login check now (`Axe::runtime_check`, the node's
-`Registry::check_now`); a passing check ends it and edits the card to
-"Claude 2 works again.", a failing one replies that it is still out. On a
+**Out of credit.** When prepaid credit runs out (HTTP 402 or Claude Code's
+`billing_error`, which can come with HTTP 400), the runtime stays limited
+until you intervene. Work moves to the next usable entry or waits. You get
+one card with *Check* and *Runtimes*.
+
+Top up first, then tap *Check*. A passing login check clears the hold and
+edits the card to "Claude 2 works again." A failed check leaves the hold in
+place. Claude Code can recognize an API key even when the balance is empty,
+so tapping *Check* too soon can lead to another out-of-credit card. On a
 runtime that holds several provider keys only that provider's login is out
 ("OpenCode 1: DeepSeek is out of credit."), and the runtime keeps working
 on the others.

@@ -645,7 +645,7 @@ impl Runtime {
         }
     }
 
-    /// Its provider refused for lack of prepaid credit (HTTP 402): limited
+    /// Its provider refused for lack of prepaid credit: limited
     /// with no end, until a check passes ([`Registry::check_now`]).
     pub fn out_of_credit(&self) -> bool {
         self.health.state == LIMITED && self.health.until.is_none()
@@ -1938,11 +1938,11 @@ impl Registry {
     }
 
     /// [`Registry::mark`] for a run on `provider`'s login (`None`: the
-    /// runtime's own). Out of credit (HTTP 402) is a login's: a runtime
+    /// runtime's own). Out of credit is a login's: a runtime
     /// whose logins accumulate keeps working on its other providers and
     /// only that provider's login turns out of credit; any other runtime
     /// turns limited with no end. Either waits for a passing check, and the
-    /// card goes out on the first 402 of the episode only.
+    /// card goes out once per episode.
     pub fn mark_run(
         &mut self,
         name: &str,
@@ -2603,7 +2603,9 @@ impl Registry {
                 }
             }
         }
-        if ok && (rt.health.state == NEEDS_LOGIN || rt.out_of_credit()) {
+        // A login probe (e.g. `claude auth status`) can pass with no credit.
+        // Only a check requested while out of credit can lift that hold.
+        if ok && (rt.health.state == NEEDS_LOGIN || (credit && rt.out_of_credit())) {
             crate::info!("axe node: runtime {name}: login probe passed; ok again");
             rt.health.state = OK.into();
             rt.health.until = None;
@@ -5615,6 +5617,9 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
         .unwrap();
         let mut reg = Registry::load(&cfg).unwrap();
         let now = unix_now();
+        // A login probe already in flight can pass even with no credit.
+        assert!(reg.probe().is_empty());
+        assert!(reg.probes.contains_key("claude-2"));
         let a = reg
             .mark(
                 "claude-2",
@@ -5635,7 +5640,10 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
         );
         assert!(a.to_json()["provider"].is_null());
         reg.alerted("claude-2", alert_episode(&a.class, &a.state));
+        let alerts = collect(&mut reg, |r, _| !r.probes.contains_key("claude-2"));
+        assert!(alerts.is_empty());
         let rt = reg.get("claude-2").unwrap();
+        assert!(rt.health.login_at.is_some(), "the login probe passed");
         assert!(rt.out_of_credit());
         assert!(!rt.healthy(now + 30 * 86_400), "no end time: never lapses");
         assert_eq!(
@@ -5701,6 +5709,9 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
             "{alerts:?}"
         );
         assert!(reg.get("claude-1").unwrap().out_of_credit());
+        // The owner's retry clears the hold without another probe.
+        reg.retry("claude-1").unwrap();
+        assert!(reg.get("claude-1").unwrap().healthy(unix_now()));
         // A login check of a runtime that is not out of credit stays one.
         reg.check_now("codex-1");
         let alerts = collect(&mut reg, |_, a| !a.is_empty());
