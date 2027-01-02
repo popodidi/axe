@@ -3,7 +3,7 @@
  * `topic_seqs`, >500 overflow, older server fallback) and Wi-Fi-only prefetching.
  */
 import { describe, expect, it } from "vitest";
-import type { Chat, ChatMessage, BotSummary, NodeSummary } from "@axe-os/api-types";
+import type { Chat, ChatMessage, BotSummary, DocBody, NodeSummary } from "@axe-os/api-types";
 import {
   AxeDataHub,
   MemoryHubStore,
@@ -54,8 +54,11 @@ function makeChat(id: number, lastMessage: number, lastAt = "2027-01-01T00:00:00
     id,
     kind: "direct",
     title: `chat-${id}`,
-    members: [{ principal: "owner", role: "owner", joined_at: "2027-01-01T00:00:00Z", left_at: null }],
+    members: [{ principal: "owner", role: "owner", joined_at: "2027-01-01T00:00:00Z", left_at: null, read_seq: 0 }],
+    created_by: "owner",
     created_at: "2027-01-01T00:00:00Z",
+    policy: { bot_wake: "all" },
+    status: "active",
     last_message: lastMessage,
     updated_at: lastAt,
     unread: 0,
@@ -125,7 +128,7 @@ describe("Sync 3: selective catch-up and Wi-Fi prefetch", () => {
       },
       getDoc: async (path) => {
         counts.doc++;
-        return { ok: true, value: { path, version: `v${docVersion}`, content: `doc v${docVersion}` } };
+        return { ok: true, value: { path, version: `v${docVersion}`, content: `doc v${docVersion}`, kind: "markdown" } as DocBody };
       },
     };
 
@@ -266,7 +269,7 @@ describe("Sync 3: selective catch-up and Wi-Fi prefetch", () => {
           });
         }
         if (signal?.aborted) return { ok: false, status: 0, error: "aborted" };
-        return { ok: true, value: { path, version: "v1", content: "plan body" } };
+        return { ok: true, value: { path, version: "v1", content: "plan body", kind: "markdown" } as DocBody };
       },
     };
 

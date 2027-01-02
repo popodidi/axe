@@ -7,7 +7,7 @@
  */
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { BotSummary, Chat, ChatMessage, NodeSummary } from "@axe-os/api-types";
+import type { BotSummary, Chat, ChatMessage, DocBody, NodeSummary } from "@axe-os/api-types";
 import {
   applyViewPatch,
   AxeDataHub,
@@ -410,8 +410,11 @@ describe("AxeDataHub (MBT)", () => {
               id,
               kind: "direct",
               title: `chat-${id}`,
-              members: [{ principal: "owner", role: "owner", joined_at: "2027-01-01T00:00:00Z", left_at: null }],
+              members: [{ principal: "owner", role: "owner", joined_at: "2027-01-01T00:00:00Z", left_at: null, read_seq: 0 }],
+              created_by: "owner",
               created_at: "2027-01-01T00:00:00Z",
+              policy: { bot_wake: "all" },
+              status: "active",
               last_message: last?.id ?? null,
               updated_at: last?.at ?? "2027-01-01T00:00:00Z",
               unread: 0,
@@ -466,7 +469,7 @@ describe("AxeDataHub (MBT)", () => {
           }),
           getDoc: async (path) => ({
             ok: true,
-            value: { path, version: `v${docVer}`, content: `doc-v${docVer}` },
+            value: { path, version: `v${docVer}`, content: `doc-v${docVer}`, kind: "markdown" } as DocBody,
           }),
         };
 

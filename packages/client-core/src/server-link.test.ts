@@ -140,7 +140,11 @@ test("saved server facts open the socket in one round trip and fall back to full
         const on: Record<string, ((...a: unknown[]) => void)[]> = {};
         const s = { url, tell: (ev: string, ...a: unknown[]) => on[ev]?.forEach((cb) => cb(...a)) };
         sockets.push(s);
-        return { on: (ev: string, cb: (...a: unknown[]) => void) => void (on[ev] ??= []).push(cb), close: () => {}, terminate: () => {} };
+        return {
+          on: (ev: string, cb: (...a: unknown[]) => void) => void (on[ev] ??= []).push(cb),
+          close: () => {},
+          terminate: () => {},
+        } as unknown as import("./server-link").LinkSocket;
       },
     },
   );
