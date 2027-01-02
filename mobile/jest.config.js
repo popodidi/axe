@@ -16,5 +16,5 @@ module.exports = {
     ...preset.moduleNameMapper,
   },
   // Shipped as ES modules only.
-  transformIgnorePatterns: preset.transformIgnorePatterns.map((p) => p.replace("(?!", "(?!marked/|")),
+  transformIgnorePatterns: preset.transformIgnorePatterns.map((p) => p.replace("(?!", "(?!@noble/|marked/|")),
 };

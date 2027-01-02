@@ -176,3 +176,22 @@ assert.deepEqual([...(await saved.keys()), ...(await passkeys.keys())], []);
 assert.equal(await unlock(passkeys, msg.header, pk), null);
 assert.equal(await forget(saved, passkeys), 0);
 console.log("passkeys: ok");
+
+// Both the unsigned preview and the verified view enforce the same shape.
+async function signed(patch) {
+  const data = new TextEncoder().encode(JSON.stringify({ ...spec, ...patch }));
+  const signature = await s.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, data);
+  return b64urlEncode(data) + "." + b64urlEncode(new Uint8Array(signature));
+}
+const field = spec.fields[0];
+for (const patch of [
+  { dispatcher: undefined }, { dispatcher: "" }, { dispatcher: 1 }, { purpose: {} },
+  { target: { kind: {} } }, { fields: [field, field] },
+  ...[{ name: ["token"] }, { label: {} }, { max: -1 }, { max: 1.5 }, { max: "2" },
+    { type: "choice", choices: [{}] }].map(change => ({ fields: [{ ...field, ...change }] })),
+]) {
+  const bad = await signed(patch);
+  assert.throws(() => peekSpec(bad));
+  await assert.rejects(openSpec(bad), /invalid/);
+}
+await openSpec(await signed({ purpose: undefined, fields: [{ name: "x", type: "text", max: 0 }] }));

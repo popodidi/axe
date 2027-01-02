@@ -7,6 +7,7 @@ import { flagsOf, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types"
 import { buildTranscript, chatRailItems, chatSubtitle, cmdkAsks, cmdkResults, displayThreadTitle, DraftBook, draftKey, parseAppLink, refWords, ServerLink, type LinkSocket } from "@axe-os/client-core";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { colors, MARK } from "@axe-os/tokens";
+import { sealCrypto } from "../src/seal-crypto";
 import { lexer } from "marked";
 
 declare const print: (s: string) => void;
@@ -122,6 +123,15 @@ async function main() {
   same(cmdkAsks("#418", null).resources, { q: "418", kinds: ["task"], exactPrefix: "task" }, "what a search asks");
   same([Object.keys(colors), typeof MARK.d], [["dark", "light"], "string"], "tokens");
   same(lexer("# A\n\n- b **c**\n\n|x|y|\n|-|-|\n|1|2|").map((t) => t.type).filter((t) => t !== "space"), ["heading", "list", "table"], "Markdown");
+  // A deterministic source only in this engine test. Exercise BigInt and
+  // the uncompressed ECDH point convention without any browser globals.
+  const { subtle } = sealCrypto((out) => out.fill(7));
+  const curve = { name: "ECDH", namedCurve: "P-256" };
+  const pair = await subtle.generateKey(curve, false, ["deriveBits"]);
+  const point = await subtle.exportKey("raw", pair.publicKey);
+  const peer = await subtle.importKey("raw", new Uint8Array(point), curve, false, []);
+  const shared = await subtle.deriveBits({ name: "ECDH", public: peer }, pair.privateKey, 256);
+  same([point.byteLength, shared.byteLength], [65, 32], "sealed form ECDH");
   const engine = typeof HermesInternal === "undefined" ? "?" : HermesInternal.getRuntimeProperties()["OSS Release Version"];
   print(`ENGINE_OK Hermes ${String(engine)}`);
 }

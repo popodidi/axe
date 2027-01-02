@@ -1,6 +1,6 @@
 /** One chat message: the words of Desktop's message-view.tsx, as native views. */
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
-import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
+import { attachmentsOf, flagsOf, formLinksIn, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
 import { byteSize, decisionOn, hasRefDot, hasReplies, inlineRefs, pluralReplies, quoteOf, refGlyphName, refView, snippetOf, splitAttachments, who, type Decision, type RefTone, type RefView } from "@axe-os/client-core";
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
@@ -11,6 +11,7 @@ import { session } from "../session";
 import { useTheme, type Theme } from "../theme";
 import type { Unsent } from "../writing";
 import { Dot, Glyph, Mark, useScale } from "./glyphs";
+import { FormCard } from "./form-card";
 import { Markdown } from "./markdown";
 import { Pictures } from "./pictures";
 import { MONO, T } from "./text";
@@ -186,7 +187,7 @@ function RefDock({ views, own }: { views: RefView[]; own: boolean }) {
 
 const inText = (v: RefView) => (v.status === "found" ? [v.kind === "task" || v.kind === "run" ? v.idText : "", v.title].filter(Boolean).join(" ") : v.ref);
 
-function Body({ m, views, own }: { m: ChatMessage; views: Map<string, RefView>; own: boolean }) {
+function Body({ m, views, own, locked }: { locked: boolean; m: ChatMessage; views: Map<string, RefView>; own: boolean }) {
   const known = useMemo(
     () => ({
       refs: new Set(views.keys()),
@@ -215,20 +216,17 @@ function Body({ m, views, own }: { m: ChatMessage; views: Map<string, RefView>; 
         Pressed <T weight="600">{f.press?.label ?? m.text}</T>
       </T>
     );
-  if (f.form)
-    return (
-      <T>
-        Sealed form: {f.form.purpose}
-        <T color="textTertiary">{`\n${f.form.state === "open" ? "Open it on your computer to answer." : f.form.state}`}</T>
-      </T>
-    );
+  if (f.form) return <FormCard key={f.form.id + f.form.link} card={f.form} readOnly={locked} />;
+  const links = formLinksIn(m.text).slice(0, 3);
+  const text = links.reduce((rest, link) => rest.replace(link, ""), m.text);
   const atts = attachmentsOf(m);
   const { images, files } = splitAttachments(atts);
   const voice = files.some(isVoice);
   const heard = f.transcript;
   return (
     <>
-      {!!m.text.trim() && <Markdown text={m.text} known={known} selectable={false} />}
+      {!!text.trim() && <Markdown text={text} known={known} selectable={false} />}
+      {links.map((link, i) => <FormCard key={link + i} card={{ id: "", link, purpose: "", state: "open", expires: "" }} readOnly={locked} />)}
       {images.length > 0 && <Pictures own={own} items={images.map((a, i) => ({ key: `${a.sha256} ${i}`, name: a.name, sha256: a.sha256 }))} />}
       {voice && (
         <T color={heard?.text?.trim() ? "textPrimary" : "textTertiary"}>
@@ -371,8 +369,8 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
             </T>
           </View>
         )}
-        <View accessible={own && !attachmentsOf(m).length} accessibilityLabel={own && !attachmentsOf(m).length ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
-          <Body m={m} views={views} own={own} />
+        <View accessible={own && !f.form && !formLinksIn(m.text).length && !attachmentsOf(m).length} accessibilityLabel={own && !attachmentsOf(m).length ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
+          <Body locked={locked} m={m} views={views} own={own} />
         </View>
         {own && f.edited_at && !f.deleted && (
           <T size="small" color="textTertiary">

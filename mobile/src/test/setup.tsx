@@ -4,6 +4,8 @@ jest.mock("expo-secure-store", () => {
   return {
     WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
     kept,
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string,v: string) => kept.set(k,v),
     getItemAsync: jest.fn(async (k: string) => kept.get(k) ?? null),
     setItemAsync: jest.fn(async (k: string, v: string) => void kept.set(k, v)),
     deleteItemAsync: jest.fn(async (k: string) => void kept.delete(k)),
@@ -230,3 +232,6 @@ jest.mock("../../modules/fold", () => ({ FoldObserver: () => null }));
 // The preset's 750-point window fits two conversations. Start the phone walks on one page.
 const { Dimensions } = require("react-native");
 Dimensions.set({ window: { ...Dimensions.get("window"), width: 390 } });
+jest.mock("expo-crypto", () => ({
+  getRandomValues: (out: Uint8Array) => require("node:crypto").randomFillSync(out),
+}));

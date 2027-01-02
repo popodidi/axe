@@ -91,11 +91,27 @@ function splitToken(token) {
 function checkShape(spec, now) {
   if (spec.v !== VERSION) throw new Error("unsupported form version " + spec.v);
   if (!/^[0-9a-f]{32}$/.test(spec.form)) throw new Error("invalid form id");
+  if (typeof spec.form !== "string" || typeof spec.expires !== "string") throw new Error("invalid form metadata");
+  if (typeof spec.dispatcher !== "string" || !spec.dispatcher) throw new Error("invalid dispatcher");
+  if (spec.purpose !== undefined && typeof spec.purpose !== "string") throw new Error("invalid purpose");
+  if (spec.target !== undefined) {
+    const t = spec.target;
+    if (typeof t?.kind !== "string" || (t.kind === "task" && !Number.isInteger(t.task))
+        || (t.kind === "bot" && typeof t.bot !== "string") || (t.kind === "git" && typeof t.host !== "string")) {
+      throw new Error("invalid target");
+    }
+  }
   const expires = Date.parse(spec.expires);
   if (!Number.isFinite(expires)) throw new Error("invalid expiry");
   if (now > expires) throw new Error("this form expired at " + spec.expires);
   if (!Array.isArray(spec.fields) || spec.fields.length === 0) throw new Error("the form has no fields");
+  const names = new Set();
   for (const f of spec.fields) {
+    if (typeof f?.name !== "string" || names.has(f.name)) throw new Error("invalid or duplicate field name");
+    names.add(f.name);
+    if (f.label !== undefined && typeof f.label !== "string") throw new Error("invalid field label");
+    if (f.max !== undefined && (!Number.isInteger(f.max) || f.max < 0)) throw new Error("invalid field size");
+    if (f.type === "choice" && (!Array.isArray(f.choices) || f.choices.some(c => typeof c !== "string"))) throw new Error("invalid choices");
     if (!/^[a-z][a-z0-9_]{0,31}$/.test(f.name) || !KINDS.includes(f.type)) {
       throw new Error("invalid field " + JSON.stringify(f.name));
     }

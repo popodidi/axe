@@ -20,7 +20,7 @@ const shipped = readFileSync("node_modules/react-native/sdks/.hermesv1version", 
 if (!readFileSync("engine/hermes.sh", "utf8").includes(`\nTAG=${shipped}\n`)) throw new Error(`React Native ships ${shipped}: update engine/hermes.sh`);
 const Metro = require("metro");
 const config = require("../metro.config.js");
-const compiler = path.join(path.dirname(require.resolve("hermes-compiler/package.json")), "hermesc/linux64-bin/hermesc");
+const compiler = path.join(path.dirname(require.resolve("hermes-compiler/package.json")), process.platform === "darwin" ? "hermesc/osx-bin/hermesc" : "hermesc/linux64-bin/hermesc");
 const out = mkdtempSync(path.join(tmpdir(), "axe-engine-"));
 try {
   for (const platform of ["ios", "android"]) {

@@ -8,6 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Answer sealed forms on your phone.** Tap **Fill form** in chat to check the recipient and send a reply encrypted on your device. Compare the first fingerprint with `axe runtimes list` on your computer. The phone saves it when you send and warns you if it changes.
 - **Home and Bots tabs with a round Search button on the phone.** Pins live on **Home**, your bot list on **Bots**, and a floating bar with a round Search button sits at the bottom. The phone remembers which tab you used last and keeps each tab's scroll place.
 - **Rename and unarchive threads on the phone.** Hold a thread or tap its title. The archive button in the Bots header opens archived chats and threads from all bots. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **More in Pulse on the phone.** Filter by bot, see the last 14 days of activity, check services and routines and read each model’s limit under the account quota. Tap a routine for its latest task.

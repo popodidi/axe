@@ -15,10 +15,11 @@
  * once on mount, so a form the server forgot (finished over an hour ago)
  * shows as finished. In a read-only chat the card shows no inputs.
  */
-import { b64urlDecode, tokenFrom, type Field } from "@axe/sealed-form";
+import { cardState, closesIn, specOf, targetOf } from "@axe-os/client-core/sealing";
+import type { Field } from "@axe/sealed-form";
 import { Alert, Button } from "@axe-os/ui";
 import { useEffect, useState } from "react";
-import type { FormCard, FormState } from "../../shared/api-types";
+import type { FormCard } from "../../shared/api-types";
 import { unwrap, useAxe } from "../api";
 import { useHubForm } from "../hub-client";
 import { complete, keyTrust, openFormLink, sealForm, trustKey, type FormValue, type OpenedForm } from "../../shared/sealing";
@@ -28,45 +29,10 @@ import { SealedFormFields } from "./sealed-form-fields";
 /** Up to this many fields, an open card starts expanded (owner msg #129). */
 export const INLINE_FIELDS = 5;
 
-export type CardState = "checking" | "open" | "submitting" | "delivered" | "expired" | "invalid";
-
+export { cardState, type CardState } from "@axe-os/client-core/sealing";
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/** Who the values go to, from the signed spec's target. */
-function targetOf(spec: OpenedForm["spec"]): string {
-  const t = spec.target as { kind?: string; task?: number; bot?: string; host?: string } | undefined;
-  if (t?.kind === "task") return `task ${t.task}`;
-  if (t?.kind === "bot") return `bot ${t.bot}`;
-  if (t?.kind === "git") return `git ${t.host}`;
-  return t?.kind ?? "";
-}
-
-function closesIn(ms: number) {
-  const m = Math.ceil(ms / 60_000);
-  return m >= 60 ? `closes in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}` : `closes in ${m}m`;
-}
-
-/** The unverified spec a form link carries (its id and expiry), or a throw. */
-function specOf(link: string): { form: string; expires: string } {
-  const token = tokenFrom(new URL(link).hash);
-  const spec = token ? JSON.parse(new TextDecoder().decode(b64urlDecode(token.split(".")[0]))) : null;
-  if (!spec || typeof spec.form !== "string" || typeof spec.expires !== "string") throw new Error("the form link carries no form");
-  return spec;
-}
-
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-/** The card's state from the verified spec, the server's word and the clock. */
-export function cardState(o: { opened: OpenedForm | null; bad: string | null; card: string; server: FormState | undefined; done: boolean; sending: boolean; now: number }): CardState {
-  if (o.bad) return "invalid";
-  if (!o.opened) return "checking";
-  // The server forgot it (404): finished over an hour ago.
-  const server = o.server === null ? (o.card === "delivered" ? "delivered" : "expired") : (o.server?.state ?? o.card);
-  if (o.done || server === "delivered" || o.card === "delivered") return "delivered";
-  if (server === "expired" || o.card === "expired" || o.now > o.opened.expires) return "expired";
-  if (o.sending || server === "submitted") return "submitting";
-  return "open";
-}
 
 export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: boolean }) {
   const api = useAxe();
@@ -87,7 +53,7 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
     let live = true;
     const go = async () => {
       try {
-        const head = specOf(card.link);
+        const head = specOf(card.link, (url) => new URL(url));
         const at = Math.min(Date.now(), Date.parse(head.expires) - 1000);
         const o = await openFormLink(card.link, card.id || head.form, at, "form");
         if (live) setOpened(o);

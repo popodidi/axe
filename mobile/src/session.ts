@@ -25,6 +25,7 @@ import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
 import { Attachments, type Upload } from "./attachments";
 import { Writing } from "./writing";
+import { FormBook } from "./forms";
 
 /** `url` has the scheme it answered with: `http:` only after the person allowed it, so HTTPS never falls back. */
 export type Server = { url: string; key: string };
@@ -84,6 +85,8 @@ export function readServer(text: string | null): Server | null {
 
 export class Session {
   private readonly link: ServerLink;
+  readonly forms = new FormBook();
+  readForm = (id: string) => this.link.getForm(id);
   readonly hub: AxeDataHub;
   readonly attachments: Attachments;
   readonly writing: Writing;
@@ -129,6 +132,7 @@ export class Session {
     this.snapshot = { ready: false, server: null, conn: this.link.state, sync: this.hub.getSyncState() };
     this.hub.subscribeSync((sync) => this.set({ sync }));
     this.link.onState((conn) => {
+      if (conn.status === "unauthorized") this.forms.clear();
       // Connected again: another key, or a newer server.
       const back = conn.status === "connected" && this.snapshot.conn.status !== "connected";
       if (back) {
@@ -258,6 +262,7 @@ export class Session {
   }
 
   private use(server: Server) {
+    this.forms.clear();
     this.presses.forget();
     this.pins.forget();
     this.hub.setConnected(false);
@@ -280,6 +285,7 @@ export class Session {
 
   /** Forgets the server, its key, what was written for it, the local store and the files opened from it. */
   async disconnect() {
+    this.forms.clear();
     this.dictation.leave();
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
     this.destroyStore();

@@ -9,7 +9,7 @@
  * `npm run e2e`, with AXE_BIN or a debug build of this checkout.
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -18,6 +18,7 @@ import { flagsOf } from "@axe-os/api-types";
 import { pressesIn } from "@axe-os/client-core";
 import { AppState } from "react-native";
 import { Model } from "../../crates/axe-model/ts/model";
+import { sealing } from "./forms";
 import { Session } from "./session";
 
 /** What this uses of a connection of `ws`. */
@@ -98,6 +99,30 @@ class Servers {
     for (const bot of BOTS) this.cli("bot", "add", bot);
     const { version } = (await this.real("GET", "/api/version")).body as { version: string };
     this.model.ask({ ask: "stage", begin: Math.floor(this.began / 1000), version });
+  }
+
+  async sealedReply() {
+    // /healthz can be ready before mono's node opens the signing link.
+    // Wait for the link before creating the request, which cannot be retried.
+    await until("the signing node connected", () => {
+      const nodes: { connected: boolean }[] = JSON.parse(this.cli("node", "list", "--json"));
+      return nodes.some((node) => node.connected);
+    });
+    const chat = JSON.parse(this.cli("chat","new","--with","ada","--json")).id;
+    const request = JSON.parse(this.cli("form","ask","--channel","chat","--chat",String(chat),"--for-bot","ada","--purpose","Phone check",
+      "--field","pass:secret:required","--field","note:text","--field","pin:code:chars=digits","--field","place:choice=A|B","--field","sample:file","--json"));
+    const api = sealing(this.url);
+    const opened = await api.openFormLink(request.link,request.form);
+    const words = {pass:"made-up-2240",note:"你好 — café\n'--'",pin:"0072",place:"B"};
+    const bytes = new Uint8Array([0,255,1,128,10]);
+    const sealed = await api.sealForm(opened,{...words,sample:{name:"sample.bin",size:bytes.length,arrayBuffer:async () => bytes.buffer}});
+    const result = await this.real("POST","/api/forms/"+request.form+"/submit",JSON.stringify({sealed}));
+    expect(result.status).toBe(200);
+    await until("node wrote the file", () => readdirSync(this.dir,{recursive:true,encoding:"utf8"}).some(p => p.endsWith("bot-ada/.secrets/sample")));
+    const dir = readdirSync(this.dir,{recursive:true,encoding:"utf8"}).find(p => p.endsWith("bot-ada/.secrets"))!;
+    for (const [name,value] of Object.entries({...words,sample:bytes})) {
+      expect(readFileSync(join(this.dir,dir,name))).toEqual(Buffer.from(value));
+    }
   }
 
   stop() {
@@ -458,3 +483,13 @@ test("what the server knows reaches the phone, and what is written without a con
   await sleep(1_000);
   expect(await net.same()).toEqual([]);
 }, 120_000);
+
+test("a phone seals all five fields to a disposable loopback node", async () => {
+  const local = new Servers();
+  try {
+    await local.start();
+    await local.sealedReply();
+  } finally {
+    local.stop();
+  }
+}, 60000);

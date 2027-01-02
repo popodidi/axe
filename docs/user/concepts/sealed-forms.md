@@ -28,7 +28,7 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   reads and delivers as before; one a node cannot read (an older node given a
   `provider`) is refused whole, so a node and server upgrade together.
 - `--channel` (required, no default) names where the owner answers:
-  - `chat`: a form card in an axe chat, which axe Desktop fills in
+  - `chat`: a form card in an axe chat, which you can fill in on Desktop or a phone
     ([Forms in chat](#forms-in-chat)). The chat is the run's own
     (`$AXE_BOT_CONTEXT` = `axe_chat:<id>`) or `--chat ID`; the card goes from
     the caller (a bot run's bot, a task run's owner bot), which must be a
@@ -96,6 +96,19 @@ not render cards (`axe chat log`). The card wakes no bot. The server keeps
 as `message_updated` (`Forms::take_chat_updates`, `form_chat_sync`). A
 server restart keeps the card of an open form; the response to `POST
 /api/forms` carries the message as `chat` (`{chat, message}`).
+
+On iPhone and Android, tap **Fill form** on the card or a form link pasted
+in chat. The phone verifies the signature and shows the recipient. Check the
+node fingerprint before you tap **Seal and send**. On the first form from
+a node on this phone, compare the fingerprint with `axe runtimes list` on
+your computer. Opening the sheet saves nothing. The phone saves the key
+when you send, before encryption. If it cannot save the key, it stops. If it has changed, verify
+it with the node operator before trusting the new key. The phone remembers
+fingerprints separately for each server. The server sees only ciphertext.
+
+Closing the sheet keeps unfinished values in memory. Sending, expiry or
+disconnecting clears them. If delivery is uncertain, use **Check status**
+before trying again. Links inside web pages still open in the browser.
 
 axe Desktop renders the card in chat
 (`desktop/src/renderer/components/sealed-form-card.tsx`), with the same
@@ -192,4 +205,3 @@ it (and whoever can change its binary or its TLS); the public page is only
 as trustworthy as this repository's `main` and GitHub Pages. Passkeys and
 saved keys are kept per site, so a device that saved a key on one page asks
 for the passphrase once on the other.
-

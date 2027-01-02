@@ -44,6 +44,19 @@ Both write a native project (`android/`, `ios/`) from `app.config.ts`; neither
 is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 `AXE_MOBILE_VARIANT=stable` makes **Axe** (`io.axeos.mobile`).
 
+## Sealed forms in chat
+
+Tap **Fill form** on a card or a pasted form link. The sheet keeps unfinished
+answers in memory until the form closes or you disconnect. It never adds them
+to message drafts or the offline queue. On the first form from a node, compare its fingerprint with
+`axe runtimes list` on your computer. The phone saves it per server in
+SecureStore only when you send. A failed save stops the reply. Verify a changed fingerprint with the node operator.
+
+The app passes the shared sealing code a small Hermes adapter backed by
+Noble and Expo Crypto’s OS random bytes. Only the sealed reply reaches the
+data hub. The engine check covers P-256, and the loopback story checks all
+five field types against a real node.
+
 ## Connect from a link
 
 On a computer signed in as the owner, run `axe token pair`. Open the link on

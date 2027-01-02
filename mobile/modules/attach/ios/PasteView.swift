@@ -7,12 +7,68 @@ import UniformTypeIdentifiers
 /// only text, so this one instance gets a subclass of its own class that asks
 /// here first.
 final class PasteView: ExpoView {
+  let onCaptureChange = EventDispatcher()
   let onPasted = EventDispatcher()
   var longText = Int.max
   private weak var watched: UITextView?
 
+  // A sealed sheet leaves paste handling to UIKit. Cover the window before
+  // iOS snapshots it, even when JavaScript is busy sealing a reply.
+  var sealed = false { didSet { observePrivacy() } }
+  private let cover = UIView()
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    observePrivacy()
+  }
+
+  private func observePrivacy() {
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+    center.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.removeObserver(self, name: UIScreen.capturedDidChangeNotification, object: nil)
+    guard sealed, window != nil else { uncover(); return }
+    center.addObserver(self, selector: #selector(hideSheet), name: UIApplication.willResignActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(uncover), name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(reportCapture), name: UIScreen.capturedDidChangeNotification, object: nil)
+    reportCapture()
+    if UIApplication.shared.applicationState != .active { hideSheet() }
+    setNeedsLayout()
+  }
+
+  @objc private func reportCapture() {
+    if let screen = window?.windowScene?.screen {
+      onCaptureChange(["captured": screen.isCaptured])
+    }
+  }
+
+  @objc private func hideSheet() {
+    guard let window else { return }
+    cover.backgroundColor = .systemBackground
+    cover.frame = window.bounds
+    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    window.addSubview(cover)
+  }
+
+  @objc private func uncover() { cover.removeFromSuperview() }
+
+  private func literal(_ view: UIView) {
+    if let input = view as? UITextView {
+      input.smartQuotesType = .no
+      input.smartDashesType = .no
+      input.smartInsertDeleteType = .no
+    }
+    if let input = view as? UITextField {
+      input.smartQuotesType = .no
+      input.smartDashesType = .no
+      input.smartInsertDeleteType = .no
+    }
+    for child in view.subviews { literal(child) }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
+    if sealed { literal(self); return }
     guard let input = textView(in: self), input !== watched else { return }
     watched = input
     watch(input)

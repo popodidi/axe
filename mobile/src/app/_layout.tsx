@@ -53,6 +53,7 @@ export default function Layout() {
             <Stack.Screen name="search" options={{ animation: "fade" }} />
             <Stack.Screen name="open" options={sheet(DETENTS)} />
             <Stack.Screen name="rename-thread" options={sheet(DETENTS)} />
+            <Stack.Screen name="sealed-form" options={sheet(PINS_DETENTS)} />
             <Stack.Screen name="new-bot" options={sheet(PINS_DETENTS)} />
             <Stack.Screen name="bot/[name]" options={sheet(PINS_DETENTS)} />
             <Stack.Screen name="pins" options={sheet(PINS_DETENTS)} />
