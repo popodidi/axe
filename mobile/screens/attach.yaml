@@ -86,6 +86,7 @@ appId: io.axeos.mobile.edge
     when: { platform: iOS }
     commands:
       - swipe: { start: "50%,20%", end: "50%,35%", duration: 400 }
+      - swipe: { start: "50%,70%", end: "50%,30%", duration: 400 }
 - waitForAnimationToEnd: { timeout: 5000 }
 - extendedWaitUntil: { visible: ".*The two signs for the school.*", timeout: 10000 }
 # An emulator can lose the server for a moment: then the message is sent again, as a person would.
