@@ -71,7 +71,8 @@ async function home() {
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
   await renderRouter("./src/app", { initialUrl: "/" });
   await rest();
-  await screen.findByText("ledger");
+  await waitFor(() => expect(session.getState().conn.status).toBe("connected"));
+  await screen.findByTestId("home-pins");
   await rest();
 }
 async function asked(during: () => Promise<unknown>) {
@@ -138,7 +139,7 @@ describe("the tiles' places", () => {
   });
 });
 
-test("the tiles stand above the chats, each with its own first content", async () => {
+test("the tiles stand on Home, each with its own first content", async () => {
   server.pins = [pin(PULSE, "wide"), pin(FLEET), pin(TASKS), pin(NOTE), pin("widget:axe.services", "wide")];
   await home();
   expect(tiles()).toEqual(pinned());
@@ -151,7 +152,8 @@ test("the tiles stand above the chats, each with its own first content", async (
   expect(within(tile("widget:axe.services")).getByText("Running")).toBeTruthy();
   expect(within(tile("widget:axe.services")).queryByText("web")).toBeNull();
   expect(within(tile("widget:axe.services")).queryAllByRole("button")).toEqual([]);
-  expect(screen.getByRole("header", { name: "Bots" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Home", selected: true })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Bots", selected: false })).toBeTruthy();
 });
 
 test("each size shows as much as it has room for", async () => {

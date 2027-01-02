@@ -43,6 +43,7 @@ afterEach(async () => {
 async function open(chat: "c1" | "c3" = "c1") {
   await renderRouter("./src/app");
   await waitFor(() => expect(session.getState().conn.status).toBe("connected"), { timeout: 4000 });
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId(`chat-${chat}`));
   await screen.findByTestId("attach-button");
 }

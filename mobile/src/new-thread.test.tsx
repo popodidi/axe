@@ -29,6 +29,7 @@ afterEach(async () => {
 
 async function open(id = "chat-c1", there = "318 bookings") {
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, { timeout: 4000 }));
   await fireEvent.press(await screen.findByTestId(id, undefined, { timeout: 4000 }));
   await screen.findByText(there);
 }
@@ -223,6 +224,7 @@ test("no button in a thread, where the command is only text", async () => {
 test("no button in a chat one only reads, nor with a bot that has no chat", async () => {
   server.makes("bot:scout", "ledger", 30);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, { timeout: 4000 }));
   await fireEvent.press(await screen.findByTestId("chat-c30", undefined, { timeout: 4000 }));
   await screen.findByText("No messages yet");
   expect(screen.queryByTestId("thread-button")).toBeNull();

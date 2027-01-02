@@ -8,7 +8,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
-- **Rename and unarchive threads on the phone.** Hold a thread or tap its title. The archive button beside Search opens archived chats and threads from all bots. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
+- **Home and Bots tabs with a round Search button on the phone.** Pins live on **Home**, your bot list on **Bots**, and a floating bar with a round Search button sits at the bottom. The phone remembers which tab you used last and keeps each tab's scroll place.
+- **Rename and unarchive threads on the phone.** Hold a thread or tap its title. The archive button in the Bots header opens archived chats and threads from all bots. See [axe chat](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md).
 - **More in Pulse on the phone.** Filter by bot, see the last 14 days of activity, check services and routines and read each model’s limit under the account quota. Tap a routine for its latest task.
 - **Read and discuss docs on the phone.** Jump to a Markdown heading, read earlier versions, follow and reply to comments, and share the file you are reading. See [Docs](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
 - **Dictate in more languages on iPhone.** On iOS 26 or later, the phone app uses Apple's newer on-device speech recognition. You can download a language from the message box and release it later. With Traditional Chinese or Taiwan set, Mandarin gives Traditional characters. See [Dictate on the phone](https://github.com/popodidi/axe/blob/main/docs/user/guides/axe-chat.md#dictate-on-the-phone).

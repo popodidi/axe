@@ -151,6 +151,7 @@ const SCENES = {
     });
   },
   pins: () => fake.setPins(PINS),
+  "empty-pins": () => fake.setPins([]),
   overviews: () => fake.setPins([
     { item: "widget:axe.cost", size: "wide" },
     { item: "widget:axe.goals", size: "small" },

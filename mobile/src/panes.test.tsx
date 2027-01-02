@@ -165,6 +165,7 @@ test("the first choice starts beside the list, even when it is a thread", async 
 test("in two panes the title menu opens a thread beside the same chat", async () => {
   await resize(640);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-c2"));
   await findBox("Message harbor");
   const messages = screen.getByTestId("messages");
@@ -181,6 +182,7 @@ test("in two panes the title menu opens a thread beside the same chat", async ()
 
 test("unfolding a pushed thread does not put its chat on the stack twice", async () => {
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-c2"));
   await fireEvent.press(await screen.findByText("1 reply"));
   await screen.findByText("Is it safe?");
@@ -194,6 +196,7 @@ test("unfolding a pushed thread does not put its chat on the stack twice", async
 test.each([390, 800, 1200])("the first message to a bot keeps its box at %i points", async (width) => {
   await resize(width);
   await renderRouter("./src/app");
+  if (width < 1000) await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-bfront-desk", undefined, { timeout: 4000 }));
   const input = await findBox("Message front-desk");
   await fireEvent.changeText(input, "Who has the keys?");
@@ -250,6 +253,7 @@ test("one Search follows the status items and Threads opens the parent chat's th
   server.says("bot:harbor", 21, "Still working.");
   await resize(820);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await screen.findByTestId("chat-c2");
   const report = (statusEnd: number) => act(() => screen.getByTestId("fold").props.onFold({
     nativeEvent: { x: 0, y: 0, width: 0, height: 0, windowWidth: 820, statusEnd },
@@ -303,6 +307,7 @@ test("Archived stays in reach while Search is beside the status items", async ()
   server.archive(21);
   await resize(820);
   await renderRouter("./src/app");
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await screen.findByTestId("chat-c2");
   const report = (statusEnd: number) => act(() => screen.getByTestId("fold").props.onFold({
     nativeEvent: { x: 0, y: 0, width: 0, height: 0, windowWidth: 820, statusEnd },

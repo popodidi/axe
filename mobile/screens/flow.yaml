@@ -18,10 +18,12 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "allow-http" }
 - takeScreenshot: 2-not-encrypted-${MODE}
 - tapOn: "Connect"
-- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
-- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 30000 }
 - extendedWaitUntil: { visible: "Fleet, .*", timeout: 10000 }
+- takeScreenshot: 3-home-${MODE}
 - runFlow: doc.yaml
+- tapOn: { id: "tab-bots" }
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 10000 }
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
 - assertVisible: "Calendar sync bug.*"
@@ -151,7 +153,8 @@ appId: io.axeos.mobile.edge
 # By its id: Android's keyboard has a Back of its own.
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
-- scrollUntilVisible: { element: { id: "pin-widget:axe.pulse" }, direction: UP, timeout: 40000 }
+- tapOn: { id: "tab-home" }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
 - longPressOn: { id: "pin-widget:axe.fleet" }
 - extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
 - takeScreenshot: 11-pin-menu-${MODE}
@@ -187,6 +190,7 @@ appId: io.axeos.mobile.edge
 # A widget a bot made: from a chat in a sheet, from a pin over the whole screen.
 # A busy Mac may take minutes to start the web view's processes: the app then says
 # so, with Reload, and still opens the widget. The text is there before it is drawn.
+- tapOn: { id: "tab-bots" }
 - tapOn: { id: "chat-c2" }
 - tapOn: "Calendar load.*"
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 240000 }
@@ -195,6 +199,7 @@ appId: io.axeos.mobile.edge
 - takeScreenshot: 15-widget-sheet-${MODE}
 - tapOn: "Close"
 - tapOn: "Back"
+- tapOn: { id: "tab-home" }
 - tapOn: { id: "pin-more" }
 - extendedWaitUntil: { visible: { id: "free-widget:sales" }, timeout: 10000 }
 - takeScreenshot: 16-pin-sheet-widgets-${MODE}
@@ -262,6 +267,12 @@ appId: io.axeos.mobile.edge
 # The search page: an arrow on Android, a cross on iOS.
 - tapOn: "Back|Close search"
 - runFlow: { file: overviews.yaml, env: { SIZE: "${MODE}" } }
+- runScript: { file: scene.js, env: { SCENE: "empty-pins" } }
+- extendedWaitUntil: { visible: "Nothing pinned yet", timeout: 15000 }
+- assertVisible: "Pin a widget"
+- takeScreenshot: 3-home-empty-${MODE}
+- runScript: { file: scene.js, env: { SCENE: "pins" } }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
 - tapOn: "Server localhost.*"
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }

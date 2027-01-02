@@ -31,7 +31,10 @@ async function launch(saved = true) {
   await renderRouter("./src/app");
 }
 const names = () => screen.getAllByTestId(/^chat-/).map((r) => r.props.accessibilityLabel);
-const shown = async () => expect(await screen.findByTestId("chat-c1", undefined, { timeout: 4000 })).toBeTruthy();
+const shown = async () => {
+  await fireEvent.press(await screen.findByTestId("tab-bots", undefined, { timeout: 4000 }));
+  expect(await screen.findByTestId("chat-c1", undefined, { timeout: 4000 })).toBeTruthy();
+};
 
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW, advanceTimers: true });
@@ -594,7 +597,7 @@ test("a thread's first message leads back to its place in the chat, and its pres
   // Back leads to the list, not to the same chat again.
   await fireEvent.press(button("Back"));
   await waitFor(() => expect(queryBox("Message harbor")).toBeNull());
-  expect(screen.getByText("Bots")).toBeTruthy();
+  expect(screen.getByRole("header", { name: "Bots" })).toBeTruthy();
 });
 
 test("all threads: the filter, the archived ones and the order are Desktop's", async () => {

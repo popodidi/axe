@@ -84,7 +84,8 @@ async function home(size: PinSize, blocks?: unknown[], more = {}) {
   kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
   await renderRouter("./src/app", { initialUrl: "/" });
   await rest();
-  await screen.findByText("ledger");
+  await waitFor(() => expect(session.getState().conn.status).toBe("connected"));
+  await screen.findByTestId("home-pins");
   await rest();
   await rest();
 }

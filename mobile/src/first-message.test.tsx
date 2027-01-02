@@ -33,6 +33,7 @@ const box = () => findBox("Message front-desk");
 async function launch() {
   await renderRouter("./src/app");
   await waitFor(() => expect(session.getState().conn.status).toBe("connected"), { timeout: 4000 });
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
 }
 /** The empty chat with the bot that has none, and words in its box. */
 async function write(text = "Who rings the school?") {

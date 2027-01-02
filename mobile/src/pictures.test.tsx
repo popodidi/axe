@@ -50,6 +50,7 @@ function startServer(setup?: (s: Server) => void) {
 async function openChat() {
   await renderRouter("./src/app");
   await waitFor(() => expect(session.getState().conn.status).toBe("connected"), { timeout: 4000 });
+  await fireEvent.press(await screen.findByTestId("tab-bots"));
   await fireEvent.press(await screen.findByTestId("chat-c1"));
   await screen.findByTestId("attach-button");
 }
