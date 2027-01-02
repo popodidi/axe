@@ -42,6 +42,18 @@ export const inboxIcon: Icon = [
   ["path", { d: "M2.75 8.75 4.1 3.75a1 1 0 0 1 .96-.75h5.88a1 1 0 0 1 .96.75l1.35 5v3.25a1.25 1.25 0 0 1-1.25 1.25H4a1.25 1.25 0 0 1-1.25-1.25V8.75Z" }],
   ["path", { d: "M2.75 8.75h2.9l.85 1.5h3l.85-1.5h2.9" }],
 ];
+export const mailIcon: Icon = [
+  ["rect", { x: 2.25, y: 3.5, width: 11.5, height: 9, rx: 1.5 }],
+  ["path", { d: "M2.75 4.75 8 8.5l5.25-3.75" }],
+];
+export const mailOpenIcon: Icon = [
+  ["path", { d: "M2.5 6.25 8 2.5l5.5 3.75v5.75a1.25 1.25 0 0 1-1.25 1.25h-8.5A1.25 1.25 0 0 1 2.5 12V6.25Z" }],
+  ["path", { d: "M2.75 6.5 8 9.75l5.25-3.25" }],
+];
+export const unarchiveIcon: Icon = [
+  ["path", { d: "M2.75 8.75 4.1 3.75a1 1 0 0 1 .96-.75h5.88a1 1 0 0 1 .96.75l1.35 5v3.25a1.25 1.25 0 0 1-1.25 1.25H4a1.25 1.25 0 0 1-1.25-1.25V8.75Z" }],
+  ["path", { d: "M8 11V6.25M6 8.25 8 6.25l2 2" }],
+];
 export const cameraIcon: Icon = [["path", { d: "M5.5 4.25 6.4 3h3.2l.9 1.25h1.75a1.25 1.25 0 0 1 1.25 1.25v6a1.25 1.25 0 0 1-1.25 1.25h-8.5A1.25 1.25 0 0 1 2.5 11.5v-6a1.25 1.25 0 0 1 1.25-1.25H5.5Z" }], ["circle", { cx: 8, cy: 8.4, r: 2.25 }]];
 export const photosIcon: Icon = [["rect", { x: 2.5, y: 3, width: 11, height: 10, rx: 1.75 }], ["circle", { cx: 5.75, cy: 6.25, r: 1 }], ["path", { d: "m3 11.5 3-3 2.25 2.25L10.5 8.5l2.75 2.75" }]];
 export const listIcon: Icon = [["path", { d: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" }]];

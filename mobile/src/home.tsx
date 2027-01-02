@@ -1,5 +1,5 @@
 /** The bots with their chats, as Desktop's side panel has them (chat-rail.tsx): the same rows, order and words, from client-core. Held, a bot shows its menu. */
-import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
+import { actionIcons, colors, controlHeight, headerIcons, kindIcons } from "@axe-os/tokens";
 import { unchatted, type BotSummary, type Chat } from "@axe-os/api-types";
 import { ago, chatRailItems, chatSubtitle, railBot, withBots, type ChatRailItem } from "@axe-os/client-core";
 import { router, useIsFocused } from "expo-router";
@@ -18,7 +18,8 @@ import { GUTTER, useTheme } from "./theme";
 import { AllThreadsRow, GAP, MOST, openChat, openNewChat, ThreadRow, TILE, Tile, Unread, useOpenThread } from "./threads";
 import { HomePins } from "./tiles/home-pins";
 import { InboxTab } from "./inbox";
-import { Glyph, homeIcon, inboxIcon, Mark, plusIcon, useScale } from "./ui/glyphs";
+import { inboxActions, InboxToast } from "./inbox-actions";
+import { Glyph, homeIcon, inboxIcon, mailOpenIcon, Mark, plusIcon, useScale } from "./ui/glyphs";
 import { Menu, MenuItem } from "./ui/menu";
 import { Action, ConnNote, connLabel, Fade, Notice, SyncLine } from "./ui/parts";
 import { T } from "./ui/text";
@@ -234,6 +235,8 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
   const inboxCount = inboxSupported && inbox?.groups ? inbox.count : 0;
   const [arranging, setArranging] = useState(false);
   const [holding, setHolding] = useState(false);
+  const [inboxMenu, setInboxMenu] = useState(false);
+  const { top } = useSafeAreaInsets();
   const some = !!pins?.length;
 
   const selectTab = useCallback(
@@ -356,6 +359,17 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
                   Inbox
                 </T>
               </View>
+              {inboxSupported && (
+                <Pressable
+                  testID="inbox-menu-button"
+                  accessibilityRole="button"
+                  accessibilityLabel="Inbox actions"
+                  onPress={() => setInboxMenu(true)}
+                  style={({ pressed }) => [s.plus, pressed && s.pressed]}
+                >
+                  <Glyph icon={headerIcons.more} size={22} color="textPrimary" />
+                </Pressable>
+              )}
             </View>
             <SyncLine align="left" />
           </View>
@@ -430,6 +444,25 @@ export function Home({ selected, visible = true }: { selected?: number; visible?
         </View>
         {/* It would lie over the first tile's x. */}
         {!arranging && <Fade />}
+        {tab === "inbox" && <InboxToast bottom={bar + under + 10} />}
+        {inboxMenu && (
+          <Menu label="Inbox actions" at={top + 56} side="right" onClose={() => setInboxMenu(false)}>
+            <MenuItem
+              icon={actionIcons.archive}
+              label="Archived"
+              onPress={() => router.push("/inbox-archived")}
+            />
+            <MenuItem
+              icon={mailOpenIcon}
+              label="Mark all as read"
+              disabled={inboxCount === 0}
+              onPress={() => {
+                const maxId = inbox?.groups?.reduce((m, g) => Math.max(m, g.events[0]?.id ?? 0), 0) ?? 0;
+                if (maxId > 0) void inboxActions.markAllRead(maxId);
+              }}
+            />
+          </Menu>
+        )}
         {!arranging && (
           <View style={s.foot} pointerEvents="box-none">
             {/* Rows fade out behind the bar: none shows below it. */}

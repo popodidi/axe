@@ -100,7 +100,7 @@ export function SyncLine({ align = "center" }: { align?: "left" | "center" }) {
 }
 
 /** A pushed screen's header, as high at every text size, as the system's own is: back, the title over its second line, and Search where it is offered. No line under it. */
-export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch, hideSync = false }: { title: string; subtitle?: string; onBack?: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void; hideSync?: boolean }) {
+export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch, right, hideSync = false }: { title: string; subtitle?: string; onBack?: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void; right?: ReactNode; hideSync?: boolean }) {
   const floating = useWindowControls();
   const { sync } = useSession();
   const showSync = !hideSync && (sync.phase === "updating" || sync.phase === "offline");
@@ -123,7 +123,7 @@ export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch, 
         </Pressable>
         {showSync && <SyncLine align="center" />}
       </View>
-      {onSearch ? <Round icon={actionIcons.search} label="Search" onPress={onSearch} /> : <View style={s.balance} />}
+      {right ? right : onSearch ? <Round icon={actionIcons.search} label="Search" onPress={onSearch} /> : <View style={s.balance} />}
     </View>
   );
 }

@@ -17,13 +17,19 @@ export const GAP = 12;
 /** The most the words of a list of chats grow: at an iPhone's largest text a row still holds its name, state and time. */
 export const MOST = 1.55;
 
-export const openChat = (id: number, parent?: number | null, at?: number | null) =>
+export const openChat = (
+  id: number,
+  parent?: number | null,
+  at?: number | null,
+  inbox?: { group: string; title: string; upto: number },
+) =>
   router.push({
     pathname: "/chat/[id]",
     params: {
       id,
       ...(parent ? { parent } : {}),
       ...(at ? { at: String(at), jump: String(Date.now()) } : {}),
+      ...(inbox ? { inboxGroup: inbox.group, inboxTitle: inbox.title, inboxUpto: String(inbox.upto) } : {}),
     },
   });
 

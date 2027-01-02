@@ -10,6 +10,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
+import { inboxActions } from "./inbox-actions";
 import { session } from "./session";
 import { NOW, Server } from "./test/server";
 import { at } from "./test/things";
@@ -226,6 +227,7 @@ function sampleInbox(): InboxGroup[] {
 
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW, advanceTimers: true });
+  inboxActions.reset();
   kept.clear();
   saved.clear();
   server = new Server().install();
@@ -283,7 +285,12 @@ test("shows Inbox badge count, New/waiting rows above Earlier, and one-sentence 
   expect(taskRow.props.accessibilityLabel).toContain("Should schools that already booked keep the old price?");
 
   const serviceRow = screen.getByTestId("inbox-row-service:payments");
-  expect(serviceRow.props.accessibilityActions).toEqual([{ name: "toggle", label: "Unfold events" }]);
+  expect(serviceRow.props.accessibilityActions).toEqual([
+    { name: "toggle", label: "Unfold events" },
+    { name: "read", label: "Mark as read" },
+    { name: "archive", label: "Archive" },
+    { name: "longpress", label: "Actions for payments" },
+  ]);
 
   expect(screen.getByText("Earlier")).toBeTruthy();
   expect(screen.getByTestId("inbox-row-task:418")).toBeTruthy();
@@ -455,4 +462,137 @@ test("Inbox keeps its list while offline", async () => {
   await act(async () => jest.advanceTimersByTime(6000));
   expect(screen.getByTestId("inbox-row-task:419")).toBeTruthy();
   expect(screen.getByTestId("inbox-row-service:payments")).toBeTruthy();
+});
+
+test("hold menu shows Open, Show N events, Mark as read/unread, and Archive with 5s Undo", async () => {
+  await launch();
+  expect(await screen.findByTestId("inbox-row-service:payments")).toBeTruthy();
+  expect(screen.getByTestId("tab-inbox-badge")).toHaveTextContent("5");
+
+  // Hold payments stack: shows Open, Show 3 events, Mark as read, Archive.
+  await fireEvent(screen.getByTestId("inbox-row-service:payments"), "longPress", { nativeEvent: { pageY: 220 } });
+  expect(await screen.findByText("Open")).toBeTruthy();
+  expect(screen.getByText("Show 3 events")).toBeTruthy();
+  expect(screen.getByText("Mark as read")).toBeTruthy();
+  expect(screen.getByText("Archive")).toBeTruthy();
+
+  // Archive from hold menu -> row removed at once, Undo toast appears for 5s, badge drops to 4.
+  await fireEvent.press(screen.getByText("Archive"));
+  await waitFor(() => expect(screen.queryByTestId("inbox-row-service:payments")).toBeNull());
+  expect(await screen.findByText("Archived payments")).toBeTruthy();
+  expect(screen.getByTestId("tab-inbox-badge")).toHaveTextContent("4");
+
+  // Tap Undo -> payments comes back unread and badge returns to 5.
+  await fireEvent.press(screen.getByTestId("inbox-undo"));
+  expect(await screen.findByTestId("inbox-row-service:payments")).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId("tab-inbox-badge")).toHaveTextContent("5"));
+  expect(screen.queryByTestId("inbox-undo-toast")).toBeNull();
+});
+
+test("screen reader actions archive, toggle read/unread, and unfold without swiping", async () => {
+  await launch();
+  const paymentsRow = await screen.findByTestId("inbox-row-service:payments");
+  const actionNames = (paymentsRow.props.accessibilityActions as { name: string }[]).map((a) => a.name);
+  expect(actionNames).toEqual(expect.arrayContaining(["toggle", "read", "archive", "longpress"]));
+
+  // Mark read via accessibility action.
+  await fireEvent(paymentsRow, "accessibilityAction", { nativeEvent: { actionName: "read" } });
+  await waitFor(() => expect(screen.getByTestId("tab-inbox-badge")).toHaveTextContent("4"));
+
+  // Mark unread again via accessibility action.
+  await fireEvent(screen.getByTestId("inbox-row-service:payments"), "accessibilityAction", { nativeEvent: { actionName: "read" } });
+  await waitFor(() => expect(screen.getByTestId("tab-inbox-badge")).toHaveTextContent("5"));
+
+  // Archive via accessibility action.
+  await fireEvent(screen.getByTestId("inbox-row-service:payments"), "accessibilityAction", { nativeEvent: { actionName: "archive" } });
+  await waitFor(() => expect(screen.queryByTestId("inbox-row-service:payments")).toBeNull());
+  expect(await screen.findByText("Archived payments")).toBeTruthy();
+
+  // Undo toast auto-dismisses after 5 seconds.
+  await act(async () => jest.advanceTimersByTime(5100));
+  expect(screen.queryByTestId("inbox-undo-toast")).toBeNull();
+});
+
+test("open task sheet and open thread header offer Unread and Archive", async () => {
+  await launch();
+  // Open task:419 -> header has Mark as unread and Archive.
+  await fireEvent.press(await screen.findByTestId("inbox-row-task:419"));
+  expect(await screen.findByTestId("inbox-header-unread")).toBeTruthy();
+  expect(screen.getByTestId("inbox-header-archive")).toBeTruthy();
+
+  // Archive from the sheet header -> closes sheet, removes row, shows Undo toast.
+  await fireEvent.press(screen.getByTestId("inbox-header-archive"));
+  await waitFor(() => expect(screen.queryByTestId("inbox-header-archive")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("inbox-row-task:419")).toBeNull());
+  expect(await screen.findByText("Archived Group bookings")).toBeTruthy();
+
+  // Open thread chat:20 -> header has Unread and Archive; tap Mark as unread -> returns to Inbox with row still unread.
+  await fireEvent.press(await screen.findByTestId("inbox-row-chat:20"));
+  expect(await screen.findByTestId("inbox-header-unread")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("inbox-header-unread"));
+  await waitFor(() => expect(screen.queryByTestId("inbox-header-unread")).toBeNull());
+  expect(await screen.findByTestId("inbox-row-chat:20")).toBeTruthy();
+  expect(server.requests.some((r) => r.url.endsWith("/api/inbox/unread"))).toBe(true);
+});
+
+test("Inbox menu opens Archived view where Move back restores an item", async () => {
+  server.archivedInbox = [
+    {
+      group: "task:412",
+      kind: "task",
+      name: "Renew the web certificate",
+      state: "done",
+      waiting: false,
+      new: 0,
+      failures: 0,
+      more: false,
+      events: [
+        ev(701, {
+          kind: "task.done",
+          source_ref: "task:412",
+          title: "Renew the web certificate",
+          body: "Good until March 2027",
+          created_at: at(2880),
+          read_at: at(2800),
+          archived_at: at(2700),
+        }),
+      ],
+    },
+  ];
+  await launch();
+  await fireEvent.press(await screen.findByTestId("inbox-menu-button"));
+  await fireEvent.press(await screen.findByText("Archived"));
+
+  expect(await screen.findByTestId("inbox-archived-list")).toBeTruthy();
+  const archivedRow = await screen.findByTestId("inbox-row-task:412");
+  expect(screen.getByText("Kept for 90 days")).toBeTruthy();
+
+  // Move back via screen reader action -> removes from Archived and returns to Inbox.
+  const archActions = (archivedRow.props.accessibilityActions as { name: string }[]).map((a) => a.name);
+  expect(archActions).toContain("unarchive");
+  expect(archActions).not.toContain("archive");
+  await fireEvent(archivedRow, "accessibilityAction", { nativeEvent: { actionName: "unarchive" } });
+  await waitFor(() => expect(screen.queryByTestId("inbox-row-task:412")).toBeNull());
+  expect(await screen.findByText("Nothing archived")).toBeTruthy();
+});
+
+test("refused and offline Inbox actions roll back and show an alert", async () => {
+  await launch();
+  expect(await screen.findByTestId("inbox-row-service:payments")).toBeTruthy();
+
+  // Server refuses archive -> row is put back and alert toast is shown.
+  server.refused.push("/api/inbox/archive");
+  await fireEvent(screen.getByTestId("inbox-row-service:payments"), "accessibilityAction", { nativeEvent: { actionName: "archive" } });
+  expect(await screen.findByTestId("inbox-error-toast")).toHaveTextContent(/Could not archive/i);
+  expect(await screen.findByTestId("inbox-row-service:payments")).toBeTruthy();
+  expect(screen.queryByTestId("inbox-undo-toast")).toBeNull();
+
+  // Offline archive -> rolled back and offline alert is shown, never lost silently.
+  server.refused = [];
+  server.up = false;
+  await act(async () => server.drop());
+  await act(async () => jest.advanceTimersByTime(6000));
+  await fireEvent(screen.getByTestId("inbox-row-service:payments"), "accessibilityAction", { nativeEvent: { actionName: "archive" } });
+  expect(await screen.findByTestId("inbox-error-toast")).toHaveTextContent(/Offline — could not archive/i);
+  expect(await screen.findByTestId("inbox-row-service:payments")).toBeTruthy();
 });

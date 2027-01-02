@@ -9,11 +9,11 @@ import { useSignedIn } from "../hooks";
 import { SheetFrame } from "../item/frame";
 import { useStack } from "../item/stack";
 import { Layer, type LayerViewConfig } from "../item/view";
-import { Follow } from "../links";
+import { Follow, type InboxItemRef } from "../links";
 import { DETENTS } from "../sheet-size";
 
 export default function Open() {
-  const { to = "", view: rawView } = useLocalSearchParams<{ to: string; view?: string }>();
+  const { to = "", view: rawView, inbox: rawInbox } = useLocalSearchParams<{ to: string; view?: string; inbox?: string }>();
   const signedIn = useSignedIn(() => router.replace("/"));
   const { stack, back, go } = useStack(to);
   const initialView = useMemo<LayerViewConfig | undefined>(() => {
@@ -24,12 +24,29 @@ export default function Open() {
       return undefined;
     }
   }, [rawView]);
+  const initialInbox = useMemo<InboxItemRef | undefined>(() => {
+    if (!rawInbox) return undefined;
+    try {
+      const parsed = JSON.parse(rawInbox) as InboxItemRef;
+      return parsed && typeof parsed.group === "string" ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [rawInbox]);
   if (!signedIn) return null;
   return (
     <Follow.Provider value={go}>
       <SheetFrame detents={DETENTS}>
         {stack.map((target, i) => (
-          <Layer key={`${i}:${target}`} target={target} view={i === 0 ? initialView : undefined} top={i === stack.length - 1} back={i > 0 ? back : undefined} close={close} />
+          <Layer
+            key={`${i}:${target}`}
+            target={target}
+            view={i === 0 ? initialView : undefined}
+            inbox={i === 0 ? initialInbox : undefined}
+            top={i === stack.length - 1}
+            back={i > 0 ? back : undefined}
+            close={close}
+          />
         ))}
       </SheetFrame>
     </Follow.Provider>
